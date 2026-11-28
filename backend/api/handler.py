@@ -20,6 +20,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import blind_labels
 import boto3
 import compare
 import label_agreement
@@ -1675,11 +1676,14 @@ _NOT_TOLD = (
 )
 
 
-def _audit_view(item: dict[str, Any]) -> dict[str, Any]:
+def _audit_view(item: dict[str, Any], look: blind_labels.LookAlikes = blind_labels.NONE) -> dict[str, Any]:
     """The audit as the browser gets it: no box says which release drew it, and nothing says the frame is a check
-    sheet or an answer key."""
+    sheet or an answer key. With `look` (_look_alikes), a box named as a product that has look-alikes shows no name
+    and only the answers given without the name are shown again (spec 2026-11-28-blind-flavour-labels-design)."""
     out = _whole_audit(item)
-    out["ai_boxes"] = compare.public_boxes(out["ai_boxes"])
+    stored = out["ai_boxes"]
+    out["verdicts"] = blind_labels.serve_verdicts(stored, out["verdicts"], look)
+    out["ai_boxes"] = compare.public_boxes(blind_labels.serve_boxes(stored, look))
     for name in _NOT_TOLD:
         out.pop(name, None)
     return out
@@ -1749,6 +1753,14 @@ def _sku_choices(ddb) -> dict[str, str]:
     return _choices_of(_scan_all(ddb.Table(SKU_MASTER_TABLE)))
 
 
+def _look_alikes(masters: list[dict[str, Any]]) -> blind_labels.LookAlikes:
+    """Which boxes the labeller sees without the model's name: the look-alike groups of the catalogue (SKU Master
+    first, the built-in alias table for the rest), or none when LABEL_BLIND_FLAVOURS is "0"."""
+    if os.environ.get("LABEL_BLIND_FLAVOURS", "1") == "0":
+        return blind_labels.NONE
+    return blind_labels.look_alike_groups(masters, DEFAULT_ALIAS_MAP)
+
+
 # The labelling rule frames are saved under. A (24/11): Slide cans on the display's top tray. B (25/11, spec
 # 2026-11-25-th-store-view): every unit of the store's shelf plan whose face, lid or top shows, so the TH packs too.
 LABEL_RULE = "B"
@@ -1804,10 +1816,11 @@ def _handle_model_audit_get(audit_id: str, event: dict[str, Any], user: dict[str
     audit = _find_my_audit(ddb, audit_id, user)
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
-    view = _audit_view(audit)
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    view = _audit_view(audit, _look_alikes(masters))
     view["frame_url"] = _presign_frame(s3, audit.get("image_key", ""), ANALYTICS_BUCKET)
     view["sku_choices"] = sorted(
-        ({"label": label, "name": name} for label, name in _sku_choices(ddb).items()), key=lambda c: c["name"]
+        ({"label": label, "name": name} for label, name in _choices_of(masters).items()), key=lambda c: c["name"]
     )
     return _json_response(200, view, event)
 
@@ -1845,19 +1858,27 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
             },
             event,
         )
-    errors = validate_labels(json.loads(audit.get("ai_boxes_json") or "[]"), verdicts, missed, set(_sku_choices(ddb)))
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    look = _look_alikes(masters)
+    stored_boxes = json.loads(audit.get("ai_boxes_json") or "[]")
+    errors = validate_labels(stored_boxes, verdicts, missed, set(_choices_of(masters)))
     if any(not isinstance(m.get("x"), (int, float)) or not isinstance(m.get("y"), (int, float)) for m in missed):
         errors.append("every missed point needs numbers x and y")
     if errors:
         return _json_response(400, {"error": "INVALID_LABELS", "message": "; ".join(errors)}, event)
-    clean_verdicts = [
-        {
-            "box_id": v["box_id"],
-            "verdict": v["verdict"],
-            **({"true_sku_id": v["true_sku_id"]} if v["verdict"] == "wrong_sku" else {}),
-        }
-        for v in verdicts
-    ]
+    # a flavour picked on a box shown without its name is stored as Right or Wrong SKU, marked blind
+    clean_verdicts = blind_labels.normalise_answers(
+        stored_boxes,
+        [
+            {
+                "box_id": v["box_id"],
+                "verdict": v["verdict"],
+                **({"true_sku_id": v["true_sku_id"]} if v["verdict"] == "wrong_sku" else {}),
+            }
+            for v in verdicts
+        ],
+        look,
+    )
     clean_missed = [{"sku_id": m["sku_id"], "x": m["x"], "y": m["y"]} for m in missed]
     saved = _set_audit(
         ddb,
@@ -1875,7 +1896,7 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
     )
     if not label_checks.is_sheet(saved):  # answering a check is not a frame towards the next one
         _assign_check(ddb, user)
-    return _json_response(200, _audit_view(saved), event)
+    return _json_response(200, _audit_view(saved, look), event)
 
 
 _KEY_FIELDS = ("answer_key", "answer_key_by", "answer_key_at", "key_verdicts_json", "key_missed_json")
@@ -2032,7 +2053,7 @@ def _handle_model_audit_skip(audit_id: str, event: dict[str, Any], user: dict[st
             "labeled_at": datetime.now(ICT).isoformat(timespec="seconds"),
         },
     )
-    return _json_response(200, _audit_view(saved), event)
+    return _json_response(200, _audit_view(saved, _look_alikes(_scan_all(ddb.Table(SKU_MASTER_TABLE)))), event)
 
 
 def _hour_within_days(hour: str, days: int) -> bool:
