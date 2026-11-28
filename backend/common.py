@@ -267,10 +267,28 @@ DEFAULT_ALIAS_MAP: dict[str, dict[str, Any]] = {
 }
 
 
-def resolve_sku_alias(raw_sku_id: str | None, raw_sku_name: str | None = None) -> tuple[str | None, str | None]:
-    """Map model label (e.g. TMP-MLK-TH-02) to official packaging product name sku_id."""
+def sku_master_aliases(rows: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
+    """Model label -> (sku_id, product name) from the SKU Master rows that name a model label (model_alias), so a
+    product added to the SKU Master is counted under its own row without a code change."""
+    aliases: dict[str, tuple[str, str]] = {}
+    for row in rows:
+        label, sku_id = row.get("model_alias"), row.get("sku_id")
+        if label and sku_id:
+            aliases[label] = (sku_id, row.get("sku_name_vi") or sku_id)
+    return aliases
+
+
+def resolve_sku_alias(
+    raw_sku_id: str | None,
+    raw_sku_name: str | None = None,
+    master: dict[str, tuple[str, str]] | None = None,
+) -> tuple[str | None, str | None]:
+    """Map model label (e.g. TMP-MLK-TH-02) to official packaging product name sku_id: the SKU Master's rows first
+    (master, from sku_master_aliases), then the built-in table, else the name the label came with."""
     if not raw_sku_id:
         return None, None
+    if master and raw_sku_id in master:
+        return master[raw_sku_id]
     entry = DEFAULT_ALIAS_MAP.get(raw_sku_id)
     if entry:
         return entry["sku_id"], entry["sku_name_vi"]

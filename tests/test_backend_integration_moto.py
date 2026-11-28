@@ -1569,6 +1569,46 @@ def test_shelf_plan_starts_as_the_suggestion(monkeypatch: pytest.MonkeyPatch):
     assert body["suggested"][0]["last_seen"] == "2026-11-21"
 
 
+OREO = "Oreo Original 137g"
+OREO_ROW = {
+    "sku_id": OREO,
+    "sku_name_vi": OREO,
+    "model_alias": "oreo137",
+    "brand": "Oreo",
+    "manufacturer": "Mondelez",
+    "category": "Biscuits",
+    "subcategory": "Sandwich Cookies",
+}
+
+
+@mock_aws
+def test_a_product_imported_into_the_sku_master_is_counted_under_its_row(monkeypatch: pytest.MonkeyPatch):
+    """A model label only the SKU Master names, not the built-in alias table: its units land on that row, so the
+    website lists one product with its count, not a second row named after the label."""
+    api, ingest = _backend(monkeypatch)
+    assert _call(api, "POST", "/v1/imports/sku-master", groups="team_admin", body={"items": [OREO_ROW]})[0] == 200
+    _ingest(ingest, "CAM-S01-A", "140700", [("oreo137", 3)])
+    stock = {i["sku_id"]: int(i["unit_count"]) for i in _table("test-latest-stock").scan()["Items"]}
+    assert stock == {OREO: 3}
+    _, body = _call(api, "GET", "/v1/products")
+    assert {p["sku_id"]: p["unit_count"] for p in body["items"] if p["unit_count"]} == {OREO: 3}
+
+
+@mock_aws
+def test_a_product_imported_into_the_sku_master_is_suggested_once_seen_clearly(monkeypatch: pytest.MonkeyPatch):
+    """The shelf tick names boxes by the same table as ingest: clear boxes of a label only the SKU Master names make
+    its product a suggestion for the shelf plan."""
+    api, ingest = _backend(monkeypatch)
+    _at(api, monkeypatch, "2026-11-21T15:00:00+07:00")
+    assert _call(api, "POST", "/v1/imports/sku-master", groups="team_admin", body={"items": [OREO_ROW]})[0] == 200
+    _shelf_plan(expected=())
+    for hhmmss in ("140010", "140510"):
+        _ingest(ingest, "CAM-S01-A", hhmmss, [("oreo137", 1)], display_visible=True)
+    _tick(ingest)
+    _, plan = _call(api, "GET", PLAN_PATH)
+    assert [s["sku_id"] for s in plan["suggested"]] == [OREO]
+
+
 @mock_aws
 def test_only_team_admin_saves_a_shelf_plan(monkeypatch: pytest.MonkeyPatch):
     api, _ = _backend(monkeypatch)

@@ -37,6 +37,7 @@ from common import (
     from_dynamodb,
     lower_median,
     resolve_sku_alias,
+    sku_master_aliases,
     to_dynamodb_safe,
     validate_capture_payload,
 )
@@ -49,6 +50,7 @@ REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
 CAPTURES_TABLE = os.environ.get("CAPTURES_TABLE", "")
 LATEST_STOCK_TABLE = os.environ.get("LATEST_STOCK_TABLE", "")
 REVIEW_QUEUE_TABLE = os.environ.get("REVIEW_QUEUE_TABLE", "")
+SKU_MASTER_TABLE = os.environ.get("SKU_MASTER_TABLE", "")
 ANALYTICS_BUCKET = os.environ.get("ANALYTICS_BUCKET", "")
 CAPTURE_TTL_DAYS = int(os.environ.get("CAPTURE_TTL_DAYS", "7"))
 AUDITS_TABLE = os.environ.get("AUDITS_TABLE", "")
@@ -111,16 +113,32 @@ def _normalize_record(raw: dict[str, Any], source_bucket: str = "") -> dict[str,
     return record
 
 
+def master_aliases(ddb_resource) -> dict[str, tuple[str, str]]:
+    """The SKU Master's model labels (common.sku_master_aliases), read once per run, so a product added to the SKU
+    Master is counted under its own row with no code change; {} where the table is not configured."""
+    if not SKU_MASTER_TABLE:
+        return {}
+    rows = _scan_all(ddb_resource.Table(SKU_MASTER_TABLE), ProjectionExpression="sku_id, sku_name_vi, model_alias")
+    return sku_master_aliases(rows)
+
+
 def ingest_capture(
-    record: dict[str, Any], s3_client=None, ddb_resource=None, write_analytics: bool = False
+    record: dict[str, Any],
+    s3_client=None,
+    ddb_resource=None,
+    write_analytics: bool = False,
+    aliases: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Validate, deduplicate, map alias, write captures/latest_stock/review_queue and the camera's display status."""
+    """Validate, deduplicate, map alias, write captures/latest_stock/review_queue and the camera's display status.
+    aliases: the SKU Master's model labels (master_aliases), read here when the caller has not read them."""
     errors = validate_capture_payload(record)
     if errors:
         raise ValueError(f"Invalid capture payload: {'; '.join(errors)}")
 
     if s3_client is None or ddb_resource is None:
         s3_client, ddb_resource = _aws_clients()
+    if aliases is None:
+        aliases = master_aliases(ddb_resource)
 
     captures_tbl = ddb_resource.Table(CAPTURES_TABLE)
     stock_tbl = ddb_resource.Table(LATEST_STOCK_TABLE)
@@ -136,7 +154,7 @@ def ingest_capture(
     unrecognized_units = 0
     for r in record["rows"]:
         raw_sku = r.get("sku_id")
-        official_sku_id, official_sku_name = resolve_sku_alias(raw_sku, r.get("sku_name"))
+        official_sku_id, official_sku_name = resolve_sku_alias(raw_sku, r.get("sku_name"), aliases)
         mapped = dict(r)
         mapped["model_alias"] = raw_sku or ""
         mapped["sku_id"] = official_sku_id
@@ -467,10 +485,13 @@ def _handle_backfill(event: dict[str, Any], s3_client, ddb_resource) -> dict[str
     skipped = 0
     # Group by (camera_id, hour) to pick official hourly snapshots for analytics
     by_hour: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    aliases = master_aliases(ddb_resource)
 
     for raw in items:
         rec = _normalize_record(raw, source_bucket=source_bucket)
-        res = ingest_capture(rec, s3_client=s3_client, ddb_resource=ddb_resource, write_analytics=False)
+        res = ingest_capture(
+            rec, s3_client=s3_client, ddb_resource=ddb_resource, write_analytics=False, aliases=aliases
+        )
         if res["status"] == "ingested":
             ingested += 1
         else:
@@ -484,7 +505,7 @@ def _handle_backfill(event: dict[str, Any], s3_client, ddb_resource) -> dict[str
         if best and ANALYTICS_BUCKET:
             mapped_rows = []
             for r in best["rows"]:
-                off_id, off_name = resolve_sku_alias(r.get("sku_id"), r.get("sku_name"))
+                off_id, off_name = resolve_sku_alias(r.get("sku_id"), r.get("sku_name"), aliases)
                 mapped_rows.append({**r, "sku_id": off_id, "sku_name": off_name})
             _write_official_to_s3(s3_client, best, mapped_rows)
             official_written += 1
@@ -1205,12 +1226,19 @@ def _write_rollups(ddb_resource, store_id: str, hours: set[str]) -> None:
         table.put_item(Item=to_dynamodb_safe({**item, "expires_at": _expires(start, shelf.ROLLUP_TTL_DAYS)}))
 
 
-def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: datetime) -> int:
-    """Work the store's closed buckets after the last one done (at most MAX_BUCKETS_PER_TICK); returns checks made."""
+def _shelf_store_tick(
+    s3_client,
+    ddb_resource,
+    store: dict[str, Any],
+    now_utc: datetime,
+    aliases: dict[str, tuple[str, str]] | None = None,
+) -> int:
+    """Work the store's closed buckets after the last one done (at most MAX_BUCKETS_PER_TICK); returns checks made.
+    aliases: the SKU Master's model labels, so boxes are named as ingest named the rows."""
     store_id = store["store_id"]
     flag = store.get("shelf_recompute_requested_at")
     if flag:
-        done = shelf_recompute(s3_client, ddb_resource, store_id, shelf.RECOMPUTE_DAYS, now_utc)
+        done = shelf_recompute(s3_client, ddb_resource, store_id, shelf.RECOMPUTE_DAYS, now_utc, aliases)
         try:
             ddb_resource.Table(STORE_LIST_TABLE).update_item(
                 Key={"store_id": store_id},
@@ -1251,7 +1279,7 @@ def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: d
     bucket = first
     while bucket <= last:
         if by_bucket.get(bucket):
-            check = shelf.build_check(bucket, by_bucket[bucket])
+            check = shelf.build_check(bucket, by_bucket[bucket], aliases)
             events, last_measured = _apply_check(check, store, expected, skus_state, last_measured, since, arrangements)
             table.put_item(Item=_check_item(store_id, check))
             for event in events:
@@ -1295,13 +1323,21 @@ def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: d
 def shelf_tick(s3_client, ddb_resource, now_utc: datetime) -> dict[str, Any]:
     """Every 5 minutes: each store's new checks, shelf state, events and rollups."""
     stores = _scan_all(ddb_resource.Table(STORE_LIST_TABLE))
+    aliases = master_aliases(ddb_resource)
     return {
         "action": "shelf_tick",
-        "stores": {s["store_id"]: _shelf_store_tick(s3_client, ddb_resource, s, now_utc) for s in stores},
+        "stores": {s["store_id"]: _shelf_store_tick(s3_client, ddb_resource, s, now_utc, aliases) for s in stores},
     }
 
 
-def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: datetime) -> dict[str, Any]:
+def shelf_recompute(
+    s3_client,
+    ddb_resource,
+    store_id: str,
+    days: int,
+    now_utc: datetime,
+    aliases: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, Any]:
     """Rebuild a store's last `days` days with its current shelf plan: checks from captures still kept, older
     checks as stored, then state, events and rollups replayed from scratch. Two things carry over from the old
     state: when SKUs that started before these days started (since), and the plan's products that are not in view
@@ -1324,10 +1360,12 @@ def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: 
     }
     cameras = _store_cameras(ddb_resource, store_id)
     if cameras:
+        if aliases is None:
+            aliases = master_aliases(ddb_resource)
         kept_from = max(first, shelf.bucket_of((now_utc - timedelta(days=CAPTURE_TTL_DAYS)).isoformat()))
         for bucket, caps in _captures_by_bucket(ddb_resource, cameras, kept_from, last).items():
             if first <= bucket <= last:
-                checks[bucket] = shelf.build_check(bucket, caps)
+                checks[bucket] = shelf.build_check(bucket, caps, aliases)
 
     stale = _query_all(table, KeyConditionExpression=_shelf_range(store_id, f"day#{first[:8]}", f"day#{last[:8]}"))
     stale += _query_all(table, KeyConditionExpression=_shelf_range(store_id, f"hour#{first[:11]}", f"hour#{last[:11]}"))
@@ -1435,8 +1473,9 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             rec, s3_client=s3_client, ddb_resource=ddb_resource, write_analytics=bool(event.get("official"))
         )
 
-    # 4. SQS batch wrapping S3 Event notifications
+    # 4. SQS batch wrapping S3 Event notifications; the SKU Master's labels are read once per batch, on its first capture
     processed = []
+    aliases: dict[str, tuple[str, str]] | None = None
     for sqs_record in event.get("Records", []):
         body = json.loads(sqs_record["body"])
         s3_events = body.get("Records", [])
@@ -1451,6 +1490,8 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
                 processed.append(ingest_candidate(raw, ddb_resource))
                 continue
             rec = _normalize_record(raw, source_bucket=bucket)
-            processed.append(ingest_capture(rec, s3_client=s3_client, ddb_resource=ddb_resource))
+            if aliases is None:
+                aliases = master_aliases(ddb_resource)
+            processed.append(ingest_capture(rec, s3_client=s3_client, ddb_resource=ddb_resource, aliases=aliases))
 
     return {"processed": len(processed), "results": processed}

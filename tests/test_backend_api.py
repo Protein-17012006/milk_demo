@@ -42,6 +42,34 @@ def test_alias_resolution_maps_model_label_to_packaging_name():
     assert common.resolve_sku_alias(None) == (None, None)
 
 
+def test_alias_resolution_takes_the_sku_master_first():
+    master = {
+        "oreo137": ("Oreo Original 137g", "Oreo Nguyên bản 137g"),
+        "original145": ("Slide Original 145g (renamed)", "Slide Nguyên bản 145g"),
+    }
+    # a label only the SKU Master names
+    assert common.resolve_sku_alias("oreo137", "oreo137", master) == ("Oreo Original 137g", "Oreo Nguyên bản 137g")
+    # a label both name: the SKU Master wins, as on the Model page
+    assert common.resolve_sku_alias("original145", None, master)[0] == "Slide Original 145g (renamed)"
+    # a label neither names: still accepted under the name it came with
+    assert common.resolve_sku_alias("NEW-SKU-999", "Sữa Mới 180ml", master) == ("Sữa Mới 180ml", "Sữa Mới 180ml")
+    # no SKU Master table given: the built-in table, as before
+    assert common.resolve_sku_alias("original145", None, None)[0] == "Slide Original 145g"
+
+
+def test_sku_master_aliases_come_from_rows_that_name_a_model_label():
+    rows = [
+        {"sku_id": "Oreo Original 137g", "sku_name_vi": "Oreo Nguyên bản 137g", "model_alias": "oreo137"},
+        {"sku_id": "Kitkat 4F 41.5g", "model_alias": "kitkat4f"},
+        {"sku_id": "A row typed by hand", "model_alias": ""},
+        {"sku_id": "A row with no alias field"},
+    ]
+    assert common.sku_master_aliases(rows) == {
+        "oreo137": ("Oreo Original 137g", "Oreo Nguyên bản 137g"),
+        "kitkat4f": ("Kitkat 4F 41.5g", "Kitkat 4F 41.5g"),
+    }
+
+
 def test_lower_median_smoothing():
     assert common.lower_median([4, 2, 5]) == 4
     assert common.lower_median([1, 4]) == 1

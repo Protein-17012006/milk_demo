@@ -730,6 +730,7 @@ Resources:
           CAPTURES_TABLE: !Ref CapturesTable
           LATEST_STOCK_TABLE: !Ref LatestStockTable
           REVIEW_QUEUE_TABLE: !Ref ReviewQueueTable
+          SKU_MASTER_TABLE: !Ref SkuMasterTable  # model labels of products added to the SKU Master
           AUDITS_TABLE: !Ref AuditsTable
           CORRECTIONS_TABLE: !Ref CorrectionsTable
           MODEL_HEALTH_TABLE: !Ref ModelHealthTable

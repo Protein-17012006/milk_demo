@@ -134,6 +134,13 @@ def test_confident_skus_need_one_box_at_070():
     assert build_check("20261123-1405", caps)["confident_skus"] == ["Slide Cheese 145g"]
 
 
+def test_confident_skus_name_a_box_by_the_sku_master_first():
+    boxes = [{"sku_id": "oreo137", "conf": 0.9, "box": [0, 0, 5, 5]}]
+    caps = [cap("CAM-A", "2026-11-23T14:05:10+07:00", {"Oreo Original 137g": 1}, boxes)]
+    aliases = {"oreo137": ("Oreo Original 137g", "Oreo Original 137g")}
+    assert build_check("20261123-1405", caps, aliases)["confident_skus"] == ["Oreo Original 137g"]
+
+
 # --- Task 2: shelf state ---
 
 

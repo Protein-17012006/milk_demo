@@ -144,10 +144,12 @@ def _frame_boxes(capture: dict) -> dict[str, list]:
     return boxes
 
 
-def build_check(bucket: str, captures: list[dict]) -> dict[str, Any]:
+def build_check(bucket: str, captures: list[dict], aliases: dict[str, tuple[str, str]] | None = None) -> dict[str, Any]:
     """One check of a store, from the captures that see the shelf: per SKU, the lower median of each camera's
     captures (a SKU missing from a capture counts 0 there), summed over cameras. Unrecognized rows are left out.
-    confident_skus: SKUs with one box at CONFIDENT or more; confident_by_camera has them per camera.
+    confident_skus: SKUs with one box at CONFIDENT or more, each box named as ingest names its rows (aliases: the SKU
+    Master's model labels, common.sku_master_aliases; the built-in table for the rest); confident_by_camera has them
+    per camera.
     positions: per camera, where the cans stood (products_position of its captures that see the shelf).
     captures_zone: captures that pass the zone check alone.
 
@@ -170,7 +172,7 @@ def build_check(bucket: str, captures: list[dict]) -> dict[str, Any]:
         seen_by_camera[camera].append(item)
         confident.setdefault(camera, set())  # a camera that sees the shelf is listed, even with no sure product
         for box in capture_boxes(item):
-            name = resolve_sku_alias(box["sku_id"])[0] if box["sku_id"] else None
+            name = resolve_sku_alias(box["sku_id"], None, aliases)[0] if box["sku_id"] else None
             if name and box["conf"] >= CONFIDENT:
                 confident[camera].add(name)
     counts: dict[str, int] = defaultdict(int)
