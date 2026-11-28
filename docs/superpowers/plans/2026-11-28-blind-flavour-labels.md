@@ -69,7 +69,7 @@ buttons and a Per SKU table without the Model column on such frames.
   - `serve_verdicts(boxes: list[dict], verdicts: list[dict], look: LookAlikes) -> list[dict]`.
   - `normalise_answers(boxes: list[dict], verdicts: list[dict], look: LookAlikes) -> list[dict]`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/test_blind_labels.py` (import as `tests/test_label_signals.py`
+- [x] **Step 1: Write the failing tests** in `tests/test_blind_labels.py` (import as `tests/test_label_signals.py`
   does: `sys.path.insert(0, <repo>/backend)`). Fixture rows: the 4 Slide labels (`brand` "Slide", `category`
   "Snacks", names "Slide Original 145g", "Slide Cheese 145g", "Slide Hot & Spicy 160g", "Slide Sour Cream & Onion
   150g"), `TMP-MLK-TH-00` (brand "TH true MILK", "Milk") and `TMP-MLK-TH-01`/`-02` with `merged_into` set;
@@ -194,12 +194,12 @@ def test_reopening_shows_only_answers_given_without_the_name():
     ]
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `cd milk_demo && $PY -m pytest tests/test_blind_labels.py -q -p no:cacheprovider`
 Expected: collection error, `ModuleNotFoundError: No module named 'blind_labels'`.
 
-- [ ] **Step 3: Implement `backend/blind_labels.py`** with the Interfaces above; module docstring points at the spec.
+- [x] **Step 3: Implement `backend/blind_labels.py`** with the Interfaces above; module docstring points at the spec.
   - `look_alike_groups`: rows = masters with `model_alias`, then `defaults` entries for labels not in masters;
     skip `is_active is False` and truthy `merged_into`; a row without `brand` is its own group; `rank` sorts all kept
     labels by (`sku_id`, label).
@@ -213,12 +213,12 @@ Expected: collection error, `ModuleNotFoundError: No module named 'blind_labels'
     → `{"box_id", "verdict": "correct"}`; (2) if the box was served without a name (`needs_flavour` or hidden
     `sku_id`) and the *incoming* verdict is not `correct` → add `"blind": True`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `$PY -m pytest tests/test_blind_labels.py -q -p no:cacheprovider` → 11 passed.
 Run: `$PY -m ruff check backend/blind_labels.py tests/test_blind_labels.py && $PY -m ruff format --check backend/blind_labels.py tests/test_blind_labels.py` → clean.
 
-- [ ] **Step 5: Commit** — `git add backend/blind_labels.py tests/test_blind_labels.py`, message
+- [x] **Step 5: Commit** — `git add backend/blind_labels.py tests/test_blind_labels.py`, message
   `Blind flavours: look-alike groups, serving and storing answers without the model's name`.
 
 ### Task 2: The API serves and saves frames through `blind_labels`
@@ -233,7 +233,7 @@ Run: `$PY -m ruff check backend/blind_labels.py tests/test_blind_labels.py && $P
 - Produces: `_look_alikes(masters: list[dict]) -> blind_labels.LookAlikes` (NONE when `LABEL_BLIND_FLAVOURS` is
   "0", else `look_alike_groups(masters, DEFAULT_ALIAS_MAP)`); `_audit_view(item, look=blind_labels.NONE)`.
 
-- [ ] **Step 1: Write the failing tests** in a new section `# --- Blind flavours (spec
+- [x] **Step 1: Write the failing tests** in a new section `# --- Blind flavours (spec
   2026-11-28-blind-flavour-labels-design) ---`. `SLIDE = ["cheese145", "hot160", "original145", "sourcream150"]`.
   - `test_a_slide_box_reaches_the_browser_without_its_name`: `_one_pending_audit(ingest)`; GET detail; every box ==
     `{"box_id": i, "sku_id": None, "conf": 0.9, "box": [...], "needs_flavour": True, "look_alikes": SLIDE}` (exact
@@ -261,12 +261,12 @@ Run: `$PY -m ruff check backend/blind_labels.py tests/test_blind_labels.py && $P
     picks `[{1, wrong_sku, hot160}, {2, wrong_sku, cheese145}]`; `label_agreement.compare(<key's key_verdicts_json>,
     [], <sheet's verdicts_json>, [])` gives `boxes` 2, `boxes_agree` 1.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `$PY -m pytest tests/test_backend_integration_moto.py -q -p no:cacheprovider -k "blind or th_box_keeps or tallies_as_before or skipped_frame_does_not"`
 Expected: failures on the served names (boxes still carry `hot160`), not errors in the tests.
 
-- [ ] **Step 3: Implement in `backend/api/handler.py`**
+- [x] **Step 3: Implement in `backend/api/handler.py`**
   - `_look_alikes(masters)` as in Interfaces (`os.environ.get("LABEL_BLIND_FLAVOURS", "1") == "0"` → NONE).
   - `_audit_view(item, look=blind_labels.NONE)`: from `_whole_audit`, `verdicts = serve_verdicts(stored boxes,
     verdicts, look)` and `ai_boxes = compare.public_boxes(serve_boxes(stored boxes, look))`; drop `_NOT_TOLD` as now.
@@ -275,9 +275,9 @@ Expected: failures on the served names (boxes still carry `hot160`), not errors 
     through `normalise_answers(stored boxes, clean_verdicts, look)` before it is stored; respond `_audit_view(saved, look)`.
   - Skip: respond `_audit_view(saved, _look_alikes(<scan>))`.
 
-- [ ] **Step 4: Run the new tests and see them pass** (same command as Step 2) → all pass.
+- [x] **Step 4: Run the new tests and see them pass** (same command as Step 2) → all pass.
 
-- [ ] **Step 5: Run the whole suite and settle every old test that now fails**
+- [x] **Step 5: Run the whole suite and settle every old test that now fails**
 
 Run: `$PY -m pytest -q -p no:cacheprovider`
 Rule for each failing old test: if what it checks is what the browser sees or what is stored for a Slide box,
@@ -287,7 +287,7 @@ trips only on the new shape, so start it with `monkeypatch.setenv("LABEL_BLIND_F
 first branch: the old answers are not filled in (`detail["verdicts"] == []`) and the relabel saves flavour picks.
 Expected after the fixes: the whole suite passes; `ruff check .` and `ruff format --check .` are clean.
 
-- [ ] **Step 6: Commit** — handler + tests, message `Blind flavours: the API hides look-alike names from the
+- [x] **Step 6: Commit** — handler + tests, message `Blind flavours: the API hides look-alike names from the
   labeller and stores the picks in today's shape`.
 
 ### Task 3: The labeller picks flavours with keys
@@ -303,7 +303,7 @@ Expected after the fixes: the whole suite passes; `ruff check .` and `ruff forma
 - Produces: `FLAVOUR_KEYS: readonly string[]` (`["q","w","e","r","t","y","u","i","o","p"]`);
   `flavourForKey(key: string, box: LabelBox): string | null`; `showsModelTotals(boxes: LabelBox[]): boolean`.
 
-- [ ] **Step 1: Write the failing tests** in `frontend/lib/audit-labeling.test.ts`:
+- [x] **Step 1: Write the failing tests** in `frontend/lib/audit-labeling.test.ts`:
 
 ```ts
 const blind = { box_id: 1, sku_id: null, needs_flavour: true, look_alikes: ["cheese145", "hot160", "original145", "sourcream150"] };
@@ -322,11 +322,11 @@ test("the Model column shows only when every box has a suggestion", () => {
 });
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `cd milk_demo/frontend && npm test` → fails: `flavourForKey` / `showsModelTotals` are not exported.
 
-- [ ] **Step 3: Implement** the three exports in `audit-labeling.ts`, then in `AuditLabeler.tsx`:
+- [x] **Step 3: Implement** the three exports in `audit-labeling.ts`, then in `AuditLabeler.tsx`:
   - keydown: before `verdictForKey`, `flavourForKey(e.key, box)`; a hit sets `{verdict: "wrong_sku", trueSku}` and
     moves to `nextUnjudged` (as keys 1, 3, 4 do).
   - box row of a `needs_flavour` box with `look_alikes`: one button per flavour (`data-flavour={label}`), text
@@ -336,12 +336,12 @@ Run: `cd milk_demo/frontend && npm test` → fails: `flavourForKey` / `showsMode
   - the hint paragraph: when any box needs a flavour, the Global Constraints hint line replaces today's `A ? box has
     no suggestion…` sentence.
 
-- [ ] **Step 4: Run the checks**
+- [x] **Step 4: Run the checks**
 
 Run: `npm test` → all pass. `npx tsc --noEmit` → clean. `npm run build` → succeeds. `npm run lint` → only the 3
 errors that predate the branch (set-state-in-effect).
 
-- [ ] **Step 5: Commit** — the four files, message `Labeller: flavour keys and quick picks for boxes without a
+- [x] **Step 5: Commit** — the four files, message `Labeller: flavour keys and quick picks for boxes without a
   suggestion; Per SKU shows Truth only on such frames`.
 
 ### Task 4: Whole-branch checks and notes
@@ -349,14 +349,22 @@ errors that predate the branch (set-state-in-effect).
 **Files:**
 - Modify: `docs/superpowers/plans/2026-11-28-blind-flavour-labels.md` (tick the boxes, add the results line)
 
-- [ ] **Step 1: Run every check from a clean tree**
+- [x] **Step 1: Run every check from a clean tree**
 
 Run: `$PY -m pytest -q -p no:cacheprovider`, `$PY -m ruff check .`, `$PY -m ruff format --check .`, and in
 `frontend/`: `npm test`, `npx tsc --noEmit`, `npm run build`, `npm run lint`.
 Expected: all pass as in Tasks 1–3; record the counts in this plan.
 
-- [ ] **Step 2: Read the branch diff once against the spec's "Thất bại nếu" list** (name never served for a hidden
+- [x] **Step 2: Read the branch diff once against the spec's "Thất bại nếu" list** (name never served for a hidden
   box, no number changes meaning) and against Review Focus 1–5; fix anything found test-first.
 
-- [ ] **Step 3: Commit** the plan update, message `Docs: blind flavour labels plan, results`. Not pushed, not
+- [x] **Step 3: Commit** the plan update, message `Docs: blind flavour labels plan, results`. Not pushed, not
   deployed: deploy notes are in the spec, section 6, plus `blind_labels.py` in the packaging list.
+
+## Results (28/11/2026)
+
+Built on `feat/blind-flavour-labels` (commits 0f73101, 35afe1f, b18f937 after the plan 16f1861). Checks at b18f937:
+pytest 865 passed / 2 skipped (847 before: +11 unit, +7 API), `ruff check .` and `ruff format --check .` clean;
+frontend `npm test` 155 (152 before), `npx tsc --noEmit` clean, `npm run build` ok, `npm run lint` = the 3 errors that
+predate the branch. Four old API tests were rewritten to the new behaviour (they checked what the browser sees or what
+is stored for a Slide box); none was switched off. Final review: self-review. Not pushed, not deployed.
