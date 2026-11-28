@@ -145,9 +145,27 @@ export function toPayload(
 
 // --- Faster labelling: number keys, one button for the boxes that are right, and moving to the next box ---
 
-/** A box as the labeller lists it: a ? box (needs_flavour) has no suggestion to call right. */
+/** A box as the labeller lists it: a ? box (needs_flavour) has no suggestion to call right; look_alikes are the
+ * products it may be, offered first (spec 2026-11-28-blind-flavour-labels-design). */
 export interface LabelBox extends AuditBox {
   needs_flavour?: boolean;
+  look_alikes?: string[];
+}
+
+/** The keys that pick a flavour for a box without a suggestion: the n-th key picks its n-th look-alike. */
+export const FLAVOUR_KEYS: readonly string[] = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];
+
+/** The flavour a key picks for a box without a suggestion, whatever the case; null for any other key or box. */
+export function flavourForKey(key: string, box: LabelBox): string | null {
+  if (!box.needs_flavour || !box.look_alikes) return null;
+  const index = FLAVOUR_KEYS.indexOf(key.toLowerCase());
+  return index < 0 ? null : (box.look_alikes[index] ?? null);
+}
+
+/** Whether the Per SKU table may show the model's count per SKU: only when every box has a suggestion, since a box
+ * without one is under no name. */
+export function showsModelTotals(boxes: LabelBox[]): boolean {
+  return boxes.every((box) => !box.needs_flavour);
 }
 
 const VERDICT_KEYS: Record<string, Verdict> = { "1": "correct", "2": "wrong_sku", "3": "not_product", "4": "out_of_scope" };

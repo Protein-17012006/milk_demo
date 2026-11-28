@@ -335,6 +335,9 @@ export interface ApiAuditBox {
   box: [number, number, number, number]; // x, y, w, h in frame pixels
   needs_flavour?: boolean;
   track_id?: string;
+  /** On a box with no name: the products it may be, offered first. A box named as a product that has look-alikes
+   * (same brand) comes this way too, so people pick what they see (spec 2026-11-28-blind-flavour-labels-design). */
+  look_alikes?: string[];
 }
 
 // scoring frames count in the accuracy numbers; training frames only teach the flavour gallery; review frames carry

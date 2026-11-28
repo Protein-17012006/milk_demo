@@ -8,15 +8,19 @@ import { createApiClient, type ApiAuditDetail } from "@/lib/api";
 import { focusRegion, type Box } from "@/lib/frame-geometry";
 import {
   canSave,
+  FLAVOUR_KEYS,
+  flavourForKey,
   markRestCorrect,
   nextUnjudged,
   nextVerdict,
   restCount,
+  showsModelTotals,
   toPayload,
   totalsBySku,
   verdictForKey,
   withArrivals,
   type BoxLabel,
+  type LabelBox,
   type MissedPoint,
   type Verdict,
 } from "@/lib/audit-labeling";
@@ -27,7 +31,13 @@ const VERDICT_STYLE: Record<string, { color: string; label: string }> = {
   wrong_sku: { color: "#DC2626", label: "Wrong SKU" },
   not_product: { color: "#7C3AED", label: "Not our SKU" },
   out_of_scope: { color: "#6B7280", label: "Out of scope" },
+  // a flavour picked for a box with no suggestion: an answer, not a mistake of the model's
+  flavour: { color: "#2563EB", label: "Flavour" },
 };
+
+/** How a box's verdict is drawn: on a box without a suggestion, Wrong SKU is the flavour the person picked. */
+const styleOf = (box: LabelBox, verdict: Verdict | null) =>
+  box.needs_flavour && verdict === "wrong_sku" ? VERDICT_STYLE.flavour : VERDICT_STYLE[verdict ?? "none"];
 const MISSED_COLOR = "#EE730A";
 const SKIP_REASONS: { value: string; label: string }[] = [
   { value: "blurry", label: "Blurry frame" },
@@ -152,6 +162,7 @@ export function AuditLabeler({
   }, [size, zoomed, boxes]);
   const fontSize = region ? region.w / 50 : 0;
   const totals = useMemo(() => totalsBySku(boxes, labels, missed), [boxes, labels, missed]);
+  const modelTotals = showsModelTotals(boxes); // a box without a suggestion has no name to count under
   const saveAllowed = detail !== null && canSave(boxes, labels, missesChecked) && !busy;
 
   const setVerdict = (boxId: number, verdict: Verdict | null) => {
@@ -160,6 +171,12 @@ export function AuditLabeler({
   };
   const setTrueSku = (boxId: number, sku: string) =>
     setLabels((prev) => ({ ...prev, [boxId]: { verdict: "wrong_sku", trueSku: sku || null } }));
+  // a flavour picked for a box without a suggestion, then on to the next box without a verdict
+  const pickFlavour = (boxId: number, sku: string) => {
+    const next = { ...labels, [boxId]: { verdict: "wrong_sku" as Verdict, trueSku: sku } };
+    setLabels(next);
+    setActiveBox(nextUnjudged(boxes, next, boxId) ?? boxId);
+  };
 
   const onCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const target = e.target as Element;
@@ -265,6 +282,15 @@ export function AuditLabeler({
       }
       const box = boxes.find((b) => b.box_id === activeBox);
       if (!box) return;
+      // Q, W, E…: the flavour of a box without a suggestion, then the next box
+      const flavour = flavourForKey(e.key, box);
+      if (flavour) {
+        e.preventDefault();
+        const picked = { ...labels, [box.box_id]: { verdict: "wrong_sku" as Verdict, trueSku: flavour } };
+        setLabels(picked);
+        setActiveBox(nextUnjudged(boxes, picked, box.box_id) ?? box.box_id);
+        return;
+      }
       const verdict = verdictForKey(e.key, box.needs_flavour);
       if (!verdict) return;
       e.preventDefault();
@@ -362,7 +388,7 @@ export function AuditLabeler({
             >
               <image href={detail.frame_url ?? ""} x={0} y={0} width={size.w} height={size.h} />
               {boxes.map((b) => {
-                const style = VERDICT_STYLE[labels[b.box_id]?.verdict ?? "none"];
+                const style = styleOf(b, labels[b.box_id]?.verdict ?? null);
                 const [x, y, w, h] = b.box;
                 return (
                   <g
@@ -416,7 +442,7 @@ export function AuditLabeler({
               box · <b>Enter</b> saves.
             </span>
             {detail?.ai_boxes.some((b) => b.needs_flavour) && (
-              <> A ? box has no suggestion: click to pick its flavour, Not our SKU or Out of scope.</>
+              <> Products that come in several flavours show no name: pick the flavour you see (keys Q, W, E…).</>
             )}
           </p>
 
@@ -482,8 +508,8 @@ export function AuditLabeler({
                         <b>#{b.box_id}</b> {b.needs_flavour ? "? no suggestion" : nameOf(b.sku_id)}{" "}
                         {!b.needs_flavour && <span className="text-[#6B7280]">· {b.conf.toFixed(2)}</span>}
                       </span>
-                      <span className="shrink-0 text-[11.5px] font-semibold" style={{ color: VERDICT_STYLE[verdict ?? "none"].color }}>
-                        {b.needs_flavour && verdict === "wrong_sku" ? "Flavour" : VERDICT_STYLE[verdict ?? "none"].label}
+                      <span className="shrink-0 text-[11.5px] font-semibold" style={{ color: styleOf(b, verdict).color }}>
+                        {styleOf(b, verdict).label}
                       </span>
                     </div>
                     <div className="mt-1.5 flex gap-1">
@@ -498,12 +524,37 @@ export function AuditLabeler({
                           className={`flex-1 rounded-[6px] border px-1.5 py-0.5 text-[11.5px] cursor-pointer ${
                             verdict === v ? "text-white" : "bg-white text-black/70 hover:bg-black/5"
                           }`}
-                          style={verdict === v ? { background: VERDICT_STYLE[v].color, borderColor: VERDICT_STYLE[v].color } : undefined}
+                          style={verdict === v ? { background: styleOf(b, v).color, borderColor: styleOf(b, v).color } : undefined}
                         >
-                          {b.needs_flavour && v === "wrong_sku" ? "Flavour" : VERDICT_STYLE[v].label}
+                          {styleOf(b, v).label}
                         </button>
                       ))}
                     </div>
+                    {b.needs_flavour && b.look_alikes && b.look_alikes.length > 0 && (
+                      <div data-flavour-picks className="mt-1.5 grid grid-cols-2 gap-1">
+                        {b.look_alikes.map((sku, i) => {
+                          const picked = verdict === "wrong_sku" && label?.trueSku === sku;
+                          return (
+                            <button
+                              key={sku}
+                              type="button"
+                              data-flavour={sku}
+                              onClick={(e) => {
+                                e.stopPropagation(); // the row's own click would keep this box highlighted
+                                pickFlavour(b.box_id, sku);
+                              }}
+                              className={`truncate rounded-[6px] border px-1.5 py-0.5 text-left text-[11.5px] cursor-pointer ${
+                                picked ? "text-white" : "border-black/15 bg-white text-black/70 hover:bg-black/5"
+                              }`}
+                              style={picked ? { background: VERDICT_STYLE.flavour.color, borderColor: VERDICT_STYLE.flavour.color } : undefined}
+                            >
+                              {FLAVOUR_KEYS[i] ? `${FLAVOUR_KEYS[i].toUpperCase()} · ` : ""}
+                              {nameOf(sku)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     {verdict === "wrong_sku" && (
                       <select
                         aria-label={b.needs_flavour ? `Flavour for box ${b.box_id}` : `Right SKU for box ${b.box_id}`}
@@ -536,20 +587,25 @@ export function AuditLabeler({
                 <thead className="text-[11.5px] text-[#6B7280]">
                   <tr>
                     <th className="font-medium">SKU</th>
-                    <th className="w-14 text-right font-medium">Model</th>
+                    {modelTotals && <th className="w-14 text-right font-medium">Model</th>}
                     <th className="w-14 text-right font-medium">Truth</th>
                   </tr>
                 </thead>
                 <tbody>
                   {Object.entries(totals).map(([sku, t]) => (
-                    <tr key={sku} className={t.model !== t.truth ? "text-[#B91C1C]" : ""}>
+                    <tr key={sku} className={modelTotals && t.model !== t.truth ? "text-[#B91C1C]" : ""}>
                       <td className="truncate py-0.5">{nameOf(sku)}</td>
-                      <td className="text-right">{t.model}</td>
+                      {modelTotals && <td className="text-right">{t.model}</td>}
                       <td className="text-right">{t.truth}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            )}
+            {!modelTotals && (
+              <p data-truth-only className="mt-1 text-[11.5px] text-[#6B7280]">
+                Boxes without a suggestion count in Truth only.
+              </p>
             )}
           </section>
 

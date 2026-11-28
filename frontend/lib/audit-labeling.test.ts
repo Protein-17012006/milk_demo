@@ -3,9 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   canSave,
+  flavourForKey,
   labelQueueOrder,
   nextVerdict,
   relabelQueue,
+  showsModelTotals,
   toPayload,
   totalsBySku,
   withArrivals,
@@ -256,4 +258,29 @@ test("frames that arrive while labelling come next, each once, in queue order", 
   assert.equal(withArrivals(queue, 1, [item("C", "03")]), queue);
   // at the end of the list an arrival still gets its turn
   assert.deepEqual(withArrivals(queue, 2, [item("D", "09")]), ["A", "B", "C", "D"]);
+});
+
+// --- Blind flavours (spec 2026-11-28-blind-flavour-labels-design): a box shown without the model's name ---
+
+const blind = {
+  box_id: 3,
+  sku_id: null,
+  needs_flavour: true,
+  look_alikes: ["cheese145", "hot160", "original145", "sourcream150"],
+};
+
+test("a flavour key picks that flavour for a box without a suggestion", () => {
+  assert.equal(flavourForKey("q", blind), "cheese145");
+  assert.equal(flavourForKey("R", blind), "sourcream150"); // Shift or Caps Lock on
+  assert.equal(flavourForKey("t", blind), null); // a fifth key, but only four flavours
+  assert.equal(flavourForKey("1", blind), null);
+});
+
+test("flavour keys do nothing on a box that has a suggestion", () => {
+  assert.equal(flavourForKey("q", { box_id: 2, sku_id: "hot160" }), null);
+});
+
+test("the Model column shows only when every box has a suggestion", () => {
+  assert.equal(showsModelTotals(twoHot), true);
+  assert.equal(showsModelTotals([...twoHot, blind]), false);
 });
