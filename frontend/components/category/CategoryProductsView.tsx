@@ -29,11 +29,11 @@ import {
   showStoreFilter,
   sortOptions,
   type CategoryFilterOption,
-  type PrimaryCategory,
   type SkuProduct,
   type SortOption,
   type StatusFilterOption,
 } from "@/lib/products-ui";
+import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductDetailsModal } from "./ProductDetailsModal";
 import { ProductRow } from "./ProductRow";
@@ -137,14 +137,8 @@ function flagReasonOf(isFlagged: boolean, reason: string): string {
 }
 
 function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
-  const catLower = (p.category || "Milk").toLowerCase();
-  const primaryCategory: SkuProduct["primaryCategory"] = catLower.includes(
-    "noodle"
-  )
-    ? "Noodles"
-    : catLower.includes("snack")
-      ? "Snacks"
-      : "Milk";
+  // The SKU Master's own category, so a product of a new category is listed under it (none: "Other")
+  const primaryCategory = categoryOf(p.category);
 
   const status = statusOf(p.is_flagged, p.confidence_score);
 
@@ -153,7 +147,7 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
     name: p.sku_name,
     modelAlias: p.model_alias || p.sku_id,
     thumbnail: productThumbnail(p.image_url),
-    categories: [p.category || "Milk", p.subcategory || p.brand || "SKU"].filter(
+    categories: [primaryCategory, p.subcategory || p.brand || "SKU"].filter(
       Boolean
     ),
     primaryCategory,
@@ -164,7 +158,7 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
     skuCode: p.model_alias || p.sku_id,
     barcode: p.barcode || NO_BARCODE,
     brandManufacturer: p.manufacturer || p.brand || "Unassigned",
-    categoryPath: [p.category || "Milk", p.subcategory]
+    categoryPath: [primaryCategory, p.subcategory]
       .filter(Boolean)
       .join(" / "),
     onShelfStock: p.unit_count,
@@ -305,11 +299,10 @@ export function CategoryProductsView() {
   }, [liveStores]);
 
   // Only categories that the live rows actually contain.
-  const categoryDropdownOptions = useMemo<CategoryFilterOption[]>(() => {
-    const order: PrimaryCategory[] = ["Milk", "Snacks", "Noodles"];
-    const present = new Set(products.map((p) => p.primaryCategory));
-    return ["All", ...order.filter((c) => present.has(c))];
-  }, [products]);
+  const categoryDropdownOptions = useMemo<CategoryFilterOption[]>(
+    () => categoryFilterOptions(products.map((p) => p.primaryCategory)),
+    [products],
+  );
 
   const showToast = (msg: string) => {
     setToastMsg(msg);

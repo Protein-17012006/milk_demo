@@ -67,7 +67,7 @@ export function cardFromQueueItem(det: ApiReviewQueueItem, row: SkuProduct | und
     modelAlias: det.model_alias || det.sku_id,
     thumbnail: NO_PHOTO,
     categories: [],
-    primaryCategory: "Milk",
+    primaryCategory: "Other", // category-ui's OTHER_CATEGORY: no Products row, no SKU Master category to show
     brand: null,
     subcategory: null,
     packType: "—",

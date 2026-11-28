@@ -135,6 +135,11 @@ test("a queue item whose product has no row still gets a card", () => {
   assert.equal(card.audit.expectedLabel, "");
 });
 
+test("a card without a Products row claims no category it cannot know", () => {
+  const card = cardFromQueueItem(flagged({ sku_id: "Oreo Original 137g", sku_name: "Oreo Original 137g" }), undefined, 1000);
+  assert.equal(card.primaryCategory, "Other");
+});
+
 test("a card opened from its row finds the waiting item of the very reading it shows", () => {
   const items = [flagged(), flagged({ queue_key: "other", reading_id: "RD-OTHER", status: "Đã xác nhận" })];
   assert.equal(queueKeyForReading(items, "RD-S01-20261125-183012-002"), "CAM-S01-A#Slide Sour Cream & Onion 150g#Low Confidence");

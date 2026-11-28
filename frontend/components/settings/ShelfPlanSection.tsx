@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { ApiError, createApiClient, type ApiProduct, type ApiShelfPlan, type ApiStore } from "@/lib/api";
+import { notSeenChosen } from "@/lib/shelf-plan-ui";
 
 type Client = ReturnType<typeof createApiClient>;
 
@@ -52,6 +53,8 @@ function StorePlan({
   }, [api, store.store_id]);
 
   const suggested = useMemo(() => new Set(plan?.suggested.map((s) => s.sku_id) ?? []), [plan]);
+  // Chosen but not seen clearly lately: once saved, each counts as out of stock until the camera reads it
+  const notSeen = useMemo(() => new Set(notSeenChosen(selected, suggested)), [selected, suggested]);
   const groups = useMemo(() => {
     const byLine = new Map<string, ApiProduct[]>();
     for (const p of products) {
@@ -143,12 +146,33 @@ function StorePlan({
                       Seen in the last 7 days
                     </span>
                   )}
+                  {notSeen.has(p.sku_id) && (
+                    <span
+                      data-not-seen={p.sku_id}
+                      className="ml-2 rounded-full bg-[#FFF7ED] px-2 py-0.5 text-[10.5px] font-medium text-[#B45309]"
+                    >
+                      Not seen in the last 7 days
+                    </span>
+                  )}
                 </span>
               </label>
             ))}
           </fieldset>
         ))}
       </div>
+
+      {isAdmin && notSeen.size > 0 && (
+        <p
+          data-not-seen-warning
+          role="status"
+          className="mt-4 max-w-[78ch] rounded-[8px] bg-[#FFF7ED] px-3 py-2 text-[12.5px] leading-[1.5] text-[#9A3412]"
+        >
+          {notSeen.size === 1
+            ? "1 chosen product was not seen clearly in the last 7 days. Once saved, it shows"
+            : `${notSeen.size} chosen products were not seen clearly in the last 7 days. Once saved, each shows`}{" "}
+          as out of stock until the camera reads it, so add a product to the plan only after the model counts it.
+        </p>
+      )}
 
       {isAdmin ? (
         <div className="mt-4 flex flex-wrap gap-2">

@@ -31,6 +31,7 @@ import {
 } from "@/lib/reports-ui";
 import { alertAccuracyByTypeText, alertAccuracyText, blockedText, displayBanner } from "@/lib/shelf-ui";
 import { showStoreFilter } from "@/lib/products-ui";
+import { ALL_CATEGORIES, categoryOptionsFrom } from "@/lib/category-ui";
 import { shelfNowRows, shelfNowSummary, updatedText } from "@/lib/shelf-now";
 import { reviewSummary } from "@/lib/review-queue";
 import { unconfirmedEvents, waitingWork } from "@/lib/waiting-work";
@@ -59,7 +60,9 @@ export function ReportsDashboard() {
   const { isApproved, getIdToken, user } = useAuth();
   const [timeframe, setTimeframe] = useState<TimeframeOption>(DEFAULT_TIMEFRAME);
   const [store, setStore] = useState<string>(ALL_STORES_LABEL);
-  const [category, setCategory] = useState<CategoryOption>("All Categories");
+  const [category, setCategory] = useState<CategoryOption>(ALL_CATEGORIES);
+  // Every SKU Master category the product lists have carried, so a filtered list keeps the other choices
+  const [seenCategories, setSeenCategories] = useState<string[]>([]);
   const [liveKpi, setLiveKpi] = useState<ApiKpiResponse | null>(null);
   const [liveStores, setLiveStores] = useState<ApiStore[] | null>(null);
   const [liveProducts, setLiveProducts] = useState<LoadedProducts | null>(null);
@@ -77,6 +80,7 @@ export function ReportsDashboard() {
   const days = daysOf(timeframe);
   const storeId = storeParam(store);
   const categoryValue = categoryParam(category);
+  const categoryOptions = useMemo(() => categoryOptionsFrom(seenCategories), [seenCategories]);
   const query = useMemo(() => ({ days, storeId, category: categoryValue }), [days, storeId, categoryValue]);
 
   useEffect(() => {
@@ -109,6 +113,7 @@ export function ReportsDashboard() {
         const data = productsRes.value as ApiProductsResponse;
         const now = new Date();
         setLiveProducts({ data, loadedAt: now.getTime(), updated: updatedText(data.as_of, now) });
+        setSeenCategories((prev) => categoryOptionsFrom([...prev, ...data.items.map((p) => p.category)]).slice(1));
         setProductsFailed(false);
       } else {
         setLiveProducts(null);
@@ -254,6 +259,7 @@ export function ReportsDashboard() {
           timeframe={timeframe}
           store={store}
           category={category}
+          categoryOptions={categoryOptions}
           storeOptions={storeOptions}
           showStore={showStoreFilter(stores?.length ?? 0)}
           onTimeframeChange={setTimeframe}

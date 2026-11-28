@@ -3,8 +3,10 @@
 
 import type { ApiReliability } from "./api";
 
-export type PrimaryCategory = "Milk" | "Snacks" | "Noodles";
-export type CategoryFilterOption = "All" | PrimaryCategory;
+/** The SKU Master's category of a product ("Other" when it has none), lib/category-ui.ts: any name, not a fixed list. */
+export type PrimaryCategory = string;
+/** "All", or one of the categories the rows carry. */
+export type CategoryFilterOption = string;
 /** "Not flagged": the model was sure enough (not under the flag threshold, a SKU matched). It does not mean a
  * person checked the reading; the card's Audit Status says that (auditStatusText). */
 export type ProductStatus = "Not flagged" | "Needs Review" | "Low Confidence";
