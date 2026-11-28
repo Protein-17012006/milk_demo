@@ -113,6 +113,27 @@ Kiểm tra như hôm nay (`validate_labels`), rồi xử lý từng câu trả l
   thì chỉ còn câu trả lời mới.
 - Một bản thử chạy song song bắt đầu sau khi triển khai chỉ có câu trả lời mới.
 
+### 4.8 Phóng to hộp đang chọn (thêm ngày 28/11, sau lần chấm thử)
+
+**Vì sao.** Tôi chấm thử khung `AUD-CAM-S01-A-20261127-17` trên labeller mới, chạy cục bộ, không lưu lên live.
+- Phần tốn công nhất là nhìn rõ lon, không phải bấm phím. Ở độ phóng của labeller, lon chỉ rộng khoảng 25–40 px:
+  thấy được màu nhưng không đọc được chữ "NGUYÊN BẢN" hay "PHÔ MAI". Nắp ở hàng sau thì phải phóng to mới đoán được.
+- Cả 8 hộp TH của khung đó nằm dưới lớp che người trong ảnh đã lưu, nhưng nhìn ở độ phóng đó thì không nhận ra.
+- Có ba đề xuất. hoang giao tôi chọn cái có tác dụng tốt nhất (*"bạn chọn đề xuất có tác dụng tốt nhất"*).
+- Tôi chọn phóng to hộp đang chọn vì: nó giúp mọi hộp trên mọi khung, cả tốc độ lẫn độ chính xác; nó chỉ sửa website;
+  và nó cho thấy luôn hộp nào nằm dưới lớp che.
+- Hai đề xuất còn lại chưa làm: tên vị ngắn trên nút, và đánh dấu hộp nằm dưới lớp che (việc này cần worker lưu vùng
+  đã che).
+
+**Thiết kế.**
+- Ở đầu panel bên phải có một ô phóng to hộp đang sáng (hộp mà các phím đang chấm). Ô dính ở đầu panel khi cuộn danh
+  sách, và đổi theo khi phím hay cú click chuyển sang hộp khác.
+- Hộp nào cũng có ô này, không chỉ hộp không tên.
+- Vùng hiện trong ô: hộp, cộng thêm mỗi phía 1/5 cạnh dài của hộp. Mỗi chiều ít nhất 80 px khung, để hộp TH bé vẫn
+  thấy được xung quanh. Vùng được giữ trong khung ảnh: dời vào khi chạm mép; chiều nào lớn hơn khung thì cắt bằng
+  khung.
+- Ô dùng chính ảnh khung đang mở, không tải thêm gì. Viền hộp được vẽ theo màu của câu trả lời hiện tại.
+
 ## 5. Kiểm thử
 
 - Backend, mức đơn vị: cách nhóm (gộp, ngừng bán, alias mặc định, nhóm một nhãn); cách trả hộp; cách đổi câu trả lời

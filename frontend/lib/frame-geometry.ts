@@ -39,3 +39,20 @@ export function focusRegion(boxes: Box[], frameW: number, frameH: number): Regio
   const y = Math.min(Math.max(cy - h / 2, 0), frameH - h);
   return { x, y, w, h };
 }
+
+/** Each side of a close-up is at least this many frame pixels, so a tiny box still shows what is around it. */
+const CLOSE_UP_MIN = 80;
+
+/**
+ * The labeller's close-up of one box: the box grown on every side by a fifth of its longer side, each side at least
+ * CLOSE_UP_MIN around the box's centre, kept inside the frame (moved in from an edge; a side longer than the frame is
+ * cut to it). Spec 2026-11-28-blind-flavour-labels-design, 4.8.
+ */
+export function closeUpRegion([bx, by, bw, bh]: Box, frameW: number, frameH: number): Region {
+  const margin = Math.max(bw, bh) / 5;
+  const w = Math.min(Math.max(bw + 2 * margin, CLOSE_UP_MIN), frameW);
+  const h = Math.min(Math.max(bh + 2 * margin, CLOSE_UP_MIN), frameH);
+  const x = Math.min(Math.max(bx + bw / 2 - w / 2, 0), frameW - w);
+  const y = Math.min(Math.max(by + bh / 2 - h / 2, 0), frameH - h);
+  return { x, y, w, h };
+}

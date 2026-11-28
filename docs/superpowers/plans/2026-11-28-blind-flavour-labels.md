@@ -368,3 +368,32 @@ pytest 865 passed / 2 skipped (847 before: +11 unit, +7 API), `ruff check .` and
 frontend `npm test` 155 (152 before), `npx tsc --noEmit` clean, `npm run build` ok, `npm run lint` = the 3 errors that
 predate the branch. Four old API tests were rewritten to the new behaviour (they checked what the browser sees or what
 is stored for a Slide box); none was switched off. Final review: self-review. Not pushed, not deployed.
+
+### Task 5: A close-up of the highlighted box (spec 4.8, added 28/11 after the local trial)
+
+**Files:**
+- Modify: `frontend/lib/frame-geometry.ts` (new export below)
+- Modify: `frontend/components/model/AuditLabeler.tsx`
+- Test: `frontend/lib/frame-geometry.test.ts`
+
+**Interfaces:**
+- Produces: `closeUpRegion(box: Box, frameW: number, frameH: number): Region` — the box grown on every side by 1/5
+  of its longer side, each side at least 80 frame px around its centre, kept inside the frame (moved in from an edge;
+  a side longer than the frame is cut to it).
+
+- [x] **Step 1: Write the failing tests** in `frontend/lib/frame-geometry.test.ts`:
+  `closeUpRegion([1000, 500, 70, 140], 2560, 1440)` → `{ x: 972, y: 472, w: 126, h: 196 }` (a can);
+  `closeUpRegion([800, 130, 32, 27], 2560, 1440)` → `{ x: 776, y: 103.5, w: 80, h: 80 }` (a small TH pack);
+  `closeUpRegion([2540, 1430, 20, 10], 2560, 1440)` → `{ x: 2480, y: 1360, w: 80, h: 80 }` (a corner);
+  `closeUpRegion([0, 0, 100, 1400], 2560, 1440)` → `{ x: 0, y: 0, w: 660, h: 1440 }` (taller than the frame).
+- [x] **Step 2:** `npm test` fails: `closeUpRegion` is not exported.
+- [x] **Step 3:** implement it; in `AuditLabeler.tsx` a section `data-close-up` at the top of the side panel,
+  `sticky top-0`, an `<svg>` whose viewBox is `closeUpRegion` of the highlighted box, drawing the frame image and the
+  box outline in its verdict colour (`styleOf`), height `min(300px, 35vh)`, with the line `Box #<id> · close-up`.
+- [x] **Step 4:** `npm test`, `npx tsc --noEmit`, `npm run lint` (3 old errors only), `npm run build`; then the local
+  trial (`trial\labeller.cjs peek`) shows the close-up of the highlighted box.
+- [x] **Step 5: Commit** — message `Labeller: a close-up of the highlighted box, so a can's flavour can be read`.
+
+Task 5 results (28/11): `npm test` 159 (+4 close-up tests, watched failing first), `npx tsc --noEmit` clean, `npm run lint` =
+the 3 old errors, `npm run build` ok. Local trial on `AUD-CAM-S01-A-20261127-17`: the close-up of box #19 reads "Slide
+NGUYÊN BẢN"; the close-up of a TH box shows the privacy mosaic it lies under. Nothing written to live.

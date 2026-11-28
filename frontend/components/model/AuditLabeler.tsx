@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Maximize2, X, ZoomIn } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiAuditDetail } from "@/lib/api";
-import { focusRegion, type Box } from "@/lib/frame-geometry";
+import { closeUpRegion, focusRegion, type Box } from "@/lib/frame-geometry";
 import {
   canSave,
   FLAVOUR_KEYS,
@@ -163,6 +163,9 @@ export function AuditLabeler({
   const fontSize = region ? region.w / 50 : 0;
   const totals = useMemo(() => totalsBySku(boxes, labels, missed), [boxes, labels, missed]);
   const modelTotals = showsModelTotals(boxes); // a box without a suggestion has no name to count under
+  // the highlighted box, enlarged at the top of the side panel: a can's flavour can be read there (spec 4.8)
+  const activeRow = boxes.find((b) => b.box_id === activeBox) ?? null;
+  const closeUp = activeRow && size ? closeUpRegion(activeRow.box, size.w, size.h) : null;
   const saveAllowed = detail !== null && canSave(boxes, labels, missesChecked) && !busy;
 
   const setVerdict = (boxId: number, verdict: Verdict | null) => {
@@ -433,6 +436,30 @@ export function AuditLabeler({
         </div>
 
         <aside className="flex w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-[12px] bg-white p-4 text-[13px] lg:w-[360px]">
+          {detail && size && activeRow && closeUp && (
+            <section data-close-up className="sticky top-0 z-10 -mx-4 -mt-4 bg-white px-4 pb-2 pt-4">
+              <p className="mb-1 text-[12px] font-semibold text-[#374151]">Box #{activeRow.box_id} · close-up</p>
+              <svg
+                viewBox={`${closeUp.x} ${closeUp.y} ${closeUp.w} ${closeUp.h}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="h-[min(300px,35vh)] w-full rounded-[8px] bg-black"
+                role="img"
+                aria-label={`Close-up of box ${activeRow.box_id}`}
+              >
+                <image href={detail.frame_url ?? ""} x={0} y={0} width={size.w} height={size.h} />
+                <rect
+                  x={activeRow.box[0]}
+                  y={activeRow.box[1]}
+                  width={activeRow.box[2]}
+                  height={activeRow.box[3]}
+                  fill="none"
+                  stroke={styleOf(activeRow, labels[activeRow.box_id]?.verdict ?? null).color}
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+            </section>
+          )}
           <p className="text-[12px] leading-snug text-[#6B7280]">
             Click a box to cycle <b className="text-[#16A34A]">Right</b> → <b className="text-[#DC2626]">Wrong SKU</b> →{" "}
             <b className="text-[#7C3AED]">Not our SKU</b> → <b className="text-[#6B7280]">Out of scope</b>. Click empty shelf to add a unit the model missed; click an
