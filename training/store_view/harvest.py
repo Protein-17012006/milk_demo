@@ -18,7 +18,8 @@ which is listed again so that a day harvested half-way is completed, up to yeste
 same way. On the counting machine a daily task harvests too, so no day outlives its rows before it is fetched.
 
 One harvest at a time (R67): each takes an exclusive OS lock on <out>/<camera>/.harvest.lock for its whole run, and
-a second one waits for it up to --lock-wait-min (60) minutes, then stops (exit 1). The OS lets the lock go when its
+a second one waits for it up to --lock-wait-min (60) minutes, then stops with exit 3 (R72: ops/cycle.py pauses the
+stage to a later night; a failure would back the run off for a day). The OS lets the lock go when its
 process ends, however it ends.
 """
 
@@ -36,6 +37,8 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from training.store_view.holdout_days import capture_time
+
 CAPTURES_TABLE = "milk-backend-development-captures"
 AUDITS_TABLE = "milk-backend-development-audits"
 ANALYTICS_BUCKET = "milk-backend-development-754361433393"
@@ -46,6 +49,9 @@ CAPTURE_FIELDS = (
 LOCK_FILE = ".harvest.lock"
 LOCK_WAIT_MIN = 60  # a second harvest waits this long for the first (R67)
 LOCK_POLL_S = 5.0
+BUSY_EXIT = 3  # ops/cycle.py PAUSE_EXITS
+MANIFEST_TRIES = 10
+MANIFEST_WAIT_S = 0.5
 
 
 class HarvestBusy(RuntimeError):
@@ -193,6 +199,18 @@ def next_range(rows: list[dict], today: date, first: str = "2026-11-22") -> tupl
     return None if start > end else (start.isoformat(), end.isoformat())
 
 
+def usable_audits(audits: list[dict]) -> list[dict]:
+    """The audits whose capture_timestamp reads with an offset; one without (the R56 case) is skipped and named, never
+    raised on (R71), so one bad audit cannot stop every harvest."""
+    good = []
+    for a in audits:
+        if capture_time(None, a.get("capture_timestamp")) is None:
+            print("skipped audit with no usable capture_timestamp:", a.get("audit_id"))
+        else:
+            good.append(a)
+    return good
+
+
 def _all(call, **kw) -> list[dict]:
     items = []
     while True:
@@ -208,7 +226,14 @@ def _write_manifest(path: Path, rows: list[dict]) -> None:
     with open(tmp, "w", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
+    for attempt in range(MANIFEST_TRIES):  # a reader holding the file blocks the replace on Windows (R73)
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == MANIFEST_TRIES - 1:
+                raise
+            time.sleep(MANIFEST_WAIT_S)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -233,7 +258,8 @@ def main(argv: list[str] | None = None) -> None:
         with harvest_lock(out, args.lock_wait_min * 60):  # from before the manifest is read to after it is written
             _harvest(args, out)
     except HarvestBusy as exc:
-        raise SystemExit(f"harvest: {exc}") from None
+        print(f"harvest: {exc}", file=sys.stderr)
+        raise SystemExit(BUSY_EXIT) from None
 
 
 def _harvest(args: argparse.Namespace, out: Path) -> None:
@@ -254,7 +280,7 @@ def _harvest(args: argparse.Namespace, out: Path) -> None:
 
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     ddb = session.resource("dynamodb")
-    all_audits = _all(ddb.Table(AUDITS_TABLE).scan, FilterExpression=Attr("camera_id").eq(args.camera))
+    all_audits = usable_audits(_all(ddb.Table(AUDITS_TABLE).scan, FilterExpression=Attr("camera_id").eq(args.camera)))
     if span is None:
         # every day is there; the audit lists still change every hour, so they are refreshed
         _write_manifest(manifest, merge_manifest(old, [], audit_ids_by_capture(all_audits)))

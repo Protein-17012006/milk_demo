@@ -258,6 +258,15 @@ def test_exit_3_pauses_the_stage(tmp_path):
     assert (state.status, state.step, state.error, state.ended_at) == ("stage2_paused", "train", None, None)
 
 
+def test_a_harvest_that_gives_up_on_the_lock_pauses_the_stage(tmp_path):
+    """R72: harvest exits 3 when another harvest holds the lock too long; the stage waits for a later night."""
+    layout = make_layout(tmp_path)
+    steps = Steps(layout, script={"harvest": (3, "harvest: another harvest holds the lock")})
+    state = run(layout, 1, steps, clock=NIGHT1)
+    assert (state.status, state.step, state.error) == ("stage1_paused", "harvest", None)
+    assert "harvest" not in state.done
+
+
 def test_exit_4_ends_the_run_with_its_numbers(tmp_path):
     layout = make_layout(tmp_path)
     numbers = {"real": 0.97, "flavour": 0.8, "counts": {"cans": 40}, "failures": ["flavour 0.800 < 0.900"]}

@@ -348,7 +348,7 @@ def test_auto_range_with_no_missing_day_still_refreshes_every_audit_list(fake_st
 REPO = Path(__file__).resolve().parents[1]
 
 
-def test_a_second_harvest_waits_for_the_lock_then_gives_up(tmp_path):
+def test_a_second_harvest_waits_for_the_lock_then_pauses(tmp_path, capsys):
     """R67: two harvests at once would each write the manifest they read, and one would lose the other's rows. The
     second waits for the first (60 minutes by default), then stops with a clear message, before any AWS call."""
     assert harvest.LOCK_WAIT_MIN == 60
@@ -358,8 +358,9 @@ def test_a_second_harvest_waits_for_the_lock_then_gives_up(tmp_path):
         with pytest.raises(SystemExit) as stop:
             harvest.main(["--camera", CAM, "--auto-range", "--out", str(tmp_path), "--lock-wait-min", "0.01"])
         waited = time.monotonic() - started
-    assert stop.value.code not in (0, None) and "another harvest holds" in str(stop.value.code)
+    assert stop.value.code == 3  # R72: a pause (ops/cycle.py PAUSE_EXITS), not a failure
     assert waited >= 0.5  # it waited its 0.6 s before giving up
+    assert "another harvest holds" in capsys.readouterr().err
     with harvest.harvest_lock(tmp_path / CAM, wait_s=0):  # free again once its holder let it go
         pass
 
@@ -390,3 +391,54 @@ def test_a_normal_harvest_takes_and_leaves_the_lock(fake_store):
     assert (out / CAM / ".harvest.lock").is_file()
     with harvest.harvest_lock(out / CAM, wait_s=0):  # left free
         pass
+
+
+# ---- R71: one bad audit does not stop the harvest ----
+
+
+@pytest.mark.parametrize("bad_ts", ["", "not a time", "2026-11-27T10:00:00"])  # empty, garbage, no offset
+def test_an_audit_without_a_usable_timestamp_is_skipped_and_named(fake_store, bad_ts, capsys):
+    put_capture, put_audit, out = fake_store
+    ts = put_capture("CAP-S01-20261127-100000", "2026-11-27")
+    put_audit("AUD-good", "CAP-S01-20261127-100000", ts)
+    put_audit("AUD-bad", "CAP-S01-20261127-110000", bad_ts)
+
+    rows = _run(out)
+
+    assert [(r["capture_id"], r["audit_ids"]) for r in rows] == [("CAP-S01-20261127-100000", ["AUD-good"])]
+    printed = capsys.readouterr().out
+    assert "AUD-bad" in printed and "AUD-good" not in printed
+
+
+# ---- R73: the manifest write survives a reader holding the file ----
+
+
+def test_the_manifest_write_retries_while_a_reader_holds_the_file(tmp_path, monkeypatch):
+    calls = []
+    real = harvest.os.replace
+
+    def flaky(src, dst):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(harvest.os, "replace", flaky)
+    monkeypatch.setattr(harvest.time, "sleep", lambda s: None)
+    path = tmp_path / "manifest.jsonl"
+    harvest._write_manifest(path, [{"capture_id": "a"}])
+    assert len(calls) == 3 and json.loads(path.read_text(encoding="utf-8")) == {"capture_id": "a"}
+
+
+def test_the_manifest_write_gives_up_after_ten_tries(tmp_path, monkeypatch):
+    calls, naps = [], []
+
+    def never(src, dst):
+        calls.append(1)
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(harvest.os, "replace", never)
+    monkeypatch.setattr(harvest.time, "sleep", naps.append)
+    with pytest.raises(PermissionError):
+        harvest._write_manifest(tmp_path / "manifest.jsonl", [])
+    assert len(calls) == 10 and naps == [0.5] * 9

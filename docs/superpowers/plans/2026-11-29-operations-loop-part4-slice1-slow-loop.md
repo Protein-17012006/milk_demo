@@ -13,6 +13,22 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-29-operations-loop-part4-slow-loop-design.md` (hoang duyệt ngày 29/11). Spec chung: `docs/superpowers/specs/2026-11-27-operations-loop-design.md`; thiết kế auto-label: `docs/superpowers/specs/2026-11-25-auto-label-design.md`.
 
+## Thay đổi trong lúc xây (29/11, ghi từ sổ)
+
+Các quyết định dưới đây được đưa ra trong lúc xây. Chúng thay hoặc bổ sung phần tương ứng của kế hoạch, và code làm theo chúng.
+
+- **Bước của hai chặng:** thêm `review_prev` trước `queue`; tách `queue` và `push`; thêm `names` (tên lớp đọc từ weights gốc); thêm `harvest2` đầu chặng 2 và `negatives2` ngay trước cổng.
+- **Khi nào bắt đầu:** "lần train trước" gồm cả lần dừng ở cổng 1 hay vì không có ngày dùng được (nếu không, lịch quá hạn sẽ chạy lại mỗi 30 phút). Chặng 1 chạy ngay khi được bật, chỉ bước GPU chờ đêm (spec 5.3). Chặng đang tạm dừng chỉ chạy lại vào một đêm sau. Train chỉ bắt đầu khi còn đủ giờ (`min_train_hours`, mặc định 4).
+- **Giờ của bước GPU:** mỗi bước có giờ cuối được bắt đầu và giờ bị dừng riêng. Đề xuất và ảnh đêm bắt đầu trước 05:45, bị dừng lúc 06:45. Train xong trước 05:30, bị dừng lúc 06:30. Cổng chỉ bắt đầu trước 05:15 (`gate_latest_start`), bị dừng lúc 07:00. Bước khác bị dừng sau `step_timeout_hours` (6 giờ). Train và cổng tạm dừng khi GPU trống dưới 18 GB.
+- **Chặng 2 dùng bản gốc lúc chặng bắt đầu** (`base_release`) cho tên lớp, train và cổng, kể cả khi live đổi giữa chừng.
+- **Release:** thư mục được dựng ngoài `releases\` rồi đổi tên vào, nên luôn đủ hoặc không có. Chạy lại `result` trả lại đúng bản đã làm.
+- **Nhãn:** thiếu thời điểm thì lấy giờ trong capture id, không có nữa thì coi là ngày giữ riêng. Audit hỏng bị bỏ qua và được đếm, không làm dừng vòng. Câu trả lời của người trên frame dạy thắng quyết định máy đã nhận; câu che xám thì che cả track đó trong đoạn.
+- **Frame review:** khi hub đã xoá frame (404 hay 403) thì đẩy bản đã tải về; không có ở đâu thì bỏ đoạn đó.
+- **Tải frame:** manifest gộp theo capture id và không bao giờ mất dòng; ngày cuối được tải lại. Mỗi lúc chỉ một harvest (khoá). Task `milk-harvest` chạy mỗi ngày, vì bảng captures chỉ giữ dòng 7 ngày.
+- **milk-ops:** facts được tính lại mỗi lượt từ các dòng audits đọc mỗi 30 phút. Lỗi tạm thời của AWS được thử lại; lỗi lâu dài (không có quyền, không có bảng) ghi một lần. Lần khởi động chặng bị lỗi được tính vào số lần khởi động lại. Tiến trình chặng tách khỏi job của task khi Windows cho phép.
+- **Chấm lại mù:** mở lại frame và bỏ các câu Right cũ trên box trông giống nhau khỏi `verdicts_json` (bản cũ giữ ở `verdicts_before_blind_json`), vì trang gán nhãn điền sẵn câu đã lưu.
+- Danh sách đầy đủ (R1–R74) có trong sổ của lần xây và trong tin nhắn đóng lát 1.
+
 ## Global Constraints
 
 - Frame `AUD-`, cửa sổ giữ riêng (23/11 18:00–21:00 và cả ngày 25/11, giờ ICT) và mọi ngày trong `holdout_days.json` không bao giờ vào tập train, kho ảnh, nguồn quyết định đem dùng lại, hay việc chỉnh ngưỡng.

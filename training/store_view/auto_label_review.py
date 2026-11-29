@@ -4,9 +4,9 @@ decisions back as the review file that `auto_label_run labels --review` reads.
 A segment the queue (`queue.json`) lists gets one review frame: the frame of the segment that shows most of its cans
 to review. Its boxes are the cans a person must decide (needs_flavour, a "?" box: no flavour shown, no Right offered,
 the group's flavours to pick from) and the cans already accepted, by the machine or by reuse. Those are stored with
-their flavour and a Right, but with blind labels the labeller shows a look-alike can without its name and leaves out a
-Right given without it (backend blind_labels: serve_boxes, serve_verdicts), so a person picks the flavour of every
-Slide can and that answer wins over the machine's (part 4 spec 5.5: no pre-filled Right). Cans waiting on another
+their flavour and a Right, but with blind labels the labeller shows a look-alike can without its name and the backend
+leaves out a stored Right that carries no `blind` (one given with the name shown; backend blind_labels:
+serve_boxes, serve_verdicts), so a person picks the flavour of every Slide can and that answer wins over the machine's (part 4 spec 5.5: no pre-filled Right). Cans waiting on another
 segment's frame and cans already masked get no box. At most REVIEW_CAP segments get a frame each run, never one that
 already has a review frame (part 4 spec 5.3 step 7). The answers are read for one product group (--config, --group):
 only those that teach a flavour of the group give a flavour.
