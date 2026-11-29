@@ -5,7 +5,8 @@ build        one 1280 window per labelled frame (window_around the region), the 
              --names (the model.names of the weights trained on); a synthetic set whose data.yaml names differ is not
              used. Scoring frames (AUD-) and held-out time never enter; `check` fails when one is there anyway (exit 5,
              check.json). Writes data.yaml and README.json (counts, boxes_per_class = real boxes only,
-             synthetic_boxes_per_class, frames = every real frame used).
+             synthetic_boxes_per_class, frames = every real frame used, warnings: each class with 0 real boxes,
+             printed too).
 negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
              hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
              proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
@@ -270,6 +271,8 @@ def build(
         "synthetic_boxes_per_class": {n: synth_boxes[n] for n in names},
         "frames": frames,
         "bad_classes": bad_classes,
+        # the check passes on synthetic boxes alone, but such a class learns nothing of the store (R65)
+        "warnings": [f"class {n} has 0 real boxes" for n in names if not real_boxes[n]],
     }
     (out / "README.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
@@ -426,6 +429,8 @@ def _build(args) -> None:
     previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
     errors = check(summary, previous, read_scoring_frames(args.frames), holdout, read_frame_times(args.frames), names)
     print(json.dumps({k: summary[k] for k in ("counts", "boxes_per_class", "synthetic_boxes_per_class")}, indent=1))
+    for warning in summary["warnings"]:
+        print(f"warning: {warning}")
     if errors:
         (args.out / "check.json").write_text(json.dumps(errors, indent=1), encoding="utf-8")
         print("data check FAILED: " + "; ".join(errors))

@@ -147,6 +147,27 @@ def test_class_ids_follow_the_names_given(tmp_path):
     assert json.loads((out / "README.json").read_text())["boxes_per_class"]["cheese145"] == 1
 
 
+def test_a_class_without_a_real_box_is_warned_about(tmp_path, capsys):
+    """R65 (the review's Minor 12): synthetic boxes keep the data check passing, yet such a class learns nothing of the
+    store. README.json (so run.json too) holds the real boxes per class and a warning, and the build prints it."""
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])  # one original145 box
+    v3 = tmp_path / "v3"
+    _synth(v3, 3, NAMES, cls=3)  # hot160, synthetic only
+    segments = tmp_path / "segments"
+    segments.mkdir()
+    (segments / "20261121.json").write_text(json.dumps([_seg("seg-1", ["CAP-1"])]))
+    out = tmp_path / "out"
+    args = ["build", "--labels", str(labels), "--segments-dir", str(segments), "--frames", str(frames)]
+    args += ["--region", ",".join(map(str, REGION)), "--negatives-dir", str(tmp_path / "none"), "--share", "0"]
+    with pytest.raises(SystemExit):  # sourcream150 and cheese145 have no box at all: the check fails
+        sd.main([*args, "--synthetic", str(v3), "--names", ",".join(NAMES), "--out", str(out)])
+    readme = json.loads((out / "README.json").read_text())
+    assert readme["boxes_per_class"] == {"original145": 1, "sourcream150": 0, "cheese145": 0, "hot160": 0}
+    assert readme["warnings"] == [f"class {name} has 0 real boxes" for name in NAMES[1:]]
+    printed = capsys.readouterr().out
+    assert "warning: class hot160 has 0 real boxes" in printed
+
+
 def _synth(root, n, names=None, cls=1):
     for part in ("train", "val"):
         (root / "images" / part).mkdir(parents=True)
