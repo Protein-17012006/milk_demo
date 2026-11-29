@@ -1,8 +1,12 @@
 """Gathering store frames for training (training/store_view/harvest.py): one manifest row per capture."""
 
 import json
+import subprocess
+import sys
+import time
 from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -337,3 +341,52 @@ def test_auto_range_with_no_missing_day_still_refreshes_every_audit_list(fake_st
     assert [r["capture_id"] for r in rows] == [a, b]
     assert rows[0]["audit_ids"] == []
     assert sorted(rows[1]["audit_ids"]) == ["AUD-b", "TRN-b"]
+
+
+# ---- one harvest at a time (R67): the daily task and a stage's harvest share the camera folder ----
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def test_a_second_harvest_waits_for_the_lock_then_gives_up(tmp_path):
+    """R67: two harvests at once would each write the manifest they read, and one would lose the other's rows. The
+    second waits for the first (60 minutes by default), then stops with a clear message, before any AWS call."""
+    assert harvest.LOCK_WAIT_MIN == 60
+    with harvest.harvest_lock(tmp_path / CAM, wait_s=0) as held:
+        assert held == tmp_path / CAM / ".harvest.lock"
+        started = time.monotonic()
+        with pytest.raises(SystemExit) as stop:
+            harvest.main(["--camera", CAM, "--auto-range", "--out", str(tmp_path), "--lock-wait-min", "0.01"])
+        waited = time.monotonic() - started
+    assert stop.value.code not in (0, None) and "another harvest holds" in str(stop.value.code)
+    assert waited >= 0.5  # it waited its 0.6 s before giving up
+    with harvest.harvest_lock(tmp_path / CAM, wait_s=0):  # free again once its holder let it go
+        pass
+
+
+def test_the_lock_holds_across_processes_and_goes_with_its_holder(tmp_path):
+    folder = tmp_path / CAM
+    code = (
+        "import sys, time\nfrom pathlib import Path\nfrom training.store_view.harvest import harvest_lock\n"
+        "with harvest_lock(Path(sys.argv[1]), wait_s=0):\n    print('held', flush=True)\n    time.sleep(120)\n"
+    )
+    holder = subprocess.Popen([sys.executable, "-c", code, str(folder)], cwd=REPO, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        with pytest.raises(harvest.HarvestBusy):
+            with harvest.harvest_lock(folder, wait_s=0.2, poll_s=0.05):
+                pass
+    finally:
+        holder.kill()  # no clean exit: the OS lets the lock go with the process
+        holder.wait()
+    with harvest.harvest_lock(folder, wait_s=10, poll_s=0.05):
+        pass
+
+
+def test_a_normal_harvest_takes_and_leaves_the_lock(fake_store):
+    put_capture, _, out = fake_store
+    put_capture("CAP-S01-20261129-100000", "2026-11-29")
+    _run(out)
+    assert (out / CAM / ".harvest.lock").is_file()
+    with harvest.harvest_lock(out / CAM, wait_s=0):  # left free
+        pass

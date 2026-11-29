@@ -15,7 +15,11 @@ than that comes back with its labelled frames only. Hence the manifest is merged
 had stays, a capture found again takes its fetched row, a new one is added, and every row's audit ids are read again
 from all the camera's audits; nothing is dropped. With --auto-range the days run from the manifest's last day,
 which is listed again so that a day harvested half-way is completed, up to yesterday (ICT); --first/--last merge the
-same way.
+same way. On the counting machine a daily task harvests too, so no day outlives its rows before it is fetched.
+
+One harvest at a time (R67): each takes an exclusive OS lock on <out>/<camera>/.harvest.lock for its whole run, and
+a second one waits for it up to --lock-wait-min (60) minutes, then stops (exit 1). The OS lets the lock go when its
+process ends, however it ends.
 """
 
 from __future__ import annotations
@@ -23,8 +27,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
+import time
 from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -35,6 +43,69 @@ ICT = timezone(timedelta(hours=7))
 CAPTURE_FIELDS = (
     "capture_id, capture_timestamp, image_key, source_bucket, display_visible, display_score, detections_json"
 )
+LOCK_FILE = ".harvest.lock"
+LOCK_WAIT_MIN = 60  # a second harvest waits this long for the first (R67)
+LOCK_POLL_S = 5.0
+
+
+class HarvestBusy(RuntimeError):
+    """Another harvest holds the camera folder's lock."""
+
+
+def _lock(fd: int) -> bool:
+    """Takes the lock without waiting; False when another process holds it."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(fd: int) -> None:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass  # closing the file lets it go anyway
+
+
+@contextmanager
+def harvest_lock(folder: Path, wait_s: float = LOCK_WAIT_MIN * 60, poll_s: float = LOCK_POLL_S) -> Iterator[Path]:
+    """An exclusive OS lock on <folder>/.harvest.lock while the block runs (R67): the daily task and a stage's harvest
+    never write one manifest at once. Polls for it up to wait_s, then raises HarvestBusy; it is held by the open file,
+    so the OS lets it go with the process, however that ends."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / LOCK_FILE
+    fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    try:
+        deadline = time.monotonic() + wait_s
+        while not _lock(fd):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise HarvestBusy(f"another harvest holds {path}; waited {wait_s / 60:g} min")
+            time.sleep(min(poll_s, left))
+        try:
+            yield path
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
 
 
 def capture_prefix(camera_id: str) -> str:
@@ -150,15 +221,26 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--profile", default="default")
     ap.add_argument("--region", default="ap-southeast-1")
     ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument(
+        "--lock-wait-min", type=float, default=LOCK_WAIT_MIN, help="minutes to wait for a harvest already running"
+    )
     args = ap.parse_args(argv)
     if args.auto_range == bool(args.first or args.last) or bool(args.first) != bool(args.last):
         ap.error("give either --auto-range, or both --first and --last")
 
+    out = args.out / args.camera
+    try:
+        with harvest_lock(out, args.lock_wait_min * 60):  # from before the manifest is read to after it is written
+            _harvest(args, out)
+    except HarvestBusy as exc:
+        raise SystemExit(f"harvest: {exc}") from None
+
+
+def _harvest(args: argparse.Namespace, out: Path) -> None:
     import boto3
     from boto3.dynamodb.conditions import Attr, Key
     from botocore.exceptions import ClientError
 
-    out = args.out / args.camera
     manifest = out / "manifest.jsonl"
     old: list[dict] = []
     if manifest.is_file():  # merged into, whatever the range (R66)
