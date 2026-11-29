@@ -395,3 +395,21 @@ def test_a_restart_that_changes_nothing_is_not_repeated_every_minute(root, table
     release.write_worker_status(root, live="v1", candidate=None)
     assert runner.tick() == [("restart_worker",)]
     assert runner.tick() == []  # asked a moment ago: wait before asking again
+
+
+def test_register_copies_the_training_fields(root, table):
+    write_release(root, "v2", env={"MILK_PIPELINE": "null"}, kind="detector", parent="v1")
+    path = root / "v2" / "release.json"
+    body = json.loads(path.read_text(encoding="utf-8"))
+    body.update(
+        label_frames=60,
+        labellers=3,
+        training_run="train-20261203-2200",
+        quick_numbers={"found": {"live": 0.9, "new": 0.93}},
+    )
+    path.write_text(json.dumps(body), encoding="utf-8")
+    runner_for(root, table, Worker(root)).tick()
+    v2 = row(table, "v2")
+    assert (int(v2["label_frames"]), int(v2["labellers"]), v2["training_run"]) == (60, 3, "train-20261203-2200")
+    assert float(v2["quick_numbers"]["found"]["new"]) == 0.93
+    assert "label_frames" not in row(table, "v1")

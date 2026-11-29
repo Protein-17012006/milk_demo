@@ -31,6 +31,7 @@ from botocore.exceptions import ClientError
 from model_versions import STATE_ID
 
 from milk import release
+from ops.cycle_result import TRAINING_FIELDS
 from ops.decide import next_steps, night_rate
 
 log = logging.getLogger("ops.runner")
@@ -233,6 +234,11 @@ class Runner:
         }
         if found.parent:
             item["parent"] = found.parent
+        try:  # load_release drops the keys it does not know; the training ones are read from the raw file
+            raw = json.loads((self.root / release_id / release.RELEASE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        item.update({k: raw[k] for k in TRAINING_FIELDS if k in raw})
         self._put_new(release_id, item)
 
     def _do_adopt(self, pointer: release.Pointer) -> None:
