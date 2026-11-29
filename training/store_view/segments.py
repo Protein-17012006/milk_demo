@@ -21,25 +21,9 @@ from pathlib import Path
 
 import numpy as np
 
+from training.store_view.holdout_days import HOLDOUT, holdout  # noqa: F401  (re-exported)
+
 SIG_W, SIG_H = 64, 48
-# Held out from training, database and threshold tuning (spec 5.2e): 23/11 from 18:00 until the cabinet was packed
-# away (standing packs at dusk), and the whole of 25/11. The 25/11 window had no end until the first gate (25/11
-# night) failed on arrangements seen only that day; hoang chose to close it, so days from 26/11 can teach them while
-# 25/11 stays the gate. End None = no end.
-# 26/11 was held out for one afternoon (design 2026-11-26, 5.6) as the fresh check of the TH reading; it went live
-# that day, so 26/11 teaches again.
-HOLDOUT = (
-    ("2026-11-23T18:00:00+07:00", "2026-11-23T21:00:00+07:00"),
-    ("2026-11-25T00:00:00+07:00", "2026-11-26T00:00:00+07:00"),
-)
-
-
-def holdout(capture_timestamp: str) -> bool:
-    t = datetime.fromisoformat(capture_timestamp)
-    return any(
-        datetime.fromisoformat(start) <= t and (end is None or t < datetime.fromisoformat(end))
-        for start, end in HOLDOUT
-    )
 
 
 def signature(image: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
