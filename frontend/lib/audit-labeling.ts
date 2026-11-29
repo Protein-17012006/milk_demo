@@ -22,10 +22,28 @@ export interface AuditBox {
   sku_id: string | null;
 }
 
+/** A can the model missed: a named product, or (sku_id null) a can whose flavour is not visible among look_alikes. */
 export interface MissedPoint {
-  sku_id: string;
+  sku_id: string | null;
+  look_alikes?: string[];
   x: number;
   y: number;
+}
+
+/** A look-alike group the labeller may pick instead of guessing a flavour. */
+export interface MissedGroup {
+  look_alikes: string[];
+  name: string;
+}
+
+/** The point a picker value stands for: "group:<i>" is a not-visible mark, a label is a product, "" is nothing. */
+export function missedPointFor(value: string, groups: MissedGroup[], at: { x: number; y: number }): MissedPoint | null {
+  if (!value) return null;
+  if (value.startsWith("group:")) {
+    const group = groups[Number(value.slice("group:".length))];
+    return group ? { sku_id: null, look_alikes: group.look_alikes, x: at.x, y: at.y } : null;
+  }
+  return { sku_id: value, x: at.x, y: at.y };
 }
 
 const CYCLE: (Verdict | null)[] = [null, "correct", "wrong_sku", "not_product", "out_of_scope"];
@@ -70,7 +88,7 @@ export function withArrivals(queue: string[], index: number, pendingNow: QueueIt
 export function totalsBySku(
   aiBoxes: AuditBox[],
   labels: Record<number, BoxLabel>,
-  missed: { sku_id: string }[]
+  missed: { sku_id: string | null }[]
 ): Record<string, { model: number; truth: number }> {
   const out: Record<string, { model: number; truth: number }> = {};
   const bump = (sku: string, key: "model" | "truth") => {
@@ -85,7 +103,7 @@ export function totalsBySku(
     if (label.verdict === "correct" && box.sku_id) bump(box.sku_id, "truth");
     else if (label.verdict === "wrong_sku" && label.trueSku) bump(label.trueSku, "truth");
   }
-  for (const point of missed) bump(point.sku_id, "truth");
+  for (const point of missed) if (point.sku_id) bump(point.sku_id, "truth"); // a not-visible mark names no product
   return out;
 }
 
@@ -138,7 +156,12 @@ export function toPayload(
     .sort((a, b) => a.box_id - b.box_id);
   return {
     verdicts,
-    missed: missed.map((p) => ({ sku_id: p.sku_id, x: Math.round(p.x), y: Math.round(p.y) })),
+    missed: missed.map((p) => ({
+      sku_id: p.sku_id,
+      ...(p.sku_id === null && p.look_alikes ? { look_alikes: p.look_alikes } : {}),
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+    })),
     misses_checked: true,
   };
 }

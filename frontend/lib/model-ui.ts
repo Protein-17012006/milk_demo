@@ -261,3 +261,10 @@ export function noKeyLeftText(without: string[]): string | null {
     `so their checks have stopped: ${without.join(", ")}. Mark a new answer key to go on.`
   );
 }
+
+/** One line per look-alike group: missed cans whose flavour was not visible, kept out of the per-SKU numbers. */
+export function missedNoFlavourLines(entries: { name: string; units: number }[] | undefined): string[] {
+  return (entries ?? []).map(
+    (e) => `${e.name}: ${e.units} missed ${e.units === 1 ? "unit" : "units"}, left out of the per-SKU numbers.`
+  );
+}

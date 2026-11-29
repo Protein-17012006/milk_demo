@@ -22,6 +22,7 @@ import {
   type BoxLabel,
   type LabelBox,
   type MissedPoint,
+  missedPointFor,
   type Verdict,
 } from "@/lib/audit-labeling";
 
@@ -162,6 +163,8 @@ export function AuditLabeler({
   }, [size, zoomed, boxes]);
   const fontSize = region ? region.w / 50 : 0;
   const totals = useMemo(() => totalsBySku(boxes, labels, missed), [boxes, labels, missed]);
+  const missedGroupName = (lookAlikes?: string[]) =>
+    detail?.missed_groups?.find((g) => g.look_alikes.join() === lookAlikes?.join())?.name ?? "Flavour not visible";
   const modelTotals = showsModelTotals(boxes); // a box without a suggestion has no name to count under
   // the highlighted box, enlarged at the top of the side panel: a can's flavour can be read there (spec 4.8)
   const activeRow = boxes.find((b) => b.box_id === activeBox) ?? null;
@@ -411,19 +414,31 @@ export function AuditLabeler({
                 );
               })}
               {missed.map((m, i) => (
-                <circle
+                <g
                   key={`${i}-${m.x}-${m.y}`}
                   data-missed={i}
-                  cx={m.x}
-                  cy={m.y}
-                  r={fontSize * 0.45}
-                  fill={MISSED_COLOR}
-                  stroke="#FFFFFF"
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
                   className="cursor-pointer"
                   onClick={() => setMissed((prev) => prev.filter((_, j) => j !== i))}
-                />
+                >
+                  {m.sku_id === null && (
+                    <title>{missedGroupName(m.look_alikes)}</title>
+                  )}
+                  <circle
+                    cx={m.x}
+                    cy={m.y}
+                    r={fontSize * 0.45}
+                    fill={MISSED_COLOR}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {m.sku_id === null && (
+                    <text x={m.x} y={m.y} fontSize={fontSize * 0.6} fontWeight={700} fill="#FFFFFF"
+                      textAnchor="middle" dominantBaseline="central" pointerEvents="none">
+                      ?
+                    </text>
+                  )}
+                </g>
               ))}
               {pendingPoint && (
                 <circle cx={pendingPoint.x} cy={pendingPoint.y} r={fontSize * 0.45} fill="none"
@@ -464,6 +479,9 @@ export function AuditLabeler({
             Click a box to cycle <b className="text-[#16A34A]">Right</b> → <b className="text-[#DC2626]">Wrong SKU</b> →{" "}
             <b className="text-[#7C3AED]">Not our SKU</b> → <b className="text-[#6B7280]">Out of scope</b>. Click empty shelf to add a unit the model missed; click an
             orange dot to remove it.
+            {(detail?.missed_groups?.length ?? 0) > 0 && (
+              <> A can that is covered (under a bag, behind a tub or a net) is still on the shelf: mark it too. Only its lid shows? Pick its brand&apos;s &apos;— flavour not visible&apos; choice.</>
+            )}
             <span data-labeler-keys className="mt-1 block">
               Keys: <b>1</b> Right · <b>2</b> Wrong SKU · <b>3</b> Not our SKU · <b>4</b> Out of scope for the highlighted
               box · <b>Enter</b> saves.
@@ -482,12 +500,18 @@ export function AuditLabeler({
                   className="min-w-0 flex-1 rounded-[6px] border border-black/15 px-2 py-1"
                   defaultValue=""
                   onChange={(e) => {
-                    if (!e.target.value) return;
-                    setMissed((prev) => [...prev, { sku_id: e.target.value, ...pendingPoint }]);
+                    const point = missedPointFor(e.target.value, detail?.missed_groups ?? [], pendingPoint);
+                    if (!point) return;
+                    setMissed((prev) => [...prev, point]);
                     setPendingPoint(null);
                   }}
                 >
                   <option value="">Choose…</option>
+                  {(detail?.missed_groups ?? []).map((g, i) => (
+                    <option key={g.name} value={`group:${i}`}>
+                      {g.name}
+                    </option>
+                  ))}
                   {detail?.sku_choices.map((c) => (
                     <option key={c.label} value={c.label}>
                       {c.name}

@@ -485,7 +485,8 @@ export interface ApiAuditDetail {
   status: AuditStatus;
   ai_boxes: ApiAuditBox[];
   verdicts: ApiAuditVerdict[];
-  missed: { sku_id: string; x: number; y: number }[];
+  missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
+  missed_groups?: { look_alikes: string[]; name: string }[]; // older backends leave it out
   frame_url: string | null; // signed for 15 minutes; never logged
   sku_choices: { label: string; name: string }[];
   labeled_by?: string;
@@ -575,6 +576,7 @@ export interface ApiModelSummary {
   out_of_scope_share: { value: number | null; n: number }; // out_of_scope boxes / all AI boxes; n = boxes
   kpis: Record<string, ApiKpiValue>;
   per_sku: ApiPerSkuRow[];
+  missed_flavour_not_visible?: { look_alikes: string[]; units: number; name: string }[]; // older backends leave it out
   confusion: { rows: string[]; cols: string[]; cells: Record<string, number> };
   by_day: {
     day: string;
@@ -817,7 +819,7 @@ export function createApiClient(getIdToken: TokenGetter) {
       auditId: string,
       body: {
         verdicts: ApiAuditVerdict[];
-        missed: { sku_id: string; x: number; y: number }[];
+        missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
         misses_checked: boolean;
       }
     ) =>

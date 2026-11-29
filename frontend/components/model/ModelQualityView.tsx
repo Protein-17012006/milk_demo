@@ -27,6 +27,7 @@ import {
   ciText,
   kpiCiText,
   kpiDisplay,
+  missedNoFlavourLines,
   myLabelsText,
   notEnoughText,
   pct,
@@ -341,6 +342,11 @@ export function ModelQualityView() {
         ) : (
           <PerSkuTable rows={summary.per_sku} nameOf={nameOf} />
         )}
+        {missedNoFlavourLines(summary?.missed_flavour_not_visible).map((line) => (
+          <p key={line} className="mt-2 text-[12px] text-[#6B7280]">
+            {line}
+          </p>
+        ))}
       </section>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">

@@ -8,6 +8,7 @@ import {
   displayCheckText,
   kpiCiText,
   kpiDisplay,
+  missedNoFlavourLines,
   myLabelsText,
   noKeyLeftText,
   notEnoughText,
@@ -202,4 +203,14 @@ test("the admin block says whose checks have stopped", () => {
     noKeyLeftText(["ann@team.vn", "binh@client.vn"]),
     "2 labellers have no answer key left, so their checks have stopped: ann@team.vn, binh@client.vn. Mark a new answer key to go on."
   );
+});
+
+test("missed cans whose flavour was not visible get their own line", () => {
+  assert.deepEqual(missedNoFlavourLines([{ name: "Slide — flavour not visible", units: 3 }]), [
+    "Slide — flavour not visible: 3 missed units, left out of the per-SKU numbers.",
+  ]);
+  assert.deepEqual(missedNoFlavourLines([{ name: "Slide — flavour not visible", units: 1 }]), [
+    "Slide — flavour not visible: 1 missed unit, left out of the per-SKU numbers.",
+  ]);
+  assert.deepEqual(missedNoFlavourLines(undefined), []);
 });

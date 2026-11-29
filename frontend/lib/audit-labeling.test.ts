@@ -5,6 +5,7 @@ import {
   canSave,
   flavourForKey,
   labelQueueOrder,
+  missedPointFor,
   nextVerdict,
   relabelQueue,
   showsModelTotals,
@@ -283,4 +284,18 @@ test("flavour keys do nothing on a box that has a suggestion", () => {
 test("the Model column shows only when every box has a suggestion", () => {
   assert.equal(showsModelTotals(twoHot), true);
   assert.equal(showsModelTotals([...twoHot, blind]), false);
+});
+
+const GROUPS = [{ look_alikes: ["cheese145", "hot160", "original145", "sourcream150"], name: "Slide — flavour not visible" }];
+
+test("a missed point picks a flavour group or a product, and only named points count for a product", () => {
+  const unseen = missedPointFor("group:0", GROUPS, { x: 10.4, y: 20.6 });
+  assert.deepEqual(unseen, { sku_id: null, look_alikes: GROUPS[0].look_alikes, x: 10.4, y: 20.6 });
+  assert.deepEqual(missedPointFor("hot160", GROUPS, { x: 1, y: 2 }), { sku_id: "hot160", x: 1, y: 2 });
+  assert.equal(missedPointFor("", GROUPS, { x: 1, y: 2 }), null);
+  assert.deepEqual(totalsBySku([], {}, [unseen!, { sku_id: "hot160", x: 1, y: 2 }]), { hot160: { model: 0, truth: 1 } });
+  assert.deepEqual(toPayload({}, [unseen!]).missed, [
+    { sku_id: null, look_alikes: GROUPS[0].look_alikes, x: 10, y: 21 },
+  ]);
+  assert.deepEqual(toPayload({}, [{ sku_id: "hot160", x: 1.2, y: 2.7 }]).missed, [{ sku_id: "hot160", x: 1, y: 3 }]);
 });
