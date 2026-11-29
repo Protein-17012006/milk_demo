@@ -1,0 +1,119 @@
+"""Where the slow loop's files live, which settings apply, and what state each training run is in."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from ops.cycle_state import (
+    STATUSES,
+    Layout,
+    RunState,
+    in_night,
+    list_runs,
+    load_settings,
+    new_run_id,
+    read_run,
+    write_run,
+)
+from training.store_view.holdout_days import ICT
+
+CAMERA = "CAM-S01-A"
+
+
+def make_layout(tmp_path, repo_block=None):
+    layout = Layout(tmp_path, CAMERA)
+    layout.camera_config.parent.mkdir(parents=True)
+    layout.camera_config.write_text(
+        json.dumps({"camera": CAMERA, "training": repo_block or {"schedule_days": 14, "min_clean_labels": 300}}),
+        encoding="utf-8",
+    )
+    return layout
+
+
+def test_settings_from_the_repo_then_the_local_file(tmp_path):
+    layout = make_layout(tmp_path)
+    assert load_settings(layout) == {"schedule_days": 14, "min_clean_labels": 300}
+    layout.settings_file.parent.mkdir(parents=True)
+    layout.settings_file.write_text(json.dumps({"min_clean_labels": 100, "enabled": True}), encoding="utf-8")
+    assert load_settings(layout) == {"schedule_days": 14, "min_clean_labels": 100, "enabled": True}
+
+
+def test_layout_paths(tmp_path):
+    layout = Layout(tmp_path, CAMERA)
+    assert layout.training == tmp_path / "training" / CAMERA
+    assert layout.runs == layout.training / "runs"
+    assert layout.segments_dir == layout.training / "segments" / "slide"
+    assert layout.frames == tmp_path / "store_frames" / CAMERA
+    assert layout.truth == tmp_path / "store_labels" / "slide" / "truth.json"
+    assert layout.yoloe == tmp_path / "_sam3" / "yoloe-11l-seg.pt"
+    assert layout.synthetic == [tmp_path / "slide_synth" / "dataset_v2", tmp_path / "slide_synth" / "dataset_v3"]
+    assert layout.camera_config == tmp_path / "milk_demo" / "training" / "store_view" / "cameras" / f"{CAMERA}.json"
+    assert layout.python("ops") == tmp_path / ".venv-ops" / "Scripts" / "python.exe"
+    assert layout.python("label") == tmp_path / ".venv-label" / "Scripts" / "python.exe"
+    assert layout.python("worker") == tmp_path / ".venv" / "Scripts" / "python.exe"
+    with pytest.raises(ValueError):
+        layout.python("other")
+
+
+def test_run_state_round_trips_and_writes_atomically(tmp_path):
+    layout = Layout(tmp_path, CAMERA)
+    state = RunState(
+        id="train-20261130-2200",
+        status="created",
+        stage=1,
+        created_at="2026-11-30T21:00:00+07:00",
+        trigger="schedule",
+        review_audits=["REV-1"],
+        outcome={"gate": "pass"},
+    )
+    write_run(layout, state)
+    path = layout.runs / state.id / "state.json"
+    assert path.exists() and not path.with_name("state.json.tmp").exists()
+    assert read_run(layout, state.id) == state
+    path.write_text(json.dumps({**json.loads(path.read_text("utf-8")), "future_key": 1}), encoding="utf-8")
+    assert read_run(layout, state.id) == state
+    assert "fed_back_at" in RunState.__dataclass_fields__
+    assert "created" in STATUSES and "failed" in STATUSES
+
+
+def test_list_runs_in_id_order(tmp_path):
+    layout = Layout(tmp_path, CAMERA)
+    for rid in ("train-20261203-2200", "train-20261201-2200", "train-20261202-2200"):
+        write_run(layout, RunState(id=rid, status="created", stage=1, created_at="x", trigger="manual"))
+    (layout.runs / "train-20261130-2200").mkdir()  # no state.json: not a run
+    assert [r.id for r in list_runs(layout)] == ["train-20261201-2200", "train-20261202-2200", "train-20261203-2200"]
+    assert list_runs(Layout(tmp_path / "none", CAMERA)) == []
+
+
+def test_new_run_id():
+    assert new_run_id(datetime(2026, 11, 30, 22, 5, tzinfo=ICT)) == "train-20261130-2205"
+
+
+@pytest.mark.parametrize(
+    ("hhmm", "expected"),
+    [
+        ("21:59", False),
+        ("22:00", True),
+        ("23:59", True),
+        ("00:00", True),
+        ("05:59", True),
+        ("06:00", False),
+        ("12:00", False),
+    ],
+)
+def test_in_night_crosses_midnight(hhmm, expected):
+    h, m = map(int, hhmm.split(":"))
+    assert in_night(datetime(2026, 11, 30, h, m, tzinfo=ICT), ("22:00", "06:00")) is expected
+
+
+def test_in_night_same_day_window():
+    assert in_night(datetime(2026, 11, 30, 3, 0), ("01:00", "05:00")) is True
+    assert in_night(datetime(2026, 11, 30, 5, 0), ("01:00", "05:00")) is False
+
+
+def test_python_path_is_a_path():
+    assert isinstance(Layout(Path("C:/x"), CAMERA).python("ops"), Path)
