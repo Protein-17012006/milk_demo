@@ -1,6 +1,6 @@
 # Vòng vận hành, phần 4: vòng chậm — tự gán nhãn và train lại theo điều kiện — thiết kế
 
-Ngày 29/11/2026. Trạng thái: bản nháp, đã qua một lượt đọc độc lập của người sẽ xây (29/11), chờ hoang duyệt.
+Ngày 29/11/2026. Trạng thái: hoang duyệt ngày 29/11 (*"ok duyệt viết kế hoạch"*), sau một lượt đọc độc lập của người sẽ xây.
 
 Liên quan:
 - `2026-11-27-operations-loop-design.md`: bản thiết kế chung, hoang duyệt ngày 27/11. Mục 5.5 là phần này; mục 5.7 dòng 4 là tiêu chí "xong". Bản này cụ thể hoá mục 5.5 và đổi cổng đo (mục 5.8 dưới đây).
