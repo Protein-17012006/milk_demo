@@ -346,6 +346,7 @@ def _train(layout, state, settings):
         *("--hours", str(hours), "--min-hours", str(settings.get("min_train_hours", hours))),
         *("--deadline", settings["train_deadline"]),
         *("--vram-gb", str(settings["vram_gb"]), "--min-free-gb", str(settings["min_free_gb"])),
+        *("--batch", str(settings.get("train_batch", 8))),
     ]
 
 
@@ -748,8 +749,9 @@ def run_stage(
 
 
 def head_commit(repo: Path) -> str:
-    """The commit the code runs from (git rev-parse HEAD), or "" when git cannot tell. The stage runs as SYSTEM, which
-    git would not trust with a repo another user owns, hence safe.directory for this one command."""
+    """The commit the code runs from (git rev-parse HEAD), or "" when it cannot be told. The stage runs as SYSTEM, which
+    git would not trust with a repo another user owns, hence safe.directory for this one command; and SYSTEM's PATH
+    may have no git, so then .git/HEAD is read (R65)."""
     if not (Path(repo) / ".git").exists():
         return ""
     try:
@@ -760,9 +762,33 @@ def head_commit(repo: Path) -> str:
             timeout=60,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    except (OSError, subprocess.SubprocessError):  # no git on PATH (or it hung): the files tell
+        return _read_head(Path(repo) / ".git")
     return done.stdout.strip() if done.returncode == 0 else ""
+
+
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _read_head(git: Path) -> str:
+    """HEAD's commit from the files of a .git folder: HEAD itself when detached, else the ref file it names, else that
+    ref in packed-refs; "" when none of them tells."""
+    try:
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref:"):
+            return head if _SHA.fullmatch(head) else ""
+        ref = head.removeprefix("ref:").strip()
+        if (git / ref).is_file():
+            found = (git / ref).read_text(encoding="utf-8").strip()
+            return found if _SHA.fullmatch(found) else ""
+        if (git / "packed-refs").is_file():
+            for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines():
+                sha, _, name = line.partition(" ")
+                if name.strip() == ref and _SHA.fullmatch(sha):
+                    return sha
+    except OSError:
+        pass
+    return ""
 
 
 def _count(values: Iterable) -> dict:

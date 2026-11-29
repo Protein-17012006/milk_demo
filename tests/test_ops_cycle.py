@@ -537,6 +537,7 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
         "--deadline": "05:30",
         "--vram-gb": "16",
         "--min-free-gb": "18",
+        "--batch": "8",  # train_batch absent (R65)
     }
     negatives = flags(steps.argv("negatives2"))  # stage 1's command again, for the nights since (R63)
     assert steps.argv("negatives2")[:2] == ["training.store_view.slide_dataset", "negatives"]
@@ -566,9 +567,10 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
 def test_training_needs_the_hours_the_settings_ask_for(tmp_path):
     layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
     steps = Steps(layout)
-    settings = {**SETTINGS, "min_train_hours": 3}
+    settings = {**SETTINGS, "min_train_hours": 3, "train_batch": 4}
     cycle.run_stage(layout, RUN_ID, 2, settings, call=steps, now=at(NIGHT2))
-    assert flags(steps.argv("train"))["--min-hours"] == "3"
+    train = flags(steps.argv("train"))
+    assert (train["--min-hours"], train["--batch"]) == ("3", "4")
 
 
 def test_the_dataset_is_compared_with_the_latest_earlier_set_that_passed(tmp_path):
@@ -862,6 +864,35 @@ def test_the_commit_comes_from_git_or_is_empty(tmp_path):
     commit = cycle.head_commit(REPO)
     assert len(commit) == 40 and int(commit, 16) >= 0
     assert cycle.head_commit(tmp_path) == ""
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def without_git(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError(2, "git is not on PATH")
+
+    monkeypatch.setattr(cycle.subprocess, "run", missing)
+
+
+@pytest.mark.parametrize(
+    ("files", "found"),
+    [
+        ({"HEAD": "ref: refs/heads/main\n", "refs/heads/main": f"{SHA}\n"}, SHA),  # a branch, its ref file
+        ({"HEAD": "ref: refs/heads/main\n", "packed-refs": f"# pack-refs\n{SHA} refs/heads/main\n"}, SHA),
+        ({"HEAD": f"{SHA}\n"}, SHA),  # detached
+        ({"HEAD": "ref: refs/heads/gone\n"}, ""),
+        ({"HEAD": "not a commit\n"}, ""),
+    ],
+)
+def test_without_git_on_path_the_commit_is_read_from_the_git_folder(tmp_path, monkeypatch, files, found):
+    """R65 (the review's Minor 11): the stage runs as SYSTEM, whose PATH may have no git."""
+    for name, text in files.items():
+        (tmp_path / ".git" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / ".git" / name).write_text(text, encoding="utf-8")
+    without_git(monkeypatch)
+    assert cycle.head_commit(tmp_path) == found
 
 
 def test_the_cli_runs_one_stage_with_the_camera_settings(tmp_path, monkeypatch):
