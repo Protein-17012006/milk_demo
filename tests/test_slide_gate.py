@@ -14,6 +14,7 @@ from training.store_view.slide_gate import (
     S2_SHORT_EXIT,
     Unit,
     gate,
+    gate_notes,
     main,
     match,
     metrics,
@@ -255,9 +256,26 @@ def test_a_flavour_with_fewer_than_20_cans_is_not_judged_alone():
     assert gate(exactly_five, live, False, []) == []
     lost = release(per_sku={"cheese145": cell(0, 0, 25), "hot160": cell(0, 0, 15)})
     assert gate(lost, live, False, []) == ["cheese145 flavour not measured vs live 100%, may fall at most 5 points"]
-    # a flavour the live release found none of has no rate to fall from
+    # a flavour the live release found none of has no rate to fall from: noted, not judged
     unseen = release(per_sku={"cheese145": cell(0, 0, 25)})
     assert gate(release(per_sku={"cheese145": cell(5, 10, 25)}), unseen, False, []) == []
+
+
+def test_a_flavour_the_live_release_matched_on_few_cans_is_noted_not_judged():
+    # v3 misses many lower-tier Hot cans: its rate on 2 of 25 cans would fail a better model
+    few = release(per_sku={"hot160": cell(2, 2, 25)})
+    better = release(per_sku={"hot160": cell(10, 20, 25)})
+    assert gate(better, few, False, []) == []
+    assert gate_notes(better, few) == ["hot160 not judged: live matched 2 of its cans"]
+    twelve = release(per_sku={"hot160": cell(12, 12, 25)})
+    assert gate(better, twelve, False, []) == ["hot160 flavour 50% vs live 100%, may fall at most 5 points"]
+    assert gate_notes(better, twelve) == []
+    # a new release that matched none of 25 answered cans fails, however few the live one matched
+    lost = release(per_sku={"hot160": cell(0, 0, 25)})
+    assert gate(lost, few, False, []) == ["hot160 flavour not measured vs live 100%, may fall at most 5 points"]
+    # under 20 answered cans: neither judged nor noted
+    small_live, small_new = release(per_sku={"hot160": cell(2, 2, 15)}), release(per_sku={"hot160": cell(5, 10, 15)})
+    assert (gate(small_new, small_live, False, []), gate_notes(small_new, small_live)) == ([], [])
 
 
 def test_extras_above_0_3_per_frame_fail():
@@ -345,7 +363,9 @@ def th(box, conf=0.9):
 
 
 # Each frame is told apart by its width. 11: the S1 keyframe; 13, 14: the S2 scoring and teaching frames; 17, 18: the
-# held-out night; 20, 21: the TH held-out day and negative segments. 12, 15, 16, 19, 22 must never be scored.
+# held-out night; 20, 21: the TH held-out day and negative segments of 25/11. 12, 15, 16, 19, 22 (a TH train segment),
+# 24 (a TH held-out transient segment) must never be scored, nor 23 (a TH held-out segment of 23/11 evening) unless
+# --th-day names that day.
 LIVE_DETS = {
     11: [
         slide(CAN1, "cheese145", 0.9),
@@ -415,7 +435,9 @@ def layout(tmp_path, monkeypatch):
     frame("N3", "2026-11-30T02:00:00+07:00", 19)
     frame("T1", "2026-11-25T11:00:00+07:00", 20)
     frame("T2", "2026-11-25T02:00:00+07:00", 21)
-    frame("T3", "2026-11-24T11:00:00+07:00", 22)
+    frame("T3", "2026-11-25T13:00:00+07:00", 22)
+    frame("T4", "2026-11-23T19:00:00+07:00", 23)
+    frame("T5", "2026-11-25T15:00:00+07:00", 24)
     (frames / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in manifest), encoding="utf-8")
 
     truth = write_json(
@@ -473,7 +495,21 @@ def layout(tmp_path, monkeypatch):
                 "members": ["T2"],
                 "first_ts": "2026-11-25T02:00:00+07:00",
             },
-            {"id": "th-3", "split": "train", "kind": "day", "members": ["T3"], "first_ts": "2026-11-24T11:00:00+07:00"},
+            {"id": "th-3", "split": "train", "kind": "day", "members": ["T3"], "first_ts": "2026-11-25T13:00:00+07:00"},
+            {
+                "id": "th-4",
+                "split": "holdout",
+                "kind": "day",
+                "members": ["T4"],
+                "first_ts": "2026-11-23T19:00:00+07:00",
+            },
+            {
+                "id": "th-5",
+                "split": "holdout",
+                "kind": "transient",
+                "members": ["T5"],
+                "first_ts": "2026-11-25T15:00:00+07:00",
+            },
         ],
     )
     th_labels = tmp_path / "th_labels"
@@ -481,6 +517,8 @@ def layout(tmp_path, monkeypatch):
     (th_labels / "T1.txt").write_text("\n".join(to_yolo([list(TH_BOX)], 2560, 1440)) + "\n")
     (th_labels / "T2.txt").write_text("")
     (th_labels / "T3.txt").write_text("\n".join(to_yolo([list(TH_BOX)], 2560, 1440)) + "\n")
+    (th_labels / "T4.txt").write_text("\n".join(to_yolo([list(TH_BOX)], 2560, 1440)) + "\n")
+    (th_labels / "T5.txt").write_text("\n".join(to_yolo([list(TH_BOX)], 2560, 1440)) + "\n")
 
     release_json = write_json(
         tmp_path / "releases" / LIVE_ID / "release.json",
@@ -497,7 +535,8 @@ def layout(tmp_path, monkeypatch):
     new_weights.write_bytes(b"weights")
 
     loads, seen = [], {"live": [], "new": []}
-    dets = {"live": {**LIVE_DETS, **NEVER}, "new": {**NEW_DETS, **NEVER}}
+    th_only = {23: [th(TH_BOX)], 24: [th(TH_BOX)]}
+    dets = {"live": {**LIVE_DETS, **NEVER, **th_only}, "new": {**NEW_DETS, **NEVER, **th_only}}
 
     def fake_load_pipeline(kind, models_dir, env=None):
         loads.append((kind, models_dir, {k: v for k, v in env.items() if k.startswith("MILK_")}))
@@ -520,6 +559,8 @@ def layout(tmp_path, monkeypatch):
         release_json=release_json,
         new_weights=new_weights,
         negatives=negatives,
+        frames=frames,
+        truth=truth,
     )
 
 
@@ -559,16 +600,18 @@ def test_run_scores_both_releases_on_the_same_frames(layout):
         assert r["TH"]["summary"]["frames"]["frames"] == 2
         assert r["TH"]["summary"]["frames"]["recall"] == 1.0
     assert result["first"] is True
-    assert result["s2_known"] == 3
+    assert (result["s2_known"], result["s2_scored_known"]) == (3, 3)
     assert result["failures"] == ["night 50.0 per 100 vs live 0.0, needs at most 1.0"]
+    assert result["notes"] == []
 
 
 def test_gate_json_has_the_agreed_shape(layout):
     main(layout.argv)
     result = json.loads(layout.out.read_text(encoding="utf-8"))
-    assert set(result) == {"first", "live", "new", "s2_known", "failures"}
+    assert set(result) == {"first", "live", "new", "s2_known", "s2_scored_known", "failures", "notes"}
     assert isinstance(result["first"], bool) and isinstance(result["s2_known"], int)
-    assert all(isinstance(f, str) for f in result["failures"])
+    assert isinstance(result["s2_scored_known"], int)
+    assert all(isinstance(f, str) for f in result["failures"] + result["notes"])
     for r in (result["live"], result["new"]):
         assert set(r) == {"S1", "S2", "pooled", "S3", "TH"}
         for name in ("S1", "S2", "pooled"):
@@ -632,3 +675,33 @@ def test_a_run_without_held_out_night_frames_is_not_judged_on_the_night(layout):
         assert result["live"]["S3"] == result["new"]["S3"] == {"night_per_100": None, "frames": 0, "notes": [note]}
         assert result["failures"] == []
         assert sorted(layout.seen["live"]) == [11, 13, 14, 20, 21]
+
+
+def test_th_is_scored_on_the_held_out_segments_of_25_11_only(layout):
+    main(layout.argv)
+    assert 23 not in layout.seen["live"]  # the held-out TH segment of 23/11 evening
+    assert json.loads(layout.out.read_text(encoding="utf-8"))["new"]["TH"]["summary"]["frames"]["frames"] == 2
+    layout.seen["live"].clear()
+    main(layout.argv + ["--th-day", "2026-11-23"])
+    assert (23 in layout.seen["live"], 20 in layout.seen["live"], 21 in layout.seen["live"]) == (True, False, False)
+
+
+def test_an_s2_frame_that_cannot_be_read_fails_the_gate(layout):
+    layout.dets["new"][17] = []  # nothing else fails
+    (layout.frames / "2026-12-01" / "A2.jpg").unlink()  # the teaching frame is not in --frames
+    assert main(layout.argv) == GATE_FAILED_EXIT
+    result = json.loads(layout.out.read_text(encoding="utf-8"))
+    assert result["failures"] == ["S2: 1 of 2 frames not read"]
+    assert (result["s2_known"], result["s2_scored_known"]) == (3, 2)  # the answers hold 3 known cans, A2 held 1
+
+
+def test_an_s1_keyframe_without_a_capture_time_or_a_readable_frame_fails_the_gate(layout):
+    layout.dets["new"][17] = []  # nothing else fails
+    truth = json.loads(layout.truth.read_text(encoding="utf-8"))
+    write_json(layout.truth, {**truth, "K8": [row(CAN1)], "K9": [row(CAN1)]})
+    (layout.frames / "2026-11-25" / "K8.jpg").write_bytes(b"not a picture")  # in the 25/11 window, unreadable
+    with (layout.frames / "manifest.jsonl").open("a", encoding="utf-8") as manifest:  # K9 gets no row: no time
+        row_k8 = {"capture_id": "K8", "capture_timestamp": "2026-11-25T12:00:00+07:00", "path": "2026-11-25/K8.jpg"}
+        manifest.write(json.dumps(row_k8) + "\n")
+    assert main(layout.argv) == GATE_FAILED_EXIT
+    assert json.loads(layout.out.read_text(encoding="utf-8"))["failures"] == ["S1: 2 of 3 frames not read"]

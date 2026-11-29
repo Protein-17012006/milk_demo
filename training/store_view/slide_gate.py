@@ -14,7 +14,10 @@ settings the way the worker loads a release:
         when it names one. Only the group's own products count: a TH pack is not a Slide can.
     S3  the night frames of the held-out days (slide_dataset negatives): named Slide boxes per 100 frames. Without
         any such frame the night is not judged; both releases' S3 carry a note saying so.
-    TH  evaluate's TH scoring and gate on the TH held-out segments.
+    TH  evaluate's TH scoring and gate on the TH held-out segments that start on --th-day (25/11, ICT).
+
+An S1 or S2 frame that cannot be scored (not in --frames, unreadable, or a keyframe without a capture time in the
+manifest) fails the gate ("S2: N of M frames not read"): the numbers would cover less than the held-out set.
 
 A model box takes a free can when its centre lies in the can's box, or when the can's missed point lies in the model
 box: the surer box first, one to one, and the can whose centre is nearest when several are free. Found = cans taken /
@@ -53,11 +56,13 @@ FIRST_GAIN = 0.10  # while the live Slide model never learnt from real frames (v
 LATER_DROP = 0.02  # afterwards found and flavour may each fall 2 points
 SKU_DROP = 0.05  # one flavour may fall 5 points
 MIN_PER_SKU = 20  # a flavour is judged on its own from this many of its cans in S1 + S2 (S1 has only 5 Hot cans)
+MIN_LIVE_MATCHED = 10  # ... and only when the live release matched this many of them (v3 misses lower-tier Hot cans)
 MAX_EXTRA_PER_FRAME = 0.3
 NIGHT_MARGIN = 1.0  # named Slide boxes per 100 night frames above the live release's
 NIGHT_NOT_MEASURED = "night not measured (no held-out night frames)"
 MIN_S2_KNOWN = 100
 PER_SEGMENT = 30  # TH frames per held-out segment
+TH_DAY = "2026-11-25"  # the TH numbers are those of the 25/11 held-out window (spec 5.8)
 EPS = 1e-9  # a number on the bar passes, whatever float sums made of the bar
 
 
@@ -236,29 +241,37 @@ def _at_least(name: str, value: float | None, live: float | None, bar: float | N
     return []
 
 
-def gate(new: dict, live: dict, first: bool, th_failures: list[str], min_per_sku: int = MIN_PER_SKU) -> list[str]:
-    """What fails gate C (spec 5.8), each a short line with its numbers; empty when the new release may become a
-    candidate. Found and flavour come from S1 + S2 pooled. A flavour is judged on its own when the answers of S1 + S2
-    hold at least `min_per_sku` cans of it ("units", whichever release found them), and the live release found some
-    of them (else there is no rate to fall from). A night without held-out night frames is not judged: S3 notes it."""
-    got, was = new["pooled"], live["pooled"]
-    found_bar = None if was["found"] is None else was["found"] - (0.0 if first else LATER_DROP)
-    flavour_bar = None if was["flavour"] is None else was["flavour"] + (FIRST_GAIN if first else -LATER_DROP)
-    failures = _at_least("found", got["found"], was["found"], found_bar)
-    failures += _at_least("flavour", got["flavour"], was["flavour"], flavour_bar)
+def _flavours(got: dict, was: dict, min_per_sku: int) -> tuple[list[str], list[str]]:
+    """(failures, notes) of the per-flavour rule on two releases' pooled numbers. A flavour whose answers in S1 + S2
+    hold at least `min_per_sku` cans of it ("units", whichever release found them) is judged on its own when the live
+    release matched at least MIN_LIVE_MATCHED of them; with fewer the live rate says too little, so it is noted, not
+    judged. A new release that matched none of them fails either way."""
+    failures, notes = [], []
     for sku in sorted(set(was["per_sku"]) | set(got["per_sku"])):
         old, mine = was["per_sku"].get(sku) or {}, got["per_sku"].get(sku) or {}
         if max(old.get("units", 0), mine.get("units", 0)) < min_per_sku:
             continue
         before = _ratio(old.get("right", 0), old.get("known", 0))
-        if before is None:
-            continue
         now = _ratio(mine.get("right", 0), mine.get("known", 0))
-        if now is None or now < before - SKU_DROP - EPS:
-            shown = "not measured" if now is None else _pct(now)
-            failures.append(
-                f"{sku} flavour {shown} vs live {_pct(before)}, may fall at most {100 * SKU_DROP:.0f} points"
-            )
+        judged = old.get("known", 0) >= MIN_LIVE_MATCHED
+        if not judged:
+            notes.append(f"{sku} not judged: live matched {old.get('known', 0)} of its cans")
+        if now is None or (judged and now < before - SKU_DROP - EPS):
+            shown, shown_live = ("not measured" if v is None else _pct(v) for v in (now, before))
+            failures.append(f"{sku} flavour {shown} vs live {shown_live}, may fall at most {100 * SKU_DROP:.0f} points")
+    return failures, notes
+
+
+def gate(new: dict, live: dict, first: bool, th_failures: list[str], min_per_sku: int = MIN_PER_SKU) -> list[str]:
+    """What fails gate C (spec 5.8), each a short line with its numbers; empty when the new release may become a
+    candidate. Found and flavour come from S1 + S2 pooled, a flavour on its own as _flavours says. A night without
+    held-out night frames is not judged: S3 notes it."""
+    got, was = new["pooled"], live["pooled"]
+    found_bar = None if was["found"] is None else was["found"] - (0.0 if first else LATER_DROP)
+    flavour_bar = None if was["flavour"] is None else was["flavour"] + (FIRST_GAIN if first else -LATER_DROP)
+    failures = _at_least("found", got["found"], was["found"], found_bar)
+    failures += _at_least("flavour", got["flavour"], was["flavour"], flavour_bar)
+    failures += _flavours(got, was, min_per_sku)[0]
     extras = new["S1"]["extra_per_frame"]
     if extras is None:
         failures.append("extras not measured")
@@ -270,6 +283,18 @@ def gate(new: dict, live: dict, first: bool, th_failures: list[str], min_per_sku
             f"night {night:.1f} per 100 vs live {night_live:.1f}, needs at most {night_live + NIGHT_MARGIN:.1f}"
         )
     return failures + [f"TH: {f}" for f in th_failures]
+
+
+def gate_notes(new: dict, live: dict, min_per_sku: int = MIN_PER_SKU) -> list[str]:
+    """What the gate left unjudged, and why: the flavours with enough answered cans that the live release matched on
+    too few of them (_flavours)."""
+    return _flavours(new["pooled"], live["pooled"], min_per_sku)[1]
+
+
+def not_read(part: str, expected: int, scored: int) -> list[str]:
+    """The failure line of a held-out set some of whose frames could not be scored, or nothing."""
+    missing = expected - scored
+    return [f"{part}: {missing} of {expected} frames not read"] if missing > 0 else []
 
 
 def _look_alikes(config: Path, group: str) -> frozenset[str]:
@@ -368,18 +393,24 @@ def run(args: argparse.Namespace) -> int:
     scored: dict[str, dict[str, list]] = {name: {"S1": [], "S2": [], "S3": [], "TH": []} for name in pipes}
     truth = json.loads(args.truth.read_text(encoding="utf-8"))
     times = read_frame_times(args.frames)
-    unscored["S1 (no capture time)"] = sum(key not in times for key in truth)
-    for key in sorted(k for k in truth if k in times and is_held_out(times[k], [])):  # the two fixed windows only
+    untimed = sum(key not in times for key in truth)  # it may be an S1 keyframe: counted as not read
+    s1_keys = sorted(k for k in truth if k in times and is_held_out(times[k], []))  # the two fixed windows only
+    for key in s1_keys:
         found = detect(key, "S1")
         for name, dets in (found or {}).items():
             scored[name]["S1"].append(match(_slide_boxes(dets), units_from_truth(truth[key])))
 
     days = list(dict.fromkeys(read_days(args.holdout_days)))
     audits = json.loads(args.audits.read_text(encoding="utf-8"))
-    for a in s2_audits(audits, days):
-        found = detect(a["capture_id"], "S2")
+    s2 = s2_audits(audits, days)
+    scored_known = 0  # cans with a known flavour on the S2 frames scored
+    for a in s2:
+        found, units = detect(a["capture_id"], "S2"), units_from_audit(a, look)
+        scored_known += sum(u.can and u.sku is not None for u in units) if found is not None else 0
         for name, dets in (found or {}).items():
-            scored[name]["S2"].append(match(_slide_boxes(dets), units_from_audit(a, look)))
+            scored[name]["S2"].append(match(_slide_boxes(dets), units))
+    unread = not_read("S1", len(s1_keys) + untimed, len(scored["new"]["S1"]))
+    unread += not_read("S2", len(s2), len(scored["new"]["S2"]))
 
     nights = [args.negatives_dir / f"{day.replace('-', '')}.json" for day in days]
     night_ids = [cid for f in nights if f.is_file() for cid in json.loads(f.read_text(encoding="utf-8"))]
@@ -390,6 +421,8 @@ def run(args: argparse.Namespace) -> int:
 
     for seg in json.loads(args.th_segments.read_text(encoding="utf-8")):
         if seg["split"] != "holdout" or seg["kind"] not in ("day", "negative"):
+            continue
+        if _ict_day(seg.get("first_ts")) != args.th_day:
             continue
         for cid in spread(seg["members"], args.per_segment):
             label = args.th_labels / f"{cid}.txt"
@@ -411,7 +444,9 @@ def run(args: argparse.Namespace) -> int:
             "TH": {"failures": th_gate(summary), "summary": summary},
         }
     result["s2_known"] = s2_known(audits, days, look)
-    result["failures"] = gate(result["new"], result["live"], first, result["new"]["TH"]["failures"])
+    result["s2_scored_known"] = scored_known
+    result["failures"] = unread + gate(result["new"], result["live"], first, result["new"]["TH"]["failures"])
+    result["notes"] = gate_notes(result["new"], result["live"])
     _write_json(args.out, result)
 
     counts = {part: len(rows) for part, rows in scored["new"].items()}
@@ -423,8 +458,11 @@ def run(args: argparse.Namespace) -> int:
         cells += [f"extras {_show(r['S1']['extra_per_frame'], 2)}", f"night {_show(r['S3']['night_per_100'], 1)}"]
         cells.append("TH passed" if not r["TH"]["failures"] else "TH FAILED")
         print(f"{name:<5} " + "  ".join(cells))
-    print(f"first training of this Slide model: {first}; S2 holds {result['s2_known']} cans with a known flavour")
-    for note in result["new"]["S3"]["notes"]:
+    print(
+        f"first training of this Slide model: {first}; S2 holds {result['s2_known']} cans with a known flavour, "
+        f"{scored_known} of them on frames read"
+    )
+    for note in result["notes"] + result["new"]["S3"]["notes"]:
         print(note)
     print("gate passed" if not result["failures"] else "gate FAILED: " + "; ".join(result["failures"]))
     return GATE_FAILED_EXIT if result["failures"] else 0
@@ -451,6 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--group", default="slide")
     r.add_argument("--truth-region", type=_region, required=True, help="x0,y0,x1,y1: S1 extra boxes count inside it")
     r.add_argument("--per-segment", type=int, default=PER_SEGMENT, help="TH frames per held-out segment")
+    r.add_argument("--th-day", default=TH_DAY, help="YYYY-MM-DD: TH is scored on held-out segments starting that day")
     args = ap.parse_args(argv)
     return _s2_check(args) if args.command == "s2-check" else run(args)
 
