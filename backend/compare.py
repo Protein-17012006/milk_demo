@@ -169,7 +169,9 @@ def tally(audits: list[dict], version: str) -> dict:
     """What people's answers say about `version` against the live release, over the labelled frames that show both.
 
     Only done scoring frames (AUD-) and comparison frames (CMP-) of that candidate count. `frames` and `days` count
-    the scoring frames alone: they are the random sample. A box is a win for the release that alone was right about
+    the scoring frames alone: they are the random sample. A scoring frame counts only when it holds some evidence, a
+    judged box (not out of scope) or a missed unit: an empty table judged "done" tells nothing about either release
+    (on 29/11 seven of fifteen judged frames were such). A box is a win for the release that alone was right about
     it; an out-of-scope box counts for no one. `per_sku` holds, per true product, the units people confirmed and how
     many of them each release had right (a unit both missed is a unit neither had right)."""
     frames, days, cand_wins, live_wins = 0, set(), 0, 0
@@ -188,14 +190,13 @@ def tally(audits: list[dict], version: str) -> dict:
             continue
         if not (scoring or audit_id.startswith("CMP-")):
             continue
-        if scoring:
-            frames += 1
-            days.add(str(audit.get("capture_timestamp", ""))[:10])
+        evidence = bool(audit.get("missed"))
         answers = {v["box_id"]: v for v in audit.get("verdicts", [])}
         for box in audit.get("ai_boxes", []):
             answer = answers.get(box["box_id"])
             if not answer or answer.get("verdict") == "out_of_scope":
                 continue
+            evidence = True
             disputed = bool(box.get("needs_flavour"))
             live_name = box.get("live_sku") if disputed else box.get("sku_id")
             cand_name = box.get("cand_sku") if disputed else box.get("sku_id")
@@ -207,7 +208,11 @@ def tally(audits: list[dict], version: str) -> dict:
             if answer.get("verdict") != "not_product" and true_sku:
                 unit(true_sku, live_right, cand_right)
         for missed in audit.get("missed", []):
-            unit(missed["sku_id"], False, False)
+            if missed["sku_id"] is not None:  # a can whose flavour is not visible is evidence, not a product row
+                unit(missed["sku_id"], False, False)
+        if scoring and evidence:
+            frames += 1
+            days.add(str(audit.get("capture_timestamp", ""))[:10])
     return {"frames": frames, "days": len(days), "cand_wins": cand_wins, "live_wins": live_wins, "per_sku": per_sku}
 
 

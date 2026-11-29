@@ -67,7 +67,7 @@ export function cardFromQueueItem(det: ApiReviewQueueItem, row: SkuProduct | und
     modelAlias: det.model_alias || det.sku_id,
     thumbnail: NO_PHOTO,
     categories: [],
-    primaryCategory: "Milk",
+    primaryCategory: "Other", // category-ui's OTHER_CATEGORY: no Products row, no SKU Master category to show
     brand: null,
     subcategory: null,
     packType: "—",
@@ -112,6 +112,9 @@ export function cardFromQueueItem(det: ApiReviewQueueItem, row: SkuProduct | und
   };
   return {
     ...base,
+    // where the product's place is now says nothing of this reading: the card shows its count and time
+    notInView: false,
+    notInViewInfo: undefined,
     status: det.flag_reason === "Low Confidence" ? "Low Confidence" : "Needs Review",
     detailFetchedAt: now,
     reviewQueueKey: det.queue_key,
@@ -136,4 +139,34 @@ export function cardFromQueueItem(det: ApiReviewQueueItem, row: SkuProduct | und
     // a correction of another reading of this product says nothing about this one
     audit: { accuracy: null, expectedLabel: row ? row.id : "", mismatchType: "None", reviewedAt: null },
   };
+}
+
+/**
+ * Whether the card's form holds a correction: the label was set to another product, or a mismatch type was picked.
+ * The backend refuses a correction that changes nothing (NOTHING_CHANGED) by the same rule on what the card sends:
+ * sku_id = modelLabel, corrected_sku_id = expectedLabel, discrepancy_category = mismatchType.
+ */
+export function correctionChanged(modelLabel: string, expectedLabel: string, mismatchType: string): boolean {
+  return (expectedLabel !== "" && expectedLabel !== modelLabel) || mismatchType !== "None";
+}
+
+/** What the page says after a saved correction: whether a queue item was checked off, and where the frame goes.
+ * The frame is asked for, not promised: the hourly rule serves one request an hour, and drops one whose
+ * frame can no longer be read. */
+export function correctionToast(checkedOff: boolean, labelRequest: string | null | undefined): string {
+  return (
+    "Saved the correction." +
+    (checkedOff ? " The reading is checked off in the review queue." : "") +
+    (labelRequest === "pending" ? " Its frame is in line for the labelling queue." : "")
+  );
+}
+
+/**
+ * The card's Save Correction button: locked until the form holds a change, while the save is on its way, and for
+ * the moment "Saved" shows before the card closes (a second click then must not save the correction twice).
+ */
+export function correctionButton(changed: boolean, saving: boolean, saved: boolean): { disabled: boolean; text: string } {
+  if (saved) return { disabled: true, text: "Saved ✓" };
+  if (saving && changed) return { disabled: true, text: "Saving…" };
+  return { disabled: !changed || saving, text: "Save Correction" };
 }

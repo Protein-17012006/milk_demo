@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import random
+import re
 import sys
 import urllib.parse
 from decimal import Decimal
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +32,14 @@ def _load_module(name: str, file_path: Path):
     return mod
 
 
-def _auth_event(method: str, path: str, groups: str = "datagent", body: dict | None = None, query: dict | None = None):
+def _auth_event(
+    method: str,
+    path: str,
+    groups: str = "datagent",
+    body: dict | None = None,
+    query: dict | None = None,
+    email: str = "tester@datagent.io",
+):
     return {
         "httpMethod": method,
         "path": path,
@@ -40,7 +49,7 @@ def _auth_event(method: str, path: str, groups: str = "datagent", body: dict | N
             "authorizer": {
                 "claims": {
                     "sub": "user-sub-001",
-                    "email": "tester@datagent.io",
+                    "email": email,
                     "cognito:groups": groups,
                 }
             }
@@ -301,6 +310,68 @@ def test_the_hourly_run_samples_before_the_official_pick(monkeypatch: pytest.Mon
     assert [a["audit_id"] for a in _table("test-audits").scan()["Items"]] == ["AUD-CAM-S01-A-20261121-14"]
 
 
+def _cv_output_keys() -> list[str]:
+    listed = boto3.client("s3", region_name="ap-southeast-1").list_objects_v2(
+        Bucket="test-analytics-bucket", Prefix="warehouse/cv_output/"
+    )
+    return sorted(item["Key"] for item in listed.get("Contents", []))
+
+
+class _NoCaptureScan:
+    """A DynamoDB resource whose captures table refuses a scan: the table holds a week of captures, and one scan
+    page of it missed the hour the official output needs (S3 had no cv_output after 22/11)."""
+
+    def __init__(self, resource):
+        self._resource = resource
+
+    def Table(self, name):  # noqa: N802 - the boto3 name
+        table = self._resource.Table(name)
+        if name == "test-captures":
+
+            def scan(**_kwargs):
+                raise AssertionError("the captures table was scanned")
+
+            table.scan = scan
+        return table
+
+    def __getattr__(self, name):
+        return getattr(self._resource, name)
+
+
+@mock_aws
+def test_the_hourly_official_pick_reads_the_previous_hour_by_capture_id(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140700", [("hot160", 2)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "141200", [("hot160", 3)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "150000", [("hot160", 4)], with_frame=True)
+    monkeypatch.setattr(ingest, "previous_hour", lambda now: "20261121-14")
+    real_clients = ingest._aws_clients
+
+    def clients(*args):
+        s3_client, ddb_resource = real_clients(*args)
+        return s3_client, _NoCaptureScan(ddb_resource)
+
+    monkeypatch.setattr(ingest, "_aws_clients", clients)
+    out = ingest.lambda_handler({"source": "aws.events"})
+    assert (out["hour"], out["official_written"]) == ("2026-11-21T14", 1)
+    assert _cv_output_keys() == ["warehouse/cv_output/year=2026/month=11/day=21/CAP-S01-20261121-141200.jsonl"]
+
+
+@mock_aws
+def test_the_official_pick_of_a_past_hour_by_hand_leaves_the_model_page_alone(monkeypatch: pytest.MonkeyPatch):
+    # run by hand to fill an hour the broken pick missed: that hour's frames to label are the scheduled run's job
+    _, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140700", [("hot160", 2)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "150000", [("hot160", 4)], with_frame=True)
+    out = ingest.lambda_handler({"action": "select_hourly_official", "hour_prefix": "2026-11-21T14"})
+    assert (out["hour"], out["official_written"]) == ("2026-11-21T14", 1)
+    assert "model_page" not in out
+    assert _cv_output_keys() == ["warehouse/cv_output/year=2026/month=11/day=21/CAP-S01-20261121-140700.jsonl"]
+    assert _table("test-audits").scan()["Items"] == []
+    with pytest.raises(ValueError):
+        ingest.lambda_handler({"action": "select_hourly_official", "hour_prefix": "2026-11-21 14"})
+
+
 @mock_aws
 def test_backfill_writes_health_for_past_hours(monkeypatch: pytest.MonkeyPatch):
     _, ingest = _backend(monkeypatch)
@@ -370,8 +441,10 @@ def _one_pending_audit(ingest, counts=(("hot160", 2),)) -> None:
     ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
 
 
-def _call(api, method: str, path: str, groups: str = "field_team", body=None, query=None) -> tuple[int, dict]:
-    resp = api.lambda_handler(_auth_event(method, path, groups=groups, body=body, query=query))
+def _call(
+    api, method: str, path: str, groups: str = "field_team", body=None, query=None, email: str = "tester@datagent.io"
+) -> tuple[int, dict]:
+    resp = api.lambda_handler(_auth_event(method, path, groups=groups, body=body, query=query, email=email))
     return resp["statusCode"], json.loads(resp["body"])
 
 
@@ -441,6 +514,260 @@ def test_the_training_frame_is_never_a_capture_that_hides_the_display(monkeypatc
             assert a[TRN_14]["capture_id"] == visible
             outcomes.add("training frame")
     assert outcomes == {"no training frame", "training frame"}
+
+
+# --- The training frame follows signals (operations-loop design 5.4): a correction's request, then a count jump ---
+
+
+def _correct(api, capture_id: str) -> str:
+    """A field-team correction of a reading of that capture (Hot said, Cheese meant); returns its id."""
+    body = {
+        "store_id": "DEMO-S01",
+        "capture_id": capture_id,
+        "sku_id": HOT,
+        "corrected_sku_id": CHEESE,
+        "action": "correct",
+    }
+    status, out = _call(api, "POST", "/v1/corrections", groups="field_team", body=body)
+    assert status == 201
+    return out["correction_id"]
+
+
+def _corrections() -> dict[str, dict]:
+    return {i["correction_id"]: i for i in _table("test-corrections").scan()["Items"]}
+
+
+def _two_frames_at_14(ingest) -> None:
+    for t in ("140700", "141200"):
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", 2)], with_frame=True)
+
+
+@mock_aws
+def test_a_corrected_reading_becomes_the_next_training_frame(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "130500", [("hot160", 1)], with_frame=True)
+    _two_frames_at_14(ingest)
+    cid = _correct(api, "CAP-S01-20261121-130500")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    trn = _audits()[TRN_14]
+    assert (trn["capture_id"], trn["picked_by"], trn["correction_id"]) == ("CAP-S01-20261121-130500", "correction", cid)
+    assert trn["purpose"] == "training" and trn["status"] == "pending"
+    corr = _corrections()[cid]
+    assert (corr["label_request"], corr["label_audit_id"]) == ("queued", TRN_14)
+
+
+@mock_aws
+def test_a_request_for_a_frame_already_in_the_queue_makes_no_second_frame(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    for t in ("130500", "131000"):
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", 2)], with_frame=True)
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-13"})
+    trn_13 = "TRN-CAM-S01-A-20261121-13"
+    cid = _correct(api, _audits()[trn_13]["capture_id"])
+    _two_frames_at_14(ingest)
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    a = _audits()
+    assert len(a) == 4
+    assert a[TRN_14]["capture_id"].startswith("CAP-S01-20261121-14") and a[TRN_14]["picked_by"] == "random"
+    corr = _corrections()[cid]
+    assert (corr["label_request"], corr["label_audit_id"]) == ("queued", trn_13)
+
+
+@mock_aws
+def test_a_request_whose_frame_is_gone_is_dropped_and_the_hour_keeps_its_frame(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "130500", [("hot160", 1)], with_frame=True)
+    _two_frames_at_14(ingest)
+    cid = _correct(api, "CAP-S01-20261121-130500")
+    boto3.client("s3", region_name="ap-southeast-1").delete_object(  # the hub keeps frames 30 days
+        Bucket="test-hub-bucket", Key="frames/CAM-S01-A/2026-11-21/CAM-S01-A_20261121_130500.jpg"
+    )
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    a = _audits()
+    assert a[TRN_14]["capture_id"].startswith("CAP-S01-20261121-14") and a[TRN_14]["picked_by"] == "random"
+    corr = _corrections()[cid]
+    assert (corr["label_request"], corr["label_request_note"]) == ("dropped", "the frame is no longer kept")
+    assert "label_audit_id" not in corr
+
+
+@mock_aws
+def test_a_request_for_a_reading_without_a_frame_is_dropped(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "130500", [("hot160", 1)])  # the hub stored no frame for it
+    _two_frames_at_14(ingest)
+    cid = _correct(api, "CAP-S01-20261121-130500")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert _audits()[TRN_14]["picked_by"] == "random"
+    corr = _corrections()[cid]
+    assert (corr["label_request"], corr["label_request_note"]) == ("dropped", "the reading has no usable frame")
+
+
+@mock_aws
+def test_two_corrections_of_one_reading_give_one_frame(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "130500", [("hot160", 1)], with_frame=True)
+    _two_frames_at_14(ingest)
+    first = _correct(api, "CAP-S01-20261121-130500")
+    second = _correct(api, "CAP-S01-20261121-130500")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert set(_audits()) == {AUDIT_14, TRN_14}
+    corr = _corrections()
+    assert [(corr[c]["label_request"], corr[c]["label_audit_id"]) for c in (first, second)] == [("queued", TRN_14)] * 2
+
+
+@mock_aws
+def test_one_request_is_served_an_hour_and_the_next_waits(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    for t in ("130500", "131000"):
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", 1)], with_frame=True)
+    _two_frames_at_14(ingest)
+    _correct(api, "CAP-S01-20261121-130500")
+    _correct(api, "CAP-S01-20261121-131000")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert sorted(c["label_request"] for c in _corrections().values()) == ["pending", "queued"]
+    assert set(_audits()) == {AUDIT_14, TRN_14}  # the day's number of frames does not grow
+
+
+@mock_aws
+def test_a_request_for_a_reading_of_a_later_hour_waits_for_that_hour(monkeypatch: pytest.MonkeyPatch):
+    """The run for hour 14 happens during hour 15. A reading of hour 15 corrected before it must not become hour
+    14's training frame: hour 15's own run could then draw the same capture as its scoring frame."""
+    api, ingest = _backend(monkeypatch)
+    _two_frames_at_14(ingest)
+    _ingest(ingest, "CAM-S01-A", "150200", [("hot160", 1)], with_frame=True)
+    cid = _correct(api, "CAP-S01-20261121-150200")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert _audits()[TRN_14]["capture_id"].startswith("CAP-S01-20261121-14")
+    assert _corrections()[cid]["label_request"] == "pending"
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-15"})
+    used = [audit_id for audit_id, a in _audits().items() if a["capture_id"] == "CAP-S01-20261121-150200"]
+    assert len(used) == 1  # the capture is one frame to label, never two
+    corr = _corrections()[cid]
+    assert (corr["label_request"], corr["label_audit_id"]) == ("queued", used[0])
+
+
+@mock_aws
+def test_a_frame_that_is_already_a_training_frame_is_never_drawn_for_scoring(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "150200", [("hot160", 1)], with_frame=True)
+    for t in ("160700", "161200"):
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", 2)], with_frame=True)
+    _correct(api, "CAP-S01-20261121-150200")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-16"})  # hour 15 was never sampled
+    assert _audits()["TRN-CAM-S01-A-20261121-16"]["capture_id"] == "CAP-S01-20261121-150200"
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-15"})  # ... and is sampled late
+    audits = _audits()
+    assert "AUD-CAM-S01-A-20261121-15" not in audits and "TRN-CAM-S01-A-20261121-15" not in audits
+
+
+@mock_aws
+def test_a_request_whose_capture_row_has_expired_is_dropped_with_the_reason(monkeypatch: pytest.MonkeyPatch):
+    """Capture rows live CAPTURE_TTL_DAYS (7) days, far less than the frames: an old reading cannot be served."""
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "130500", [("hot160", 1)], with_frame=True)
+    cid = _correct(api, "CAP-S01-20261121-130500")
+    _table("test-captures").delete_item(Key={"camera_id": "CAM-S01-A", "capture_id": "CAP-S01-20261121-130500"})
+    s3, ddb = ingest._aws_clients()
+    # a week later the row may still be another camera's, or not yet swept: the request waits
+    assert not ingest.serve_label_request(s3, ddb, "CAM-S01-A", "DEMO-S01", "TRN-CAM-S01-A-20261128-14", "20261128-14")
+    assert _corrections()[cid]["label_request"] == "pending"
+    assert not ingest.serve_label_request(s3, ddb, "CAM-S01-A", "DEMO-S01", "TRN-CAM-S01-A-20261129-14", "20261129-14")
+    corr = _corrections()[cid]
+    assert (corr["label_request"], corr["label_request_note"]) == (
+        "dropped",
+        "the reading is older than the captures kept",
+    )
+    assert _audits() == {}
+
+
+@mock_aws
+def test_one_request_that_fails_does_not_block_the_next(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    for t in ("130500", "131000"):
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", 1)], with_frame=True)
+    _two_frames_at_14(ingest)
+    first = _correct(api, "CAP-S01-20261121-130500")
+    second = _correct(api, "CAP-S01-20261121-131000")
+    # the older request's row is damaged: its capture id is not text (DynamoDB would refuse it as a key)
+    older = min(first, second)
+    _table("test-corrections").update_item(
+        Key={"store_id": "DEMO-S01", "correction_id": older},
+        UpdateExpression="SET capture_id = :c",
+        ExpressionAttributeValues={":c": 12345},
+    )
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    corr = _corrections()
+    newer = max(first, second)
+    assert (corr[newer]["label_request"], corr[newer]["label_audit_id"]) == ("queued", TRN_14)
+    assert (corr[older]["label_request"], corr[older]["label_request_note"]) == (
+        "dropped",
+        "the reading has no usable frame",
+    )
+
+
+@mock_aws
+def test_a_request_that_raises_is_left_waiting_and_the_next_is_served(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    for t in ("130500", "131000"):
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", 1)], with_frame=True)
+    _two_frames_at_14(ingest)
+    first = _correct(api, "CAP-S01-20261121-130500")
+    second = _correct(api, "CAP-S01-20261121-131000")
+    older, newer = min(first, second), max(first, second)
+    broken = _corrections()[older]["capture_id"]
+    real = ingest._write_frame_audit
+
+    def flaky(s3_client, table, audit_id, purpose, pick, camera_id, candidate=None, extra=None):
+        if purpose == "training" and pick["capture_id"] == broken:
+            raise RuntimeError("the copy failed for a reason nobody foresaw")
+        return real(s3_client, table, audit_id, purpose, pick, camera_id, candidate, extra)
+
+    monkeypatch.setattr(ingest, "_write_frame_audit", flaky)
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    corr = _corrections()
+    assert corr[older]["label_request"] == "pending"
+    assert (corr[newer]["label_request"], corr[newer]["label_audit_id"]) == ("queued", TRN_14)
+
+
+@mock_aws
+def test_only_a_real_capture_id_asks_for_a_frame(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    for capture_id in ("—", "", "CAP-S01", 12345, "CAP-S01-20261121-140010; DROP", "x" * 3000):
+        body = {
+            "store_id": "DEMO-S01",
+            "capture_id": capture_id,
+            "sku_id": HOT,
+            "corrected_sku_id": CHEESE,
+            "action": "correct",
+        }
+        status, out = _call(api, "POST", "/v1/corrections", groups="field_team", body=body)
+        assert (status, out["label_request"]) == (201, None), capture_id
+    assert all("label_request" not in row for row in _table("test-corrections").scan()["Items"])
+    body = {**body, "capture_id": "CAP-S01-20261121-140010-2"}
+    assert _call(api, "POST", "/v1/corrections", groups="field_team", body=body)[1]["label_request"] == "pending"
+
+
+@mock_aws
+def test_the_frame_whose_count_jumps_is_the_training_frame(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    for t, units in (("140700", 5), ("140705", 5), ("140710", 2)):  # one sampling window, one odd reading
+        _ingest(ingest, "CAM-S01-A", t, [("hot160", units)], with_frame=True)
+    strayed = "CAP-S01-20261121-140710"
+    s3, ddb = ingest._aws_clients()
+    items = ingest.captures_in_hour(ddb, "CAM-S01-A", "S01", "20261121-14")
+    outcomes = set()
+    for seed in range(20):
+        for audit_id in _audits():
+            _table("test-audits").delete_item(Key={"store_id": "DEMO-S01", "audit_id": audit_id})
+        ingest.sample_frames(s3, ddb, "CAM-S01-A", items, "20261121-14", random.Random(seed), None)
+        a = _audits()
+        if a[AUDIT_14]["capture_id"] == strayed:  # the scoring frame took it: a training frame is still drawn
+            assert a[TRN_14]["capture_id"] != strayed
+            outcomes.add("scored")
+        else:
+            assert (a[TRN_14]["capture_id"], a[TRN_14]["picked_by"]) == (strayed, "count_jump")
+            outcomes.add("training")
+    assert outcomes == {"scored", "training"}
 
 
 @mock_aws
@@ -547,9 +874,10 @@ def test_list_and_detail_for_field_team(monkeypatch: pytest.MonkeyPatch):
 def test_saving_labels_marks_the_audit_done(monkeypatch: pytest.MonkeyPatch):
     api, ingest = _backend(monkeypatch)
     _one_pending_audit(ingest)
+    # blind flavours (spec 2026-11-28): the two hot160 boxes show no name, so the labeller sends flavour picks
     body = {
         "verdicts": [
-            {"box_id": 1, "verdict": "correct"},
+            {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
             {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},
         ],
         "missed": [{"sku_id": "hot160", "x": 5, "y": 5}],
@@ -558,7 +886,33 @@ def test_saving_labels_marks_the_audit_done(monkeypatch: pytest.MonkeyPatch):
     status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)
     assert status == 200
     assert saved["status"] == "done" and saved["labeled_by"] == "tester@datagent.io"
-    assert saved["verdicts"] == body["verdicts"] and saved["missed"] == body["missed"]
+    assert saved["verdicts"] == [{**v, "blind": True} for v in body["verdicts"]] and saved["missed"] == body["missed"]
+
+
+SLIDE_GROUP = ["cheese145", "hot160", "original145", "sourcream150"]  # product-name order of the seeded masters
+
+
+@mock_aws
+def test_a_missed_can_whose_flavour_is_not_visible_is_offered_saved_and_refused_when_not_a_group(monkeypatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    status, detail = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")
+    assert status == 200
+    groups = detail["missed_groups"]
+    assert {"look_alikes": SLIDE_GROUP, "name": "Slide — flavour not visible"} in groups
+    assert all(len(g["look_alikes"]) >= 2 and "TMP-MLK-TH-00" not in g["look_alikes"] for g in groups)
+    verdicts = [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+    ]
+    unseen = {"sku_id": None, "look_alikes": list(reversed(SLIDE_GROUP)), "x": 7, "y": 9}
+    body = {"verdicts": verdicts, "missed": [unseen], "misses_checked": True}
+    status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)
+    assert status == 200
+    assert saved["missed"] == [{"sku_id": None, "look_alikes": SLIDE_GROUP, "x": 7, "y": 9}]
+    lone = {"sku_id": None, "look_alikes": ["TMP-MLK-TH-00"], "x": 1, "y": 1}
+    status, err = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body={**body, "missed": [lone]})
+    assert status == 400 and err["error"] == "INVALID_LABELS" and "missed point at (1, 1)" in err["message"]
 
 
 @mock_aws
@@ -635,8 +989,10 @@ def test_summary_counts_frames_labelled_before_rule_a(monkeypatch: pytest.Monkey
     listed = _call(api, "GET", "/v1/model/audits", query={"days": "0", "status": "done", "old_rule": "1"})[1]
     assert [(i["audit_id"], i["label_rule"]) for i in listed["items"]] == [(AUDIT_14, None)]
     detail = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")[1]
-    assert [v["verdict"] for v in detail["verdicts"]] == ["correct", "correct"]
-    body = {"verdicts": detail["verdicts"], "missed": [], "misses_checked": True}
+    # blind flavours (spec 2026-11-28): answers given while the name showed are not filled in, they would tell it
+    assert detail["verdicts"] == []
+    picks = [{"box_id": i, "verdict": "wrong_sku", "true_sku_id": "hot160"} for i in (1, 2)]
+    body = {"verdicts": picks, "missed": [], "misses_checked": True}
     status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)
     assert status == 200 and saved["label_rule"] == "B"
     assert _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1]["old_rule_frames"] == 0
@@ -1060,6 +1416,227 @@ def test_the_tick_after_a_tick_remembers_what_started(monkeypatch: pytest.Monkey
     assert _event_keys() == [f"20261121-1410#{CHEESE}#OOS"]
 
 
+def _sure_at(x: int, counts: list[tuple[str, int]]) -> list[dict]:
+    """Sure boxes (conf 0.9) of each (model label, units), side by side from x, as the worker sends detections."""
+    boxes, k = [], 0
+    for label, units in counts:
+        for _ in range(units):
+            boxes.append({"sku_id": label, "conf": 0.9, "box": [x + 60 * k, 20, 50, 80]})
+            k += 1
+    return boxes
+
+
+OLD_PLACE, NEW_PLACE = 1000, 200
+
+
+def _seen(ingest, hhmmss: str, x: int, counts: list[tuple[str, int]]) -> None:
+    """One capture of CAM-S01-A with its boxes at x; the zone check passes at the old place only."""
+    _ingest(
+        ingest,
+        "CAM-S01-A",
+        hhmmss,
+        counts,
+        detections=_sure_at(x, counts),
+        display_visible=x == OLD_PLACE,
+    )
+
+
+def _display_moves(ingest) -> None:
+    """Cheese 5 and hot 3 at the old place at 14:00 and 14:05; cheese only at the new place at 14:10 and 14:15."""
+    both = [("cheese145", 5), ("hot160", 3)]
+    _seen(ingest, "140010", OLD_PLACE, both)
+    _seen(ingest, "140510", OLD_PLACE, both)
+    _seen(ingest, "141010", NEW_PLACE, [("cheese145", 5)])
+    _seen(ingest, "141510", NEW_PLACE, [("cheese145", 5)])
+
+
+def _view(sku: str) -> dict:
+    """What the shelf state says of a product's place: in view or not, since when, and what was seen there last."""
+    state = _shelf("state")["skus"][sku]
+    return {k: state.get(k) for k in ("in_view", "not_in_view_since", "last_seen_units", "last_seen_at")}
+
+
+@mock_aws
+def test_a_moved_display_keeps_counting_what_is_in_view(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _display_moves(ingest)
+    _tick(ingest)
+    state = _shelf("state")
+    assert {k: state["skus"][HOT][k] for k in ("in_view", "not_in_view_since", "last_seen_units", "last_seen_at")} == {
+        "in_view": False,
+        "not_in_view_since": "20261121-1410",
+        "last_seen_units": 3,
+        "last_seen_at": "20261121-1405",
+    }
+    assert state["skus"][CHEESE]["in_view"] is True and state["skus"][CHEESE]["L"] == 5
+    assert _event_keys() == []
+    check = _shelf("check#20261121-1410")
+    assert check["arrangement_changed"] is True and check["not_in_view"] == [HOT]
+    assert _shelf("hour#20261121-14")["skus"][HOT]["unseen_checks"] == 2
+    assert state["arrangements"]["CAM-S01-A"]["since"] == "20261121-1410"
+
+
+@mock_aws
+def test_after_a_gap_the_same_place_keeps_an_out_of_stock(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE,))
+    both = [("cheese145", 5), ("hot160", 3)]
+    hot = [("hot160", 3)]
+    _seen(ingest, "140010", OLD_PLACE, both)
+    _seen(ingest, "140510", OLD_PLACE, both)
+    _seen(ingest, "141010", OLD_PLACE, hot)
+    _seen(ingest, "141510", OLD_PLACE, hot)
+    _seen(ingest, "153010", OLD_PLACE + 10, hot)
+    _seen(ingest, "153510", OLD_PLACE + 10, hot)
+    _tick(ingest, now="2026-11-21T15:42:00+07:00")
+    assert _event_keys() == [f"20261121-1410#{CHEESE}#OOS"]
+    assert _shelf("state")["skus"][CHEESE]["status"] == "OOS"
+
+
+@mock_aws
+def test_moving_away_and_back_makes_no_depleted_or_restock(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE,))
+    _seen(ingest, "140010", OLD_PLACE, [("cheese145", 6)])
+    _seen(ingest, "140510", OLD_PLACE, [("cheese145", 6)])
+    _seen(ingest, "141010", NEW_PLACE, [("cheese145", 2), ("hot160", 3)])
+    _seen(ingest, "141510", NEW_PLACE, [("cheese145", 2), ("hot160", 3)])
+    _seen(ingest, "142010", OLD_PLACE, [("cheese145", 6)])
+    _seen(ingest, "142510", OLD_PLACE, [("cheese145", 6)])
+    _tick(ingest, now="2026-11-21T14:32:00+07:00")
+    assert _event_keys() == []
+
+
+@mock_aws
+def test_a_product_seen_again_after_a_move_comes_back_without_an_event(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _display_moves(ingest)
+    both = [("cheese145", 5), ("hot160", 4)]
+    _seen(ingest, "142010", NEW_PLACE, both)
+    _seen(ingest, "142510", NEW_PLACE, both)
+    _tick(ingest, now="2026-11-21T14:32:00+07:00")
+    hot = _shelf("state")["skus"][HOT]
+    assert hot["in_view"] is True and hot["L"] == 4 and not hot.get("not_in_view_since")
+    assert _event_keys() == []
+
+
+@mock_aws
+def test_a_product_out_of_stock_when_the_display_moves_keeps_zero_as_last_seen(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    both = [("cheese145", 5), ("hot160", 3)]
+    cheese = [("cheese145", 5)]
+    _seen(ingest, "140010", OLD_PLACE, both)
+    _seen(ingest, "140510", OLD_PLACE, both)
+    _seen(ingest, "141010", OLD_PLACE, cheese)
+    _seen(ingest, "141510", OLD_PLACE, cheese)
+    _seen(ingest, "142010", NEW_PLACE, cheese)
+    _seen(ingest, "142510", NEW_PLACE, cheese)
+    _tick(ingest, now="2026-11-21T14:32:00+07:00")
+    hot = _shelf("state")["skus"][HOT]
+    assert (hot["in_view"], hot["last_seen_units"], hot.get("status")) == (False, 0, None)
+    assert _event_keys() == [f"20261121-1410#{HOT}#OOS"]
+
+
+@mock_aws
+def test_checks_outside_opening_hours_do_not_set_the_arrangement(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(open_time="14:10", close_time="22:00", expected=(CHEESE,))
+    cheese = [("cheese145", 5)]
+    _seen(ingest, "140010", NEW_PLACE, cheese)
+    _seen(ingest, "140510", NEW_PLACE, cheese)
+    _seen(ingest, "141010", OLD_PLACE, cheese)
+    _seen(ingest, "141510", OLD_PLACE, cheese)
+    _tick(ingest)
+    assert all(
+        not (_shelf(f"check#20261121-{b}") or {}).get("arrangement_changed") for b in ("1400", "1405", "1410", "1415")
+    )
+    assert _shelf("state")["arrangements"]["CAM-S01-A"]["since"] == "20261121-1410"
+
+
+@mock_aws
+def test_a_move_across_a_break_is_found_at_the_first_measured_check_after_it(monkeypatch: pytest.MonkeyPatch):
+    # The shelf goes unmeasured for more than GAP_MINUTES (the hub off, then a sheet over it) and the display is
+    # moved meanwhile: the first measured check after the break is compared with the last one before it
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    both = [("cheese145", 5), ("hot160", 3)]
+    _seen(ingest, "140010", OLD_PLACE, both)
+    _seen(ingest, "140510", OLD_PLACE, both)
+    _ingest(ingest, "CAM-S01-A", "143010", [], display_visible=False)  # nothing in view: not measured
+    _ingest(ingest, "CAM-S01-A", "143510", [], display_visible=False)
+    _seen(ingest, "150010", NEW_PLACE, [("cheese145", 5)])
+    _seen(ingest, "150510", NEW_PLACE, [("cheese145", 5)])
+    _tick(ingest, now="2026-11-21T15:12:00+07:00")
+    for bucket in ("1405", "1430", "1435"):
+        assert not _shelf(f"check#20261121-{bucket}").get("arrangement_changed")
+    assert _shelf("check#20261121-1430")["measurable"] is False
+    check = _shelf("check#20261121-1500")
+    assert check["arrangement_changed"] is True and check["not_in_view"] == [HOT]
+    assert _view(HOT) == {
+        "in_view": False,
+        "not_in_view_since": "20261121-1500",
+        "last_seen_units": 3,
+        "last_seen_at": "20261121-1405",
+    }
+    state = _shelf("state")
+    assert state["skus"][CHEESE]["in_view"] is True and state["skus"][CHEESE]["L"] == 5
+    assert state["arrangements"]["CAM-S01-A"]["since"] == "20261121-1500"
+    assert _event_keys() == []
+
+
+@mock_aws
+def test_a_recompute_finds_the_same_moves_as_the_tick(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _display_moves(ingest)
+    _tick(ingest)
+    view_keys = ("in_view", "not_in_view_since", "last_seen_units", "last_seen_at")
+    before = {k: _shelf("state")["skus"][HOT][k] for k in view_keys}
+    events = _event_keys()
+    _shelf_plan(expected=(CHEESE, HOT), shelf_recompute_requested_at="2026-11-21T14:22:30+07:00")
+    _tick(ingest)
+    store = _table("test-store-list").get_item(Key={"store_id": "DEMO-S01"})["Item"]
+    assert "shelf_recompute_requested_at" not in store
+    assert {k: _shelf("state")["skus"][HOT][k] for k in view_keys} == before
+    assert _event_keys() == events == []
+    assert _shelf("check#20261121-1410")["arrangement_changed"] is True
+    assert _shelf("state")["arrangements"]["CAM-S01-A"]["since"] == "20261121-1410"
+
+
+@mock_aws
+def test_a_recompute_finds_a_move_in_checks_older_than_the_captures_kept(monkeypatch: pytest.MonkeyPatch):
+    # spec 7.9: checks whose captures are gone are replayed from their stored check# items, which keep where the
+    # cans stood (positions) and which products each camera saw surely (confident_by_camera)
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _display_moves(ingest)
+    _tick(ingest)
+    fields = ("positions", "confident_by_camera", "captures_zone")
+    stored = {k: _shelf("check#20261121-1410")[k] for k in fields}
+    captures = _table("test-captures")
+    for item in captures.scan()["Items"]:  # nine days on, the captures of 21/11 have expired
+        captures.delete_item(Key={"camera_id": item["camera_id"], "capture_id": item["capture_id"]})
+    _shelf_plan(expected=(CHEESE, HOT), shelf_recompute_requested_at="2026-11-30T14:20:00+07:00")
+    _tick(ingest, now="2026-11-30T14:22:00+07:00")
+    store = _table("test-store-list").get_item(Key={"store_id": "DEMO-S01"})["Item"]
+    assert "shelf_recompute_requested_at" not in store
+    replayed = _shelf("check#20261121-1410")
+    assert replayed["arrangement_changed"] is True and replayed["not_in_view"] == [HOT]
+    assert {k: replayed[k] for k in fields} == stored
+    assert _view(HOT) == {
+        "in_view": False,
+        "not_in_view_since": "20261121-1410",
+        "last_seen_units": 3,
+        "last_seen_at": "20261121-1405",
+    }
+    cheese = _shelf("state")["skus"][CHEESE]
+    assert cheese["in_view"] is True and cheese["L"] == 5  # seen surely at the new place: counted on
+    assert _event_keys() == []
+
+
 PLAN_PATH = "/v1/stores/DEMO-S01/shelf-plan"
 
 
@@ -1078,6 +1655,46 @@ def test_shelf_plan_starts_as_the_suggestion(monkeypatch: pytest.MonkeyPatch):
     assert status == 200 and body["source"] == "suggested"
     assert body["expected_skus"] == [CHEESE] == [s["sku_id"] for s in body["suggested"]]
     assert body["suggested"][0]["last_seen"] == "2026-11-21"
+
+
+OREO = "Oreo Original 137g"
+OREO_ROW = {
+    "sku_id": OREO,
+    "sku_name_vi": OREO,
+    "model_alias": "oreo137",
+    "brand": "Oreo",
+    "manufacturer": "Mondelez",
+    "category": "Biscuits",
+    "subcategory": "Sandwich Cookies",
+}
+
+
+@mock_aws
+def test_a_product_imported_into_the_sku_master_is_counted_under_its_row(monkeypatch: pytest.MonkeyPatch):
+    """A model label only the SKU Master names, not the built-in alias table: its units land on that row, so the
+    website lists one product with its count, not a second row named after the label."""
+    api, ingest = _backend(monkeypatch)
+    assert _call(api, "POST", "/v1/imports/sku-master", groups="team_admin", body={"items": [OREO_ROW]})[0] == 200
+    _ingest(ingest, "CAM-S01-A", "140700", [("oreo137", 3)])
+    stock = {i["sku_id"]: int(i["unit_count"]) for i in _table("test-latest-stock").scan()["Items"]}
+    assert stock == {OREO: 3}
+    _, body = _call(api, "GET", "/v1/products")
+    assert {p["sku_id"]: p["unit_count"] for p in body["items"] if p["unit_count"]} == {OREO: 3}
+
+
+@mock_aws
+def test_a_product_imported_into_the_sku_master_is_suggested_once_seen_clearly(monkeypatch: pytest.MonkeyPatch):
+    """The shelf tick names boxes by the same table as ingest: clear boxes of a label only the SKU Master names make
+    its product a suggestion for the shelf plan."""
+    api, ingest = _backend(monkeypatch)
+    _at(api, monkeypatch, "2026-11-21T15:00:00+07:00")
+    assert _call(api, "POST", "/v1/imports/sku-master", groups="team_admin", body={"items": [OREO_ROW]})[0] == 200
+    _shelf_plan(expected=())
+    for hhmmss in ("140010", "140510"):
+        _ingest(ingest, "CAM-S01-A", hhmmss, [("oreo137", 1)], display_visible=True)
+    _tick(ingest)
+    _, plan = _call(api, "GET", PLAN_PATH)
+    assert [s["sku_id"] for s in plan["suggested"]] == [OREO]
 
 
 @mock_aws
@@ -1220,6 +1837,163 @@ def test_kpi_on_shelf_units_follow_the_category_and_store_filters(monkeypatch: p
     assert _kpi(api, store_id="DEMO-S01", category="Snacks")["total_on_shelf_units"] == 3
 
 
+def _hot_not_in_view(api, ingest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan Cheese + Hot; the display moves at 14:10 and Hot's place leaves the frame (its row still holds 3)."""
+    _at(api, monkeypatch, "2026-11-21T14:22:00+07:00")
+    _shelf_plan(expected=(CHEESE, HOT))
+    _seen(ingest, "140010", OLD_PLACE, [("cheese145", 5), ("hot160", 3)])
+    _seen(ingest, "140510", OLD_PLACE, [("cheese145", 5), ("hot160", 3)])
+    _tick(ingest, now="2026-11-21T14:12:00+07:00")
+    _seen(ingest, "141010", NEW_PLACE, [("cheese145", 5)])
+    _seen(ingest, "141510", NEW_PLACE, [("cheese145", 5)])
+    _tick(ingest)
+
+
+def _products(api) -> dict[str, dict]:
+    return {p["sku_id"]: p for p in _call(api, "GET", "/v1/products", groups="datagent")[1]["items"]}
+
+
+@mock_aws
+def test_products_say_not_in_view_with_since_and_last_seen(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _hot_not_in_view(api, ingest, monkeypatch)
+    items = _products(api)
+    assert items[HOT]["stock_status"] == "NOT_IN_VIEW"
+    assert items[HOT]["not_in_view"] == {
+        "since": "2026-11-21T14:10:00+07:00",
+        "last_units": 3,
+        "last_at": "2026-11-21T14:05:00+07:00",
+    }
+    assert items[CHEESE]["stock_status"] == "IN_STOCK" and "not_in_view" not in items[CHEESE]
+
+
+@mock_aws
+def test_products_not_in_view_read_failure_leaves_the_list_answering(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _hot_not_in_view(api, ingest, monkeypatch)
+
+    class Broken:
+        def Table(self, _name):  # noqa: N802 - boto3's name
+            return self
+
+        def get_item(self, **_kw):
+            raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "x"}}, "GetItem")
+
+    assert api._shelf_states(Broken(), [{"store_id": "DEMO-S01"}]) == {}
+    assert api._not_in_view_by_store(Broken(), [{"store_id": "DEMO-S01"}]) == {}
+
+
+@mock_aws
+def test_a_product_in_view_at_one_store_is_not_marked_not_in_view(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+
+    def gone(since, units):
+        return {"in_view": False, "not_in_view_since": since, "last_seen_units": units, "last_seen_at": "20261121-1355"}
+
+    states = {
+        "A": {"skus": {"X": gone("20261121-1400", 1), "Y": gone("20261121-1400", 2), "Z": gone("20261121-1410", 4)}},
+        "B": {"skus": {"X": {"in_view": True}, "Y": gone("20261121-1420", 7)}},
+    }
+    by_store = {
+        s: {k: api.shelf.view_of(v) for k, v in st["skus"].items() if api.shelf.view_of(v)} for s, st in states.items()
+    }
+    merged = api._merge_not_in_view(by_store, states)
+    assert set(merged) == {"Y", "Z"}  # X is in view at B
+    assert merged["Y"]["last_units"] == 7  # the store with the newest "since"
+
+
+@mock_aws
+def test_kpi_on_shelf_units_leave_out_products_not_in_view(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _hot_not_in_view(api, ingest, monkeypatch)
+    assert _products(api)[HOT]["unit_count"] == 3  # the row still holds the last count
+    assert _kpi(api)["total_on_shelf_units"] == 5
+    assert _kpi(api, store_id="DEMO-S01")["total_on_shelf_units"] == 5
+    assert _kpi(api, category="Snacks")["total_on_shelf_units"] == 5
+
+
+@mock_aws
+def test_oos_now_does_not_count_a_product_not_in_view(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _at(api, monkeypatch, "2026-11-21T14:32:00+07:00")
+    _shelf_plan(expected=(CHEESE, HOT))
+    both = [("cheese145", 5), ("hot160", 3)]
+    cheese = [("cheese145", 5)]
+    _seen(ingest, "140010", OLD_PLACE, both)
+    _seen(ingest, "140510", OLD_PLACE, both)
+    _seen(ingest, "141010", OLD_PLACE, cheese)
+    _seen(ingest, "141510", OLD_PLACE, cheese)
+    _seen(ingest, "142010", NEW_PLACE, cheese)
+    _seen(ingest, "142510", NEW_PLACE, cheese)
+    _tick(ingest, now="2026-11-21T14:32:00+07:00")
+    assert _kpi(api)["oos_now"]["count"] == 0
+    assert _products(api)[HOT]["stock_status"] == "NOT_IN_VIEW"
+
+
+def _stored_check(bucket: str, counts: dict[str, int], x: int) -> None:
+    """A measured check# item as the tick stores it: CAM-S01-A's cans stood at x, each product counted seen surely."""
+    sure = sorted(counts)
+    _put_shelf(
+        f"check#{bucket}",
+        bucket=bucket,
+        counts=counts,
+        captures=1,
+        captures_visible=1,
+        cameras=["CAM-S01-A"],
+        confident_skus=sure,
+        confident_by_camera={"CAM-S01-A": sure},
+        positions={"CAM-S01-A": [x, 60]},
+        captures_zone=int(x == OLD_PLACE),
+        measurable=True,
+    )
+
+
+@mock_aws
+def test_a_recompute_long_after_a_move_keeps_a_product_not_in_view(monkeypatch: pytest.MonkeyPatch):
+    # A plan saved more than RECOMPUTE_DAYS after a move, Hot's tray still out of frame: the move is older than every
+    # check replayed, so Hot stays not in view as stored (as `since` is kept). Started again in view, its empty place
+    # would read Out of stock (spec 3).
+    api, ingest = _backend(monkeypatch)
+    _hot_not_in_view(api, ingest, monkeypatch)  # the display moves on 21/11 at 14:10
+    for minute in ("1400", "1405", "1410"):
+        _stored_check(f"20261207-{minute}", {CHEESE: 5}, NEW_PLACE)  # 16 days on, Cheese is still all there is
+    _shelf_plan(expected=(CHEESE, HOT), shelf_recompute_requested_at="2026-12-07T14:20:00+07:00")
+    _tick(ingest, now="2026-12-07T14:22:00+07:00")  # replays 22/11 to 07/12
+    assert _view(HOT) == {
+        "in_view": False,
+        "not_in_view_since": "20261121-1410",
+        "last_seen_units": 3,
+        "last_seen_at": "20261121-1405",
+    }
+    assert "status" not in _shelf("state")["skus"][HOT]
+    assert _shelf("check#20261207-1410")["not_in_view"] == [HOT]
+    assert _event_keys() == []
+    _at(api, monkeypatch, "2026-12-07T14:22:00+07:00")
+    assert _products(api)[HOT]["stock_status"] == "NOT_IN_VIEW"
+    assert _kpi(api)["oos_now"]["count"] == 0
+    _shelf_plan(expected=(CHEESE,), shelf_recompute_requested_at="2026-12-07T14:21:00+07:00")
+    _tick(ingest, now="2026-12-07T14:23:00+07:00")
+    assert HOT not in _shelf("state")["skus"]  # taken off the plan: nothing of it is carried
+
+
+@mock_aws
+def test_a_product_kept_not_in_view_by_a_recompute_comes_back_when_seen_surely(monkeypatch: pytest.MonkeyPatch):
+    # what a recompute carries is the usual not-in-view state: a sure sighting in a measured check brings Hot back,
+    # fresh and with no event
+    api, ingest = _backend(monkeypatch)
+    _hot_not_in_view(api, ingest, monkeypatch)
+    _stored_check("20261207-1400", {CHEESE: 5}, NEW_PLACE)
+    _stored_check("20261207-1405", {CHEESE: 5, HOT: 4}, NEW_PLACE)
+    _stored_check("20261207-1410", {CHEESE: 5, HOT: 4}, NEW_PLACE)
+    _shelf_plan(expected=(CHEESE, HOT), shelf_recompute_requested_at="2026-12-07T14:20:00+07:00")
+    _tick(ingest, now="2026-12-07T14:22:00+07:00")
+    assert _shelf("check#20261207-1400")["not_in_view"] == [HOT]
+    assert _shelf("check#20261207-1405")["not_in_view"] == []
+    hot = _shelf("state")["skus"][HOT]
+    assert hot["in_view"] is True and hot["L"] == 4 and "not_in_view_since" not in hot
+    assert _event_keys() == []
+
+
 @mock_aws
 def test_kpi_says_whether_the_cameras_see_the_display(monkeypatch: pytest.MonkeyPatch):
     api, ingest = _backend(monkeypatch)
@@ -1270,6 +2044,50 @@ def test_a_correction_without_a_key_leaves_the_queue_item_waiting(monkeypatch: p
     assert _call(api, "POST", "/v1/corrections", groups="team_admin", body=body)[0] == 201
     (item,) = _table("test-review-queue").scan()["Items"]
     assert item["status"] == "Chờ duyệt"
+
+
+@mock_aws
+def test_a_correction_asks_for_the_frame_of_its_reading(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("hot160", 1)], with_frame=True)
+    body = {
+        "store_id": "DEMO-S01",
+        "capture_id": "CAP-S01-20261121-140010",
+        "sku_id": HOT,
+        "corrected_sku_id": CHEESE,
+        "action": "correct",
+    }
+    status, out = _call(api, "POST", "/v1/corrections", groups="field_team", body=body)
+    assert (status, out["label_request"]) == (201, "pending")
+    (saved,) = _table("test-corrections").scan()["Items"]
+    assert saved["label_request"] == "pending"
+
+
+@mock_aws
+def test_a_correction_without_a_capture_asks_for_no_frame(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    body = {"store_id": "DEMO-S01", "sku_id": HOT, "corrected_sku_id": CHEESE, "action": "correct"}
+    status, out = _call(api, "POST", "/v1/corrections", groups="field_team", body=body)
+    (saved,) = _table("test-corrections").scan()["Items"]
+    assert (status, out["label_request"]) == (201, None) and "label_request" not in saved
+
+
+@mock_aws
+def test_a_correction_that_changes_nothing_is_refused(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    for body in (
+        {
+            "store_id": "DEMO-S01",
+            "sku_id": HOT,
+            "corrected_sku_id": HOT,
+            "discrepancy_category": "None",
+            "action": "correct",
+        },
+        {"store_id": "DEMO-S01", "sku_id": HOT, "corrected_sku_id": "", "action": "correct"},
+    ):
+        status, out = _call(api, "POST", "/v1/corrections", groups="field_team", body=body)
+        assert (status, out["error"]) == (400, "NOTHING_CHANGED")
+    assert _table("test-corrections").scan()["Items"] == []
 
 
 TH_OLD = "TH true MILK Sữa Tươi Tiệt Trùng Có Đường 180ml"
@@ -1454,7 +2272,8 @@ def test_a_hidden_capture_with_rows_changes_no_stock_and_queues_nothing(monkeypa
     api, ingest = _backend(monkeypatch)
     _ingest(ingest, "CAM-S01-A", "140000", [("cheese145", 5)])
     boxes = [("cheese145", 9), ("hot160", 1)]
-    _ingest(ingest, "CAM-S01-A", "140500", boxes, flagged=("hot160",), display_visible=False)
+    phantom = [{"sku_id": "cheese145", "conf": 0.5, "box": [10, 20, 50, 80]}]  # low confidence: not "products in frame"
+    _ingest(ingest, "CAM-S01-A", "140500", boxes, detections=phantom, flagged=("hot160",), display_visible=False)
     units = _units(api)
     assert (units[CHEESE], units[HOT]) == (5, 0)
     stock = _table("test-latest-stock").get_item(Key={"store_id": "DEMO-S01", "sku_id": CHEESE})["Item"]
@@ -2747,16 +3566,13 @@ def test_the_browser_never_learns_which_version_drew_a_box(monkeypatch: pytest.M
     ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
     status, detail = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")
     assert status == 200
-    assert [(b["sku_id"], b["needs_flavour"]) for b in detail["ai_boxes"]] == [
-        ("hot160", False),
-        ("hot160", False),
-        (None, True),
-    ]
+    # blind flavours (spec 2026-11-28): the boxes both versions named hot160 show no name either
+    assert [(b["sku_id"], b["needs_flavour"]) for b in detail["ai_boxes"]] == [(None, True)] * 3
     assert all(not PRIVATE & set(b) for b in detail["ai_boxes"])
     body = {
         "verdicts": [
-            {"box_id": 1, "verdict": "correct"},
-            {"box_id": 2, "verdict": "correct"},
+            {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+            {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160"},
             {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "hot160"},
         ],
         "missed": [],
@@ -3068,3 +3884,676 @@ def test_a_request_to_put_live_a_row_left_behind_is_refused(monkeypatch: pytest.
     body = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v3"}
     status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=body)
     assert (status, answer["message"]) == (409, "Only the candidate that is running now can be put live.")
+
+
+# --- Answer keys and check sheets (operations-loop design 5.4) --------------------------------------------------
+
+ANN, BINH, ADMIN = "ann@team.vn", "binh@client.vn", "admin@team.vn"
+TWO_BOXES = [
+    {"box_id": 1, "sku_id": "hot160", "conf": 0.9, "box": [10, 20, 50, 80]},
+    {"box_id": 2, "sku_id": "cheese145", "conf": 0.9, "box": [70, 20, 50, 80]},
+]
+BOTH_RIGHT = {
+    "verdicts": [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "correct"}],
+    "missed": [],
+    "misses_checked": True,
+}
+KEY_ANSWERS = {
+    "verdicts": [
+        {"box_id": 1, "verdict": "correct"},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},
+    ],
+    "missed": [{"sku_id": "hot160", "x": 900, "y": 500}],
+    "misses_checked": True,
+}
+
+
+def _frame_to_label(hour: int, kind: str = "TRN", day: str = "21") -> str:
+    """A pending frame of DEMO-S01's camera A with two boxes; returns its audit id."""
+    audit_id = f"{kind}-CAM-S01-A-202611{day}-{hour:02d}"
+    _table("test-audits").put_item(
+        Item={
+            "store_id": "DEMO-S01",
+            "audit_id": audit_id,
+            "purpose": "scoring" if kind == "AUD" else "training",
+            "camera_id": "CAM-S01-A",
+            "capture_id": f"CAP-S01-202611{day}-{hour:02d}0700",
+            "capture_timestamp": f"2026-11-{day}T{hour:02d}:07:00+07:00",
+            "image_key": f"audits/frames/CAM-S01-A/2026-11-{day}/f{hour:02d}.jpg",
+            "model_version": "v3",
+            "pipeline": "long",
+            "display_visible": True,
+            "status": "pending",
+            "sampled_at": f"2026-11-{day}T{hour:02d}:59:00+07:00",
+            "ai_boxes_json": json.dumps(TWO_BOXES),
+            "verdicts_json": "[]",
+            "missed_json": "[]",
+        }
+    )
+    return audit_id
+
+
+def _label(api, audit_id: str, email: str, body: dict = BOTH_RIGHT, groups: str = "field_team") -> tuple[int, dict]:
+    return _call(api, "PUT", f"/v1/model/audits/{audit_id}", groups=groups, body=body, email=email)
+
+
+def _answer_key(api, hour: int = 8, by: str = ADMIN) -> str:
+    """A training frame the admin labelled with KEY_ANSWERS and marked as an answer key; returns its audit id."""
+    key_id = _frame_to_label(hour)
+    assert _label(api, key_id, by, KEY_ANSWERS, groups="team_admin")[0] == 200
+    status, out = _call(
+        api, "PUT", f"/v1/model/audits/{key_id}/answer-key", groups="team_admin", body={"on": True}, email=by
+    )
+    assert (status, out) == (200, {"audit_id": key_id, "answer_key": True})
+    return key_id
+
+
+def _nine_frames(api, email: str, groups: str = "field_team") -> None:
+    for hour in range(10, 19):
+        frame_id = f"TRN-CAM-S01-A-20261121-{hour:02d}"
+        if frame_id not in _audits():
+            _frame_to_label(hour)
+        assert _label(api, frame_id, email, groups=groups)[0] == 200
+
+
+def _sheets() -> list[dict]:
+    return [a for a in _audits().values() if a["audit_id"].startswith("CHK-")]
+
+
+def _pending(api, email: str) -> dict:
+    status, out = _call(api, "GET", "/v1/model/audits", query={"status": "pending", "days": "0"}, email=email)
+    assert status == 200
+    return out
+
+
+@mock_aws
+def test_an_admin_marks_a_frame_as_answer_key_and_the_key_keeps_its_answers(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    row = _audits()[key_id]
+    assert (row["answer_key"], row["answer_key_by"]) == (True, ADMIN) and row["answer_key_at"]
+    # blind flavours (spec 2026-11-28): the Wrong SKU on the nameless cheese145 box is stored marked blind
+    key_verdicts = [KEY_ANSWERS["verdicts"][0], {**KEY_ANSWERS["verdicts"][1], "blind": True}]
+    assert json.loads(row["key_verdicts_json"]) == key_verdicts
+    assert json.loads(row["key_missed_json"]) == KEY_ANSWERS["missed"]
+    assert _label(api, key_id, ANN)[0] == 200  # someone labels the frame again, differently
+    row = _audits()[key_id]
+    assert json.loads(row["verdicts_json"]) == BOTH_RIGHT["verdicts"]
+    assert json.loads(row["key_verdicts_json"]) == key_verdicts
+    status, out = _call(
+        api, "PUT", f"/v1/model/audits/{key_id}/answer-key", groups="team_admin", body={"on": False}, email=ADMIN
+    )
+    assert (status, out) == (200, {"audit_id": key_id, "answer_key": False})
+    row = _audits()[key_id]
+    assert not {"answer_key", "answer_key_by", "answer_key_at", "key_verdicts_json", "key_missed_json"} & set(row)
+
+
+@mock_aws
+def test_only_an_admin_marks_an_answer_key(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    frame_id = _frame_to_label(8)
+    assert _label(api, frame_id, ANN)[0] == 200
+    for groups in ("field_team", "datagent"):
+        status, _ = _call(
+            api, "PUT", f"/v1/model/audits/{frame_id}/answer-key", groups=groups, body={"on": True}, email=ANN
+        )
+        assert status == 403
+    assert "answer_key" not in _audits()[frame_id]
+
+
+@mock_aws
+def test_a_pending_frame_cannot_be_an_answer_key(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    frame_id = _frame_to_label(8)
+    status, out = _call(
+        api, "PUT", f"/v1/model/audits/{frame_id}/answer-key", groups="team_admin", body={"on": True}, email=ADMIN
+    )
+    assert (status, out["error"], out["message"]) == (
+        400,
+        "NOT_A_KEY_FRAME",
+        "Only a labelled frame can be an answer key.",
+    )
+    assert _call(api, "PUT", "/v1/model/audits/TRN-NOPE/answer-key", groups="team_admin", body={"on": True})[0] == 404
+
+
+@mock_aws
+def test_the_tenth_frame_is_a_check_only_in_my_queue(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    for hour in range(10, 18):
+        assert _label(api, _frame_to_label(hour), ANN)[0] == 200
+    assert _sheets() == []  # eight frames: not yet
+    assert _label(api, _frame_to_label(18), ANN)[0] == 200
+    (sheet,) = _sheets()
+    assert (sheet["check_of"], sheet["assigned_to"], sheet["status"]) == (key_id, ANN, "pending")
+    mine = _pending(api, ANN)
+    assert [(i["audit_id"], i["purpose"], i["n_boxes"]) for i in mine["items"]] == [(sheet["audit_id"], "training", 2)]
+    assert mine["counts"]["pending"] == 1
+    theirs = _pending(api, BINH)
+    assert theirs["items"] == [] and theirs["counts"]["pending"] == 0
+    path = f"/v1/model/audits/{sheet['audit_id']}"
+    assert _call(api, "GET", path, email=BINH)[0] == 404
+    assert _label(api, sheet["audit_id"], BINH)[0] == 404
+    assert _call(api, "POST", f"{path}/skip", body={"reason": "blurry"}, email=BINH)[0] == 404
+    assert _audits()[sheet["audit_id"]]["status"] == "pending"
+
+
+@mock_aws
+def test_the_browser_never_learns_a_frame_is_a_check(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api)
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    status, view = _call(api, "GET", f"/v1/model/audits/{sheet['audit_id']}", email=ANN)
+    assert status == 200
+    assert [b["box_id"] for b in view["ai_boxes"]] == [1, 2] and view["verdicts"] == [] and view["missed"] == []
+    assert view["purpose"] == "training" and view["status"] == "pending"
+    told = {"check_of", "assigned_to", "answer_key", "answer_key_by", "answer_key_at", "key_verdicts", "key_missed"}
+    assert not told & set(view)
+    status, saved = _label(api, sheet["audit_id"], ANN)
+    assert status == 200 and not told & set(saved)
+    assert _pending(api, ANN)["items"] == []  # answered: it left the queue like any frame
+
+
+@mock_aws
+def test_a_labeller_with_no_key_left_gets_no_check_and_the_save_still_works(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api, by=ANN)  # the only key is a frame Ann labelled and marked herself
+    _nine_frames(api, ANN, groups="team_admin")
+    assert _sheets() == []
+    _nine_frames(api, BINH)  # the same key suits someone else
+    (sheet,) = _sheets()
+    assert sheet["assigned_to"] == BINH
+
+
+@mock_aws
+def test_saving_a_check_leaves_the_key_and_the_model_numbers_alone(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    scored = _frame_to_label(9, kind="AUD")
+    assert _label(api, scored, ADMIN, groups="team_admin")[0] == 200
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    key_before = _audits()[key_id]
+    _, summary_before = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
+    assert summary_before["n_audits"] == 1
+    assert _label(api, sheet["audit_id"], ANN)[0] == 200  # Ann calls both boxes right; the key says box 2 is wrong
+    rows = _audits()
+    assert rows[key_id] == key_before
+    done = rows[sheet["audit_id"]]
+    assert (done["status"], done["labeled_by"]) == ("done", ANN)
+    assert json.loads(done["verdicts_json"]) == BOTH_RIGHT["verdicts"]
+    assert _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1] == summary_before
+    assert len(_sheets()) == 1  # answering a check is not one of the nine frames towards the next
+
+
+@mock_aws
+def test_a_check_cannot_be_made_an_answer_key(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api)
+    second_admin = "lead@team.vn"
+    _nine_frames(api, second_admin, groups="team_admin")
+    (sheet,) = _sheets()
+    assert _label(api, sheet["audit_id"], second_admin, groups="team_admin")[0] == 200
+    status, out = _call(
+        api,
+        "PUT",
+        f"/v1/model/audits/{sheet['audit_id']}/answer-key",
+        groups="team_admin",
+        body={"on": True},
+        email=second_admin,
+    )
+    assert (status, out["error"], out["message"]) == (400, "NOT_A_KEY_FRAME", "This frame cannot be an answer key.")
+
+
+def _labellers(api, groups: str = "team_admin", email: str = ADMIN) -> tuple[int, dict]:
+    return _call(api, "GET", "/v1/model/labellers", groups=groups, email=email)
+
+
+@mock_aws
+def test_only_an_admin_sees_the_agreement(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api)
+    for groups in ("field_team", "datagent"):
+        status, out = _labellers(api, groups=groups, email=ANN)
+        assert status == 403 and "rows" not in out
+    status, out = _labellers(api)
+    assert (status, out["rows"], out["check_every"]) == (200, [], 10)
+
+
+@mock_aws
+def test_a_labeller_who_follows_the_models_wrong_name_scores_lower(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    _, before = _labellers(api)
+    assert before["rows"] == []  # the sheet waits: nothing to measure yet
+    assert [(k["audit_id"], k["answer_key_by"], k["sheets_done"], k["sheets_pending"]) for k in before["keys"]] == [
+        (key_id, ADMIN, 0, 1)
+    ]
+    assert _label(api, sheet["audit_id"], ANN)[0] == 200  # both boxes "right", no missed unit marked
+    _, out = _labellers(api)
+    (row,) = out["rows"]
+    # the key: box 1 right, box 2 is Original, one Hot can missed. Ann agrees on box 1 only: 1 of 3 units
+    assert (row["labeller"], row["frames"], row["units"], row["agree"]) == (ANN, 1, 3, 1)
+    assert row["agreement"] == pytest.approx(1 / 3) and re.fullmatch(r"\d{4}-W\d{2}", row["week"])
+    assert [(k["sheets_done"], k["sheets_pending"]) for k in out["keys"]] == [(1, 0)]
+
+
+@mock_aws
+def test_agreement_is_measured_against_the_key_as_it_was_marked(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    assert _label(api, sheet["audit_id"], ANN, KEY_ANSWERS)[0] == 200  # the very answers of the key
+    assert _label(api, key_id, BINH)[0] == 200  # later someone labels the key frame again, another way
+    (row,) = _labellers(api)[1]["rows"]
+    assert (row["labeller"], row["units"], row["agree"], row["agreement"]) == (ANN, 3, 3, 1.0)
+
+
+@mock_aws
+def test_a_sheet_of_a_frame_that_is_no_longer_a_key_is_not_measured(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    assert _label(api, sheet["audit_id"], ANN)[0] == 200
+    off = _call(
+        api, "PUT", f"/v1/model/audits/{key_id}/answer-key", groups="team_admin", body={"on": False}, email=ADMIN
+    )
+    assert off[0] == 200
+    assert _labellers(api)[1] == {"rows": [], "keys": [], "check_every": 10, "without_key": [ADMIN, ANN]}
+
+
+# --- "Your labels" on the Model page: what a labeller did, and whether a live version was trained with it -------
+
+
+def _my_labels(api, email: str, groups: str = "field_team") -> tuple[int, dict]:
+    return _call(api, "GET", "/v1/model/my-labels", groups=groups, email=email)
+
+
+@mock_aws
+def test_my_labels_counts_only_my_frames_and_never_a_check(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api)  # the admin: one training frame, two boxes, one missed unit
+    assert _label(api, _frame_to_label(9, kind="AUD"), ANN, KEY_ANSWERS)[0] == 200  # Ann: one scoring frame
+    _nine_frames(api, ANN)  # Ann: nine training frames of two boxes, no missed unit
+    (sheet,) = _sheets()
+    assert _label(api, sheet["audit_id"], ANN, KEY_ANSWERS)[0] == 200  # her check: two boxes and a mark, not counted
+    status, out = _my_labels(api, ANN)
+    assert status == 200
+    assert out == {
+        "teaching": {"frames": 9, "boxes": 18, "missed": 0},
+        "scoring": {"frames": 1, "boxes": 2, "missed": 1},
+        "in_live_version": None,
+    }
+    assert _my_labels(api, ADMIN, groups="team_admin")[1]["teaching"] == {"frames": 1, "boxes": 2, "missed": 1}
+    zero = {"frames": 0, "boxes": 0, "missed": 0}
+    assert _my_labels(api, BINH)[1] == {"teaching": zero, "scoring": zero, "in_live_version": None}
+
+
+@mock_aws
+def test_my_labels_name_the_live_version_once_it_was_trained_with_labels(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    versions = _table("test-model-versions")
+    versions.put_item(Item={"camera_id": "CAM-S01-A", "version_id": "#state", "live": "slide-v4", "previous": "v3"})
+    live = {
+        "camera_id": "CAM-S01-A",
+        "version_id": "slide-v4",
+        "status": "live",
+        "created_at": "2026-12-08T10:00:00+07:00",
+    }
+    versions.put_item(Item=live)
+    assert _label(api, _frame_to_label(10), ANN)[0] == 200
+    assert _my_labels(api, ANN)[1]["in_live_version"] is None  # live, but not trained with people's labels
+    versions.put_item(Item={**live, "decided_at": "2026-12-10T09:00:00+07:00", "label_frames": 60, "labellers": 3})
+    assert _my_labels(api, ANN)[1]["in_live_version"] == {
+        "version_id": "slide-v4",
+        "live_since": "2026-12-10T09:00:00+07:00",
+        "label_frames": 60,
+    }
+
+
+@mock_aws
+def test_a_viewer_has_no_labels_route(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    assert _my_labels(api, "viewer@client.vn", groups="datagent")[0] == 403
+
+
+# --- Review fixes: a check must read like any frame, and the admin must be told when checks stop ----------------
+
+
+@mock_aws
+def test_what_sets_a_sampled_frame_apart_from_a_check_is_not_sent_to_the_browser(monkeypatch: pytest.MonkeyPatch):
+    """Every training frame the hourly rule makes carries picked_by; a check sheet never does."""
+    api, ingest = _backend(monkeypatch)
+    _two_frames_at_14(ingest)
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert _audits()[TRN_14]["picked_by"] == "random"
+    status, view = _call(api, "GET", f"/v1/model/audits/{TRN_14}", email=ANN)
+    assert status == 200 and not {"picked_by", "correction_id"} & set(view)
+
+
+@mock_aws
+def test_a_check_joins_the_queue_as_its_newest_frame_not_as_its_oldest(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api)  # the key's frame was taken at 08:07, before every frame Ann labels
+    _nine_frames(api, ANN)
+    waiting = [_frame_to_label(19), _frame_to_label(20)]
+    (sheet,) = _sheets()
+    items = {i["audit_id"]: i for i in _pending(api, ANN)["items"]}
+    assert set(items) == {sheet["audit_id"], *waiting}
+    assert items[sheet["audit_id"]]["capture_timestamp"] < min(items[w]["capture_timestamp"] for w in waiting)
+    # queue_at is when the frame entered the queue: the order the labeller gets frames in
+    assert items[waiting[0]]["queue_at"] == "2026-11-21T19:59:00+07:00"
+    assert items[sheet["audit_id"]]["queue_at"] > max(items[w]["queue_at"] for w in waiting)
+
+
+@mock_aws
+def test_a_check_of_a_scoring_frame_reads_as_one_and_is_never_scored(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _frame_to_label(9, kind="AUD")
+    assert _label(api, key_id, ADMIN, KEY_ANSWERS, groups="team_admin")[0] == 200
+    on = _call(api, "PUT", f"/v1/model/audits/{key_id}/answer-key", groups="team_admin", body={"on": True}, email=ADMIN)
+    assert on[0] == 200
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    (item,) = _pending(api, ANN)["items"]
+    assert (item["audit_id"], item["purpose"]) == (sheet["audit_id"], "scoring")
+    _, before = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
+    assert before["n_audits"] == 1
+    assert _label(api, sheet["audit_id"], ANN)[0] == 200  # Ann's answers differ from the key's
+    assert _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1] == before
+
+
+@mock_aws
+def test_the_check_is_made_from_the_newest_key_that_suits(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api, hour=7)
+    newest = _answer_key(api, hour=9)
+    _answer_key(api, hour=8)
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    assert sheet["check_of"] == newest
+
+
+@mock_aws
+def test_the_admin_is_told_who_has_no_answer_key_left(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _answer_key(api)
+    assert _labellers(api)[1]["without_key"] == [ADMIN]  # the admin cannot be checked on a key they made
+    assert _label(api, _frame_to_label(19), BINH)[0] == 200
+    assert _labellers(api)[1]["without_key"] == [ADMIN]  # Binh can still be given the key
+    _nine_frames(api, ANN)
+    assert len(_sheets()) == 1  # Ann got the only key: none is left for her next check
+    assert _labellers(api)[1]["without_key"] == [ADMIN, ANN]
+
+
+# --- Products in frame keep the numbers going; nothing is counted down after a move or while not in view ---
+
+
+def _hot_row() -> dict:
+    return _table("test-latest-stock").get_item(Key={"store_id": "DEMO-S01", "sku_id": HOT})["Item"]
+
+
+def _cheese_and_hot_at_the_old_place(ingest) -> None:
+    both = [("cheese145", 5), ("hot160", 3)]
+    _seen(ingest, "140010", OLD_PLACE, both)
+    _seen(ingest, "140510", OLD_PLACE, both)
+
+
+def _moved_and_ticked(ingest) -> None:
+    """The tick knows the old place, the display moves, and the next tick finds Hot not in view at the new place."""
+    _cheese_and_hot_at_the_old_place(ingest)
+    _tick(ingest, now="2026-11-21T14:12:00+07:00")
+    _seen(ingest, "141010", NEW_PLACE, [("cheese145", 5)])
+    _seen(ingest, "141510", NEW_PLACE, [("cheese145", 5)])
+    _tick(ingest, now="2026-11-21T14:22:00+07:00")
+
+
+@mock_aws
+def test_a_capture_with_products_away_from_the_zone_updates_the_shelf_numbers(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _seen(ingest, "140010", NEW_PLACE, [("cheese145", 5)])  # the zone check fails, five sure boxes elsewhere
+    assert _units(api)[CHEESE] == 5
+    assert _shelf("display#CAM-S01-A")["visible"] is True
+
+
+@mock_aws
+def test_no_count_down_right_after_a_move(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _cheese_and_hot_at_the_old_place(ingest)
+    _tick(ingest, now="2026-11-21T14:12:00+07:00")  # the state knows the old place
+    _seen(ingest, "141010", NEW_PLACE, [("cheese145", 5)])  # moved, and the next tick has not seen it yet
+    assert _hot_row()["recent_counts"] == [3, 3]
+    cheese = _table("test-latest-stock").get_item(Key={"store_id": "DEMO-S01", "sku_id": CHEESE})["Item"]
+    assert cheese["recent_counts"] == [5, 5, 5]  # what is in view is still counted
+
+
+@mock_aws
+def test_a_product_not_in_view_is_not_counted_down(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _moved_and_ticked(ingest)  # Hot is not in view, the arrangement is at the new place
+    assert _shelf("state")["skus"][HOT]["in_view"] is False
+    _seen(ingest, "142010", NEW_PLACE, [("cheese145", 5)])
+    assert _hot_row()["recent_counts"] == [3, 3]
+    assert _hot_row()["capture_id"] == "CAP-S01-20261121-140510"
+    cheese = _table("test-latest-stock").get_item(Key={"store_id": "DEMO-S01", "sku_id": CHEESE})["Item"]
+    assert cheese["capture_id"] == "CAP-S01-20261121-142010"  # what is in view is counted
+
+
+@mock_aws
+def test_a_late_capture_from_the_old_place_counts_nothing_down(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT))
+    _moved_and_ticked(ingest)  # the arrangement is at the new place
+    _seen(ingest, "140830", OLD_PLACE, [("cheese145", 5)])  # a late capture of the old place, without Hot
+    assert _hot_row()["recent_counts"] == [3, 3]
+
+
+@mock_aws
+def test_training_frames_come_from_captures_that_see_products_away_from_the_zone(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    five = [("cheese145", 5)]
+    for t in ("140700", "141200"):
+        _ingest(
+            ingest,
+            "CAM-S01-A",
+            t,
+            five,
+            detections=_sure_at(NEW_PLACE, five),
+            with_frame=True,
+            display_visible=False,
+        )
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    a = _audits()
+    assert set(a) == {AUDIT_14, TRN_14}
+
+
+@mock_aws
+def test_a_frame_request_for_a_capture_that_sees_products_away_from_the_zone_is_served(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    five = [("hot160", 5)]
+    _ingest(
+        ingest,
+        "CAM-S01-A",
+        "130500",
+        five,
+        detections=_sure_at(NEW_PLACE, five),
+        with_frame=True,
+        display_visible=False,
+    )
+    _two_frames_at_14(ingest)
+    cid = _correct(api, "CAP-S01-20261121-130500")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    trn = _audits()[TRN_14]
+    assert (trn["capture_id"], trn["picked_by"], trn["correction_id"]) == ("CAP-S01-20261121-130500", "correction", cid)
+    assert _corrections()[cid]["label_request"] == "queued"
+
+
+# --- Blind flavours (spec 2026-11-28-blind-flavour-labels-design) ---------------------------------------------------
+
+SLIDE = ["cheese145", "hot160", "original145", "sourcream150"]  # the Slide flavours, in product-name order
+NO_MISSES = {"missed": [], "misses_checked": True}
+
+
+@mock_aws
+def test_a_slide_box_reaches_the_browser_without_its_name(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)  # two hot160 boxes
+    status, detail = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")
+    assert status == 200
+    # the exact keys: none of them carries the model's name
+    assert detail["ai_boxes"] == [
+        {
+            "box_id": 1,
+            "sku_id": None,
+            "conf": 0.9,
+            "box": [10, 20, 50, 80],
+            "needs_flavour": True,
+            "look_alikes": SLIDE,
+        },
+        {
+            "box_id": 2,
+            "sku_id": None,
+            "conf": 0.9,
+            "box": [70, 20, 50, 80],
+            "needs_flavour": True,
+            "look_alikes": SLIDE,
+        },
+    ]
+    assert detail["verdicts"] == []
+
+
+@mock_aws
+def test_a_picked_flavour_is_stored_as_right_or_wrong_and_marked_blind(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    picks = [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},
+    ]
+    status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body={"verdicts": picks, **NO_MISSES})
+    assert status == 200
+    assert json.loads(_audits()[AUDIT_14]["verdicts_json"]) == [
+        {"box_id": 1, "verdict": "correct", "blind": True},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
+    ]
+    # opened again, each box shows the flavour that was picked
+    assert saved["verdicts"] == [{**picks[0], "blind": True}, {**picks[1], "blind": True}]
+
+
+@mock_aws
+def test_a_skipped_frame_does_not_carry_the_name_either(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    status, skipped = _call(api, "POST", f"/v1/model/audits/{AUDIT_14}/skip", body={"reason": "blocked"})
+    assert status == 200 and [b["sku_id"] for b in skipped["ai_boxes"]] == [None, None]
+
+
+@mock_aws
+def test_a_th_box_keeps_its_name(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest, counts=(("TMP-MLK-TH-00", 2),))  # the two TH 180ml are one product since 26/11
+    boxes = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")[1]["ai_boxes"]
+    assert [(b["sku_id"], "needs_flavour" in b, "look_alikes" in b) for b in boxes] == [
+        ("TMP-MLK-TH-00", False, False)
+    ] * 2
+
+
+@mock_aws
+def test_with_blind_flavours_off_the_browser_sees_names_as_before(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LABEL_BLIND_FLAVOURS", "0")
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    boxes = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")[1]["ai_boxes"]
+    assert [(b["sku_id"], "look_alikes" in b) for b in boxes] == [("hot160", False)] * 2
+    answers = [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"}]
+    assert _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body={"verdicts": answers, **NO_MISSES})[0] == 200
+    assert json.loads(_audits()[AUDIT_14]["verdicts_json"]) == answers
+
+
+@mock_aws
+def test_a_comparison_frame_answered_blind_tallies_as_before(monkeypatch: pytest.MonkeyPatch):
+    import compare
+
+    api, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")  # both drew two Hot cans; the candidate also drew a third
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    boxes = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")[1]["ai_boxes"]
+    assert [(b["sku_id"], b["needs_flavour"], b["look_alikes"]) for b in boxes] == [(None, True, SLIDE)] * 3
+    assert all(not PRIVATE & set(b) for b in boxes)
+    picks = [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},
+        {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+    ]
+    assert _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body={"verdicts": picks, **NO_MISSES})[0] == 200
+    item = _audits()[AUDIT_14]
+    audit = {
+        **item,
+        "ai_boxes": json.loads(item["ai_boxes_json"]),
+        "verdicts": json.loads(item["verdicts_json"]),
+        "missed": json.loads(item["missed_json"]),
+    }
+    # box 1 both right, box 2 both wrong, box 3 only the candidate drew it and was right
+    assert compare.tally([audit], "v2") == {
+        "frames": 1,
+        "days": 1,
+        "cand_wins": 1,
+        "live_wins": 0,
+        "per_sku": {
+            "hot160": {"units": 2, "live_right": 1, "cand_right": 2},
+            "original145": {"units": 1, "live_right": 0, "cand_right": 0},
+        },
+    }
+
+
+@mock_aws
+def test_a_check_sheet_answered_blind_agrees_with_a_key_answered_blind(monkeypatch: pytest.MonkeyPatch):
+    import label_agreement
+
+    api, _ = _backend(monkeypatch)
+    key_picks = [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},  # box 1 is a hot160 box: Right
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},  # box 2 is a cheese145 box: wrong
+    ]
+    key_id = _frame_to_label(8)
+    assert _label(api, key_id, ADMIN, {"verdicts": key_picks, **NO_MISSES}, groups="team_admin")[0] == 200
+    path = f"/v1/model/audits/{key_id}/answer-key"
+    assert _call(api, "PUT", path, groups="team_admin", body={"on": True}, email=ADMIN)[0] == 200
+    _nine_frames(api, ANN)
+    (sheet,) = _sheets()
+    view = _call(api, "GET", f"/v1/model/audits/{sheet['audit_id']}", email=ANN)[1]
+    assert [(b["sku_id"], b["needs_flavour"]) for b in view["ai_boxes"]] == [(None, True), (None, True)]
+    ann_picks = [key_picks[0], {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "cheese145"}]
+    assert _label(api, sheet["audit_id"], ANN, {"verdicts": ann_picks, **NO_MISSES})[0] == 200
+    key, answered = _audits()[key_id], _audits()[sheet["audit_id"]]
+    result = label_agreement.compare(
+        json.loads(key["key_verdicts_json"]), [], json.loads(answered["verdicts_json"]), []
+    )
+    assert (result["boxes"], result["boxes_agree"]) == (2, 1)
+
+
+@mock_aws
+def test_the_summary_names_the_group_of_a_missed_can_whose_flavour_is_not_visible(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    body = {
+        "verdicts": [
+            {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+            {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        ],
+        "missed": [{"sku_id": None, "look_alikes": SLIDE_GROUP, "x": 7, "y": 9}],
+        "misses_checked": True,
+    }
+    assert _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)[0] == 200
+    summary = _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1]
+    assert summary["missed_flavour_not_visible"] == [
+        {"look_alikes": SLIDE_GROUP, "units": 1, "name": "Slide — flavour not visible"}
+    ]

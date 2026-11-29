@@ -28,7 +28,7 @@ import math
 import random
 import statistics
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, wraps
 from numbers import Number
@@ -73,8 +73,15 @@ Tally = tuple[float, float]  # (numerator, denominator) of one frame
 Expected = set[str] | Mapping[str, set[str]] | None
 
 
-def validate_labels(ai_boxes: list[dict], verdicts: list[dict], missed: list[dict], catalog: set[str]) -> list[str]:
-    """What is wrong with a labelling before it is saved; an empty list means it can be saved."""
+def validate_labels(
+    ai_boxes: list[dict],
+    verdicts: list[dict],
+    missed: list[dict],
+    catalog: set[str],
+    groups: Collection[Sequence[str]] = (),
+) -> list[str]:
+    """What is wrong with a labelling before it is saved; an empty list means it can be saved. A missed point without a
+    sku_id is a "flavour not visible" mark: it must name one of the groups (two or more labels)."""
     errors: list[str] = []
     box_ids = {b["box_id"] for b in ai_boxes}
     needs_flavour = {b["box_id"] for b in ai_boxes if b.get("needs_flavour")}
@@ -100,9 +107,17 @@ def validate_labels(ai_boxes: list[dict], verdicts: list[dict], missed: list[dic
     for b in ai_boxes:
         if b["box_id"] not in seen:
             errors.append(f"box {b['box_id']} has no verdict")
+    whole = [set(group) for group in groups if len(group) >= 2]
     for m in missed:
-        if m.get("sku_id") not in catalog:
-            errors.append(f"unknown sku {m.get('sku_id')!r}")
+        if m.get("sku_id") is not None:
+            if m["sku_id"] not in catalog:
+                errors.append(f"unknown sku {m['sku_id']!r}")
+        elif not (
+            isinstance(m.get("look_alikes"), list)
+            and all(isinstance(label, str) for label in m["look_alikes"])
+            and set(m["look_alikes"]) in whole
+        ):
+            errors.append(f"missed point at ({m.get('x')}, {m.get('y')}) needs a product or a flavour group")
     return errors
 
 
@@ -135,7 +150,8 @@ def _truth_counts(audit: dict) -> Counter:
         elif v["verdict"] == "wrong_sku":
             truth[v["true_sku_id"]] += 1
     for m in audit.get("missed", []):
-        truth[m["sku_id"]] += 1
+        if m["sku_id"] is not None:  # a can whose flavour is not visible counts for no flavour
+            truth[m["sku_id"]] += 1
     return truth
 
 
@@ -392,7 +408,8 @@ def _per_sku(audits: list[dict], tallies: list[dict], days: list[str]) -> list[d
             elif v and v["verdict"] == "wrong_sku":
                 confused[b["sku_id"]][v["true_sku_id"]] += 1
         for m in a.get("missed", []):
-            missed[m["sku_id"]] += 1
+            if m["sku_id"] is not None:
+                missed[m["sku_id"]] += 1
     out = []
     for sku in sorted(set(model_units) | set(true_units)):
         top = confused[sku].most_common(1)
@@ -502,7 +519,8 @@ def _confusion(audits: list[dict]) -> dict:
                 col = NOT_PRODUCT
             cells[f"{row}|{col}"] += 1
         for m in a.get("missed", []):
-            cells[f"{MISSED}|{m['sku_id']}"] += 1
+            if m["sku_id"] is not None:
+                cells[f"{MISSED}|{m['sku_id']}"] += 1
     rows = sorted({k.split("|")[0] for k in cells} - {UNRECOGNIZED, MISSED})
     rows += [r for r in (UNRECOGNIZED, MISSED) if any(k.startswith(f"{r}|") for k in cells)]
     cols = sorted({k.split("|")[1] for k in cells} - {NOT_PRODUCT, OTHER_GOODS})
@@ -601,7 +619,18 @@ def summarize(audits: list[dict], processing_ms: list[int], expected: Expected =
         "by_day": by_day(audits),
         "presence": {name: _stat(_column(tallies, key)) for name, key in PRESENCE.items()},
         "by_period": _by_period(audits, tallies, days),
+        "missed_flavour_not_visible": missed_flavour_not_visible(audits),
     }
+
+
+def missed_flavour_not_visible(audits: list[dict]) -> list[dict]:
+    """Missed cans whose flavour the labeller could not see, counted apart by look-alike group: one entry per
+    distinct group, most units first, then by label. They count for no flavour anywhere else."""
+    units: Counter = Counter(
+        tuple(m.get("look_alikes") or ()) for a in audits for m in a.get("missed", []) if m.get("sku_id") is None
+    )
+    ordered = sorted(units.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"look_alikes": list(group), "units": n} for group, n in ordered]
 
 
 def _off_by(model: Mapping[str, int], truth: Mapping[str, int]) -> dict[str, Tally]:

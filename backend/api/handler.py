@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.parse
 import uuid
@@ -19,8 +20,11 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import blind_labels
 import boto3
 import compare
+import label_agreement
+import label_checks
 import model_versions
 import shelf
 from audit_scoring import (
@@ -262,13 +266,76 @@ def _latest_frames(s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dic
     return frames
 
 
+def _shelf_states(ddb, stores: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each store's shelf `state` item (one get_item per store). A decoration of /products and /kpi: a store whose
+    state cannot be read is logged and left out, as if nothing in it were out of view."""
+    states: dict[str, dict[str, Any]] = {}
+    if not SHELF_TABLE:
+        return states
+    for store in stores:
+        try:
+            item = ddb.Table(SHELF_TABLE).get_item(Key={"store_id": store["store_id"], "key": "state"}).get("Item")
+        except ClientError as exc:
+            print(json.dumps({"shelf_state_failed": store.get("store_id"), "error": repr(exc)}))
+            continue
+        if item:
+            states[store["store_id"]] = from_dynamodb(item)
+    return states
+
+
+def _not_in_view_by_store(
+    ddb, stores: list[dict[str, Any]], states: dict[str, dict[str, Any]] | None = None
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """store_id -> {SKU -> {since, last_units, last_at}} of the products whose place is not in view, times as ISO."""
+    if states is None:
+        states = _shelf_states(ddb, stores)
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for store_id, state in states.items():
+        hidden = {}
+        for sku, st in (state.get("skus") or {}).items():
+            view = shelf.view_of(st)
+            if view:
+                hidden[sku] = {
+                    "since": shelf.bucket_time(view["since"]).isoformat() if view["since"] else None,
+                    "last_units": view["last_units"],
+                    "last_at": shelf.bucket_time(view["last_at"]).isoformat() if view["last_at"] else None,
+                }
+        if hidden:
+            out[store_id] = hidden
+    return out
+
+
+def _merge_not_in_view(
+    by_store: dict[str, dict[str, dict[str, Any]]], states: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """SKU -> info across stores: not in view when some store says so and no store has it in view; the info comes
+    from the store whose "since" is newest."""
+    merged: dict[str, dict[str, Any]] = {}
+    for hidden in by_store.values():
+        for sku, info in hidden.items():
+            if any(
+                shelf.in_view((st.get("skus") or {}).get(sku))
+                for st in states.values()
+                if sku in (st.get("skus") or {})
+            ):
+                continue
+            if sku not in merged or str(info["since"] or "") > str(merged[sku]["since"] or ""):
+                merged[sku] = info
+    return merged
+
+
 def _load_products_catalog(
-    ddb, tables: CatalogTables | None = None, plan: set[str] | None = None
+    ddb,
+    tables: CatalogTables | None = None,
+    plan: set[str] | None = None,
+    not_in_view: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Aggregate latest_stock across stores, enriched with sku_master & store_list.
 
     plan: the SKUs on the shelf plan (_plan_skus). When given, each product says whether it is on the plan and, if
-    so, how its stock stands by the shelf rule; a plan SKU that was never seen is listed at 0 units."""
+    so, how its stock stands by the shelf rule; a plan SKU that was never seen is listed at 0 units.
+    not_in_view: SKU -> {since, last_units, last_at} of plan products whose place is outside the frame; such a product
+    says NOT_IN_VIEW instead of a stock status."""
     stock_items, sku_items, store_items = tables or _catalog_tables(ddb)
 
     sku_map = {s["sku_id"]: s for s in sku_items}
@@ -337,6 +404,9 @@ def _load_products_catalog(
             on_plan = sku_id in plan
             products[-1]["in_shelf_plan"] = on_plan
             products[-1]["stock_status"] = shelf.status_of(total_units) if on_plan else None
+            if on_plan and sku_id in (not_in_view or {}):
+                products[-1]["stock_status"] = "NOT_IN_VIEW"
+                products[-1]["not_in_view"] = not_in_view[sku_id]
 
     return products, unrecognized_max, total_stores
 
@@ -350,7 +420,11 @@ def _handle_get_products(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
 
     tables = _catalog_tables(ddb)
     stock_items, sku_items, store_items = tables
-    products, unrecognized_units, total_stores = _load_products_catalog(ddb, tables, _plan_skus(ddb, store_items))
+    states = _shelf_states(ddb, store_items)
+    not_in_view = _merge_not_in_view(_not_in_view_by_store(ddb, store_items, states), states)
+    products, unrecognized_units, total_stores = _load_products_catalog(
+        ddb, tables, _plan_skus(ddb, store_items), not_in_view
+    )
 
     filtered = []
     for p in products:
@@ -599,6 +673,10 @@ def _handle_review_queue(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
     return _json_response(200, {"items": items, "total": len(items)}, event)
 
 
+# CAP-<store code>-<YYYYMMDD>-<HHMMSS>[-n], as the hub names captures
+_CAPTURE_ID = re.compile(r"CAP-[A-Za-z0-9]{1,16}-\d{8}-\d{6}(?:-\d{1,3})?")
+
+
 def _handle_post_correction(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     body = _parse_body(event)
     store_id = body.get("store_id") or "DEMO-S01"
@@ -617,6 +695,23 @@ def _handle_post_correction(event: dict[str, Any], user: dict[str, Any], ddb) ->
             )
         return _json_response(200, {"status": "Đã xác nhận", "reviewed_at": now_iso}, event)
 
+    # A correction that changes nothing is not saved (operations-loop design 5.4): Confirm is the answer then.
+    same_sku = (body.get("corrected_sku_id") or sku_id) == sku_id
+    no_category = (body.get("discrepancy_category") or "None") == "None"
+    if same_sku and no_category and body.get("corrected_unit_count") is None:
+        return _json_response(
+            400,
+            {
+                "error": "NOTHING_CHANGED",
+                "message": "Nothing was changed. Use Confirm to accept the reading as it is.",
+            },
+            event,
+        )
+
+    # With the capture known, the correction asks for its frame: the hourly rule gives it a training slot. Only a
+    # real capture id asks (a card without a reading sends "—"): a request for anything else could never be served.
+    capture_id = body.get("capture_id")
+    label_request = "pending" if isinstance(capture_id, str) and _CAPTURE_ID.fullmatch(capture_id) else None
     correction_id = f"COR-{datetime.now(ICT).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}"
     corr_item = to_dynamodb_safe(
         {
@@ -633,6 +728,7 @@ def _handle_post_correction(event: dict[str, Any], user: dict[str, Any], ddb) ->
             "reviewer_email": user["email"],
             "correction_date": now_iso,
             "fed_back_to_model": False,
+            **({"label_request": label_request} if label_request else {}),
         }
     )
     ddb.Table(CORRECTIONS_TABLE).put_item(Item=corr_item)
@@ -650,7 +746,16 @@ def _handle_post_correction(event: dict[str, Any], user: dict[str, Any], ddb) ->
             },
         )
 
-    return _json_response(201, {"correction_id": correction_id, "status": "Đã sửa", "correction_date": now_iso}, event)
+    return _json_response(
+        201,
+        {
+            "correction_id": correction_id,
+            "status": "Đã sửa",
+            "correction_date": now_iso,
+            "label_request": label_request,
+        },
+        event,
+    )
 
 
 def _handle_import_sku_master(event: dict[str, Any], ddb) -> dict[str, Any]:
@@ -856,8 +961,9 @@ def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
     proc_times = [int(c.get("processing_time_ms", 0)) for c in captures if int(c.get("processing_time_ms", 0)) > 0]
     avg_proc_ms = round(sum(proc_times) / len(proc_times)) if proc_times else 0
     params = event.get("queryStringParameters") or {}
-    if params.get("store_id") or _category_skus(ddb, params.get("category")) is not None:
-        total_units = _on_shelf_units(ddb, params)  # the Dashboard's Store and Category filters
+    hidden = _not_in_view_by_store(ddb, _stores_for(ddb, params))
+    if hidden or params.get("store_id") or _category_skus(ddb, params.get("category")) is not None:
+        total_units = _on_shelf_units(ddb, params, hidden)  # the Dashboard's Store and Category filters
     else:
         total_units = sum(p["unit_count"] for p in products)
 
@@ -879,14 +985,18 @@ def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
     )
 
 
-def _on_shelf_units(ddb, params: dict[str, Any]) -> int:
-    """Units on the shelf now for the chosen stores and category, from the latest reading of each SKU."""
+def _on_shelf_units(ddb, params: dict[str, Any], hidden: dict[str, dict[str, dict[str, Any]]]) -> int:
+    """Units on the shelf now for the chosen stores and category, from the latest reading of each SKU; a product
+    whose place is not in view (hidden: store -> SKU -> info) is left out."""
     stores = {s["store_id"] for s in _stores_for(ddb, params)}
     skus = _category_skus(ddb, params.get("category"))
     return sum(
         int(row.get("smoothed_count", row.get("unit_count", 0)))
         for row in _scan_all(ddb.Table(LATEST_STOCK_TABLE))
-        if row["sku_id"] != UNRECOGNIZED and row.get("store_id") in stores and (skus is None or row["sku_id"] in skus)
+        if row["sku_id"] != UNRECOGNIZED
+        and row.get("store_id") in stores
+        and (skus is None or row["sku_id"] in skus)
+        and row["sku_id"] not in hidden.get(row.get("store_id"), {})
     )
 
 
@@ -1551,10 +1661,31 @@ def _whole_audit(item: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _audit_view(item: dict[str, Any]) -> dict[str, Any]:
-    """The audit as the browser gets it: no box says which release drew it."""
+# What the browser is never told about a frame: that it is a check sheet, whose it is, or that it is an answer key
+# (operations-loop design 5.4: a labeller is not told which frame has a known answer)
+# picked_by and correction_id are left out for the same reason: every sampled training frame has picked_by and a
+# check sheet never does.
+_NOT_TOLD = (
+    "check_of",
+    "assigned_to",
+    "answer_key",
+    "answer_key_by",
+    "answer_key_at",
+    "picked_by",
+    "correction_id",
+)
+
+
+def _audit_view(item: dict[str, Any], look: blind_labels.LookAlikes = blind_labels.NONE) -> dict[str, Any]:
+    """The audit as the browser gets it: no box says which release drew it, and nothing says the frame is a check
+    sheet or an answer key. With `look` (_look_alikes), a box named as a product that has look-alikes shows no name
+    and only the answers given without the name are shown again (spec 2026-11-28-blind-flavour-labels-design)."""
     out = _whole_audit(item)
-    out["ai_boxes"] = compare.public_boxes(out["ai_boxes"])
+    stored = out["ai_boxes"]
+    out["verdicts"] = blind_labels.serve_verdicts(stored, out["verdicts"], look)
+    out["ai_boxes"] = compare.public_boxes(blind_labels.serve_boxes(stored, look))
+    for name in _NOT_TOLD:
+        out.pop(name, None)
     return out
 
 
@@ -1568,6 +1699,35 @@ def _scored_view(item: dict[str, Any]) -> dict[str, Any]:
 def _find_audit(ddb, audit_id: str) -> dict[str, Any] | None:
     found = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if a.get("audit_id") == audit_id]
     return found[0] if found else None
+
+
+def _in_my_queue(audit: dict[str, Any], user: dict[str, Any]) -> bool:
+    """Every frame is everyone's, except a check sheet: that one exists for its labeller alone."""
+    return not label_checks.is_sheet(audit) or audit.get("assigned_to") == user["email"]
+
+
+def _find_my_audit(ddb, audit_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
+    """The audit, unless it is another labeller's check sheet: to anyone else that sheet does not exist."""
+    audit = _find_audit(ddb, audit_id)
+    return audit if audit and _in_my_queue(audit, user) else None
+
+
+def _assign_check(ddb, user: dict[str, Any]) -> None:
+    """After a labeller saved a frame: when their next frame is due to be a check (label_checks.due) and an answer
+    key suits them, puts a check sheet of the newest such key in their queue. Never fails the save."""
+    try:
+        audits = _scan_all(ddb.Table(AUDITS_TABLE))
+        email = user["email"]
+        if not label_checks.due(audits, email):
+            return
+        keys = label_checks.eligible_keys(audits, email)
+        if not keys:
+            return
+        now_iso = datetime.now(ICT).isoformat(timespec="seconds")
+        sheet = label_checks.sheet_for(label_checks.newest_key(keys), email, now_iso, uuid.uuid4().hex[:8])
+        ddb.Table(AUDITS_TABLE).put_item(Item=to_dynamodb_safe(sheet))
+    except Exception as exc:  # noqa: BLE001 - the labels are saved; a check that cannot be made is only logged
+        print(json.dumps({"check_sheet_failed": repr(exc)}))
 
 
 def _within_days(ts: str, days: int) -> bool:
@@ -1593,6 +1753,14 @@ def _sku_choices(ddb) -> dict[str, str]:
     return _choices_of(_scan_all(ddb.Table(SKU_MASTER_TABLE)))
 
 
+def _look_alikes(masters: list[dict[str, Any]]) -> blind_labels.LookAlikes:
+    """Which boxes the labeller sees without the model's name: the look-alike groups of the catalogue (SKU Master
+    first, the built-in alias table for the rest), or none when LABEL_BLIND_FLAVOURS is "0"."""
+    if os.environ.get("LABEL_BLIND_FLAVOURS", "1") == "0":
+        return blind_labels.NONE
+    return blind_labels.look_alike_groups(masters, DEFAULT_ALIAS_MAP)
+
+
 # The labelling rule frames are saved under. A (24/11): Slide cans on the display's top tray. B (25/11, spec
 # 2026-11-25-th-store-view): every unit of the store's shelf plan whose face, lid or top shows, so the TH packs too.
 LABEL_RULE = "B"
@@ -1604,14 +1772,19 @@ def _before_current_rule(audit: dict[str, Any]) -> bool:
     return audit.get("status") == "done" and _is_scoring(audit) and audit.get("label_rule") != LABEL_RULE
 
 
-def _handle_model_audits(event: dict[str, Any], ddb) -> dict[str, Any]:
+def _handle_model_audits(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     """Audits of the last `days` days (0: all), newest first, optionally of one status; old_rule=1 keeps only the
-    frames labelled under an older rule, for the Model page's "Relabel them". counts are always those of the range."""
+    frames labelled under an older rule, for the Model page's "Relabel them". counts are always those of the range.
+    A check sheet is listed, and counted, for its own labeller only; it reads like any frame of its purpose."""
     params = event.get("queryStringParameters") or {}
     status = params.get("status") or ""
     days = int(params.get("days") or 7)
     old_rule = params.get("old_rule") in ("1", "true")
-    audits = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if _within_days(str(a.get("capture_timestamp", "")), days)]
+    audits = [
+        a
+        for a in _scan_all(ddb.Table(AUDITS_TABLE))
+        if _in_my_queue(a, user) and _within_days(str(a.get("capture_timestamp", "")), days)
+    ]
     counts = {s: sum(1 for a in audits if a.get("status") == s) for s in ("pending", "done", "skipped")}
     chosen = sorted(
         (a for a in audits if (not status or a.get("status") == status) and (not old_rule or _before_current_rule(a))),
@@ -1630,20 +1803,26 @@ def _handle_model_audits(event: dict[str, Any], ddb) -> dict[str, Any]:
             "n_boxes": len(json.loads(a.get("ai_boxes_json") or "[]")),
             "labeled_by": a.get("labeled_by"),
             "label_rule": a.get("label_rule"),
+            # when the frame entered the queue: the labeller gets frames in this order, so a check sheet comes
+            # as the newest frame, whatever the age of its picture
+            "queue_at": a.get("sampled_at") or a.get("capture_timestamp"),
         }
         for a in chosen
     ]
     return _json_response(200, {"items": items, "counts": counts}, event)
 
 
-def _handle_model_audit_get(audit_id: str, event: dict[str, Any], s3, ddb) -> dict[str, Any]:
-    audit = _find_audit(ddb, audit_id)
+def _handle_model_audit_get(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
+    audit = _find_my_audit(ddb, audit_id, user)
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
-    view = _audit_view(audit)
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    look = _look_alikes(masters)
+    view = _audit_view(audit, look)
+    view["missed_groups"] = blind_labels.missed_groups(look)
     view["frame_url"] = _presign_frame(s3, audit.get("image_key", ""), ANALYTICS_BUCKET)
     view["sku_choices"] = sorted(
-        ({"label": label, "name": name} for label, name in _sku_choices(ddb).items()), key=lambda c: c["name"]
+        ({"label": label, "name": name} for label, name in _choices_of(masters).items()), key=lambda c: c["name"]
     )
     return _json_response(200, view, event)
 
@@ -1665,7 +1844,7 @@ def _set_audit(ddb, audit: dict[str, Any], values: dict[str, Any], remove: tuple
 
 
 def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
-    audit = _find_audit(ddb, audit_id)
+    audit = _find_my_audit(ddb, audit_id, user)
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
     body = _parse_body(event)
@@ -1681,20 +1860,39 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
             },
             event,
         )
-    errors = validate_labels(json.loads(audit.get("ai_boxes_json") or "[]"), verdicts, missed, set(_sku_choices(ddb)))
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    look = _look_alikes(masters)
+    stored_boxes = json.loads(audit.get("ai_boxes_json") or "[]")
+    groups = [g["look_alikes"] for g in blind_labels.missed_groups(look)]
+    errors = validate_labels(stored_boxes, verdicts, missed, set(_choices_of(masters)), groups=groups)
     if any(not isinstance(m.get("x"), (int, float)) or not isinstance(m.get("y"), (int, float)) for m in missed):
         errors.append("every missed point needs numbers x and y")
     if errors:
         return _json_response(400, {"error": "INVALID_LABELS", "message": "; ".join(errors)}, event)
-    clean_verdicts = [
-        {
-            "box_id": v["box_id"],
-            "verdict": v["verdict"],
-            **({"true_sku_id": v["true_sku_id"]} if v["verdict"] == "wrong_sku" else {}),
+    # a flavour picked on a box shown without its name is stored as Right or Wrong SKU, marked blind
+    clean_verdicts = blind_labels.normalise_answers(
+        stored_boxes,
+        [
+            {
+                "box_id": v["box_id"],
+                "verdict": v["verdict"],
+                **({"true_sku_id": v["true_sku_id"]} if v["verdict"] == "wrong_sku" else {}),
+            }
+            for v in verdicts
+        ],
+        look,
+    )
+    clean_missed = [
+        {"sku_id": m["sku_id"], "x": m["x"], "y": m["y"]}
+        if m.get("sku_id") is not None
+        else {
+            "sku_id": None,
+            "look_alikes": blind_labels.find_group(look, m["look_alikes"]),
+            "x": m["x"],
+            "y": m["y"],
         }
-        for v in verdicts
+        for m in missed
     ]
-    clean_missed = [{"sku_id": m["sku_id"], "x": m["x"], "y": m["y"]} for m in missed]
     saved = _set_audit(
         ddb,
         audit,
@@ -1709,11 +1907,147 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
         },
         remove=("skip_reason", "skip_note"),
     )
-    return _json_response(200, _audit_view(saved), event)
+    if not label_checks.is_sheet(saved):  # answering a check is not a frame towards the next one
+        _assign_check(ddb, user)
+    return _json_response(200, _audit_view(saved, look), event)
+
+
+_KEY_FIELDS = ("answer_key", "answer_key_by", "answer_key_at", "key_verdicts_json", "key_missed_json")
+
+
+def _handle_model_answer_key(audit_id: str, event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """A team admin vouches for a labelled frame's answers ({"on": true}) or takes that back ({"on": false}). The
+    key keeps a copy of the answers as they are now: labelling the frame again later does not move the key."""
+    denied = _require_groups(user, ADMIN_GROUPS, event)
+    if denied:
+        return denied
+    audit = _find_my_audit(ddb, audit_id, user)
+    if not audit:
+        return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
+    on = _parse_body(event).get("on")
+    if not isinstance(on, bool):
+        return _json_response(400, {"error": "INVALID_BODY", "message": "on must be true or false"}, event)
+    if on:
+        reason = label_checks.can_be_key(audit)
+        if reason:
+            return _json_response(400, {"error": "NOT_A_KEY_FRAME", "message": reason}, event)
+        _set_audit(
+            ddb,
+            audit,
+            {
+                "answer_key": True,
+                "answer_key_by": user["email"],
+                "answer_key_at": datetime.now(ICT).isoformat(timespec="seconds"),
+                "key_verdicts_json": audit.get("verdicts_json") or "[]",
+                "key_missed_json": audit.get("missed_json") or "[]",
+            },
+        )
+    else:
+        ddb.Table(AUDITS_TABLE).update_item(
+            Key={"store_id": audit["store_id"], "audit_id": audit["audit_id"]},
+            UpdateExpression="REMOVE " + ", ".join(_KEY_FIELDS),
+        )
+    return _json_response(200, {"audit_id": audit_id, "answer_key": on}, event)
+
+
+def _label_tally(audits: list[dict[str, Any]]) -> dict[str, int]:
+    return {
+        "frames": len(audits),
+        "boxes": sum(len(json.loads(a.get("verdicts_json") or "[]")) for a in audits),
+        "missed": sum(len(json.loads(a.get("missed_json") or "[]")) for a in audits),
+    }
+
+
+def _live_version_with_labels(ddb, camera_ids: list[str]) -> dict[str, Any] | None:
+    """The live release of one of these cameras that was trained with people's labels (its row carries
+    label_frames, written by the training run), or None: no live release has used a label yet."""
+    if not MODEL_VERSIONS_TABLE:
+        return None
+    table = ddb.Table(MODEL_VERSIONS_TABLE)
+    for camera_id in camera_ids:
+        state = table.get_item(Key={"camera_id": camera_id, "version_id": model_versions.STATE_ID}).get("Item") or {}
+        if not state.get("live"):
+            continue
+        row = from_dynamodb(table.get_item(Key={"camera_id": camera_id, "version_id": state["live"]}).get("Item"))
+        if row and row.get("label_frames"):
+            return {
+                "version_id": row["version_id"],
+                "live_since": row.get("decided_at") or row.get("created_at"),
+                "label_frames": row["label_frames"],
+            }
+    return None
+
+
+def _handle_model_my_labels(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """What the signed-in labeller has labelled, and whether a live release was trained with people's labels
+    (operations-loop design 5.4: a labeller sees where their labels are). teaching counts training, review and
+    comparison frames; scoring frames only measure the model and are never used to train it. Check sheets are not
+    counted: they are not labels of the store's frames."""
+    mine = [
+        a
+        for a in _scan_all(ddb.Table(AUDITS_TABLE))
+        if a.get("status") == "done" and a.get("labeled_by") == user["email"] and not label_checks.is_sheet(a)
+    ]
+    teaching = [a for a in mine if _purpose(a) in ("training", "review", "compare")]
+    cameras = sorted({a["camera_id"] for a in teaching if a.get("camera_id")})
+    return _json_response(
+        200,
+        {
+            "teaching": _label_tally(teaching),
+            "scoring": _label_tally([a for a in mine if _is_scoring(a)]),
+            "in_live_version": _live_version_with_labels(ddb, cameras),
+        },
+        event,
+    )
+
+
+def _handle_model_labellers(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """For team admins only: each labeller's agreement with the answer keys on the check sheets they answered, by
+    week, and the answer keys there are with how many sheets each has had. A sheet whose frame is no longer a key
+    is left out: nobody vouches for those answers any more."""
+    denied = _require_groups(user, ADMIN_GROUPS, event)
+    if denied:
+        return denied
+    audits = _scan_all(ddb.Table(AUDITS_TABLE))
+    keys = {a["audit_id"]: a for a in audits if a.get("answer_key") is True and not label_checks.is_sheet(a)}
+    sheets = [a for a in audits if label_checks.is_sheet(a) and a.get("check_of") in keys]
+    pairs = [
+        (
+            {
+                "key_verdicts": json.loads(keys[s["check_of"]].get("key_verdicts_json") or "[]"),
+                "key_missed": json.loads(keys[s["check_of"]].get("key_missed_json") or "[]"),
+            },
+            _whole_audit(s),
+        )
+        for s in sheets
+        if s.get("status") == "done"
+    ]
+    key_rows = [
+        {
+            "audit_id": k["audit_id"],
+            "capture_timestamp": k.get("capture_timestamp"),
+            "answer_key_by": k.get("answer_key_by"),
+            "answer_key_at": k.get("answer_key_at"),
+            "sheets_done": sum(1 for s in sheets if s["check_of"] == k["audit_id"] and s.get("status") == "done"),
+            "sheets_pending": sum(1 for s in sheets if s["check_of"] == k["audit_id"] and s.get("status") == "pending"),
+        }
+        for k in sorted(keys.values(), key=lambda k: str(k.get("answer_key_at", "")), reverse=True)
+    ]
+    return _json_response(
+        200,
+        {
+            "rows": label_agreement.weekly(pairs),
+            "keys": key_rows,
+            "check_every": label_checks.CHECK_EVERY,
+            # labellers whose checks have stopped: no key is left that they did not label, mark or get already
+            "without_key": label_checks.without_key(audits),
+        },
+        event,
+    )
 
 
 def _handle_model_audit_skip(audit_id: str, event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
-    audit = _find_audit(ddb, audit_id)
+    audit = _find_my_audit(ddb, audit_id, user)
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
     body = _parse_body(event)
@@ -1732,7 +2066,7 @@ def _handle_model_audit_skip(audit_id: str, event: dict[str, Any], user: dict[st
             "labeled_at": datetime.now(ICT).isoformat(timespec="seconds"),
         },
     )
-    return _json_response(200, _audit_view(saved), event)
+    return _json_response(200, _audit_view(saved, _look_alikes(_scan_all(ddb.Table(SKU_MASTER_TABLE)))), event)
 
 
 def _hour_within_days(hour: str, days: int) -> bool:
@@ -1842,17 +2176,24 @@ def _handle_model_summary(event: dict[str, Any], ddb) -> dict[str, Any]:
     ]
     old_rule_frames = sum(1 for a in done if _before_current_rule(a))
     plans, pairs = _against_the_shelf(ddb, chosen)  # each frame is held to its own store's plan
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    look = _look_alikes(masters)
+    result = summarize(chosen, processing, plans)
+    result["missed_flavour_not_visible"] = [
+        {**entry, "name": blind_labels.group_name(look, entry["look_alikes"])}
+        for entry in result["missed_flavour_not_visible"]
+    ]
     return _json_response(
         200,
         {
-            **summarize(chosen, processing, plans),
+            **result,
             "check_level": check_level(pairs, plans),
             "display_check": display_agreement(in_version),
             "old_rule_frames": old_rule_frames,
             "model_versions": sorted(latest, key=lambda v: latest[v], reverse=True),
             "range": {"days": days, "model_version": version},
             # model label -> product name, also for labels whose own row no longer shows in the product list
-            "sku_names": _sku_choices(ddb),
+            "sku_names": _choices_of(masters),
         },
         event,
     )
@@ -1998,14 +2339,20 @@ def _route_model(method: str, route_path: str, event: dict[str, Any], user: dict
         return _handle_model_versions(event, ddb)
     if method == "POST" and route_path == "/model/versions/request":
         return _handle_model_version_request(event, user, ddb)
+    if method == "GET" and route_path == "/model/labellers":
+        return _handle_model_labellers(event, user, ddb)
+    if method == "GET" and route_path == "/model/my-labels":
+        return _handle_model_my_labels(event, user, ddb)
     parts = route_path.strip("/").split("/")  # model, audits, <id>, skip
     if parts[:2] == ["model", "audits"]:
         if len(parts) == 2 and method == "GET":
-            return _handle_model_audits(event, ddb)
+            return _handle_model_audits(event, user, ddb)
         if len(parts) == 3 and method == "GET":
-            return _handle_model_audit_get(parts[2], event, s3, ddb)
+            return _handle_model_audit_get(parts[2], event, user, s3, ddb)
         if len(parts) == 3 and method == "PUT":
             return _handle_model_audit_put(parts[2], event, user, ddb)
+        if len(parts) == 4 and parts[3] == "answer-key" and method == "PUT":
+            return _handle_model_answer_key(parts[2], event, user, ddb)
         if len(parts) == 4 and parts[3] == "skip" and method == "POST":
             return _handle_model_audit_skip(parts[2], event, user, ddb)
     return _json_response(404, {"error": "ROUTE_NOT_FOUND", "method": method, "path": route_path}, event)

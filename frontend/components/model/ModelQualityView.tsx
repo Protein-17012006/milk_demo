@@ -10,6 +10,7 @@ import {
   type ApiCheckLevel,
   type ApiModelHealthItem,
   type ApiModelSummary,
+  type ApiMyLabels,
   type ApiPerSkuRow,
   type ApiPeriod,
   type DayPeriod,
@@ -26,6 +27,8 @@ import {
   ciText,
   kpiCiText,
   kpiDisplay,
+  missedNoFlavourLines,
+  myLabelsText,
   notEnoughText,
   pct,
   periodCellText,
@@ -39,6 +42,7 @@ import { labelQueueOrder, relabelQueue } from "@/lib/audit-labeling";
 import { BADGE_COLORS, badgeLabel, reliabilityText } from "@/lib/reliability-ui";
 import { runStatus, type RunStatus } from "@/lib/model-status";
 import { AuditLabeler } from "./AuditLabeler";
+import { LabellerAgreement } from "./LabellerAgreement";
 import { LiveHealth } from "./LiveHealth";
 import { ModelVersions } from "./ModelVersions";
 
@@ -73,9 +77,29 @@ export function ModelQualityView() {
   const [flagThreshold, setFlagThreshold] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [labelling, setLabelling] = useState<string[] | null>(null);
+  // the labeller was opened on the pending queue (not on old frames to relabel): it follows new arrivals
+  const [followQueue, setFollowQueue] = useState(false);
   const [healthMetric, setHealthMetric] = useState<HealthMetric>("conf_median");
   const [reloadKey, setReloadKey] = useState(0); // bumped after a save or a skip
   const [findingOldFrames, setFindingOldFrames] = useState(false);
+  // what the signed-in labeller labelled and where it is; the line is left out when it cannot be read
+  const [myLabels, setMyLabels] = useState<ApiMyLabels | null>(null);
+
+  useEffect(() => {
+    if (!allowed) return;
+    let cancelled = false;
+    api
+      .getMyLabels()
+      .then((res) => {
+        if (!cancelled) setMyLabels(res);
+      })
+      .catch(() => {
+        if (!cancelled) setMyLabels(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allowed, api, reloadKey]);
 
   useEffect(() => {
     if (!allowed) return;
@@ -148,6 +172,7 @@ export function ModelQualityView() {
       .listAudits("done", days, { oldRule: true })
       .then((res) => {
         const ids = relabelQueue(res.items);
+        setFollowQueue(false); // a relabelling session keeps to its old frames
         if (ids.length > 0) setLabelling(ids);
         else setReloadKey((k) => k + 1); // relabelled meanwhile: reload, and the note goes
       })
@@ -191,7 +216,10 @@ export function ModelQualityView() {
             type="button"
             data-label-frames
             disabled={pending.length === 0}
-            onClick={() => setLabelling(queueOrder)}
+            onClick={() => {
+              setFollowQueue(true);
+              setLabelling(queueOrder);
+            }}
             className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#EE730A] px-3 py-1.5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           >
             <Tag className="h-4 w-4" />
@@ -199,6 +227,14 @@ export function ModelQualityView() {
           </button>
         </div>
       </header>
+
+      {myLabels && (
+        <div data-my-labels className="mt-3 flex flex-col gap-[2px] text-[12.5px] leading-[1.5] text-[#374151]">
+          {myLabelsText(myLabels).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      )}
 
       {(runLines.length > 0 || flagThreshold !== null) && (
         <div className="mt-3 flex flex-col gap-[3px] text-[12.5px] leading-[1.5] text-[#374151]">
@@ -228,6 +264,10 @@ export function ModelQualityView() {
         isAdmin={hasGroup("team_admin")}
         names={{ ...names, ...(summary?.sku_names ?? {}) }}
       />
+
+      {hasGroup("team_admin") && (
+        <LabellerAgreement load={api.getLabellers} setKey={api.setAnswerKey} reloadKey={reloadKey} />
+      )}
 
       {error && <p className="mt-4 rounded-[8px] bg-[#FEF2F2] px-3 py-2 text-[13px] text-[#991B1B]">{error}</p>}
 
@@ -302,6 +342,11 @@ export function ModelQualityView() {
         ) : (
           <PerSkuTable rows={summary.per_sku} nameOf={nameOf} />
         )}
+        {missedNoFlavourLines(summary?.missed_flavour_not_visible).map((line) => (
+          <p key={line} className="mt-2 text-[12px] text-[#6B7280]">
+            {line}
+          </p>
+        ))}
       </section>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -388,7 +433,13 @@ export function ModelQualityView() {
       />
 
       {labelling && (
-        <AuditLabeler auditIds={labelling} onClose={() => setLabelling(null)} onChanged={() => setReloadKey((k) => k + 1)} />
+        <AuditLabeler
+          auditIds={labelling}
+          onClose={() => setLabelling(null)}
+          onChanged={() => setReloadKey((k) => k + 1)}
+          isAdmin={hasGroup("team_admin")}
+          followQueue={followQueue}
+        />
       )}
     </div>
   );

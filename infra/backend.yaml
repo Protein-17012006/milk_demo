@@ -541,10 +541,10 @@ Resources:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub "milk-backend-${Env}-ingest-queue"
-      VisibilityTimeout: 120
+      VisibilityTimeout: 360  # six times IngestLambda's Timeout (AWS advice for a queue that feeds a Lambda)
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt IngestDLQ.Arn
-        maxReceiveCount: 3
+        maxReceiveCount: 5  # the account runs at most 10 Lambdas at once: leave room for throttled tries
 
   # The hub bucket's results/ notifications land here (HOANG-P10 decision 3, NHAT-T001).
   # Only that bucket, in this account, may send. The notification itself is declared in infra/base.yaml.
@@ -730,7 +730,9 @@ Resources:
           CAPTURES_TABLE: !Ref CapturesTable
           LATEST_STOCK_TABLE: !Ref LatestStockTable
           REVIEW_QUEUE_TABLE: !Ref ReviewQueueTable
+          SKU_MASTER_TABLE: !Ref SkuMasterTable  # model labels of products added to the SKU Master
           AUDITS_TABLE: !Ref AuditsTable
+          CORRECTIONS_TABLE: !Ref CorrectionsTable
           MODEL_HEALTH_TABLE: !Ref ModelHealthTable
           SHELF_TABLE: !Ref ShelfTable
           SHELF_EVENTS_TABLE: !Ref ShelfEventsTable

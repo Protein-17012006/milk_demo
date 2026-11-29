@@ -1,7 +1,15 @@
 // Unit tests for the Products review queue summary (run: npm test). Expected values are worked out by hand.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFromQueueItem, orderForReview, queueKeyForReading, reviewSummary } from "./review-queue.ts";
+import {
+  cardFromQueueItem,
+  correctionButton,
+  correctionChanged,
+  correctionToast,
+  orderForReview,
+  queueKeyForReading,
+  reviewSummary,
+} from "./review-queue.ts";
 
 const item = (status: string, flag_reason: string, capture_timestamp = "2026-11-23T22:00:00+07:00", queue_key = "k") => ({
   status,
@@ -111,11 +119,25 @@ test("that card keeps the product's own name and photo, carries the item's key a
   assert.deepEqual([card.audit.reviewedAt, card.audit.mismatchType, card.detailFetchedAt], [null, "None", 1000]);
 });
 
+test("the card of a product not in view still shows the flagged reading, with no note on the product's place", () => {
+  // the row says the place is out of view now; the card is about one reading of 18:30, so it shows its count
+  const away = { ...(row() as object), notInView: true, notInViewInfo: { since: "2026-11-28T12:15:00+07:00" } } as never;
+  const card = cardFromQueueItem(flagged(), away, 1000);
+  assert.equal(card.notInView, false);
+  assert.equal(card.notInViewInfo, undefined);
+  assert.deepEqual([card.cvOutput.unit_count, card.cvOutput.capture_timestamp], [2, "2026-11-25T18:30:12+07:00"]);
+});
+
 test("a queue item whose product has no row still gets a card", () => {
   const card = cardFromQueueItem(flagged({ sku_id: "UNRECOGNIZED", sku_name: null, flag_reason: "Unrecognized", confidence_score: 0 }), undefined, 1000);
   assert.deepEqual([card.id, card.name, card.thumbnail], ["UNRECOGNIZED", "Unrecognized", "/images/products/placeholder.svg"]);
   assert.deepEqual([card.cvOutput.flag_reason, card.cvOutput.unit_count], ["Unrecognized", 2]);
   assert.equal(card.audit.expectedLabel, "");
+});
+
+test("a card without a Products row claims no category it cannot know", () => {
+  const card = cardFromQueueItem(flagged({ sku_id: "Oreo Original 137g", sku_name: "Oreo Original 137g" }), undefined, 1000);
+  assert.equal(card.primaryCategory, "Other");
 });
 
 test("a card opened from its row finds the waiting item of the very reading it shows", () => {
@@ -124,4 +146,34 @@ test("a card opened from its row finds the waiting item of the very reading it s
   assert.equal(queueKeyForReading(items, "RD-OTHER"), undefined); // already checked
   assert.equal(queueKeyForReading(items, "RD-S01-20261126-154523-001"), undefined); // a newer, unflagged reading
   assert.equal(queueKeyForReading(items, "—"), undefined);
+});
+
+test("a correction counts as changed only when the label or the mismatch type moved", () => {
+  assert.equal(correctionChanged("Slide Hot & Spicy 160g", "Slide Hot & Spicy 160g", "None"), false);
+  assert.equal(correctionChanged("Slide Hot & Spicy 160g", "", "None"), false);
+  assert.equal(correctionChanged("Slide Hot & Spicy 160g", "Slide Cheese 145g", "None"), true);
+  assert.equal(correctionChanged("Slide Hot & Spicy 160g", "Slide Hot & Spicy 160g", "Count Mismatch"), true);
+  assert.equal(correctionChanged("Slide Hot & Spicy 160g", "", "Not on the shelf (false reading)"), true);
+});
+
+test("the toast says what happened to the queue item and to the frame", () => {
+  assert.equal(correctionToast(false, null), "Saved the correction.");
+  assert.equal(correctionToast(false, undefined), "Saved the correction.");
+  assert.equal(correctionToast(true, null), "Saved the correction. The reading is checked off in the review queue.");
+  assert.equal(
+    correctionToast(false, "pending"),
+    "Saved the correction. Its frame is in line for the labelling queue."
+  );
+  assert.equal(
+    correctionToast(true, "pending"),
+    "Saved the correction. The reading is checked off in the review queue. Its frame is in line for the labelling queue."
+  );
+});
+
+test("the save button is locked until something changed, while saving, and once saved", () => {
+  assert.deepEqual(correctionButton(false, false, false), { disabled: true, text: "Save Correction" });
+  assert.deepEqual(correctionButton(true, false, false), { disabled: false, text: "Save Correction" });
+  assert.deepEqual(correctionButton(true, true, false), { disabled: true, text: "Saving…" });
+  // the half second "Saved" shows before the card closes: a second click must not save the correction twice
+  assert.deepEqual(correctionButton(true, false, true), { disabled: true, text: "Saved ✓" });
 });

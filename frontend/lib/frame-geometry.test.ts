@@ -1,7 +1,7 @@
 // Unit tests for the frame viewer's zoom region (run: npm test). Expected values are worked out by hand.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { focusRegion } from "./frame-geometry.ts";
+import { closeUpRegion, focusRegion } from "./frame-geometry.ts";
 
 const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
 
@@ -31,4 +31,23 @@ test("no boxes gives the full frame", () => {
 
 test("boxes spread over the frame give the full frame", () => {
   assert.deepEqual(focusRegion([[0, 0, 100, 100], [2400, 1300, 150, 130]], 2560, 1440), { x: 0, y: 0, w: 2560, h: 1440 });
+});
+
+// --- The labeller's close-up of the highlighted box (spec 2026-11-28-blind-flavour-labels-design, 4.8) ---
+
+test("a can: the box and a fifth of its long side around it", () => {
+  // long side 140 -> 28 px on every side
+  assert.deepEqual(closeUpRegion([1000, 500, 70, 140], 2560, 1440), { x: 972, y: 472, w: 126, h: 196 });
+});
+
+test("a small TH pack: at least 80 px each way, around the box's centre (816, 143.5)", () => {
+  assert.deepEqual(closeUpRegion([800, 130, 32, 27], 2560, 1440), { x: 776, y: 103.5, w: 80, h: 80 });
+});
+
+test("a box in the corner: the close-up is moved back inside the frame", () => {
+  assert.deepEqual(closeUpRegion([2540, 1430, 20, 10], 2560, 1440), { x: 2480, y: 1360, w: 80, h: 80 });
+});
+
+test("a box taller than the frame once grown: that side is cut to the frame", () => {
+  assert.deepEqual(closeUpRegion([0, 0, 100, 1400], 2560, 1440), { x: 0, y: 0, w: 660, h: 1440 });
 });

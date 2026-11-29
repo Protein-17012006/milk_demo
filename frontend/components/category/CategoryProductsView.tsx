@@ -29,17 +29,17 @@ import {
   showStoreFilter,
   sortOptions,
   type CategoryFilterOption,
-  type PrimaryCategory,
   type SkuProduct,
   type SortOption,
   type StatusFilterOption,
 } from "@/lib/products-ui";
+import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductDetailsModal } from "./ProductDetailsModal";
 import { ProductRow } from "./ProductRow";
 import { ProductGroupRow } from "./ProductGroupRow";
 import { ReviewBanner, ReviewQueueDialog } from "./ReviewQueue";
-import { cardFromQueueItem, queueKeyForReading } from "@/lib/review-queue";
+import { cardFromQueueItem, correctionToast, queueKeyForReading } from "@/lib/review-queue";
 import { groupProducts, type ProductGroup } from "@/lib/product-groups";
 import { displayBanner } from "@/lib/shelf-ui";
 import { splitByPlan } from "@/lib/shelf-now";
@@ -137,14 +137,8 @@ function flagReasonOf(isFlagged: boolean, reason: string): string {
 }
 
 function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
-  const catLower = (p.category || "Milk").toLowerCase();
-  const primaryCategory: SkuProduct["primaryCategory"] = catLower.includes(
-    "noodle"
-  )
-    ? "Noodles"
-    : catLower.includes("snack")
-      ? "Snacks"
-      : "Milk";
+  // The SKU Master's own category, so a product of a new category is listed under it (none: "Other")
+  const primaryCategory = categoryOf(p.category);
 
   const status = statusOf(p.is_flagged, p.confidence_score);
 
@@ -153,7 +147,7 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
     name: p.sku_name,
     modelAlias: p.model_alias || p.sku_id,
     thumbnail: productThumbnail(p.image_url),
-    categories: [p.category || "Milk", p.subcategory || p.brand || "SKU"].filter(
+    categories: [primaryCategory, p.subcategory || p.brand || "SKU"].filter(
       Boolean
     ),
     primaryCategory,
@@ -164,7 +158,7 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
     skuCode: p.model_alias || p.sku_id,
     barcode: p.barcode || NO_BARCODE,
     brandManufacturer: p.manufacturer || p.brand || "Unassigned",
-    categoryPath: [p.category || "Milk", p.subcategory]
+    categoryPath: [primaryCategory, p.subcategory]
       .filter(Boolean)
       .join(" / "),
     onShelfStock: p.unit_count,
@@ -206,6 +200,9 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
     },
     reliability: p.reliability,
     inShelfPlan: p.in_shelf_plan === true,
+    notInView: p.stock_status === "NOT_IN_VIEW",
+    notInViewInfo:
+      p.stock_status === "NOT_IN_VIEW" && p.not_in_view ? { since: p.not_in_view.since } : undefined,
   };
 }
 
@@ -302,11 +299,10 @@ export function CategoryProductsView() {
   }, [liveStores]);
 
   // Only categories that the live rows actually contain.
-  const categoryDropdownOptions = useMemo<CategoryFilterOption[]>(() => {
-    const order: PrimaryCategory[] = ["Milk", "Snacks", "Noodles"];
-    const present = new Set(products.map((p) => p.primaryCategory));
-    return ["All", ...order.filter((c) => present.has(c))];
-  }, [products]);
+  const categoryDropdownOptions = useMemo<CategoryFilterOption[]>(
+    () => categoryFilterOptions(products.map((p) => p.primaryCategory)),
+    [products],
+  );
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -349,9 +345,9 @@ export function CategoryProductsView() {
     return [...list].sort((a, b) => {
       switch (sortBy) {
         case "On-shelf stock (high → low)":
-          return b.onShelfStock - a.onShelfStock;
+          return (b.notInView ? 0 : b.onShelfStock) - (a.notInView ? 0 : a.onShelfStock);
         case "On-shelf stock (low → high)":
-          return a.onShelfStock - b.onShelfStock;
+          return (a.notInView ? 0 : a.onShelfStock) - (b.notInView ? 0 : b.onShelfStock);
         case "Confidence (high → low)":
           return b.confidence - a.confidence;
         case "Name (A → Z)":
@@ -494,14 +490,15 @@ export function CategoryProductsView() {
     if (fromQueue) setReviewQueueOpen(true);
   };
 
+  /** Saves the card's correction; resolves to whether it was saved (the card says "Saved" only then). */
   const handleSaveAudit = async (
     productId: string,
     payload: { expectedLabel: string; mismatchType: string }
-  ) => {
+  ): Promise<boolean> => {
     if (liveMode) {
       if (!hasGroup("field_team", "team_admin")) {
         showToast("Your account cannot save corrections.");
-        return;
+        return false;
       }
       try {
         const api = createApiClient(getIdToken);
@@ -510,7 +507,7 @@ export function CategoryProductsView() {
         // the queue item this correction answers: the one the card was opened from, or the waiting item of the
         // very reading the card shows. With its key the backend marks it "Đã sửa".
         const queueKey = card?.reviewQueueKey ?? queueKeyForReading(liveQueue ?? [], card?.cvOutput.reading_id);
-        await api.submitCorrection({
+        const saved = await api.submitCorrection({
           store_id: card?.cvOutput.store_id || "DEMO-S01",
           queue_key: queueKey,
           reading_id: card?.cvOutput.reading_id,
@@ -521,17 +518,13 @@ export function CategoryProductsView() {
           discrepancy_category: payload.mismatchType,
           action: "correct",
         });
-        showToast(
-          queueKey
-            ? "Saved the correction. The reading is checked off in the review queue."
-            : "Saved the correction."
-        );
+        showToast(correctionToast(Boolean(queueKey), saved.label_request));
         void loadLiveData();
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : "Failed to save correction"
         );
-        return;
+        return false;
       }
     }
     const reviewed = (item: SkuProduct): SkuProduct => ({
@@ -551,6 +544,34 @@ export function CategoryProductsView() {
     }
     if (!liveMode) {
       showToast("Saved the correction.");
+    }
+    return true;
+  };
+
+  // "Confirm reading" on a card opened from the review queue: nothing was changed, so its item becomes "Đã xác nhận".
+  const confirmCard = async (): Promise<boolean> => {
+    const card = viewingProduct;
+    if (!card?.reviewQueueKey) return false;
+    if (!hasGroup("field_team", "team_admin")) {
+      showToast("Your account cannot confirm readings.");
+      return false;
+    }
+    try {
+      const api = createApiClient(getIdToken);
+      await api.submitCorrection({
+        store_id: card.cvOutput.store_id || "DEMO-S01",
+        queue_key: card.reviewQueueKey,
+        reading_id: card.cvOutput.reading_id,
+        capture_id: card.cvOutput.capture_id,
+        sku_id: card.id,
+        action: "confirm",
+      });
+      showToast(`Confirmed ${card.cvOutput.sku_name ?? card.name}`);
+      void loadLiveData();
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not confirm this reading");
+      return false;
     }
   };
 
@@ -804,6 +825,7 @@ export function CategoryProductsView() {
         canReview={canReview}
         onClose={closeCard}
         onSaveAudit={handleSaveAudit}
+        onConfirm={liveMode && viewingProduct?.reviewQueueKey ? confirmCard : undefined}
         onRefreshDetail={() =>
           !viewingProduct
             ? Promise.resolve(null)

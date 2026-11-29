@@ -5,18 +5,24 @@ import { createPortal } from "react-dom";
 import { Maximize2, X, ZoomIn } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiAuditDetail } from "@/lib/api";
-import { focusRegion, type Box } from "@/lib/frame-geometry";
+import { closeUpRegion, focusRegion, type Box } from "@/lib/frame-geometry";
 import {
   canSave,
+  FLAVOUR_KEYS,
+  flavourForKey,
   markRestCorrect,
   nextUnjudged,
   nextVerdict,
   restCount,
+  showsModelTotals,
   toPayload,
   totalsBySku,
   verdictForKey,
+  withArrivals,
   type BoxLabel,
+  type LabelBox,
   type MissedPoint,
+  missedPointFor,
   type Verdict,
 } from "@/lib/audit-labeling";
 
@@ -26,7 +32,13 @@ const VERDICT_STYLE: Record<string, { color: string; label: string }> = {
   wrong_sku: { color: "#DC2626", label: "Wrong SKU" },
   not_product: { color: "#7C3AED", label: "Not our SKU" },
   out_of_scope: { color: "#6B7280", label: "Out of scope" },
+  // a flavour picked for a box with no suggestion: an answer, not a mistake of the model's
+  flavour: { color: "#2563EB", label: "Flavour" },
 };
+
+/** How a box's verdict is drawn: on a box without a suggestion, Wrong SKU is the flavour the person picked. */
+const styleOf = (box: LabelBox, verdict: Verdict | null) =>
+  box.needs_flavour && verdict === "wrong_sku" ? VERDICT_STYLE.flavour : VERDICT_STYLE[verdict ?? "none"];
 const MISSED_COLOR = "#EE730A";
 const SKIP_REASONS: { value: string; label: string }[] = [
   { value: "blurry", label: "Blurry frame" },
@@ -43,6 +55,10 @@ interface AuditLabelerProps {
   onClose(): void;
   /** Called after a save or a skip, so the page can reload its numbers. */
   onChanged(): void;
+  /** A team admin may vouch for the frame they just labelled: its answers become an answer key. */
+  isAdmin?: boolean;
+  /** Labelling the pending queue (not relabelling old frames): frames that enter the queue meanwhile come next. */
+  followQueue?: boolean;
 }
 
 /**
@@ -51,10 +67,20 @@ interface AuditLabelerProps {
  * Faster ways to the same labels: keys 1 to 4 judge the highlighted box and move on, one button marks every box
  * left as right, and Enter saves once Save is allowed. The rule for saving is unchanged (canSave).
  */
-export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps) {
+export function AuditLabeler({
+  auditIds,
+  onClose,
+  onChanged,
+  isAdmin = false,
+  followQueue = false,
+}: AuditLabelerProps) {
   const { getIdToken } = useAuth();
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const [index, setIndex] = useState(0);
+  // the frames of this session; with followQueue, frames that entered the queue since it began are added
+  const [queue, setQueue] = useState(auditIds);
+  // team admins: mark this frame's answers as an answer key once they are saved
+  const [asKey, setAsKey] = useState(false);
   const [detail, setDetail] = useState<ApiAuditDetail | null>(null);
   const [labels, setLabels] = useState<Record<number, BoxLabel>>({});
   const [missed, setMissed] = useState<MissedPoint[]>([]);
@@ -72,7 +98,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
   const [reloadTick, setReloadTick] = useState(0); // bumped to fetch a fresh signed link
   const reloadedRef = useRef(false);
   const svgRef = useRef<SVGSVGElement>(null);
-  const auditId = auditIds[index];
+  const auditId = queue[index];
 
   useEffect(() => {
     if (!auditId) return;
@@ -90,7 +116,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
         setMessage(null);
       })
       .catch((err) => {
-        if (!cancelled) setMessage(`Could not open ${auditId}: ${err instanceof Error ? err.message : String(err)}`);
+        if (!cancelled) setMessage(`Could not open this frame: ${err instanceof Error ? err.message : String(err)}`);
       });
     return () => {
       cancelled = true;
@@ -137,6 +163,12 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
   }, [size, zoomed, boxes]);
   const fontSize = region ? region.w / 50 : 0;
   const totals = useMemo(() => totalsBySku(boxes, labels, missed), [boxes, labels, missed]);
+  const missedGroupName = (lookAlikes?: string[]) =>
+    detail?.missed_groups?.find((g) => g.look_alikes.join() === lookAlikes?.join())?.name ?? "Flavour not visible";
+  const modelTotals = showsModelTotals(boxes); // a box without a suggestion has no name to count under
+  // the highlighted box, enlarged at the top of the side panel: a can's flavour can be read there (spec 4.8)
+  const activeRow = boxes.find((b) => b.box_id === activeBox) ?? null;
+  const closeUp = activeRow && size ? closeUpRegion(activeRow.box, size.w, size.h) : null;
   const saveAllowed = detail !== null && canSave(boxes, labels, missesChecked) && !busy;
 
   const setVerdict = (boxId: number, verdict: Verdict | null) => {
@@ -145,6 +177,12 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
   };
   const setTrueSku = (boxId: number, sku: string) =>
     setLabels((prev) => ({ ...prev, [boxId]: { verdict: "wrong_sku", trueSku: sku || null } }));
+  // a flavour picked for a box without a suggestion, then on to the next box without a verdict
+  const pickFlavour = (boxId: number, sku: string) => {
+    const next = { ...labels, [boxId]: { verdict: "wrong_sku" as Verdict, trueSku: sku } };
+    setLabels(next);
+    setActiveBox(nextUnjudged(boxes, next, boxId) ?? boxId);
+  };
 
   const onCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const target = e.target as Element;
@@ -156,8 +194,8 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
     setPendingPoint({ x: pt.x, y: pt.y });
   };
 
-  const goNext = () => {
-    if (index + 1 >= auditIds.length) {
+  const goNext = (length: number = queue.length) => {
+    if (index + 1 >= length) {
       onClose();
       return;
     }
@@ -166,6 +204,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
     setLabels({});
     setMissed([]);
     setMissesChecked(false);
+    setAsKey(false);
     setActiveBox(null);
     setPendingPoint(null);
     setSkipping(false);
@@ -179,8 +218,30 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
     setBusy(true);
     try {
       await api.saveAudit(detail.audit_id, toPayload(labels, missed));
+      if (isAdmin && asKey) {
+        try {
+          await api.setAnswerKey(detail.audit_id, true);
+        } catch (err) {
+          // the labels are saved; the frame stays on screen so the reason can be read
+          onChanged();
+          setAsKey(false);
+          setMessage(`Saved, but not marked as an answer key: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+      }
+      // frames that entered the queue since this session began (the hourly rule's, or one put there for this
+      // labeller) come next, so the session does not end while something waits
+      let next = queue;
+      if (followQueue) {
+        try {
+          next = withArrivals(queue, index, (await api.listAudits("pending", 0)).items);
+          if (next !== queue) setQueue(next);
+        } catch {
+          // the list as it was: the save itself went through
+        }
+      }
       onChanged();
-      goNext();
+      goNext(next.length);
     } catch (err) {
       setMessage(`Not saved: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -227,6 +288,15 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
       }
       const box = boxes.find((b) => b.box_id === activeBox);
       if (!box) return;
+      // Q, W, E…: the flavour of a box without a suggestion, then the next box
+      const flavour = flavourForKey(e.key, box);
+      if (flavour) {
+        e.preventDefault();
+        const picked = { ...labels, [box.box_id]: { verdict: "wrong_sku" as Verdict, trueSku: flavour } };
+        setLabels(picked);
+        setActiveBox(nextUnjudged(boxes, picked, box.box_id) ?? box.box_id);
+        return;
+      }
       const verdict = verdictForKey(e.key, box.needs_flavour);
       if (!verdict) return;
       e.preventDefault();
@@ -251,7 +321,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
       <div className="flex flex-wrap items-center justify-between gap-3 bg-[#111827] px-5 py-3 text-white">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
           <span className="font-semibold">
-            Frame {Math.min(index + 1, auditIds.length)} of {auditIds.length}
+            Frame {Math.min(index + 1, queue.length)} of {queue.length}
           </span>
           {detail && (
             <>
@@ -264,9 +334,13 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                     ? "Training frame — teaches the flavour gallery, never scored"
                     : "Scoring frame — counts in the accuracy numbers"}
               </span>
-              <span className="font-mono text-[12px]">{detail.capture_id}</span>
-              <span className="text-white/70">{detail.capture_timestamp}</span>
-              <span className="text-white/70">Model {detail.model_version}</span>
+              {isAdmin && (
+                <>
+                  <span className="font-mono text-[12px]">{detail.capture_id}</span>
+                  <span className="text-white/70">{detail.capture_timestamp}</span>
+                  <span className="text-white/70">Model {detail.model_version}</span>
+                </>
+              )}
               <span>
                 {boxes.length} {boxes.length === 1 ? "box" : "boxes"}
               </span>
@@ -320,7 +394,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
             >
               <image href={detail.frame_url ?? ""} x={0} y={0} width={size.w} height={size.h} />
               {boxes.map((b) => {
-                const style = VERDICT_STYLE[labels[b.box_id]?.verdict ?? "none"];
+                const style = styleOf(b, labels[b.box_id]?.verdict ?? null);
                 const [x, y, w, h] = b.box;
                 return (
                   <g
@@ -340,19 +414,31 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                 );
               })}
               {missed.map((m, i) => (
-                <circle
+                <g
                   key={`${i}-${m.x}-${m.y}`}
                   data-missed={i}
-                  cx={m.x}
-                  cy={m.y}
-                  r={fontSize * 0.45}
-                  fill={MISSED_COLOR}
-                  stroke="#FFFFFF"
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
                   className="cursor-pointer"
                   onClick={() => setMissed((prev) => prev.filter((_, j) => j !== i))}
-                />
+                >
+                  {m.sku_id === null && (
+                    <title>{missedGroupName(m.look_alikes)}</title>
+                  )}
+                  <circle
+                    cx={m.x}
+                    cy={m.y}
+                    r={fontSize * 0.45}
+                    fill={MISSED_COLOR}
+                    stroke="#FFFFFF"
+                    strokeWidth={2}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {m.sku_id === null && (
+                    <text x={m.x} y={m.y} fontSize={fontSize * 0.6} fontWeight={700} fill="#FFFFFF"
+                      textAnchor="middle" dominantBaseline="central" pointerEvents="none">
+                      ?
+                    </text>
+                  )}
+                </g>
               ))}
               {pendingPoint && (
                 <circle cx={pendingPoint.x} cy={pendingPoint.y} r={fontSize * 0.45} fill="none"
@@ -365,16 +451,43 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
         </div>
 
         <aside className="flex w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-[12px] bg-white p-4 text-[13px] lg:w-[360px]">
+          {detail && size && activeRow && closeUp && (
+            <section data-close-up className="sticky top-0 z-10 -mx-4 -mt-4 bg-white px-4 pb-2 pt-4">
+              <p className="mb-1 text-[12px] font-semibold text-[#374151]">Box #{activeRow.box_id} · close-up</p>
+              <svg
+                viewBox={`${closeUp.x} ${closeUp.y} ${closeUp.w} ${closeUp.h}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="h-[min(300px,35vh)] w-full rounded-[8px] bg-black"
+                role="img"
+                aria-label={`Close-up of box ${activeRow.box_id}`}
+              >
+                <image href={detail.frame_url ?? ""} x={0} y={0} width={size.w} height={size.h} />
+                <rect
+                  x={activeRow.box[0]}
+                  y={activeRow.box[1]}
+                  width={activeRow.box[2]}
+                  height={activeRow.box[3]}
+                  fill="none"
+                  stroke={styleOf(activeRow, labels[activeRow.box_id]?.verdict ?? null).color}
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+            </section>
+          )}
           <p className="text-[12px] leading-snug text-[#6B7280]">
             Click a box to cycle <b className="text-[#16A34A]">Right</b> → <b className="text-[#DC2626]">Wrong SKU</b> →{" "}
             <b className="text-[#7C3AED]">Not our SKU</b> → <b className="text-[#6B7280]">Out of scope</b>. Click empty shelf to add a unit the model missed; click an
             orange dot to remove it.
+            {(detail?.missed_groups?.length ?? 0) > 0 && (
+              <> A can that is covered (under a bag, behind a tub or a net) is still on the shelf: mark it too. Only its lid shows? Pick its brand&apos;s &apos;— flavour not visible&apos; choice.</>
+            )}
             <span data-labeler-keys className="mt-1 block">
               Keys: <b>1</b> Right · <b>2</b> Wrong SKU · <b>3</b> Not our SKU · <b>4</b> Out of scope for the highlighted
               box · <b>Enter</b> saves.
             </span>
             {detail?.ai_boxes.some((b) => b.needs_flavour) && (
-              <> A ? box has no suggestion: click to pick its flavour, Not our SKU or Out of scope.</>
+              <> Products that come in several flavours show no name: pick the flavour you see (keys Q, W, E…).</>
             )}
           </p>
 
@@ -387,12 +500,18 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                   className="min-w-0 flex-1 rounded-[6px] border border-black/15 px-2 py-1"
                   defaultValue=""
                   onChange={(e) => {
-                    if (!e.target.value) return;
-                    setMissed((prev) => [...prev, { sku_id: e.target.value, ...pendingPoint }]);
+                    const point = missedPointFor(e.target.value, detail?.missed_groups ?? [], pendingPoint);
+                    if (!point) return;
+                    setMissed((prev) => [...prev, point]);
                     setPendingPoint(null);
                   }}
                 >
                   <option value="">Choose…</option>
+                  {(detail?.missed_groups ?? []).map((g, i) => (
+                    <option key={g.name} value={`group:${i}`}>
+                      {g.name}
+                    </option>
+                  ))}
                   {detail?.sku_choices.map((c) => (
                     <option key={c.label} value={c.label}>
                       {c.name}
@@ -440,8 +559,8 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                         <b>#{b.box_id}</b> {b.needs_flavour ? "? no suggestion" : nameOf(b.sku_id)}{" "}
                         {!b.needs_flavour && <span className="text-[#6B7280]">· {b.conf.toFixed(2)}</span>}
                       </span>
-                      <span className="shrink-0 text-[11.5px] font-semibold" style={{ color: VERDICT_STYLE[verdict ?? "none"].color }}>
-                        {b.needs_flavour && verdict === "wrong_sku" ? "Flavour" : VERDICT_STYLE[verdict ?? "none"].label}
+                      <span className="shrink-0 text-[11.5px] font-semibold" style={{ color: styleOf(b, verdict).color }}>
+                        {styleOf(b, verdict).label}
                       </span>
                     </div>
                     <div className="mt-1.5 flex gap-1">
@@ -456,12 +575,37 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                           className={`flex-1 rounded-[6px] border px-1.5 py-0.5 text-[11.5px] cursor-pointer ${
                             verdict === v ? "text-white" : "bg-white text-black/70 hover:bg-black/5"
                           }`}
-                          style={verdict === v ? { background: VERDICT_STYLE[v].color, borderColor: VERDICT_STYLE[v].color } : undefined}
+                          style={verdict === v ? { background: styleOf(b, v).color, borderColor: styleOf(b, v).color } : undefined}
                         >
-                          {b.needs_flavour && v === "wrong_sku" ? "Flavour" : VERDICT_STYLE[v].label}
+                          {styleOf(b, v).label}
                         </button>
                       ))}
                     </div>
+                    {b.needs_flavour && b.look_alikes && b.look_alikes.length > 0 && (
+                      <div data-flavour-picks className="mt-1.5 grid grid-cols-2 gap-1">
+                        {b.look_alikes.map((sku, i) => {
+                          const picked = verdict === "wrong_sku" && label?.trueSku === sku;
+                          return (
+                            <button
+                              key={sku}
+                              type="button"
+                              data-flavour={sku}
+                              onClick={(e) => {
+                                e.stopPropagation(); // the row's own click would keep this box highlighted
+                                pickFlavour(b.box_id, sku);
+                              }}
+                              className={`truncate rounded-[6px] border px-1.5 py-0.5 text-left text-[11.5px] cursor-pointer ${
+                                picked ? "text-white" : "border-black/15 bg-white text-black/70 hover:bg-black/5"
+                              }`}
+                              style={picked ? { background: VERDICT_STYLE.flavour.color, borderColor: VERDICT_STYLE.flavour.color } : undefined}
+                            >
+                              {FLAVOUR_KEYS[i] ? `${FLAVOUR_KEYS[i].toUpperCase()} · ` : ""}
+                              {nameOf(sku)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     {verdict === "wrong_sku" && (
                       <select
                         aria-label={b.needs_flavour ? `Flavour for box ${b.box_id}` : `Right SKU for box ${b.box_id}`}
@@ -494,20 +638,25 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                 <thead className="text-[11.5px] text-[#6B7280]">
                   <tr>
                     <th className="font-medium">SKU</th>
-                    <th className="w-14 text-right font-medium">Model</th>
+                    {modelTotals && <th className="w-14 text-right font-medium">Model</th>}
                     <th className="w-14 text-right font-medium">Truth</th>
                   </tr>
                 </thead>
                 <tbody>
                   {Object.entries(totals).map(([sku, t]) => (
-                    <tr key={sku} className={t.model !== t.truth ? "text-[#B91C1C]" : ""}>
+                    <tr key={sku} className={modelTotals && t.model !== t.truth ? "text-[#B91C1C]" : ""}>
                       <td className="truncate py-0.5">{nameOf(sku)}</td>
-                      <td className="text-right">{t.model}</td>
+                      {modelTotals && <td className="text-right">{t.model}</td>}
                       <td className="text-right">{t.truth}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            )}
+            {!modelTotals && (
+              <p data-truth-only className="mt-1 text-[11.5px] text-[#6B7280]">
+                Boxes without a suggestion count in Truth only.
+              </p>
             )}
           </section>
 
@@ -546,6 +695,18 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                 />
                 <span>I checked for cans the model missed (click the shelf to add them)</span>
               </label>
+              {isAdmin && (
+                <label className="flex w-full items-start gap-2 text-[12.5px]">
+                  <input
+                    type="checkbox"
+                    data-answer-key
+                    checked={asKey}
+                    onChange={(e) => setAsKey(e.target.checked)}
+                    className="mt-0.5 cursor-pointer"
+                  />
+                  <span>Use as answer key (I checked every unit)</span>
+                </label>
+              )}
               <button
                 type="button"
                 data-save
@@ -560,7 +721,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
                 className="rounded-[8px] border border-black/15 px-3 py-2 font-medium hover:bg-black/5 disabled:opacity-40 cursor-pointer">
                 Skip…
               </button>
-              <button type="button" onClick={goNext}
+              <button type="button" onClick={() => goNext()}
                 className="rounded-[8px] px-3 py-2 text-[#6B7280] hover:bg-black/5 cursor-pointer">
                 Next
               </button>

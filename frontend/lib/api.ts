@@ -56,7 +56,10 @@ export interface ApiProduct {
   // On the saved shelf plan of a store, or on the suggested one; and how its stock stands by the shelf rule
   // (0 out, 1-2 low). null off the plan. Older backends leave both out.
   in_shelf_plan?: boolean;
-  stock_status?: "OOS" | "LOW" | "IN_STOCK" | null;
+  stock_status?: "OOS" | "LOW" | "IN_STOCK" | "NOT_IN_VIEW" | null;
+  // Set with NOT_IN_VIEW: the place was not in the camera's view since `since`; unit_count is then the last
+  // reading (last_units, at last_at; both null when there was none) and is not today's stock. ISO, UTC+7.
+  not_in_view?: { since: string; last_units: number | null; last_at: string | null } | null;
 }
 
 export interface ApiProductsResponse {
@@ -309,6 +312,16 @@ export interface ApiShelfPlan {
   updated_at: string | null;
 }
 
+/** POST /corrections. label_request is "pending" when the correction asks for the frame of its reading: the hourly
+ * rule then makes that frame the next training frame to label. A confirm carries neither id nor request. */
+export interface ApiCorrectionResponse {
+  status: string;
+  correction_id?: string;
+  correction_date?: string;
+  reviewed_at?: string;
+  label_request?: "pending" | null;
+}
+
 // --- Model page (GET/PUT /model/*) -------------------------------------------------------------------
 
 export type AuditStatus = "pending" | "done" | "skipped";
@@ -322,6 +335,9 @@ export interface ApiAuditBox {
   box: [number, number, number, number]; // x, y, w, h in frame pixels
   needs_flavour?: boolean;
   track_id?: string;
+  /** On a box with no name: the products it may be, offered first. A box named as a product that has look-alikes
+   * (same brand) comes this way too, so people pick what they see (spec 2026-11-28-blind-flavour-labels-design). */
+  look_alikes?: string[];
 }
 
 // scoring frames count in the accuracy numbers; training frames only teach the flavour gallery; review frames carry
@@ -355,6 +371,51 @@ export interface ApiModelVersion {
   stopped_reason?: string;
   decided_by?: string;
   decided_at?: string;
+  /** Written by a training run that used people's labels: how many labelled frames, from how many people. */
+  label_frames?: number;
+  labellers?: number;
+}
+
+/** Frames, judged boxes and missed marks of one labeller. */
+export interface ApiLabelTally {
+  frames: number;
+  boxes: number;
+  missed: number;
+}
+
+/** GET /model/my-labels: what the signed-in labeller labelled. teaching = training, review and comparison frames;
+ * in_live_version names the live version only when it was trained with people's labels. */
+export interface ApiMyLabels {
+  teaching: ApiLabelTally;
+  scoring: ApiLabelTally;
+  in_live_version: { version_id: string; live_since: string | null; label_frames: number } | null;
+}
+
+/** One labeller's agreement with the answer keys in one ISO week (GET /model/labellers, team admins only). */
+export interface ApiLabellerRow {
+  labeller: string;
+  week: string;
+  frames: number;
+  units: number;
+  agree: number;
+  agreement: number | null;
+}
+
+export interface ApiAnswerKey {
+  audit_id: string;
+  capture_timestamp?: string;
+  answer_key_by?: string;
+  answer_key_at?: string;
+  sheets_done: number;
+  sheets_pending: number;
+}
+
+export interface ApiLabellers {
+  rows: ApiLabellerRow[];
+  keys: ApiAnswerKey[];
+  check_every: number;
+  /** Labellers no answer key is left for: their checks have stopped. */
+  without_key?: string[];
 }
 
 export type VersionAction = "put_live" | "discard" | "rollback";
@@ -398,6 +459,8 @@ export interface ApiAuditListItem {
   n_boxes: number;
   labeled_by?: string | null;
   label_rule?: string | null; // the rule it was labelled under ("B" now, "A" before 25/11); null before rules, or not labelled yet
+  /** When the frame entered the labelling queue: the order frames are labelled in. */
+  queue_at?: string | null;
 }
 
 export interface ApiAuditListResponse {
@@ -422,7 +485,8 @@ export interface ApiAuditDetail {
   status: AuditStatus;
   ai_boxes: ApiAuditBox[];
   verdicts: ApiAuditVerdict[];
-  missed: { sku_id: string; x: number; y: number }[];
+  missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
+  missed_groups?: { look_alikes: string[]; name: string }[]; // older backends leave it out
   frame_url: string | null; // signed for 15 minutes; never logged
   sku_choices: { label: string; name: string }[];
   labeled_by?: string;
@@ -512,6 +576,7 @@ export interface ApiModelSummary {
   out_of_scope_share: { value: number | null; n: number }; // out_of_scope boxes / all AI boxes; n = boxes
   kpis: Record<string, ApiKpiValue>;
   per_sku: ApiPerSkuRow[];
+  missed_flavour_not_visible?: { look_alikes: string[]; units: number; name: string }[]; // older backends leave it out
   confusion: { rows: string[]; cols: string[]; cells: Record<string, number> };
   by_day: {
     day: string;
@@ -684,7 +749,7 @@ export function createApiClient(getIdToken: TokenGetter) {
       requestWithAuth("/corrections", getIdToken, {
         method: "POST",
         body: JSON.stringify(payload),
-      }),
+      }) as Promise<ApiCorrectionResponse>,
 
     importSkuMaster: (items: Record<string, unknown>[]) =>
       requestWithAuth("/imports/sku-master", getIdToken, {
@@ -754,7 +819,7 @@ export function createApiClient(getIdToken: TokenGetter) {
       auditId: string,
       body: {
         verdicts: ApiAuditVerdict[];
-        missed: { sku_id: string; x: number; y: number }[];
+        missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
         misses_checked: boolean;
       }
     ) =>
@@ -786,5 +851,17 @@ export function createApiClient(getIdToken: TokenGetter) {
 
     getModelHealth: (days: number) =>
       requestWithAuth(`/model/health?days=${days}`, getIdToken) as Promise<{ items: ApiModelHealthItem[] }>,
+
+    getMyLabels: () => requestWithAuth("/model/my-labels", getIdToken) as Promise<ApiMyLabels>,
+
+    /** Team admins only: the backend answers 403 to anyone else. */
+    getLabellers: () => requestWithAuth("/model/labellers", getIdToken) as Promise<ApiLabellers>,
+
+    /** Team admins only: vouch for a labelled frame's answers, or take that back. */
+    setAnswerKey: (auditId: string, on: boolean) =>
+      requestWithAuth(`/model/audits/${encodeURIComponent(auditId)}/answer-key`, getIdToken, {
+        method: "PUT",
+        body: JSON.stringify({ on }),
+      }) as Promise<{ audit_id: string; answer_key: boolean }>,
   };
 }

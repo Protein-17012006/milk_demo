@@ -5,7 +5,8 @@ Receives captures from:
 2. Direct invocation:
    - {"action": "ingest_record", "record": {...}, "source_bucket": "..."}
    - {"action": "backfill_from_table", "source_table": "...", "source_bucket": "...", "limit": 50}
-   - {"action": "select_hourly_official", "hour_prefix": "YYYY-MM-DDTHH"} (EventBridge hourly)
+   - {"action": "select_hourly_official"} (EventBridge hourly); with "hour_prefix": "YYYY-MM-DDTHH" by hand,
+     the official capture of that past hour only
    - {"action": "shelf_tick", "now": <ISO, optional>} (EventBridge every 5 minutes: Dashboard shelf metrics)
    - {"action": "shelf_recompute", "store_id": "...", "days": 15, "now": <ISO, optional>}
 """
@@ -17,6 +18,7 @@ import heapq
 import json
 import os
 import random
+import re
 import time
 from collections import defaultdict
 from collections.abc import Mapping
@@ -25,8 +27,9 @@ from typing import Any
 
 import boto3
 import compare
+import label_signals
 import shelf
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from common import (
@@ -35,6 +38,7 @@ from common import (
     from_dynamodb,
     lower_median,
     resolve_sku_alias,
+    sku_master_aliases,
     to_dynamodb_safe,
     validate_capture_payload,
 )
@@ -47,9 +51,12 @@ REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
 CAPTURES_TABLE = os.environ.get("CAPTURES_TABLE", "")
 LATEST_STOCK_TABLE = os.environ.get("LATEST_STOCK_TABLE", "")
 REVIEW_QUEUE_TABLE = os.environ.get("REVIEW_QUEUE_TABLE", "")
+SKU_MASTER_TABLE = os.environ.get("SKU_MASTER_TABLE", "")
 ANALYTICS_BUCKET = os.environ.get("ANALYTICS_BUCKET", "")
 CAPTURE_TTL_DAYS = int(os.environ.get("CAPTURE_TTL_DAYS", "7"))
 AUDITS_TABLE = os.environ.get("AUDITS_TABLE", "")
+# Corrections that ask for the frame of their reading; unset, the hourly rule serves no request
+CORRECTIONS_TABLE = os.environ.get("CORRECTIONS_TABLE", "")
 MODEL_HEALTH_TABLE = os.environ.get("MODEL_HEALTH_TABLE", "")
 HEALTH_TTL_DAYS = 90
 SHELF_TABLE = os.environ.get("SHELF_TABLE", "")
@@ -107,16 +114,32 @@ def _normalize_record(raw: dict[str, Any], source_bucket: str = "") -> dict[str,
     return record
 
 
+def master_aliases(ddb_resource) -> dict[str, tuple[str, str]]:
+    """The SKU Master's model labels (common.sku_master_aliases), read once per run, so a product added to the SKU
+    Master is counted under its own row with no code change; {} where the table is not configured."""
+    if not SKU_MASTER_TABLE:
+        return {}
+    rows = _scan_all(ddb_resource.Table(SKU_MASTER_TABLE), ProjectionExpression="sku_id, sku_name_vi, model_alias")
+    return sku_master_aliases(rows)
+
+
 def ingest_capture(
-    record: dict[str, Any], s3_client=None, ddb_resource=None, write_analytics: bool = False
+    record: dict[str, Any],
+    s3_client=None,
+    ddb_resource=None,
+    write_analytics: bool = False,
+    aliases: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Validate, deduplicate, map alias, write captures/latest_stock/review_queue and the camera's display status."""
+    """Validate, deduplicate, map alias, write captures/latest_stock/review_queue and the camera's display status.
+    aliases: the SKU Master's model labels (master_aliases), read here when the caller has not read them."""
     errors = validate_capture_payload(record)
     if errors:
         raise ValueError(f"Invalid capture payload: {'; '.join(errors)}")
 
     if s3_client is None or ddb_resource is None:
         s3_client, ddb_resource = _aws_clients()
+    if aliases is None:
+        aliases = master_aliases(ddb_resource)
 
     captures_tbl = ddb_resource.Table(CAPTURES_TABLE)
     stock_tbl = ddb_resource.Table(LATEST_STOCK_TABLE)
@@ -132,7 +155,7 @@ def ingest_capture(
     unrecognized_units = 0
     for r in record["rows"]:
         raw_sku = r.get("sku_id")
-        official_sku_id, official_sku_name = resolve_sku_alias(raw_sku, r.get("sku_name"))
+        official_sku_id, official_sku_name = resolve_sku_alias(raw_sku, r.get("sku_name"), aliases)
         mapped = dict(r)
         mapped["model_alias"] = raw_sku or ""
         mapped["sku_id"] = official_sku_id
@@ -190,7 +213,7 @@ def ingest_capture(
     # Step 4: Update latest_stock (per store_id + sku_id) with lower-median smoothing of last 3 captures. A capture
     # that cannot see the display is kept above but says nothing about the shelf: latest_stock and the review queue
     # stay as the last capture that saw the display left them.
-    sees_display = shelf.sees_display(record)
+    sees_display = shelf.sees_shelf(capture_item)
     seen_skus: set[str] = set()
     for row in mapped_rows if sees_display else []:
         sku_key = row["sku_id"] or UNRECOGNIZED
@@ -260,7 +283,14 @@ def ingest_capture(
             )
 
     if sees_display:
-        _count_down_missing(stock_tbl, store_id, camera_id, capture_ts, seen_skus)
+        # Nothing is counted down right after a move (this capture's place is far from the arrangement the tick
+        # last saw) or for a product the tick marked not in view: its place is outside the frame, not empty.
+        state = _shelf_state(ddb_resource, store_id)
+        position = shelf.capture_position(capture_item)
+        arranged = ((state.get("arrangements") or {}).get(camera_id) or {}).get("position")
+        if not (position and arranged and shelf.far_apart(position, arranged)):
+            away = frozenset(sku for sku, s in (state.get("skus") or {}).items() if not shelf.in_view(s))
+            _count_down_missing(stock_tbl, store_id, camera_id, capture_ts, seen_skus, away)
 
     # Step 6: Whether the camera sees the display, for the website (after the shelf numbers: a retry of this
     # message is skipped as a duplicate, so a failure here must not cost the capture its stock update)
@@ -346,13 +376,33 @@ def _record_display(table, store_id: str, camera_id: str, capture_ts: str, visib
                 raise
 
 
-def _count_down_missing(stock_tbl, store_id: str, camera_id: str, capture_ts: str, seen_skus: set[str]) -> None:
+def _shelf_state(ddb_resource, store_id: str) -> dict[str, Any]:
+    """The shelf table's state item of the store (the tick's per-product status and the camera arrangements);
+    {} when there is no shelf table or no item yet. A failed read costs the capture nothing but this check."""
+    if not SHELF_TABLE:
+        return {}
+    try:
+        item = ddb_resource.Table(SHELF_TABLE).get_item(Key={"store_id": store_id, "key": "state"}).get("Item")
+    except ClientError as exc:
+        print(json.dumps({"shelf_state_unreadable": store_id, "error": repr(exc)}))
+        return {}
+    return from_dynamodb(item) if item else {}
+
+
+def _count_down_missing(
+    stock_tbl,
+    store_id: str,
+    camera_id: str,
+    capture_ts: str,
+    seen_skus: set[str],
+    skip: frozenset[str] = frozenset(),
+) -> None:
     """A SKU that this camera showed before but this capture does not is counted as 0 in the smoothing window,
     so it leaves latest_stock after the usual smoothing instead of staying "on shelf" for good.
 
     Only rows last written by this camera from an older capture change: another camera of the store may watch
     other shelves, and SQS can deliver an older result after a newer one. The other fields keep the last
-    reading that saw the SKU (when, which frame, which boxes)."""
+    reading that saw the SKU (when, which frame, which boxes). A SKU in `skip` (not in view) is left alone."""
     resp = stock_tbl.query(KeyConditionExpression=Key("store_id").eq(store_id))
     items = resp.get("Items", [])
     while "LastEvaluatedKey" in resp:
@@ -362,7 +412,7 @@ def _count_down_missing(stock_tbl, store_id: str, camera_id: str, capture_ts: st
         items.extend(resp.get("Items", []))
 
     for item in from_dynamodb(items):
-        if item["sku_id"] in seen_skus or item.get("camera_id") != camera_id:
+        if item["sku_id"] in seen_skus or item["sku_id"] in skip or item.get("camera_id") != camera_id:
             continue
         if str(item.get("capture_timestamp", "")) >= capture_ts:
             continue
@@ -436,10 +486,13 @@ def _handle_backfill(event: dict[str, Any], s3_client, ddb_resource) -> dict[str
     skipped = 0
     # Group by (camera_id, hour) to pick official hourly snapshots for analytics
     by_hour: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    aliases = master_aliases(ddb_resource)
 
     for raw in items:
         rec = _normalize_record(raw, source_bucket=source_bucket)
-        res = ingest_capture(rec, s3_client=s3_client, ddb_resource=ddb_resource, write_analytics=False)
+        res = ingest_capture(
+            rec, s3_client=s3_client, ddb_resource=ddb_resource, write_analytics=False, aliases=aliases
+        )
         if res["status"] == "ingested":
             ingested += 1
         else:
@@ -453,7 +506,7 @@ def _handle_backfill(event: dict[str, Any], s3_client, ddb_resource) -> dict[str
         if best and ANALYTICS_BUCKET:
             mapped_rows = []
             for r in best["rows"]:
-                off_id, off_name = resolve_sku_alias(r.get("sku_id"), r.get("sku_name"))
+                off_id, off_name = resolve_sku_alias(r.get("sku_id"), r.get("sku_name"), aliases)
                 mapped_rows.append({**r, "sku_id": off_id, "sku_name": off_name})
             _write_official_to_s3(s3_client, best, mapped_rows)
             official_written += 1
@@ -467,26 +520,28 @@ def _handle_backfill(event: dict[str, Any], s3_client, ddb_resource) -> dict[str
     }
 
 
-def _handle_hourly_official(s3_client, ddb_resource) -> dict[str, Any]:
-    """Select one official capture per camera for the previous hour and archive to S3."""
-    now_ict = datetime.now(ICT)
-    prev_hour = (now_ict - timedelta(hours=1)).strftime("%Y-%m-%dT%H")
-    captures_tbl = ddb_resource.Table(CAPTURES_TABLE)
-    items = from_dynamodb(captures_tbl.scan().get("Items", []))
-
-    by_cam: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for raw in items:
-        if str(raw.get("capture_timestamp", "")).startswith(prev_hour):
-            by_cam[raw["camera_id"]].append(_normalize_record(raw))
+def _handle_hourly_official(s3_client, ddb_resource, hour_prefix: str | None = None) -> dict[str, Any]:
+    """Select one official capture per camera for one ICT hour and archive it to S3: the previous hour, or
+    hour_prefix (YYYY-MM-DDTHH) when run by hand for a past one. Each camera's captures of the hour are found by
+    their id (captures_in_hour), as the Model page finds them: one scan of the whole captures table read only its
+    first page, so from 23/11 on the hour was missed and S3 got no official output."""
+    if hour_prefix:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}", hour_prefix):
+            raise ValueError(f"hour_prefix must be YYYY-MM-DDTHH, not {hour_prefix!r}")
+        hour, id_hour = hour_prefix, f"{hour_prefix[:10].replace('-', '')}-{hour_prefix[11:13]}"
+    else:
+        id_hour = previous_hour(datetime.now(UTC))
+        hour = f"{id_hour[:4]}-{id_hour[4:6]}-{id_hour[6:8]}T{id_hour[9:11]}"
 
     written = 0
-    for group in by_cam.values():
+    for camera_id, store_code in cameras(ddb_resource):
+        group = [_normalize_record(raw) for raw in captures_in_hour(ddb_resource, camera_id, store_code, id_hour)]
         best = select_best_capture(group)
         if best and ANALYTICS_BUCKET:
             _write_official_to_s3(s3_client, best, best["rows"])
             written += 1
 
-    return {"action": "select_hourly_official", "hour": prev_hour, "official_written": written}
+    return {"action": "select_hourly_official", "hour": hour, "official_written": written}
 
 
 # --- Model page: one random frame per camera-hour to label, and hourly health (spec 2026-11-23) ---------------
@@ -543,7 +598,14 @@ def parallel_candidate(ddb_resource, camera_id: str) -> str | None:
 
 
 def _write_frame_audit(
-    s3_client, table, audit_id: str, purpose: str, pick: dict[str, Any], camera_id: str, candidate: str | None = None
+    s3_client,
+    table,
+    audit_id: str,
+    purpose: str,
+    pick: dict[str, Any],
+    camera_id: str,
+    candidate: str | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> str | None:
     """Copies the picked capture's frame to the analytics bucket and writes a pending audit of that purpose, with
     what the worker's display check said of the capture: display_visible, and display_score when the check had one
@@ -552,7 +614,8 @@ def _write_frame_audit(
 
     A scoring or comparison frame of a capture that `candidate` (the release running in parallel) has also read
     shows the boxes of both releases as one set (compare.merge_boxes) and keeps the candidate's id; a training
-    frame, and any frame the candidate has not read, shows the live release's boxes as always."""
+    frame, and any frame the candidate has not read, shows the live release's boxes as always. `extra` is written
+    onto the audit as it is (why a training frame was picked)."""
     both = (
         purpose in ("scoring", "compare")
         and bool(candidate)
@@ -586,6 +649,7 @@ def _write_frame_audit(
                     "ai_boxes_json": json.dumps(boxes, separators=(",", ":")),
                     "verdicts_json": "[]",
                     "missed_json": "[]",
+                    **(extra or {}),
                 }
             ),
             ConditionExpression="attribute_not_exists(audit_id)",
@@ -652,6 +716,130 @@ def sample_compare(
     return [audit_id] if written else []
 
 
+def pending_requests(ddb_resource, store_id: str) -> list[dict[str, Any]]:
+    """Corrections of the store that still ask for the frame of their reading (label_request "pending"), oldest
+    first. None when this Lambda is not told the corrections table."""
+    if not CORRECTIONS_TABLE:
+        return []
+    rows = _query_all(
+        ddb_resource.Table(CORRECTIONS_TABLE),
+        KeyConditionExpression=Key("store_id").eq(store_id),
+        FilterExpression=Attr("label_request").eq("pending"),
+    )
+    return sorted((r for r in rows if r.get("capture_id")), key=lambda r: r["correction_id"])
+
+
+def _close_requests(ddb_resource, rows: list[dict[str, Any]], status: str, **fields: str) -> None:
+    """Answers these corrections' requests: "queued" with label_audit_id, or "dropped" with label_request_note."""
+    table = ddb_resource.Table(CORRECTIONS_TABLE)
+    values = {"label_request": status, **fields}
+    for row in rows:
+        table.update_item(
+            Key={"store_id": row["store_id"], "correction_id": row["correction_id"]},
+            UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in values),
+            ExpressionAttributeNames={f"#{k}": k for k in values},
+            ExpressionAttributeValues={f":{k}": v for k, v in values.items()},
+        )
+        row["label_request"] = status
+
+
+_CAPTURE_ID = re.compile(r"CAP-[A-Za-z0-9]+-(?P<day>\d{8})-(?P<time>\d{6})(?:-\d+)?")
+
+
+def _capture_hour(capture_id: Any) -> str | None:
+    """YYYYMMDD-HH of a capture id (CAP-<code>-<YYYYMMDD>-<HHMMSS>[-n]); None when the value is not one."""
+    found = _CAPTURE_ID.fullmatch(capture_id) if isinstance(capture_id, str) else None
+    return f"{found['day']}-{found['time'][:2]}" if found else None
+
+
+def _rows_expired(capture_hour: str, hour: str) -> bool:
+    """Whether a capture of that hour is older than capture rows are kept, seen from the hour being sampled."""
+    taken = datetime.strptime(capture_hour[:8], "%Y%m%d")
+    return taken + timedelta(days=CAPTURE_TTL_DAYS) < datetime.strptime(hour[:8], "%Y%m%d")
+
+
+def _serve_one(
+    s3_client,
+    ddb_resource,
+    camera_id: str,
+    store_id: str,
+    training_id: str,
+    hour: str,
+    request: dict[str, Any],
+    requests: list[dict[str, Any]],
+) -> bool | None:
+    """One request against this camera-hour's training slot. None: go on to the next request (this one was
+    answered, dropped or left waiting). True: its frame is now the hour's training frame. False: the slot was
+    taken meanwhile, so no request is served this hour."""
+    capture_id = request["capture_id"]
+    same = [r for r in requests if r["capture_id"] == capture_id and r["label_request"] == "pending"]
+    capture_hour = _capture_hour(capture_id)
+    if capture_hour is None:
+        _close_requests(ddb_resource, same, "dropped", label_request_note="the reading has no usable frame")
+        return None
+    if capture_hour > hour:
+        # A reading of a later hour than the one being sampled (the run for hour h happens during h+1): that
+        # hour's own run serves it, after its scoring frame is drawn. Served now, the capture could be drawn again
+        # as that hour's scoring frame, and one picture would be both a training and a scoring frame.
+        return None
+    captures = ddb_resource.Table(CAPTURES_TABLE)
+    pick = from_dynamodb(captures.get_item(Key={"camera_id": camera_id, "capture_id": capture_id}).get("Item"))
+    if not pick:
+        # another camera's capture, or a row that has expired (rows live CAPTURE_TTL_DAYS, less than the frames)
+        if _rows_expired(capture_hour, hour):
+            note = "the reading is older than the captures kept"
+            _close_requests(ddb_resource, same, "dropped", label_request_note=note)
+        return None
+    if not pick.get("image_key") or not shelf.sees_shelf(pick):
+        _close_requests(ddb_resource, same, "dropped", label_request_note="the reading has no usable frame")
+        return None
+    audits = ddb_resource.Table(AUDITS_TABLE)
+    existing = _query_all(
+        audits,
+        KeyConditionExpression=Key("store_id").eq(store_id),
+        FilterExpression=Attr("capture_id").eq(capture_id),
+    )
+    if existing:
+        _close_requests(ddb_resource, same, "queued", label_audit_id=min(a["audit_id"] for a in existing))
+        return None
+    why = {"picked_by": "correction", "correction_id": request["correction_id"]}
+    try:
+        written = _write_frame_audit(s3_client, audits, training_id, "training", pick, camera_id, extra=why)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in ("NoSuchKey", "404"):
+            raise
+        _close_requests(ddb_resource, same, "dropped", label_request_note="the frame is no longer kept")
+        return None
+    if written:
+        _close_requests(ddb_resource, same, "queued", label_audit_id=training_id)
+    return bool(written)
+
+
+def serve_label_request(s3_client, ddb_resource, camera_id: str, store_id: str, training_id: str, hour: str) -> bool:
+    """Gives this camera-hour's training frame to the oldest correction that asks for the frame of its reading
+    (operations-loop design 5.4): one request an hour, so the day's number of frames does not grow. True when the
+    training audit `training_id` was written from a corrected reading's capture.
+
+    A request is left waiting when its capture is another camera's, or was taken in a later hour than `hour`. It
+    is dropped, with the reason on the correction, when its reading has no frame a labeller could use, when its
+    capture id is not one, or when its capture row has expired. One whose frame is already an audit is answered
+    with that audit. Corrections of the same capture are answered together. A request that raises is logged and
+    left waiting; the next one is tried."""
+    requests = pending_requests(ddb_resource, store_id)
+    for request in requests:
+        if request["label_request"] != "pending":  # answered with an earlier request of the same capture
+            continue
+        try:
+            served = _serve_one(s3_client, ddb_resource, camera_id, store_id, training_id, hour, request, requests)
+        except Exception as exc:  # noqa: BLE001 - one request that cannot be handled must not block the others
+            failed = {"label_request_failed": request.get("correction_id"), "camera_id": camera_id, "hour": hour}
+            print(json.dumps({**failed, "error": repr(exc)}))
+            continue
+        if served is not None:
+            return served
+    return False
+
+
 def sample_frames(
     s3_client,
     ddb_resource,
@@ -662,9 +850,13 @@ def sample_frames(
     store: dict[str, Any] | None,
     candidate: str | None = None,
 ) -> list[str]:
-    """Picks, for one camera-hour, a scoring frame (AUD-, any capture with a frame) and a training frame
-    (TRN-, a different capture whose worker saw the display). Frames outside the store's opening hours are not
-    sampled. Returns the audit ids created now (0, 1 or 2); an existing audit is left alone."""
+    """Picks, for one camera-hour, a scoring frame (AUD-, any capture with a frame, at random) and a training frame
+    (TRN-, a different capture that sees the shelf: the zone check passed or sure boxes are anywhere in the frame). The training frame follows signals (operations-loop
+    design 5.4): the frame of a reading someone corrected, else the frame whose count strays from its sampling
+    window, else a random one; the audit says which in picked_by. A capture that is already a frame to label (a
+    correction's request can make it one in another hour's run) is drawn for neither: one picture is never both a
+    scoring and a training frame. Frames outside the store's opening hours are not sampled. Returns the audit ids
+    created now (0, 1 or 2); an existing audit is left alone."""
     with_frame = _frames_in_opening_hours(items, store)
     if not with_frame:
         return []
@@ -672,23 +864,50 @@ def sample_frames(
     store_id = with_frame[0]["store_id"]
     scoring_id, training_id = f"AUD-{camera_id}-{hour}", f"TRN-{camera_id}-{hour}"
     created: list[str] = []
+    audited = {
+        a.get("capture_id")
+        for a in _query_all(
+            table,
+            KeyConditionExpression=Key("store_id").eq(store_id),
+            FilterExpression=Attr("capture_id").begins_with(
+                os.path.commonprefix([it["capture_id"] for it in with_frame])
+            ),
+            ProjectionExpression="capture_id",
+        )
+    }
 
     scoring = table.get_item(Key={"store_id": store_id, "audit_id": scoring_id}).get("Item")
     if scoring:
         scoring_capture = scoring.get("capture_id")
     else:
-        pick = rng.choice(with_frame)
-        scoring_capture = pick["capture_id"]
-        if _write_frame_audit(s3_client, table, scoring_id, "scoring", pick, camera_id, candidate):
-            created.append(scoring_id)
+        scoring_capture = None
+        free = [it for it in with_frame if it["capture_id"] not in audited]
+        if free:
+            pick = rng.choice(free)
+            scoring_capture = pick["capture_id"]
+            if _write_frame_audit(s3_client, table, scoring_id, "scoring", pick, camera_id, candidate):
+                created.append(scoring_id)
 
     if not table.get_item(Key={"store_id": store_id, "audit_id": training_id}).get("Item"):
+        try:
+            requested = serve_label_request(s3_client, ddb_resource, camera_id, store_id, training_id, hour)
+        except Exception as exc:  # noqa: BLE001 - a request that cannot be served must not cost the hour its frame
+            print(json.dumps({"label_request_failed": camera_id, "hour": hour, "error": repr(exc)}))
+            requested = False
+        if requested:
+            return [*created, training_id]
         seeing = [
-            it for it in with_frame if it.get("display_visible") is not False and it["capture_id"] != scoring_capture
+            it
+            for it in with_frame
+            if shelf.sees_shelf(it) and it["capture_id"] != scoring_capture and it["capture_id"] not in audited
         ]
         if seeing:
-            pick = rng.choice(seeing)
-            if _write_frame_audit(s3_client, table, training_id, "training", pick, camera_id):
+            # a window's median is taken over all its frames, the scoring frame included
+            jumps = label_signals.count_jumps(with_frame, capture_boxes)
+            pick, picked_by = label_signals.pick_training(seeing, jumps, rng)
+            if _write_frame_audit(
+                s3_client, table, training_id, "training", pick, camera_id, extra={"picked_by": picked_by}
+            ):
                 created.append(training_id)
     return created
 
@@ -828,19 +1047,38 @@ def _plan_joined(store: dict[str, Any]) -> dict[str, str]:
 
 
 def _apply_check(
-    check: dict, store: dict, plan: list[str], skus_state: dict, last_measured: str | None, since: dict[str, str]
+    check: dict,
+    store: dict,
+    plan: list[str],
+    skus_state: dict,
+    last_measured: str | None,
+    since: dict[str, str],
+    arrangements: dict[str, dict],
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Mark the check open or not and record the SKUs it was counted against: the plan's SKUs that have started
-    (shelf.expected_at; since is updated). An open, measured check with such SKUs steps the state of each, with the
-    gap since the last measured check if there is one; any other check leaves the state alone. Returns the events
-    and the last measured bucket. Checks stored before measurable existed were measured."""
+    (shelf.expected_at; since is updated). An open, measured check follows where each camera's cans stand
+    (arrangements, changed in place): a move marks the products not seen at the new place as not in view
+    (check["arrangement_changed"]), and check["not_in_view"] lists the expected products that are not in view.
+    Each expected product that is in view steps its state, with the gap since the last measured check if there is
+    one; any other check leaves the state and the arrangements alone. Returns the events and the last measured
+    bucket. Checks stored before measurable existed were measured."""
     check["open"] = shelf.is_open(check["bucket"], store.get("open_time"), store.get("close_time"))
     expected = check["expected"] = shelf.expected_at(check, plan, since, _plan_joined(store))
-    if not (check["open"] and check.get("measurable", True) and expected):
+    if not (check["open"] and check.get("measurable", True)):
+        return [], last_measured
+    moved = shelf.step_arrangements(arrangements, check)
+    if moved:
+        shelf.move_skus(skus_state, moved, check)
+        check["arrangement_changed"] = True
+    shelf.see_skus(skus_state, check, expected)
+    check["not_in_view"] = [sku for sku in expected if not shelf.in_view(skus_state.get(sku))]
+    if not expected:
         return [], last_measured
     gap = shelf.gap_between(last_measured, check["bucket"])
     events = []
     for sku in expected:
+        if sku in check["not_in_view"]:
+            continue
         state, event = shelf.step_state(skus_state.get(sku), int(check["counts"].get(sku, 0)), check["bucket"], gap)
         skus_state[sku] = state
         if event is not None:
@@ -991,12 +1229,19 @@ def _write_rollups(ddb_resource, store_id: str, hours: set[str]) -> None:
         table.put_item(Item=to_dynamodb_safe({**item, "expires_at": _expires(start, shelf.ROLLUP_TTL_DAYS)}))
 
 
-def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: datetime) -> int:
-    """Work the store's closed buckets after the last one done (at most MAX_BUCKETS_PER_TICK); returns checks made."""
+def _shelf_store_tick(
+    s3_client,
+    ddb_resource,
+    store: dict[str, Any],
+    now_utc: datetime,
+    aliases: dict[str, tuple[str, str]] | None = None,
+) -> int:
+    """Work the store's closed buckets after the last one done (at most MAX_BUCKETS_PER_TICK); returns checks made.
+    aliases: the SKU Master's model labels, so boxes are named as ingest named the rows."""
     store_id = store["store_id"]
     flag = store.get("shelf_recompute_requested_at")
     if flag:
-        done = shelf_recompute(s3_client, ddb_resource, store_id, shelf.RECOMPUTE_DAYS, now_utc)
+        done = shelf_recompute(s3_client, ddb_resource, store_id, shelf.RECOMPUTE_DAYS, now_utc, aliases)
         try:
             ddb_resource.Table(STORE_LIST_TABLE).update_item(
                 Key={"store_id": store_id},
@@ -1029,6 +1274,7 @@ def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: d
     expected = _expected_skus(ddb_resource, store, now_utc)
     skus_state = dict((state_item or {}).get("skus") or {})
     since = dict((state_item or {}).get("since") or {})
+    arrangements = dict((state_item or {}).get("arrangements") or {})
     last_measured = (state_item or {}).get("last_measured_bucket")
     events_table = ddb_resource.Table(SHELF_EVENTS_TABLE)
     hours: set[str] = set()
@@ -1036,8 +1282,8 @@ def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: d
     bucket = first
     while bucket <= last:
         if by_bucket.get(bucket):
-            check = shelf.build_check(bucket, by_bucket[bucket])
-            events, last_measured = _apply_check(check, store, expected, skus_state, last_measured, since)
+            check = shelf.build_check(bucket, by_bucket[bucket], aliases)
+            events, last_measured = _apply_check(check, store, expected, skus_state, last_measured, since, arrangements)
             table.put_item(Item=_check_item(store_id, check))
             for event in events:
                 event.update(_event_photos(s3_client, ddb_resource, store_id, event))
@@ -1055,6 +1301,7 @@ def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: d
             "last_measured_bucket": last_measured,
             "skus": skus_state,
             "since": since,
+            "arrangements": arrangements,
         }
     )
     try:  # only one run moves a store's state on; an overlapping run stops here
@@ -1079,15 +1326,25 @@ def _shelf_store_tick(s3_client, ddb_resource, store: dict[str, Any], now_utc: d
 def shelf_tick(s3_client, ddb_resource, now_utc: datetime) -> dict[str, Any]:
     """Every 5 minutes: each store's new checks, shelf state, events and rollups."""
     stores = _scan_all(ddb_resource.Table(STORE_LIST_TABLE))
+    aliases = master_aliases(ddb_resource)
     return {
         "action": "shelf_tick",
-        "stores": {s["store_id"]: _shelf_store_tick(s3_client, ddb_resource, s, now_utc) for s in stores},
+        "stores": {s["store_id"]: _shelf_store_tick(s3_client, ddb_resource, s, now_utc, aliases) for s in stores},
     }
 
 
-def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: datetime) -> dict[str, Any]:
+def shelf_recompute(
+    s3_client,
+    ddb_resource,
+    store_id: str,
+    days: int,
+    now_utc: datetime,
+    aliases: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, Any]:
     """Rebuild a store's last `days` days with its current shelf plan: checks from captures still kept, older
-    checks as stored, then state, events and rollups replayed from scratch.
+    checks as stored, then state, events and rollups replayed from scratch. Two things carry over from the old
+    state: when SKUs that started before these days started (since), and the plan's products that are not in view
+    since before these days, as stored (the move that put them out of view is in none of the checks replayed).
 
     An event that comes back with the same key keeps the photo keys it had, with no S3 call. A missing photo is
     copied from the checks being replayed, and only for events newer than the hub keeps frames (CAPTURE_TTL_DAYS):
@@ -1106,10 +1363,12 @@ def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: 
     }
     cameras = _store_cameras(ddb_resource, store_id)
     if cameras:
+        if aliases is None:
+            aliases = master_aliases(ddb_resource)
         kept_from = max(first, shelf.bucket_of((now_utc - timedelta(days=CAPTURE_TTL_DAYS)).isoformat()))
         for bucket, caps in _captures_by_bucket(ddb_resource, cameras, kept_from, last).items():
             if first <= bucket <= last:
-                checks[bucket] = shelf.build_check(bucket, caps)
+                checks[bucket] = shelf.build_check(bucket, caps, aliases)
 
     stale = _query_all(table, KeyConditionExpression=_shelf_range(store_id, f"day#{first[:8]}", f"day#{last[:8]}"))
     stale += _query_all(table, KeyConditionExpression=_shelf_range(store_id, f"hour#{first[:11]}", f"hour#{last[:11]}"))
@@ -1137,7 +1396,15 @@ def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: 
         suggest_from = shelf.bucket_of((now_utc - timedelta(days=shelf.SUGGEST_DAYS)).isoformat())
         expected = sorted({s for b, c in checks.items() if b >= suggest_from for s in c.get("confident_skus") or []})
 
-    skus_state: dict[str, Any] = {}
+    # A product not in view since before these days stays so, as stored: no check replayed holds its move, and the
+    # arrangements start empty, so started in view its empty place would read out of stock (spec 3). It comes back
+    # in view the usual way, seen surely in a measured check.
+    skus_state: dict[str, Any] = {
+        sku: state
+        for sku, state in (old_state.get("skus") or {}).items()
+        if sku in expected and not shelf.in_view(state) and state.get("not_in_view_since", first) < first
+    }
+    arrangements: dict[str, dict] = {}
     last_measured: str | None = None
     hours: set[str] = set()
     replayed: dict[str, dict[str, Any]] = {}  # the checks as this run writes them, for the event photos
@@ -1149,13 +1416,16 @@ def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: 
         "image_key",
         "source_bucket",
         "frame_boxes",
+        "positions",
+        "confident_by_camera",
+        "captures_zone",
     )
     with table.batch_writer() as writer, events_table.batch_writer() as event_writer:
         for bucket in sorted(checks):
             stored = checks[bucket]
             check = {k: stored[k] for k in ("bucket", "counts", "captures", "cameras", "confident_skus")}
             check.update({k: stored[k] for k in display_fields if k in stored})
-            events, last_measured = _apply_check(check, store, expected, skus_state, last_measured, since)
+            events, last_measured = _apply_check(check, store, expected, skus_state, last_measured, since, arrangements)
             replayed[bucket] = check
             for event in events:
                 event.update(kept_photos.get(event["event_key"], {}))
@@ -1166,7 +1436,7 @@ def shelf_recompute(s3_client, ddb_resource, store_id: str, days: int, now_utc: 
             writer.put_item(Item=_check_item(store_id, check))
             hours.add(bucket[:11])
     state = {"store_id": store_id, "key": "state", "last_bucket": last, "last_measured_bucket": last_measured}
-    table.put_item(Item=to_dynamodb_safe({**state, "skus": skus_state, "since": since}))
+    table.put_item(Item=to_dynamodb_safe({**state, "skus": skus_state, "since": since, "arrangements": arrangements}))
     _write_rollups(ddb_resource, store_id, hours)
     return {"action": "shelf_recompute", "store_id": store_id, "checks": len(checks), "hours": len(hours)}
 
@@ -1182,9 +1452,12 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
         days = int(event.get("days") or shelf.RECOMPUTE_DAYS)
         return shelf_recompute(s3_client, ddb_resource, event["store_id"], days, _now_of(event))
 
-    # 1. EventBridge hourly run: first the Model page's frame to label and hourly health (light queries), then
-    #    the official capture of the hour, which scans the whole captures table and may fail as it grows
+    # 1. EventBridge hourly run: first the Model page's frame to label and hourly health, then the official capture
+    #    of the hour. By hand with hour_prefix: the official capture of that past hour only (its frames to label
+    #    were the scheduled run's job)
     if event.get("source") == "aws.events" or event.get("action") == "select_hourly_official":
+        if event.get("hour_prefix") and event.get("source") != "aws.events":
+            return _handle_hourly_official(s3_client, ddb_resource, str(event["hour_prefix"]))
         model_page = _run_hour(s3_client, ddb_resource, previous_hour(datetime.now(UTC)), random.Random())
         return {**_handle_hourly_official(s3_client, ddb_resource), "model_page": model_page}
 
@@ -1206,8 +1479,9 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             rec, s3_client=s3_client, ddb_resource=ddb_resource, write_analytics=bool(event.get("official"))
         )
 
-    # 4. SQS batch wrapping S3 Event notifications
+    # 4. SQS batch wrapping S3 Event notifications; the SKU Master's labels are read once per batch, on its first capture
     processed = []
+    aliases: dict[str, tuple[str, str]] | None = None
     for sqs_record in event.get("Records", []):
         body = json.loads(sqs_record["body"])
         s3_events = body.get("Records", [])
@@ -1222,6 +1496,8 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
                 processed.append(ingest_candidate(raw, ddb_resource))
                 continue
             rec = _normalize_record(raw, source_bucket=bucket)
-            processed.append(ingest_capture(rec, s3_client=s3_client, ddb_resource=ddb_resource))
+            if aliases is None:
+                aliases = master_aliases(ddb_resource)
+            processed.append(ingest_capture(rec, s3_client=s3_client, ddb_resource=ddb_resource, aliases=aliases))
 
     return {"processed": len(processed), "results": processed}

@@ -5,15 +5,17 @@ import { Check } from "lucide-react";
 import {
   ALL_STORES_LABEL,
   TIMEFRAME_OPTIONS,
-  CATEGORY_OPTIONS,
   type TimeframeOption,
   type CategoryOption,
 } from "@/lib/reports-ui";
+import { ALL_CATEGORIES } from "@/lib/category-ui";
 
 interface FilterBarProps {
   timeframe: TimeframeOption;
   store: string;
   category: CategoryOption;
+  /** "All Categories" and the SKU Master categories the products carry (category-ui.categoryOptionsFrom). */
+  categoryOptions: CategoryOption[];
   storeOptions?: string[];
   /** False when there is a single store: a filter with one choice filters nothing. */
   showStore: boolean;
@@ -120,6 +122,7 @@ export function FilterBar({
   timeframe,
   store,
   category,
+  categoryOptions,
   storeOptions,
   showStore,
   onTimeframeChange,
@@ -146,7 +149,7 @@ export function FilterBar({
       <FilterDropdown
         label="Category"
         value={category}
-        options={CATEGORY_OPTIONS}
+        options={categoryOptions.length > 0 ? categoryOptions : [ALL_CATEGORIES]}
         onChange={onCategoryChange}
       />
     </div>
