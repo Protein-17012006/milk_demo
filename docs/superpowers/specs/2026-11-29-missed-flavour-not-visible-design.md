@@ -50,7 +50,7 @@ category, còn bán, chưa gộp). Nó giữ đúng thứ tự tên sản phẩm
 | Kết luận chạy song song (`compare.tally`) | đơn vị không bản nào đúng | là bằng chứng cho khung, không vào `per_sku` |
 | Độ khớp người chấm (`label_agreement`) | khớp khi cùng vị, cách ≤ 40 px | khớp khi cách ≤ 40 px và vị kia thuộc cùng nhóm, có tên hay không cũng được |
 | Code train (`auto_label_review`, `auto_label_run`) | chỉ đọc x, y | không đổi |
-| Trang Model | như cũ | một dòng riêng: "Missed, flavour not visible: n" kèm tên nhóm |
+| Trang Model | như cũ | dưới bảng Per SKU, mỗi nhóm một dòng: "Slide — flavour not visible: 3 missed units, left out of the per-SKU numbers." |
 | Màn chấm | chọn vị | thêm lựa chọn "<brand> — flavour not visible" cho mỗi nhóm; chấm cam có dấu "?" |
 
 ## Để người làm tự quyết (đã quyết, hoang sửa được)
