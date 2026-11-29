@@ -5,7 +5,8 @@ Receives captures from:
 2. Direct invocation:
    - {"action": "ingest_record", "record": {...}, "source_bucket": "..."}
    - {"action": "backfill_from_table", "source_table": "...", "source_bucket": "...", "limit": 50}
-   - {"action": "select_hourly_official", "hour_prefix": "YYYY-MM-DDTHH"} (EventBridge hourly)
+   - {"action": "select_hourly_official"} (EventBridge hourly); with "hour_prefix": "YYYY-MM-DDTHH" by hand,
+     the official capture of that past hour only
    - {"action": "shelf_tick", "now": <ISO, optional>} (EventBridge every 5 minutes: Dashboard shelf metrics)
    - {"action": "shelf_recompute", "store_id": "...", "days": 15, "now": <ISO, optional>}
 """
@@ -519,26 +520,28 @@ def _handle_backfill(event: dict[str, Any], s3_client, ddb_resource) -> dict[str
     }
 
 
-def _handle_hourly_official(s3_client, ddb_resource) -> dict[str, Any]:
-    """Select one official capture per camera for the previous hour and archive to S3."""
-    now_ict = datetime.now(ICT)
-    prev_hour = (now_ict - timedelta(hours=1)).strftime("%Y-%m-%dT%H")
-    captures_tbl = ddb_resource.Table(CAPTURES_TABLE)
-    items = from_dynamodb(captures_tbl.scan().get("Items", []))
-
-    by_cam: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for raw in items:
-        if str(raw.get("capture_timestamp", "")).startswith(prev_hour):
-            by_cam[raw["camera_id"]].append(_normalize_record(raw))
+def _handle_hourly_official(s3_client, ddb_resource, hour_prefix: str | None = None) -> dict[str, Any]:
+    """Select one official capture per camera for one ICT hour and archive it to S3: the previous hour, or
+    hour_prefix (YYYY-MM-DDTHH) when run by hand for a past one. Each camera's captures of the hour are found by
+    their id (captures_in_hour), as the Model page finds them: one scan of the whole captures table read only its
+    first page, so from 23/11 on the hour was missed and S3 got no official output."""
+    if hour_prefix:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}", hour_prefix):
+            raise ValueError(f"hour_prefix must be YYYY-MM-DDTHH, not {hour_prefix!r}")
+        hour, id_hour = hour_prefix, f"{hour_prefix[:10].replace('-', '')}-{hour_prefix[11:13]}"
+    else:
+        id_hour = previous_hour(datetime.now(UTC))
+        hour = f"{id_hour[:4]}-{id_hour[4:6]}-{id_hour[6:8]}T{id_hour[9:11]}"
 
     written = 0
-    for group in by_cam.values():
+    for camera_id, store_code in cameras(ddb_resource):
+        group = [_normalize_record(raw) for raw in captures_in_hour(ddb_resource, camera_id, store_code, id_hour)]
         best = select_best_capture(group)
         if best and ANALYTICS_BUCKET:
             _write_official_to_s3(s3_client, best, best["rows"])
             written += 1
 
-    return {"action": "select_hourly_official", "hour": prev_hour, "official_written": written}
+    return {"action": "select_hourly_official", "hour": hour, "official_written": written}
 
 
 # --- Model page: one random frame per camera-hour to label, and hourly health (spec 2026-11-23) ---------------
@@ -1449,9 +1452,12 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
         days = int(event.get("days") or shelf.RECOMPUTE_DAYS)
         return shelf_recompute(s3_client, ddb_resource, event["store_id"], days, _now_of(event))
 
-    # 1. EventBridge hourly run: first the Model page's frame to label and hourly health (light queries), then
-    #    the official capture of the hour, which scans the whole captures table and may fail as it grows
+    # 1. EventBridge hourly run: first the Model page's frame to label and hourly health, then the official capture
+    #    of the hour. By hand with hour_prefix: the official capture of that past hour only (its frames to label
+    #    were the scheduled run's job)
     if event.get("source") == "aws.events" or event.get("action") == "select_hourly_official":
+        if event.get("hour_prefix") and event.get("source") != "aws.events":
+            return _handle_hourly_official(s3_client, ddb_resource, str(event["hour_prefix"]))
         model_page = _run_hour(s3_client, ddb_resource, previous_hour(datetime.now(UTC)), random.Random())
         return {**_handle_hourly_official(s3_client, ddb_resource), "model_page": model_page}
 

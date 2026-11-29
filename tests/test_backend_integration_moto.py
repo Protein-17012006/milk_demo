@@ -310,6 +310,68 @@ def test_the_hourly_run_samples_before_the_official_pick(monkeypatch: pytest.Mon
     assert [a["audit_id"] for a in _table("test-audits").scan()["Items"]] == ["AUD-CAM-S01-A-20261121-14"]
 
 
+def _cv_output_keys() -> list[str]:
+    listed = boto3.client("s3", region_name="ap-southeast-1").list_objects_v2(
+        Bucket="test-analytics-bucket", Prefix="warehouse/cv_output/"
+    )
+    return sorted(item["Key"] for item in listed.get("Contents", []))
+
+
+class _NoCaptureScan:
+    """A DynamoDB resource whose captures table refuses a scan: the table holds a week of captures, and one scan
+    page of it missed the hour the official output needs (S3 had no cv_output after 22/11)."""
+
+    def __init__(self, resource):
+        self._resource = resource
+
+    def Table(self, name):  # noqa: N802 - the boto3 name
+        table = self._resource.Table(name)
+        if name == "test-captures":
+
+            def scan(**_kwargs):
+                raise AssertionError("the captures table was scanned")
+
+            table.scan = scan
+        return table
+
+    def __getattr__(self, name):
+        return getattr(self._resource, name)
+
+
+@mock_aws
+def test_the_hourly_official_pick_reads_the_previous_hour_by_capture_id(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140700", [("hot160", 2)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "141200", [("hot160", 3)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "150000", [("hot160", 4)], with_frame=True)
+    monkeypatch.setattr(ingest, "previous_hour", lambda now: "20261121-14")
+    real_clients = ingest._aws_clients
+
+    def clients(*args):
+        s3_client, ddb_resource = real_clients(*args)
+        return s3_client, _NoCaptureScan(ddb_resource)
+
+    monkeypatch.setattr(ingest, "_aws_clients", clients)
+    out = ingest.lambda_handler({"source": "aws.events"})
+    assert (out["hour"], out["official_written"]) == ("2026-11-21T14", 1)
+    assert _cv_output_keys() == ["warehouse/cv_output/year=2026/month=11/day=21/CAP-S01-20261121-141200.jsonl"]
+
+
+@mock_aws
+def test_the_official_pick_of_a_past_hour_by_hand_leaves_the_model_page_alone(monkeypatch: pytest.MonkeyPatch):
+    # run by hand to fill an hour the broken pick missed: that hour's frames to label are the scheduled run's job
+    _, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140700", [("hot160", 2)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "150000", [("hot160", 4)], with_frame=True)
+    out = ingest.lambda_handler({"action": "select_hourly_official", "hour_prefix": "2026-11-21T14"})
+    assert (out["hour"], out["official_written"]) == ("2026-11-21T14", 1)
+    assert "model_page" not in out
+    assert _cv_output_keys() == ["warehouse/cv_output/year=2026/month=11/day=21/CAP-S01-20261121-140700.jsonl"]
+    assert _table("test-audits").scan()["Items"] == []
+    with pytest.raises(ValueError):
+        ingest.lambda_handler({"action": "select_hourly_official", "hour_prefix": "2026-11-21 14"})
+
+
 @mock_aws
 def test_backfill_writes_health_for_past_hours(monkeypatch: pytest.MonkeyPatch):
     _, ingest = _backend(monkeypatch)
