@@ -3,15 +3,19 @@
     python -m ops.cycle_result make --root C:\\Users\\huyho\\Datagent --camera CAM-S01-A --run train-20261203-2200
 
 Standard library only (and milk.release, which is too): this runs in the job runner's venv. A release folder is
-never overwritten; making one changes nothing about what is live.
+never overwritten; making one changes nothing about what is live. A run makes at most one release: `make` run again
+for the same run returns the release it made before. The folder is put together in the run's folder and renamed into
+releases/, so it is there complete or not at all (the door registers every folder of releases/ holding a release.json).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +23,8 @@ from milk import release
 from ops.cycle_state import Layout, RunState, read_run
 
 TRAINING_FIELDS = ("label_frames", "labellers", "training_run", "quick_numbers")
+STAGING_DIR = "release.staging"  # in the run's folder: where its release is put together before it is moved
+RESULT_FILE = "result.json"
 _REASON_LIMIT = 300  # as ops.runner cuts the reasons it writes
 _SLIDE_PART = re.compile(r"\+slide-v(\d+)(real-\d+(?:-\d+)?)?$")
 
@@ -59,28 +65,46 @@ def quick_numbers(gate: dict) -> dict:
     }
 
 
+def _rename(source: Path, target: Path, tries: int = 10, wait_s: float = 0.5) -> None:
+    """os.rename, tried again while Windows refuses it (a virus scan of the new weights can hold the folder a moment)."""
+    for attempt in range(tries):
+        try:
+            os.rename(source, target)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(wait_s)
+
+
 def write_release(
     releases: Path,
-    live: release.Release,
+    base: release.Release,
     release_id: str,
     weights: Path,
     run_id: str,
     used_audits: dict,
     gate: dict,
+    staging: Path,
 ) -> Path:
+    """The release folder of a run that passed: the base release's settings with its new weights. It is put together
+    under `staging` (on the same volume, outside releases/), whatever an earlier attempt left there removed first, and
+    renamed into releases/ once complete; release.json names the weights at their final place."""
     folder = Path(releases) / release_id
     if folder.exists():
         raise FileExistsError(f"{folder} exists: a release is never overwritten")
-    folder.mkdir(parents=True)
+    staging = Path(staging)
+    shutil.rmtree(staging, ignore_errors=True)
+    part = staging / release_id
+    part.mkdir(parents=True)
     try:
-        target = folder / "slide.pt"
-        shutil.copy2(weights, target)
+        shutil.copy2(weights, part / "slide.pt")
         frames, labellers = label_counts(used_audits)
         body = {
             "id": release_id,
-            "parent": live.id,
+            "parent": base.id,
             "kind": "detector",
-            "env": {**live.env, "MILK_SLIDE_WEIGHTS": target.as_posix()},
+            "env": {**base.env, "MILK_SLIDE_WEIGHTS": (folder / "slide.pt").as_posix()},
             "criteria": dict(release.DEFAULT_CRITERIA["detector"]),
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "label_frames": frames,
@@ -88,12 +112,27 @@ def write_release(
             "training_run": run_id,
             "quick_numbers": quick_numbers(gate),
         }
-        (folder / release.RELEASE_FILE).write_text(json.dumps(body, indent=1, ensure_ascii=False), encoding="utf-8")
-        release.load_release(Path(releases), release_id)  # the worker's own reader must accept what was written
-    except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise
+        (part / release.RELEASE_FILE).write_text(json.dumps(body, indent=1, ensure_ascii=False), encoding="utf-8")
+        release.load_release(staging, release_id)  # the worker's own reader must accept what was written
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        _rename(part, folder)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return folder
+
+
+def made_by(releases: Path, run_id: str, named: str | None = None) -> str | None:
+    """The release the run made already: the one `named` (its result.json's), else any of releases/, whose release.json
+    loads and names the run as its training_run; None when there is none."""
+    for release_id in ([named] if named else []) + release.release_ids(releases):
+        try:
+            release.load_release(releases, release_id)
+            raw = json.loads((Path(releases) / release_id / release.RELEASE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if raw.get("training_run") == run_id:
+            return release_id
+    return None
 
 
 def _one_line(text: str) -> str:
@@ -130,17 +169,39 @@ def stopped_row(run: RunState, live_id: str, now: str) -> dict:
     return row
 
 
+def _result_release(run_dir: Path) -> str | None:
+    try:
+        return json.loads((run_dir / RESULT_FILE).read_text(encoding="utf-8")).get("release")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _write_result(run_dir: Path, release_id: str) -> None:
+    path = run_dir / RESULT_FILE
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"release": release_id}), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def make(root: Path, camera: str, run_id: str) -> str:
+    """The run's release (made now, or the one it made before) and runs/<id>/result.json naming it. Its parent and
+    settings are the run's base release, the one stage 2 trained from (R44), whatever is live now."""
     layout = Layout(Path(root), camera)
     run_dir = layout.runs / run_id
-    read_run(layout, run_id)  # the run must exist
-    live = release.load_release(layout.releases, release.read_pointer(layout.releases).live)
-    gate = json.loads((run_dir / "gate.json").read_text(encoding="utf-8"))
-    used = json.loads((run_dir / "labels" / "used_audits.json").read_text(encoding="utf-8"))
-    new_id = next_release_id(live.id, datetime.now().strftime("%Y%m%d"), set(release.release_ids(layout.releases)))
-    write_release(layout.releases, live, new_id, run_dir / "train" / "slide.pt", run_id, used, gate)
-    (run_dir / "result.json").write_text(json.dumps({"release": new_id}), encoding="utf-8")
-    return new_id
+    run = read_run(layout, run_id)
+    made = made_by(layout.releases, run_id, _result_release(run_dir))
+    if made is None:
+        if not run.base_release:
+            raise ValueError(f"{run_id} has no base release: its stage 2 never started")
+        base = release.load_release(layout.releases, run.base_release)
+        gate = json.loads((run_dir / "gate.json").read_text(encoding="utf-8"))
+        used = json.loads((run_dir / "labels" / "used_audits.json").read_text(encoding="utf-8"))
+        taken = {p.name for p in layout.releases.iterdir()}  # a folder without release.json takes its name too
+        made = next_release_id(base.id, datetime.now().strftime("%Y%m%d"), taken)
+        weights = run_dir / "train" / "slide.pt"
+        write_release(layout.releases, base, made, weights, run_id, used, gate, run_dir / STAGING_DIR)
+    _write_result(run_dir, made)
+    return made
 
 
 def main(argv: list[str] | None = None) -> None:

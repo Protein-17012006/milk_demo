@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 from test_release import write_release
@@ -61,7 +64,8 @@ def test_the_release_carries_its_weights_and_training_fields(tmp_path):
     weights = tmp_path / "slide.pt"
     weights.write_bytes(b"weights")
     used = {f"AUD-{i}": f"person{i % 3}" for i in range(60)}
-    folder = cycle_result.write_release(releases, live, "new-id", weights, RUN_ID, used, gate())
+    staging = tmp_path / "run" / "release.staging"
+    folder = cycle_result.write_release(releases, live, "new-id", weights, RUN_ID, used, gate(), staging)
     assert (folder / "slide.pt").read_bytes() == b"weights"
     raw = json.loads((folder / "release.json").read_text(encoding="utf-8"))
     assert raw["kind"] == "detector" and raw["parent"] == LIVE
@@ -73,19 +77,21 @@ def test_the_release_carries_its_weights_and_training_fields(tmp_path):
     assert raw["quick_numbers"]["found"] == {"live": 0.912, "new": 0.93}
     assert raw["created_at"][-6] in "+-"
     assert release.load_release(releases, "new-id").parent == LIVE
+    assert not staging.exists()  # put together there, then moved whole
 
 
 def test_a_release_folder_is_never_overwritten(tmp_path):
     releases, live = make_live(tmp_path)
     weights = tmp_path / "slide.pt"
     weights.write_bytes(b"weights")
-    cycle_result.write_release(releases, live, "new-id", weights, RUN_ID, {}, gate())
+    staging = tmp_path / "staging"
+    cycle_result.write_release(releases, live, "new-id", weights, RUN_ID, {}, gate(), staging)
     weights.write_bytes(b"other")
     with pytest.raises(FileExistsError):
-        cycle_result.write_release(releases, live, "new-id", weights, RUN_ID, {}, gate())
+        cycle_result.write_release(releases, live, "new-id", weights, RUN_ID, {}, gate(), staging)
     assert (releases / "new-id" / "slide.pt").read_bytes() == b"weights"
     with pytest.raises(FileExistsError):
-        cycle_result.write_release(releases, live, LIVE, weights, RUN_ID, {}, gate())
+        cycle_result.write_release(releases, live, LIVE, weights, RUN_ID, {}, gate(), staging)
 
 
 def run_with(outcome=None, status="done", step="gate", error=None):
@@ -138,7 +144,7 @@ def test_make_writes_the_release_and_result(tmp_path, capsys):
     releases, _ = make_live(root)
     release.write_pointer(releases, release.Pointer(live=LIVE))
     layout = Layout(root, "CAM-S01-A")
-    write_run(layout, run_with())
+    write_run(layout, replace(run_with(), base_release=LIVE))
     run_dir = layout.runs / RUN_ID
     (run_dir / "train").mkdir()
     (run_dir / "train" / "slide.pt").write_bytes(b"w")
@@ -151,3 +157,114 @@ def test_make_writes_the_release_and_result(tmp_path, capsys):
     assert json.loads((run_dir / "result.json").read_text(encoding="utf-8")) == {"release": new_id}
     assert release.load_release(releases, new_id).kind == "detector"
     assert read_run(layout, RUN_ID).id == RUN_ID
+
+
+def passed_run(tmp_path, base=LIVE):
+    """A run whose gate passed, as stage 2 leaves it before its result step: base release, weights, labels, gate."""
+    root = tmp_path / "Datagent"
+    releases, _ = make_live(root)
+    release.write_pointer(releases, release.Pointer(live=LIVE))
+    layout = Layout(root, "CAM-S01-A")
+    write_run(layout, replace(run_with(), base_release=base))
+    run_dir = layout.runs / RUN_ID
+    (run_dir / "train").mkdir()
+    (run_dir / "train" / "slide.pt").write_bytes(b"w")
+    (run_dir / "labels").mkdir()
+    (run_dir / "labels" / "used_audits.json").write_text(json.dumps({"TRN-1": "a"}), encoding="utf-8")
+    (run_dir / "gate.json").write_text(json.dumps(gate()), encoding="utf-8")
+    return layout, run_dir
+
+
+def made_by_the_run(releases):
+    def run_of(release_id):
+        return json.loads((releases / release_id / "release.json").read_text(encoding="utf-8")).get("training_run")
+
+    return [rid for rid in release.release_ids(releases) if run_of(rid) == RUN_ID]
+
+
+def result_of(run_dir):
+    return json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+
+
+def test_make_run_twice_for_one_run_makes_one_release(tmp_path):
+    layout, run_dir = passed_run(tmp_path)
+    first = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    again = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)  # the result step run again after a lost done mark
+    assert again == first and made_by_the_run(layout.releases) == [first]
+    assert result_of(run_dir) == {"release": first}
+
+
+def test_make_finds_its_release_when_result_json_was_not_written(tmp_path):
+    layout, run_dir = passed_run(tmp_path)
+    first = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    (run_dir / "result.json").unlink()  # a crash between the folder's move and result.json
+    assert cycle_result.make(layout.root, "CAM-S01-A", RUN_ID) == first
+    assert made_by_the_run(layout.releases) == [first] and result_of(run_dir) == {"release": first}
+
+
+def test_a_result_json_naming_another_release_is_not_reused(tmp_path):
+    layout, run_dir = passed_run(tmp_path)
+    (run_dir / "result.json").write_text(json.dumps({"release": LIVE}), encoding="utf-8")  # not trained by this run
+    made = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    assert made != LIVE and made_by_the_run(layout.releases) == [made] and result_of(run_dir) == {"release": made}
+
+
+def test_make_after_a_crash_left_a_staging_folder(tmp_path):
+    layout, run_dir = passed_run(tmp_path)
+    day = datetime.now().strftime("%Y%m%d")
+    leftover = run_dir / cycle_result.STAGING_DIR / f"long-store-v1-det+slide-v4real-{day}"
+    leftover.mkdir(parents=True)
+    (leftover / "slide.pt").write_bytes(b"half")
+    made = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    assert made == f"long-store-v1-det+slide-v4real-{day}"  # the leftover blocks no id
+    assert (layout.releases / made / "slide.pt").read_bytes() == b"w"
+    assert not (run_dir / cycle_result.STAGING_DIR).exists()
+
+
+def test_a_folder_without_release_json_never_blocks_the_id(tmp_path):
+    layout, _ = passed_run(tmp_path)
+    day = datetime.now().strftime("%Y%m%d")
+    stale = layout.releases / f"long-store-v1-det+slide-v4real-{day}"
+    stale.mkdir()  # left half-made by an older writer: the door does not list it, but its name is taken
+    assert cycle_result.make(layout.root, "CAM-S01-A", RUN_ID) == stale.name + "-2"
+
+
+def test_a_release_folder_appears_complete_or_not_at_all(tmp_path, monkeypatch):
+    layout, run_dir = passed_run(tmp_path)
+    copy, seen = cycle_result.shutil.copy2, []
+
+    def copying(src, dst):
+        seen.append((Path(dst), release.release_ids(layout.releases)))
+        return copy(src, dst)
+
+    monkeypatch.setattr(cycle_result.shutil, "copy2", copying)
+    made = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    ((dst, listed),) = seen
+    assert run_dir / cycle_result.STAGING_DIR in dst.parents  # put together in the run's folder
+    assert listed == [LIVE]  # nothing of it in releases/ while the weights were copied
+    raw = json.loads((layout.releases / made / "release.json").read_text(encoding="utf-8"))
+    assert raw["env"]["MILK_SLIDE_WEIGHTS"] == (layout.releases / made / "slide.pt").as_posix()
+
+    broken, broken_dir = passed_run(tmp_path / "b")
+    (broken_dir / "train" / "slide.pt").unlink()
+    with pytest.raises(FileNotFoundError):
+        cycle_result.make(broken.root, "CAM-S01-A", RUN_ID)
+    assert {p.name for p in broken.releases.iterdir()} == {LIVE, "live.json"}
+    assert not (broken_dir / cycle_result.STAGING_DIR).exists() and not (broken_dir / "result.json").exists()
+
+
+def test_make_takes_parent_and_settings_from_the_base_release(tmp_path):
+    layout, _ = passed_run(tmp_path)
+    write_release(layout.releases, "rolled-back-to", env={"MILK_SLIDE_WEIGHTS": "C:/x.pt"}, kind="detector")
+    release.write_pointer(layout.releases, release.Pointer(live="rolled-back-to", previous=LIVE))  # mid-run
+    made = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    raw = json.loads((layout.releases / made / "release.json").read_text(encoding="utf-8"))
+    assert raw["parent"] == LIVE and raw["env"]["MILK_SLIDE_CONF"] == "0.3"  # the base release's settings (R44)
+    assert made.startswith("long-store-v1-det+slide-v4real-")
+
+
+def test_make_needs_the_base_release(tmp_path):
+    layout, _ = passed_run(tmp_path, base=None)
+    with pytest.raises(ValueError, match="no base release"):
+        cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    assert release.release_ids(layout.releases) == [LIVE]

@@ -6,13 +6,14 @@ milk-ops starts it detached at Idle priority; a person may run a stage by hand t
 `python -m ...` command in its own venv (.venv-ops, .venv-label or the worker's .venv), run from the repo at Idle
 priority with the held-out days file in MILK_HOLDOUT_DAYS. A step that is done is never run again, so a stage started
 again, after a pause or a restart of the machine, goes on from its first step not done. A step that uses the GPU starts
-only at night, and not after its own stop time. Exit codes of a step: 0 done; 3 the stage pauses until another night
+only at night, and not after its start limit. Exit codes of a step: 0 done; 3 the stage pauses until another night
 (the night is over, the GPU is busy); 4 a gate failed, 5 the data failed: the run is done with that outcome; any other
 code fails the run. While a step runs, the heartbeat in state.json is renewed every minute (milk-ops restarts a stage
-whose heartbeat stopped); a step running past step_timeout_hours is killed with every process it started and fails
-the run. Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11).
+whose heartbeat stopped); a step running past its kill time (kill_hours) is killed with every process it started and
+fails the run. Stage 2 reads live.json once, when it starts: it trains from that release, its base, to the end.
+Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11).
 
-This process never touches live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
+This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
 torch here.
 """
@@ -45,7 +46,8 @@ OUTCOME_EXITS = {4: "gate_failed", 5: "data_failed"}
 IDLE_PRIORITY_CLASS = 0x00000040  # subprocess.IDLE_PRIORITY_CLASS, defined on Windows only
 TAIL_LINES = 20
 DEFAULT_STEP_TIMEOUT_HOURS = 6  # settings step_timeout_hours: a step running longer is killed and fails the run (R38)
-STOP_GRACE_HOURS = 1  # a step that works until its own stop time is not killed before that time plus this
+DEFAULT_GATE_LATEST_START = "05:15"  # settings gate_latest_start: the gate starts no later, to end by 06:00 (R43)
+KILL_GRACE_MIN = 60  # a step that stops itself at its --until or --deadline is killed this long after it (R38)
 NIGHT_STOP_MARGIN_MIN = 15  # night work starts nothing new this long before the night ends
 STEPS_FILE = "steps.json"  # each step's attempts: when they started and ended, and their exit codes
 RECORD_FILE = "run.json"
@@ -57,42 +59,77 @@ _SEGMENT_DAY = re.compile(r"^seg-(\d{8})-")
 class Step:
     """One command of a stage. `args` gives what follows `python -m`; it is built only when the step is about to run,
     since a step's inputs exist once the steps before it are done. `detail` is the step's JSON file in the run folder,
-    the outcome's numbers when it exits 4 or 5. `stop` (GPU steps) gives the clock time from which it may not start:
-    its own --until or --deadline, which would otherwise read as the next day's. `stamp` names the state field set to
-    the time the step finished."""
+    the outcome's numbers when it exits 4 or 5. `stamp` names the state field set to the time the step finished.
+
+    When a step may start and when it is killed are separate (R38, R43): `start_by` (GPU steps) is the clock time from
+    which it may not start; `stops_at` is its own stop time, its --until or --deadline, and it is killed an hour after
+    it; `killed_by` is a clock time it is killed at unless step_timeout_hours kills it first. Without either it is
+    killed after step_timeout_hours."""
 
     name: str
     gpu: bool
     venv: str
     args: Callable[[Layout, RunState, dict], list[str]]
     detail: str | None = None
-    stop: Callable[[dict], str] | None = None
+    start_by: Callable[[dict], str] | None = None
+    stops_at: Callable[[dict], str] | None = None
+    killed_by: Callable[[dict], str] | None = None
     stamp: str | None = None
+
+
+def _clock_plus(clock: str, minutes: int) -> str:
+    hour, minute = (int(v) for v in clock.split(":"))
+    total = (hour * 60 + minute + minutes) % (24 * 60)
+    return f"{total // 60:02d}:{total % 60:02d}"
 
 
 def night_until(settings: dict) -> str:
     """The clock time night work starts nothing new from: 15 minutes before the night ends (05:45 for 06:00)."""
-    hour, minute = (int(v) for v in settings["night"][1].split(":"))
-    left = (hour * 60 + minute - NIGHT_STOP_MARGIN_MIN) % (24 * 60)
-    return f"{left // 60:02d}:{left % 60:02d}"
+    return _clock_plus(settings["night"][1], -NIGHT_STOP_MARGIN_MIN)
 
 
 def _train_deadline(settings: dict) -> str:
     return settings["train_deadline"]
 
 
+def _gate_latest_start(settings: dict) -> str:
+    return settings.get("gate_latest_start", DEFAULT_GATE_LATEST_START)
+
+
+def _after_the_night(settings: dict) -> str:
+    """An hour after the night ends (07:00): a gate still running then is killed."""
+    return _clock_plus(settings["night"][1], KILL_GRACE_MIN)
+
+
 def live_id(layout: Layout) -> str:
     return release.read_pointer(layout.releases).live
 
 
-def live_weights(layout: Layout) -> str:
-    """MILK_SLIDE_WEIGHTS of the live release, read when a step needs it: the weights the run proposes with and
-    trains from."""
-    live = release.load_release(layout.releases, live_id(layout))
-    weights = live.env.get("MILK_SLIDE_WEIGHTS")
+def release_weights(layout: Layout, release_id: str) -> str:
+    """MILK_SLIDE_WEIGHTS of a release."""
+    found = release.load_release(layout.releases, release_id)
+    weights = found.env.get("MILK_SLIDE_WEIGHTS")
     if not weights:
-        raise ValueError(f"the live release {live.id} sets no MILK_SLIDE_WEIGHTS")
+        raise ValueError(f"the release {found.id} sets no MILK_SLIDE_WEIGHTS")
     return weights
+
+
+def live_weights(layout: Layout) -> str:
+    """Stage 1: the live release's Slide weights, read when a step needs them (the proposers)."""
+    return release_weights(layout, live_id(layout))
+
+
+def base_release(state: RunState) -> str:
+    """Stage 2's release: the one live when stage 2 started (R44). No stage 2 step reads live.json again, so names,
+    training, gate and the new release's parent all agree after a roll-back meanwhile."""
+    if not state.base_release:
+        raise ValueError(f"{state.id} has no base release: stage 2 did not start")
+    return state.base_release
+
+
+def base_weights(state: RunState, layout: Layout) -> str:
+    """Stage 2: the Slide weights of the base release, which the run trains from."""
+    return release_weights(layout, base_release(state))
 
 
 def _r(layout: Layout, state: RunState, name: str) -> str:
@@ -264,7 +301,7 @@ def _push(layout, state, settings):
 
 def _base_names(layout, state, settings):
     out = _r(layout, state, "names.json")
-    return ["training.store_view.slide_train", "names", "--base", live_weights(layout), "--out", out]
+    return ["training.store_view.slide_train", "names", "--base", base_weights(state, layout), "--out", out]
 
 
 def _labels(layout, state, settings):
@@ -303,7 +340,7 @@ def _dataset(layout, state, settings):
 def _train(layout, state, settings):
     return [
         *("training.store_view.slide_train", "--data", _r(layout, state, "dataset/data.yaml")),
-        *("--base", live_weights(layout), "--out", _r(layout, state, "train")),
+        *("--base", base_weights(state, layout), "--out", _r(layout, state, "train")),
         *("--hours", str(settings["train_hours"]), "--deadline", settings["train_deadline"]),
         *("--vram-gb", str(settings["vram_gb"]), "--min-free-gb", str(settings["min_free_gb"])),
     ]
@@ -312,7 +349,7 @@ def _train(layout, state, settings):
 def _gate(layout, state, settings):
     return [
         *("training.store_view.slide_gate", "run"),
-        *("--live-release", str(layout.releases / live_id(layout) / release.RELEASE_FILE)),
+        *("--live-release", str(layout.releases / base_release(state) / release.RELEASE_FILE)),
         *("--new-weights", _r(layout, state, "train/slide.pt"), "--env-file", str(layout.worker_env)),
         *("--truth", str(layout.truth), "--audits", _r(layout, state, "audits2.json")),
         *("--holdout-days", str(layout.holdout_file), "--frames", str(layout.frames)),
@@ -332,9 +369,9 @@ STAGE1: list[Step] = [
     Step("audits", False, "ops", _audit_export("audits.json")),
     Step("rows", False, "ops", _clean_rows("audits.json", "rows.json", "missed.json")),
     Step("gallery", False, "label", _gallery),
-    Step("propose_train", True, "label", _propose("train"), stop=night_until),
-    Step("propose_holdout", True, "label", _propose("holdout"), stop=night_until),
-    Step("negatives", True, "label", _negatives, stop=night_until),
+    Step("propose_train", True, "label", _propose("train"), start_by=night_until, stops_at=night_until),
+    Step("propose_holdout", True, "label", _propose("holdout"), start_by=night_until, stops_at=night_until),
+    Step("negatives", True, "label", _negatives, start_by=night_until, stops_at=night_until),
     Step("redecide_train", False, "label", _redecide("", "proposals")),
     Step("redecide_holdout", False, "label", _redecide("_holdout", "proposals_holdout")),
     Step("gate1", False, "label", _gate1, detail="gate1.json"),
@@ -351,8 +388,8 @@ STAGE2: list[Step] = [
     Step("labels", False, "label", _labels),
     Step("s2_check", False, "label", _s2_check),
     Step("dataset", False, "label", _dataset, detail="dataset/check.json"),
-    Step("train", True, "worker", _train, stop=_train_deadline),
-    Step("gate", True, "worker", _gate, detail="gate.json", stop=night_until),
+    Step("train", True, "worker", _train, start_by=_train_deadline, stops_at=_train_deadline),
+    Step("gate", True, "worker", _gate, detail="gate.json", start_by=_gate_latest_start, killed_by=_after_the_night),
     Step("result", False, "ops", _result),
 ]
 
@@ -511,16 +548,23 @@ def _fail(state: RunState, step: str, message: str, at: str) -> None:
     state.status, state.step, state.error, state.ended_at = "failed", step, message, at
 
 
-def _timeout_hours(step: Step, settings: dict, now: datetime) -> float:
-    """How long a step may run: step_timeout_hours (default 6). A step that works until its own stop time (the night's
-    proposers until 05:45, from 22:00 on) is not killed before that time plus an hour."""
+def _next_clock(after: datetime, clock: str) -> datetime:
+    """The next time the clock reads `clock` (HH:MM) after `after`."""
+    hour, minute = (int(v) for v in clock.split(":"))
+    at = after.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return at if at > after else at + timedelta(days=1)
+
+
+def kill_hours(step: Step, settings: dict, start: datetime) -> float:
+    """How long a step started at `start` may run before it is killed (R38, R43): one that stops itself at its
+    --until or --deadline, until an hour after that time (06:45 for the proposers, 06:30 for training); the gate,
+    until an hour after the night or step_timeout_hours, whichever comes first; any other, step_timeout_hours."""
+    if step.stops_at is not None:
+        kill = _next_clock(start, step.stops_at(settings)) + timedelta(minutes=KILL_GRACE_MIN)
+        return (kill - start).total_seconds() / 3600
     hours = float(settings.get("step_timeout_hours", DEFAULT_STEP_TIMEOUT_HOURS))
-    if step.stop is not None:
-        hour, minute = (int(v) for v in step.stop(settings).split(":"))
-        stop = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if stop <= now:
-            stop += timedelta(days=1)
-        hours = max(hours, (stop - now).total_seconds() / 3600 + STOP_GRACE_HOURS)
+    if step.killed_by is not None:
+        hours = min(hours, (_next_clock(start, step.killed_by(settings)) - start).total_seconds() / 3600)
     return hours
 
 
@@ -574,8 +618,8 @@ def _attempt(layout, state, step, settings, call, now, every_s, save, env) -> tu
     except Exception as exc:  # an input the steps before should have made is missing or unreadable
         return None, _describe(exc)
     start = now()
-    started, hours = _iso(start), _timeout_hours(step, settings, start)
-    _note_attempt(run_dir, step.name, started_at=started, argv=argv)
+    started, hours = _iso(start), kill_hours(step, settings, start)
+    _bookkeeping(lambda: _note_attempt(run_dir, step.name, started_at=started, argv=argv))
     _echo(f"[{started}] {step.name}: {' '.join(argv)}\n")
 
     def beat() -> None:
@@ -589,9 +633,18 @@ def _attempt(layout, state, step, settings, call, now, every_s, save, env) -> tu
     except Exception as exc:  # the venv's python is missing, say
         code, output = None, _describe(exc)
     ended = _iso(now())
-    _note_attempt(run_dir, step.name, ended_at=ended, exit=code)
+    _bookkeeping(lambda: _note_attempt(run_dir, step.name, ended_at=ended, exit=code))
     _echo(f"[{ended}] {step.name}: exit {code}\n")
     return code, output
+
+
+def _bookkeeping(write: Callable[[], None]) -> None:
+    """A note for the run's record (steps.json): best-effort, as a failed note must never undo a step that succeeded
+    (it would leave the step not done, and a restart would run it again)."""
+    try:
+        write()
+    except Exception as exc:
+        print(f"steps.json not written: {_describe(exc)}", file=sys.stderr)
 
 
 def _stage(layout, state, stage, settings, call, now, every_s, save) -> None:
@@ -613,7 +666,7 @@ def _stage(layout, state, stage, settings, call, now, every_s, save) -> None:
         state.step, state.heartbeat_at = step.name, _iso(now())
         if step.gpu:
             start, end = settings["night"]
-            if not in_night(now(), (start, step.stop(settings) if step.stop else end)):
+            if not in_night(now(), (start, step.start_by(settings) if step.start_by else end)):
                 state.status = f"stage{stage}_paused"  # until a night
                 save()
                 return

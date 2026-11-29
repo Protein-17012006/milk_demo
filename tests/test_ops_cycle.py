@@ -211,9 +211,9 @@ def test_a_gpu_step_waits_for_the_night(tmp_path):
     }
 
 
-def test_a_gpu_step_does_not_start_after_its_own_stop_time(tmp_path):
+def test_a_gpu_step_does_not_start_after_its_start_limit(tmp_path):
     """A stop time that has passed reads as the next day's (R19): a proposer started at 05:50 with --until 05:45, or a
-    training started at 05:35 with --deadline 05:30, would run through the day."""
+    training started at 05:35 with --deadline 05:30, would run through the day. The gate starts by 05:15 (R43)."""
     layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:5])
     steps = Steps(layout)
     paused = run(layout, 1, steps, clock="2026-12-01T05:50:00+07:00")
@@ -223,8 +223,16 @@ def test_a_gpu_step_does_not_start_after_its_own_stop_time(tmp_path):
     steps2 = Steps(layout2)
     paused = run(layout2, 2, steps2, clock="2026-12-01T05:35:00+07:00")
     assert (paused.status, paused.step, steps2.names) == ("stage2_paused", "train", [])
-    done = run(layout2, 2, steps2, clock="2026-12-02T05:20:00+07:00")
+    paused = run(layout2, 2, steps2, clock="2026-12-02T05:20:00+07:00")  # train starts, the gate may not
+    assert (paused.status, paused.step, steps2.names) == ("stage2_paused", "gate", ["train"])
+    done = run(layout2, 2, steps2, clock="2026-12-03T05:10:00+07:00")
     assert steps2.names == ["train", "gate", "result"] and done.status == "done"
+
+    layout3 = make_layout(tmp_path / "c", status="stage2_paused", done=STAGE1_STEPS + STAGE2_STEPS[:9])
+    steps3 = Steps(layout3)
+    settings = {**SETTINGS, "gate_latest_start": "04:00"}
+    paused = cycle.run_stage(layout3, RUN_ID, 2, settings, call=steps3, now=at("2026-12-01T04:30:00+07:00"))
+    assert (paused.status, paused.step, steps3.names) == ("stage2_paused", "gate", [])
 
 
 def test_exit_3_pauses_the_stage(tmp_path):
@@ -576,6 +584,41 @@ def test_stage2_records_its_start_and_base_release_once(tmp_path):
     assert (done.status, done.stage2_started_at, done.base_release) == ("done", NIGHT2, LIVE)
 
 
+def test_stage2_trains_from_its_base_release_whatever_live_json_says_meanwhile(tmp_path):
+    """R44: a roll-back while stage 2 waits must not make it train from one release and name another as parent."""
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+    steps = Steps(layout, script={"audits2": (3, "paused")})
+    assert run(layout, 2, steps, clock=NIGHT2).base_release == LIVE  # read once, as stage 2 starts
+    write_release(layout.releases, "other", env={"MILK_SLIDE_WEIGHTS": "C:/other.pt"}, kind="detector")
+    release.write_pointer(layout.releases, release.Pointer(live="other", previous=LIVE))
+    steps.script = {"train": (3, "GPU busy")}
+    run(layout, 2, steps, clock="2026-12-02T23:00:00+07:00")
+    assert flags(steps.argv("names"))["--base"] == LIVE_WEIGHTS
+    (layout.releases / "live.json").unlink()  # no stage 2 step reads it again
+    steps.script = {}
+    done = run(layout, 2, steps, clock="2026-12-03T23:00:00+07:00")
+    assert (done.status, done.base_release) == ("done", LIVE)
+    assert flags(steps.argv("train"))["--base"] == LIVE_WEIGHTS
+    assert flags(steps.argv("gate"))["--live-release"] == str(layout.releases / LIVE / "release.json")
+
+
+def test_a_failed_note_never_undoes_a_step_that_succeeded(tmp_path, monkeypatch):
+    """steps.json is bookkeeping: a note that cannot be written leaves the step done (else a restart would run it, and
+    the result step, again)."""
+    layout = make_layout(tmp_path)
+    note = cycle._note_attempt
+
+    def failing(run_dir, step, **fields):
+        if step in ("harvest", "push") or "ended_at" in fields:
+            raise PermissionError(13, "steps.json is open in another program")
+        note(run_dir, step, **fields)
+
+    monkeypatch.setattr(cycle, "_note_attempt", failing)
+    state = run(layout, 1, Steps(layout))
+    assert (state.status, state.done) == ("stage1_done", STAGE1_STEPS)
+    assert read_run(layout, RUN_ID).done == STAGE1_STEPS
+
+
 def test_a_run_that_ended_is_not_run_again(tmp_path):
     for status in ("done", "failed"):
         layout = make_layout(tmp_path / status, status=status, done=STAGE1_STEPS[:10])
@@ -695,22 +738,39 @@ def test_run_idle_starts_steps_at_idle_priority_on_windows(tmp_path, monkeypatch
     assert seen["start_new_session"] is False  # POSIX only: there the step gets a process group of its own
 
 
-def test_each_step_has_a_timeout_and_the_night_s_steps_their_night(tmp_path):
+@pytest.mark.parametrize(
+    ("clock", "proposers", "train", "gate"),
+    [
+        ("22:00", 8.75, 8.5, 6),  # killed at 06:45, 06:30, and after 6 h (07:00 would come later)
+        ("02:00", 4.75, 4.5, 5),  # the gate: 07:00 comes first
+        ("04:30", 2.25, 2.0, 2.5),
+    ],
+)
+def test_each_step_is_killed_at_its_own_time(tmp_path, clock, proposers, train, gate):
+    """R38: the proposers and the night's negatives an hour after their --until, training an hour after its
+    --deadline, any other step after step_timeout_hours; R43: the gate at 07:00 or after step_timeout_hours."""
     layout = make_layout(tmp_path)
     steps = Steps(layout)
-    run(layout, 1, steps, clock="2026-11-30T22:00:00+07:00")
-    run(layout, 2, steps, clock="2026-12-01T22:00:00+07:00")
+    run(layout, 1, steps, clock=f"2026-11-30T{clock}:00+07:00")
+    run(layout, 2, steps, clock=f"2026-12-01T{clock}:00+07:00")
     hour = 3600
-    assert steps.timeouts["harvest"] == steps.timeouts["gate1"] == 6 * hour  # step_timeout_hours absent: 6 h (R38)
-    assert steps.timeouts["propose_train"] == (7.75 + 1) * hour  # it works until 05:45, then may finish its segment
-    assert steps.timeouts["train"] == (7.5 + 1) * hour  # until its deadline 05:30
-    assert steps.timeouts["result"] == 6 * hour
+    for name in ("propose_train", "propose_holdout", "negatives"):
+        assert steps.timeouts[name] == proposers * hour, name
+    assert steps.timeouts["train"] == train * hour and steps.timeouts["gate"] == gate * hour
+    for name in ("harvest", "gate1", "push", "labels", "dataset", "result"):
+        assert steps.timeouts[name] == 6 * hour, name  # step_timeout_hours absent: 6 h
 
-    longer = make_layout(tmp_path / "b")
-    steps = Steps(longer)
+
+def test_step_timeout_hours_is_no_floor_for_the_night_s_steps(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
     settings = {**SETTINGS, "step_timeout_hours": 10}
-    cycle.run_stage(longer, RUN_ID, 1, settings, call=steps, now=at("2026-11-30T22:00:00+07:00"))
-    assert steps.timeouts["harvest"] == steps.timeouts["propose_train"] == 10 * hour
+    cycle.run_stage(layout, RUN_ID, 1, settings, call=steps, now=at("2026-11-30T22:00:00+07:00"))
+    cycle.run_stage(layout, RUN_ID, 2, settings, call=steps, now=at("2026-12-01T22:00:00+07:00"))
+    hour = 3600
+    assert steps.timeouts["harvest"] == steps.timeouts["result"] == 10 * hour
+    assert steps.timeouts["propose_train"] == 8.75 * hour and steps.timeouts["train"] == 8.5 * hour
+    assert steps.timeouts["gate"] == 9 * hour  # 07:00 comes before 10 h
 
 
 def test_a_step_past_its_timeout_is_killed_and_fails_the_run(tmp_path, monkeypatch):
