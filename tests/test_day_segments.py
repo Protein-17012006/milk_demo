@@ -21,7 +21,7 @@ def box(x, conf=0.9, sku="SLD-ORIGINAL", w=50):
     return {"sku_id": sku, "conf": conf, "box": [x, 10, w, 20]}
 
 
-def rows_of(start, looks, step_s=60, boxes=None, bucket=HUB):
+def rows_of(start, looks, step_s=60, boxes=None, bucket=HUB, visible=True):
     t0 = datetime.fromisoformat(start)
     rows, sigs = [], []
     for k, look in enumerate(looks):
@@ -31,7 +31,7 @@ def rows_of(start, looks, step_s=60, boxes=None, bucket=HUB):
             {
                 "capture_id": cid,
                 "capture_timestamp": t.isoformat(),
-                "display_visible": True,
+                "display_visible": visible,
                 "bucket": bucket,
                 "boxes": boxes or [],
                 "path": f"{t:%Y-%m-%d}/{cid}.jpg",
@@ -41,9 +41,9 @@ def rows_of(start, looks, step_s=60, boxes=None, bucket=HUB):
     return rows, sigs
 
 
-def write_day(root, start, n, boxes):
+def write_day(root, start, n, boxes, visible=True):
     """n frames of one look on disk under root/<day>/, and their manifest rows."""
-    rows, _ = rows_of(start, [None] * n, boxes=boxes)
+    rows, _ = rows_of(start, [None] * n, boxes=boxes, visible=visible)
     for row in rows:
         path = root / row["path"]
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,7 +58,7 @@ def write_manifest(root, rows):
 def run_cli(root, out, region="0,0,64,48", today="2026-12-02"):
     (root / "truth.json").write_text("{}", encoding="utf-8")
     argv = ["--frames", str(root), "--region", region, "--truth", str(root / "truth.json"), "--out", str(out)]
-    main([*argv, "--today", today])
+    return main([*argv, "--today", today])
 
 
 def test_ids_carry_the_day_and_count_from_one():
@@ -141,3 +141,69 @@ def test_no_usable_day_stops_with_exit_5(tmp_path, capsys):
     assert stop.value.code == 5
     assert "no usable day" in capsys.readouterr().out
     assert json.loads((out / "all.json").read_text(encoding="utf-8")) == []
+
+
+def test_a_finished_usable_day_exits_zero_and_writes_all(tmp_path):
+    out = tmp_path / "out"
+    write_manifest(tmp_path, write_day(tmp_path, "2026-11-30T10:00:00+07:00", 4, [box(10)]))
+    assert run_cli(tmp_path, out) is None  # main returned, no SystemExit
+    assert [s["id"] for s in json.loads((out / "all.json").read_text(encoding="utf-8"))] == ["seg-20261130-001"]
+
+
+def test_a_night_only_day_has_negative_segments_and_stops_with_exit_5(tmp_path):
+    out = tmp_path / "out"
+    write_manifest(tmp_path, write_day(tmp_path, "2026-11-30T23:00:00+07:00", 4, [], visible=False))
+    with pytest.raises(SystemExit) as stop:
+        run_cli(tmp_path, out)
+    assert stop.value.code == 5
+    (seg,) = json.loads((out / "20261130.json").read_text(encoding="utf-8"))
+    assert seg["kind"] == "negative"
+
+
+def test_a_day_with_a_held_out_window_keeps_those_frames_held_out():
+    rows, sigs = rows_of("2026-11-23T17:57:00+07:00", [A] * 7)  # 17:57-18:03; the window opens at 18:00
+    before, inside = segment_day(rows, sigs, "20261123", set())
+    assert (before["split"], inside["split"]) == ("train", "holdout")
+    assert set(before["members"]).isdisjoint(inside["members"])
+
+
+def _unlink(root, rows):
+    for row in rows:
+        (root / row["path"]).unlink()
+
+
+def test_a_day_with_one_unreadable_frame_of_twenty_is_written_and_counted(tmp_path, capsys):
+    out = tmp_path / "out"
+    rows = write_day(tmp_path, "2026-11-30T10:00:00+07:00", 20, [box(10)])
+    write_manifest(tmp_path, rows)
+    _unlink(tmp_path, rows[-1:])
+    run_cli(tmp_path, out)
+    assert "20261130: 1 of 20 frames unreadable" in capsys.readouterr().out
+    (seg,) = json.loads((out / "20261130.json").read_text(encoding="utf-8"))
+    assert len(seg["members"]) == 19
+
+
+def test_a_day_with_five_unreadable_frames_of_twenty_waits_for_a_later_run(tmp_path, capsys):
+    out = tmp_path / "out"
+    rows = write_day(tmp_path, "2026-11-30T10:00:00+07:00", 20, [box(10)])
+    write_manifest(tmp_path, rows)
+    _unlink(tmp_path, rows[:5])
+    with pytest.raises(SystemExit):
+        run_cli(tmp_path, out)
+    assert "20261130: 5 of 20 frames unreadable" in capsys.readouterr().out
+    assert not (out / "20261130.json").exists()
+    assert "20261130" not in json.loads((out / "days.json").read_text(encoding="utf-8"))
+    write_day(tmp_path, "2026-11-30T10:00:00+07:00", 5, [box(10)])  # the frames arrive
+    run_cli(tmp_path, out)
+    (seg,) = json.loads((out / "20261130.json").read_text(encoding="utf-8"))
+    assert len(seg["members"]) == 20
+
+
+def test_a_day_with_no_readable_frame_is_not_written(tmp_path):
+    out = tmp_path / "out"
+    rows = write_day(tmp_path, "2026-11-30T10:00:00+07:00", 4, [box(10)])
+    write_manifest(tmp_path, rows)
+    _unlink(tmp_path, rows)
+    with pytest.raises(SystemExit):
+        run_cli(tmp_path, out)
+    assert not (out / "20261130.json").exists()

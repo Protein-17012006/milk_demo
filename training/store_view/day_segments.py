@@ -29,6 +29,7 @@ from training.store_view.segments import signature, split
 
 HUB_BUCKET = "milk-demo-base-databucket-xh85udq9bhrr"
 USABLE_SHARE = 0.9
+READABLE_SHARE = 0.95  # a day is written only when at least this share of its frames can be read
 EXIT_NO_USABLE_DAY = 5
 
 
@@ -124,6 +125,11 @@ def main(argv: list[str] | None = None) -> None:
                 continue
             rows.append(row)
             sigs.append(signature(image, half))
+        unreadable = len(by_day[day]) - len(rows)
+        if unreadable:
+            print(f"{key}: {unreadable} of {len(by_day[day])} frames unreadable")
+        if not rows or len(rows) < READABLE_SHARE * len(by_day[day]):
+            continue  # frames not synced yet: write nothing, try again on the next run
         share = inside_share(rows, region)
         days[key] = {"inside_share": share, "usable": share is None or share >= USABLE_SHARE}
         _write_json(args.out / "days.json", days)  # before the day file: the day file marks the day as done
