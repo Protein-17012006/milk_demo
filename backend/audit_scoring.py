@@ -28,7 +28,7 @@ import math
 import random
 import statistics
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, wraps
 from numbers import Number
@@ -73,8 +73,15 @@ Tally = tuple[float, float]  # (numerator, denominator) of one frame
 Expected = set[str] | Mapping[str, set[str]] | None
 
 
-def validate_labels(ai_boxes: list[dict], verdicts: list[dict], missed: list[dict], catalog: set[str]) -> list[str]:
-    """What is wrong with a labelling before it is saved; an empty list means it can be saved."""
+def validate_labels(
+    ai_boxes: list[dict],
+    verdicts: list[dict],
+    missed: list[dict],
+    catalog: set[str],
+    groups: Collection[Sequence[str]] = (),
+) -> list[str]:
+    """What is wrong with a labelling before it is saved; an empty list means it can be saved. A missed point without a
+    sku_id is a "flavour not visible" mark: it must name one of the groups (two or more labels)."""
     errors: list[str] = []
     box_ids = {b["box_id"] for b in ai_boxes}
     needs_flavour = {b["box_id"] for b in ai_boxes if b.get("needs_flavour")}
@@ -100,9 +107,17 @@ def validate_labels(ai_boxes: list[dict], verdicts: list[dict], missed: list[dic
     for b in ai_boxes:
         if b["box_id"] not in seen:
             errors.append(f"box {b['box_id']} has no verdict")
+    whole = [set(group) for group in groups if len(group) >= 2]
     for m in missed:
-        if m.get("sku_id") not in catalog:
-            errors.append(f"unknown sku {m.get('sku_id')!r}")
+        if m.get("sku_id") is not None:
+            if m["sku_id"] not in catalog:
+                errors.append(f"unknown sku {m['sku_id']!r}")
+        elif not (
+            isinstance(m.get("look_alikes"), list)
+            and all(isinstance(label, str) for label in m["look_alikes"])
+            and set(m["look_alikes"]) in whole
+        ):
+            errors.append(f"missed point at ({m.get('x')}, {m.get('y')}) needs a product or a flavour group")
     return errors
 
 

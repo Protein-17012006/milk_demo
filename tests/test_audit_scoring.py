@@ -606,3 +606,19 @@ def test_a_box_that_needs_a_flavour_cannot_be_right():
     assert validate_labels(boxes, right, [], CATALOG) == ["box 1 needs a flavour: Right is not offered"]
     ok = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"}, {"box_id": 2, "verdict": "correct"}]
     assert validate_labels(boxes, ok, [], CATALOG) == []
+
+
+SLIDE_GROUP = ["cheese145", "hot160", "original145", "sourcream150"]
+
+
+def test_a_missed_point_may_name_a_flavour_group_instead_of_a_flavour():
+    catalog = set(SLIDE_GROUP) | {"TMP-MLK-TH-00"}
+    unseen = {"sku_id": None, "look_alikes": list(reversed(SLIDE_GROUP)), "x": 10, "y": 20}
+    assert validate_labels([], [], [unseen], catalog, groups=[SLIDE_GROUP]) == []
+    bad = [
+        {"sku_id": None, "look_alikes": ["cheese145", "hot160"], "x": 1, "y": 2},  # not a whole group
+        {"sku_id": None, "look_alikes": ["TMP-MLK-TH-00"], "x": 3, "y": 4},  # one product
+        {"sku_id": None, "x": 5, "y": 6},  # no group at all
+    ]
+    errors = validate_labels([], [], bad, catalog, groups=[SLIDE_GROUP])
+    assert errors == [f"missed point at ({m['x']}, {m['y']}) needs a product or a flavour group" for m in bad]

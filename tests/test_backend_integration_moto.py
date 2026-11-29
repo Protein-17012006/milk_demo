@@ -889,6 +889,32 @@ def test_saving_labels_marks_the_audit_done(monkeypatch: pytest.MonkeyPatch):
     assert saved["verdicts"] == [{**v, "blind": True} for v in body["verdicts"]] and saved["missed"] == body["missed"]
 
 
+SLIDE_GROUP = ["cheese145", "hot160", "original145", "sourcream150"]  # product-name order of the seeded masters
+
+
+@mock_aws
+def test_a_missed_can_whose_flavour_is_not_visible_is_offered_saved_and_refused_when_not_a_group(monkeypatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    status, detail = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")
+    assert status == 200
+    groups = detail["missed_groups"]
+    assert {"look_alikes": SLIDE_GROUP, "name": "Slide — flavour not visible"} in groups
+    assert all(len(g["look_alikes"]) >= 2 and "TMP-MLK-TH-00" not in g["look_alikes"] for g in groups)
+    verdicts = [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+    ]
+    unseen = {"sku_id": None, "look_alikes": list(reversed(SLIDE_GROUP)), "x": 7, "y": 9}
+    body = {"verdicts": verdicts, "missed": [unseen], "misses_checked": True}
+    status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)
+    assert status == 200
+    assert saved["missed"] == [{"sku_id": None, "look_alikes": SLIDE_GROUP, "x": 7, "y": 9}]
+    lone = {"sku_id": None, "look_alikes": ["TMP-MLK-TH-00"], "x": 1, "y": 1}
+    status, err = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body={**body, "missed": [lone]})
+    assert status == 400 and err["error"] == "INVALID_LABELS" and "missed point at (1, 1)" in err["message"]
+
+
 @mock_aws
 def test_saving_without_a_verdict_for_every_box_is_refused(monkeypatch: pytest.MonkeyPatch):
     api, ingest = _backend(monkeypatch)

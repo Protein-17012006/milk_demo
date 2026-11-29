@@ -6,7 +6,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from blind_labels import NONE, look_alike_groups, normalise_answers, serve_boxes, serve_verdicts  # noqa: E402
+from blind_labels import (  # noqa: E402
+    NONE,
+    find_group,
+    group_name,
+    look_alike_groups,
+    missed_groups,
+    normalise_answers,
+    serve_boxes,
+    serve_verdicts,
+)
 
 TH = "TH true MILK Sữa Tươi Tiệt Trùng 180ml (Có đường + Ít đường)"
 
@@ -146,3 +155,15 @@ def test_reopening_shows_only_answers_given_without_the_name():
         {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
         {"box_id": 4, "verdict": "correct"},
     ]
+
+
+def test_a_missed_can_can_be_marked_with_each_group_of_two_or_more():
+    assert missed_groups(LOOK) == [{"look_alikes": SLIDE, "name": "Slide — flavour not visible"}]  # TH stands alone
+
+
+def test_a_group_is_found_whatever_the_order_of_its_labels():
+    assert find_group(LOOK, list(reversed(SLIDE))) == SLIDE
+    assert find_group(LOOK, ["cheese145", "hot160"]) is None  # not a whole group
+    assert find_group(LOOK, ["TMP-MLK-TH-00"]) is None  # one product is no group
+    assert group_name(LOOK, SLIDE) == "Slide — flavour not visible"
+    assert group_name(LOOK, ["no-such-label"]) == "Flavour not visible"

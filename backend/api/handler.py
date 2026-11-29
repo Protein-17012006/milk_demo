@@ -1817,7 +1817,9 @@ def _handle_model_audit_get(audit_id: str, event: dict[str, Any], user: dict[str
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
     masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
-    view = _audit_view(audit, _look_alikes(masters))
+    look = _look_alikes(masters)
+    view = _audit_view(audit, look)
+    view["missed_groups"] = blind_labels.missed_groups(look)
     view["frame_url"] = _presign_frame(s3, audit.get("image_key", ""), ANALYTICS_BUCKET)
     view["sku_choices"] = sorted(
         ({"label": label, "name": name} for label, name in _choices_of(masters).items()), key=lambda c: c["name"]
@@ -1861,7 +1863,8 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
     masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
     look = _look_alikes(masters)
     stored_boxes = json.loads(audit.get("ai_boxes_json") or "[]")
-    errors = validate_labels(stored_boxes, verdicts, missed, set(_choices_of(masters)))
+    groups = [g["look_alikes"] for g in blind_labels.missed_groups(look)]
+    errors = validate_labels(stored_boxes, verdicts, missed, set(_choices_of(masters)), groups=groups)
     if any(not isinstance(m.get("x"), (int, float)) or not isinstance(m.get("y"), (int, float)) for m in missed):
         errors.append("every missed point needs numbers x and y")
     if errors:
@@ -1879,7 +1882,17 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
         ],
         look,
     )
-    clean_missed = [{"sku_id": m["sku_id"], "x": m["x"], "y": m["y"]} for m in missed]
+    clean_missed = [
+        {"sku_id": m["sku_id"], "x": m["x"], "y": m["y"]}
+        if m.get("sku_id") is not None
+        else {
+            "sku_id": None,
+            "look_alikes": blind_labels.find_group(look, m["look_alikes"]),
+            "x": m["x"],
+            "y": m["y"],
+        }
+        for m in missed
+    ]
     saved = _set_audit(
         ddb,
         audit,

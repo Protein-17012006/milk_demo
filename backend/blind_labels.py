@@ -9,17 +9,18 @@ when the pick is the model's own name, Wrong SKU otherwise, each marked "blind":
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
 class LookAlikes:
     """Each known label's group of look-alikes (a product alone in its group included) and the product-name order of
-    every known label."""
+    every known label; the brand of each label that has one."""
 
     groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
     rank: dict[str, int] = field(default_factory=dict)
+    brands: dict[str, str] = field(default_factory=dict)
 
     def hidden(self, label: str | None) -> bool:
         """Whether a box of this label is shown without its name: another product shares its group."""
@@ -53,7 +54,33 @@ def look_alike_groups(masters: list[dict], defaults: Mapping[str, dict]) -> Look
     order = sorted(kept, key=lambda label: (str(kept[label].get("sku_id") or ""), label))
     rank = {label: i for i, label in enumerate(order)}
     groups = {label: tuple(sorted(group, key=rank.__getitem__)) for group in members.values() for label in group}
-    return LookAlikes(groups, rank)
+    brands = {label: item["brand"] for label, item in kept.items() if item.get("brand")}
+    return LookAlikes(groups, rank, brands)
+
+
+def missed_groups(look: LookAlikes) -> list[dict]:
+    """The groups a missed can may be marked with when its flavour is not visible: every group of two or more products
+    once, labels in product-name order, groups in the order of their first label."""
+    distinct = {group for group in look.groups.values() if len(group) >= 2}
+    return [
+        {"look_alikes": list(group), "name": group_name(look, group)}
+        for group in sorted(distinct, key=lambda group: look.rank[group[0]])
+    ]
+
+
+def group_name(look: LookAlikes, labels: Sequence[str]) -> str:
+    """What a "flavour not visible" mark is called: the brand of the first label that has one."""
+    brand = next((look.brands[label] for label in labels if label in look.brands), None)
+    return f"{brand} — flavour not visible" if brand else "Flavour not visible"
+
+
+def find_group(look: LookAlikes, labels: Sequence[str]) -> list[str] | None:
+    """The current group of two or more products made of exactly these labels, in the group's order, or None."""
+    wanted = set(labels)
+    for group in look.groups.values():
+        if len(group) >= 2 and set(group) == wanted:
+            return list(group)
+    return None
 
 
 def serve_boxes(boxes: list[dict], look: LookAlikes) -> list[dict]:
