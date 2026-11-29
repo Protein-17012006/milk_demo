@@ -1,6 +1,6 @@
 # Vòng vận hành, phần 4: vòng chậm — tự gán nhãn và train lại theo điều kiện — thiết kế
 
-Ngày 29/11/2026. Trạng thái: bản nháp, chờ hoang duyệt.
+Ngày 29/11/2026. Trạng thái: bản nháp, đã qua một lượt đọc độc lập của người sẽ xây (29/11), chờ hoang duyệt.
 
 Liên quan:
 - `2026-11-27-operations-loop-design.md`: bản thiết kế chung, hoang duyệt ngày 27/11. Mục 5.5 là phần này; mục 5.7 dòng 4 là tiêu chí "xong". Bản này cụ thể hoá mục 5.5 và đổi cổng đo (mục 5.8 dưới đây).
@@ -170,7 +170,7 @@ milk-ops (mỗi phút; điều kiện train xét mỗi 30 phút)
         ▼
 tiến trình chu kỳ, chặng 1 (đêm đầu tiên)
   gom frame ngày mới → chia đoạn ngày mới → dựng kho ảnh từ nhãn sạch
-  → tự gán nhãn (A: Slide đang live, B: YOLOE) → hàng chờ → đẩy tối đa 20 frame review
+  → tự gán nhãn ngày mới (A: Slide đang live, B: YOLOE) → cổng 1 → hàng chờ → đẩy tối đa 20 frame review
         │ người chấm trên trang Model (ngày hôm sau, tới 21:00)
         ▼
 tiến trình chu kỳ, chặng 2 (đêm kế tiếp)
@@ -222,11 +222,20 @@ Tiến trình chu kỳ (`python -m ops.cycle --run <id> --stage 1|2`):
    - Ngày nào có dưới 90% box Slide chắc chắn của bản live (độ tin ≥ 0,8, lấy từ bảng captures) nằm trong vùng Slide thì không đưa vào tự gán nhãn. Sổ ghi lại lý do.
    - Nếu không còn ngày nào dùng được, lần chạy dừng với lý do đó.
 4. **Dựng kho ảnh màu** từ nhãn sạch (mục 5.4), chỉ phía train, không có ngày giữ riêng.
-5. **Tự gán nhãn** các đoạn ban ngày phía train.
+5. **Tự gán nhãn** các đoạn ban ngày phía train của những ngày chưa có đề xuất.
    - Nguồn A là weights Slide đang live; nguồn B là YOLOE với box mẫu của camera.
+   - **Đề xuất của một ngày làm đúng một lần rồi giữ.** Đề xuất gồm lon, box, chỗ A và B thấy nó, và màu. Mỗi lần chạy chỉ tính lại quyết định, bằng CPU, với kho ảnh mới và các quyết định mới của người.
+     - Nhờ vậy mã lon (`seg-…-tN`) không đổi, nên câu trả lời đến muộn trên frame review vẫn khớp đúng lon của nó.
+     - Nếu một đêm không đủ cho các ngày mới, chặng 1 làm tiếp vào đêm sau.
    - Luật quyết định và luật dùng lại theo thiết kế auto-label (5.4, 5.4b), dùng lại trong cùng ngày.
    - Quyết định đem dùng lại chỉ lấy từ nhãn sạch.
-6. **Hàng chờ và frame review.**
+6. **Cổng 1** (thiết kế auto-label 5.7) chạy lại ở mỗi lần.
+   - Chạy trên các đoạn giữ riêng có đáp án vẽ tay, với kho ảnh và cách đặt của chính lần chạy này. Kho ảnh không được thấy phần giữ riêng.
+   - Đủ năm ngưỡng như đã duyệt.
+   - Trượt thì lần chạy dừng trước khi đẩy frame review, và dòng "Stopped" ghi số của cổng 1.
+   - Lý do chạy lại: lần chạy này đổi kho ảnh (chỉ nhãn sạch), cách chia đoạn và vùng Slide, trong khi máy tự chấp nhận lon là đường duy nhất để một vị vào tập train mà không có người xem.
+   - Giới hạn: đáp án chỉ phủ vùng cũ cộng các dòng lower, nên phần vùng mới nới ra chưa đo được bằng cổng 1.
+7. **Hàng chờ và frame review.**
    - Tối đa 20 frame mỗi lần chạy; đoạn có nhiều lon chưa quyết nhất được ưu tiên.
    - Lon của các đoạn vượt quá số đó bị che xám, không hỏi.
    - Frame review lên trang Model theo thiết kế auto-label 5.5. Vì có nhãn mù, mọi box Slide trên đó hiện không tên, kể cả lon máy đã chấp nhận.
@@ -237,13 +246,13 @@ Tiến trình chu kỳ (`python -m ops.cycle --run <id> --stage 1|2`):
 - (c) không có ứng viên nào đang chạy song song.
 
 Các bước:
-7. **Xuất quyết định** trên frame review (`auto_label_review export`).
-8. **Viết nhãn** cho frame của các đoạn phía train: lon được chấp nhận hoặc đã được người quyết thì có box; chỗ chưa rõ bị che xám (mục 5.4).
-9. **Dựng tập train Slide** (mục 5.6).
-10. **Kiểm dữ liệu** (cuối mục 5.6).
-11. **Train** (mục 5.7).
-12. **Đo và áp cổng** (mục 5.8).
-13. **Ghi kết quả** (mục 5.10) và sổ của lần chạy (mục 5.11).
+8. **Xuất quyết định** trên frame review (`auto_label_review export`).
+9. **Viết nhãn** cho frame của mọi đoạn phía train từ 22/11 tới nay, cộng dồn qua các lần chạy: lon được chấp nhận hoặc đã được người quyết thì có box; chỗ chưa rõ bị che xám (mục 5.4).
+10. **Dựng tập train Slide** (mục 5.6).
+11. **Kiểm dữ liệu** (cuối mục 5.6).
+12. **Train** (mục 5.7).
+13. **Đo và áp cổng** (mục 5.8).
+14. **Ghi kết quả** (mục 5.10) và sổ của lần chạy (mục 5.11).
 
 ### 5.4 Nhãn nào dạy gì
 
@@ -266,6 +275,15 @@ Các bước:
 - Kho ảnh màu và các quyết định đem dùng lại chỉ nhận dòng dạy vị.
 - Sản phẩm không có hàng giống (TH-00): mọi câu trả lời đều dạy, như hiện nay.
 
+**Người gán có độ khớp thấp.** hoang quyết ngày 27/11; ruling 8 của phần 3 chuyển việc giữ nhãn sang phần 4.
+- Phần 4 dựng chỗ lọc theo người gán, đọc ngưỡng độ khớp từ cấu hình. Khi chưa có ngưỡng thì không giữ nhãn nào.
+- Ngưỡng do Claude đề xuất sau vài tuần có số độ khớp từ các phiếu kiểm của phần 3 (spec chung 5.4), và hoang duyệt. Phiếu kiểm chỉ bắt đầu từ bản deploy đêm 29/11, nên các lần chạy đầu chưa có ngưỡng.
+- Khi đã có ngưỡng, nhãn vị của một người dưới ngưỡng trong tuần họ gán chỉ được dùng như "có lon ở đây" (che xám). Cho tới khi một người khác chấm cùng frame và chọn giống, nhãn đó:
+  - không được đếm cho điều kiện bật;
+  - không vào kho ảnh;
+  - không thành quyết định đem dùng lại.
+- Đường đưa frame cho người thứ hai chấm được xây khi bật ngưỡng, vì cần sửa backend và trang gán nhãn. Bây giờ chưa xây.
+
 **Chấm lại mù các frame dạy cũ:** mọi frame dạy (TRN) và frame so sánh (CMP) đã xong mà câu trả lời trên box Slide không mang `blind`. Lúc 29/11 13:40 có 47 frame như vậy (45 TRN và 2 CMP); các frame đang chờ mà được gán trước khi nhãn mù lên live cũng thuộc diện này.
 - Làm một lần, trước lần train đầu, khi hoang OK.
 - Các frame đó được đặt về `pending`; câu trả lời cũ được chép sang trường `verdicts_before_blind_json`.
@@ -286,7 +304,8 @@ Các bước:
 - **Vùng Slide được nới một lần trước lần chạy đầu,** để gồm cả tầng dưới.
   - Đo trên box chắc chắn của bản live và điểm lon sót của người trong các ngày 26–29/11.
   - Vùng mới ghi vào cấu hình camera; sổ của mỗi lần chạy ghi vùng đã dùng.
-- **Ảnh thật:** frame có nhãn của các đoạn phía train (bước 8), cắt thành cửa sổ 1280 ở kích thước gốc như `dataset.py` của TH. Val chọn theo đoạn (10%), không theo frame.
+- **Ảnh thật:** frame có nhãn của mọi đoạn phía train (bước 9), cắt thành cửa sổ 1280 ở kích thước gốc như `dataset.py` của TH. Val chọn theo đoạn (10%), không theo frame.
+  - Tập ảnh thật cộng dồn mọi ngày, không chỉ các ngày mới, để model đem ra train tiếp không quên các kiểu xếp cũ.
 - **Không để lon nào làm nền.** Phần ảnh ngoài vùng Slide có thể có lon không ai gán (lon trên quầy, tủ dời chỗ).
   - Phần ngoài vùng (cộng một lề) chỉ được giữ nguyên khi đã kiểm là không có lon: bản live ở ngưỡng thấp và YOLOE đều không thấy gì.
   - Còn lại bị che xám.
@@ -301,8 +320,8 @@ Các bước:
 - **Kiểm dữ liệu trước khi train.** Dừng, và ghi lý do trên dòng "Stopped", khi:
   - có frame AUD hay frame giữ riêng trong tập;
   - một lớp của nhóm hàng có 0 box;
-  - số box của một lớp ít hơn một nửa so với lần chạy trước;
-  - phần giữ riêng có dưới 100 lon biết vị để đo.
+  - số box của một lớp ít hơn một nửa so với lần chạy trước. Vì tập cộng dồn, luật này chỉ bật khi chuỗi có lỗi, không bật khi tiệm bày ít một vị;
+  - S2 (mục 5.8) có dưới 100 lon biết vị. Luật này chỉ tính trên S2: S1 lúc nào cũng có 126 lon, nên nếu tính gộp thì luật không bao giờ bật, và một lần chạy có thể qua cổng mà không đo được kiểu xếp nào từ 26/11.
 
 ### 5.7 Train
 
@@ -319,7 +338,7 @@ Các bước:
 - **S1:** 10 keyframe giữ riêng của `truth.json`.
   - Dòng face, lid, partial, lower là lon.
   - Dòng `ignore` không tính là lon, và box nằm trên đó cũng không tính là box thừa.
-- **S2:** frame chấm điểm (AUD) và frame dạy (TRN) của các ngày giữ riêng (mục 5.9), đã chấm bằng nhãn mù. Đơn vị gồm:
+- **S2:** frame chấm điểm (AUD) và frame dạy (TRN) của mọi ngày giữ riêng đã rút tới nay (mục 5.9, cộng dồn), đã chấm bằng nhãn mù. Đơn vị gồm:
   - box đã chấm: Right hay Wrong SKU là lon có vị nếu câu trả lời sạch; Right không mù là lon không rõ vị; Out of scope thì bỏ qua; Not our SKU không phải lon;
   - điểm sót: là lon; biết vị nếu điểm có ghi vị.
 - **S3:** frame ban đêm của các ngày giữ riêng, chọn như ảnh nền ban đêm.
@@ -469,6 +488,10 @@ File `training\CAM-S01-A\runs\<run id>\run.json` ghi:
 - Bản trượt cổng không thành thư mục release, chỉ là một dòng "Stopped".
 - Luật chờ sau khi lỗi.
 - Ghi `fed_back_to_model` khi Put live.
+- **Người gán có độ khớp thấp:** dựng sẵn chỗ lọc; chưa có ngưỡng thì không giữ nhãn nào; đường cho người thứ hai chấm được xây khi bật ngưỡng.
+- **Tập ảnh thật cộng dồn mọi ngày.** Đề xuất của mỗi ngày làm một lần rồi giữ, quyết định tính lại ở mỗi lần chạy.
+- **Cổng 1 chạy lại ở mỗi lần**, đủ năm ngưỡng; trượt thì dừng trước khi đẩy frame review.
+- **S2 cộng dồn mọi ngày giữ riêng**; mức tối thiểu 100 lon biết vị chỉ tính trên S2.
 
 ## 7. Để người làm tự quyết
 
@@ -487,6 +510,7 @@ File `training\CAM-S01-A\runs\<run id>\run.json` ghi:
 - Biến điểm lon sót thành box: dùng YOLOE quanh điểm. Ngày 28/11, với vùng đã nới, 57% điểm sót trên frame dạy khớp được với một box của YOLOE.
 - Thêm keyframe mẫu cho YOLOE từ các lon người đã quyết, cho các kiểu xếp mới.
 - Danh sách nhãn đáng ngờ sau mỗi lần train (spec chung 5.4).
+- Đường đưa frame của người có độ khớp thấp cho người thứ hai chấm, khi đã có ngưỡng.
 - Chấm lại mù các frame chấm điểm cũ, để số trên trang Model không nghiêng theo model.
 - Hạn giữ frame trên ổ đĩa HUYHOANG.
 - Một bảng riêng cho các lần train, nếu các dòng "Stopped" làm lịch sử phiên bản trở nên rối.
