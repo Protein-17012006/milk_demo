@@ -9,15 +9,19 @@ Runs on the laptop, which has the AWS access. The frames go to a folder outside 
 
 Writes <out>/<camera>/<YYYY-MM-DD>/<capture_id>.jpg (store days, ICT) and <out>/<camera>/manifest.jsonl. Frames
 already on disk are not fetched again.
+
+With --auto-range the days are the ones after the manifest's last day up to yesterday (ICT), and the manifest is
+merged: rows of the other days stay, and every row's audit ids are read again from all the camera's audits.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 CAPTURES_TABLE = "milk-backend-development-captures"
@@ -85,6 +89,33 @@ def merge_rows(hub: list[dict], audits: list[dict]) -> list[dict]:
     return sorted(by_id.values(), key=lambda r: (r["capture_timestamp"], r["capture_id"]))
 
 
+def audit_ids_by_capture(audits: list[dict]) -> dict[str, list[str]]:
+    """Every audit id of each capture, from the audits' own items."""
+    out: dict[str, list[str]] = {}
+    for a in audits:
+        ids = out.setdefault(a["capture_id"], [])
+        if a["audit_id"] not in ids:
+            ids.append(a["audit_id"])
+    return out
+
+
+def merge_manifest(old: list[dict], fetched: list[dict], audit_ids: dict[str, list[str]], days: set[str]) -> list[dict]:
+    """The manifest after a fetch: rows of the days not fetched stay, rows of `days` are the fetched ones, and
+    every row's audit ids are the given ones (a frame turns scoring or training every hour), in time order."""
+    kept = [r for r in old if r["path"][:10] not in days]
+    rows = [{**r, "audit_ids": list(audit_ids.get(r["capture_id"], []))} for r in kept + fetched]
+    return sorted(rows, key=lambda r: (r["capture_timestamp"], r["capture_id"]))
+
+
+def next_range(rows: list[dict], today: date, first: str = "2026-11-22") -> tuple[str, str] | None:
+    """The store days still to fetch: from the day after the manifest's last day (or `first`) to yesterday."""
+    start = (
+        date.fromisoformat(max(r["path"][:10] for r in rows)) + timedelta(days=1) if rows else date.fromisoformat(first)
+    )
+    end = today - timedelta(days=1)
+    return None if start > end else (start.isoformat(), end.isoformat())
+
+
 def _all(call, **kw) -> list[dict]:
     items = []
     while True:
@@ -95,23 +126,52 @@ def _all(call, **kw) -> list[dict]:
         kw["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
+def _write_manifest(path: Path, rows: list[dict]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--camera", default="CAM-S01-A")
-    ap.add_argument("--first", required=True, help="first store day, YYYY-MM-DD")
-    ap.add_argument("--last", required=True, help="last store day, YYYY-MM-DD")
+    ap.add_argument("--first", help="first store day, YYYY-MM-DD")
+    ap.add_argument("--last", help="last store day, YYYY-MM-DD")
+    ap.add_argument("--auto-range", action="store_true", help="the days after the manifest's last day, to yesterday")
     ap.add_argument("--out", type=Path, required=True, help="a folder outside OneDrive")
     ap.add_argument("--profile", default="default")
     ap.add_argument("--region", default="ap-southeast-1")
     ap.add_argument("--workers", type=int, default=16)
     args = ap.parse_args(argv)
+    if args.auto_range == bool(args.first or args.last) or bool(args.first) != bool(args.last):
+        ap.error("give either --auto-range, or both --first and --last")
 
     import boto3
     from boto3.dynamodb.conditions import Attr, Key
     from botocore.exceptions import ClientError
 
+    out = args.out / args.camera
+    manifest = out / "manifest.jsonl"
+    old: list[dict] = []
+    if args.auto_range:
+        if manifest.is_file():
+            old = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
+        span = next_range(old, datetime.now(ICT).date())
+        if span is not None:
+            args.first, args.last = span
+    else:
+        span = (args.first, args.last)
+
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     ddb = session.resource("dynamodb")
+    all_audits = _all(ddb.Table(AUDITS_TABLE).scan, FilterExpression=Attr("camera_id").eq(args.camera))
+    if span is None:
+        # every day is there; the audit lists still change every hour, so they are refreshed
+        _write_manifest(manifest, merge_manifest(old, [], audit_ids_by_capture(all_audits), set()))
+        print("no day was missing; audit ids refreshed on", len(old), "manifest rows")
+        return
     prefix = capture_prefix(args.camera)
     first, last = args.first.replace("-", ""), args.last.replace("-", "")
     captures = _all(
@@ -121,12 +181,9 @@ def main(argv: list[str] | None = None) -> None:
         ProjectionExpression=CAPTURE_FIELDS,
     )
     audits = [
-        a
-        for a in _all(ddb.Table(AUDITS_TABLE).scan, FilterExpression=Attr("camera_id").eq(args.camera))
-        if args.first <= frame_relpath(a["capture_id"], a["capture_timestamp"])[:10] <= args.last
+        a for a in all_audits if args.first <= frame_relpath(a["capture_id"], a["capture_timestamp"])[:10] <= args.last
     ]
     rows = merge_rows(rows_from_captures(captures), rows_from_audits(audits, ANALYTICS_BUCKET))
-    out = args.out / args.camera
     s3 = session.client("s3")
 
     def fetch(row: dict) -> str:
@@ -147,9 +204,13 @@ def main(argv: list[str] | None = None) -> None:
     with ThreadPoolExecutor(args.workers) as pool:
         results = list(pool.map(fetch, rows))
     present = [row for row, result in zip(rows, results, strict=True) if result != "missing"]
-    with open(out / "manifest.jsonl", "w", encoding="utf-8") as handle:
-        for row in present:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    if args.auto_range:
+        days = {
+            (date.fromisoformat(args.first) + timedelta(days=n)).isoformat()
+            for n in range((date.fromisoformat(args.last) - date.fromisoformat(args.first)).days + 1)
+        }
+        present = merge_manifest(old, present, audit_ids_by_capture(all_audits), days)
+    _write_manifest(manifest, present)
     print("frames:", dict(Counter(results)), "| manifest rows:", len(present))
     print("per day:", dict(sorted(Counter(r["path"][:10] for r in present).items())))
 

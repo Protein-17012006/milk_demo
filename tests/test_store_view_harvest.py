@@ -1,8 +1,18 @@
 """Gathering store frames for training (training/store_view/harvest.py): one manifest row per capture."""
 
+from datetime import date
 from decimal import Decimal
 
-from training.store_view.harvest import capture_prefix, frame_relpath, merge_rows, rows_from_audits, rows_from_captures
+from training.store_view.harvest import (
+    audit_ids_by_capture,
+    capture_prefix,
+    frame_relpath,
+    merge_manifest,
+    merge_rows,
+    next_range,
+    rows_from_audits,
+    rows_from_captures,
+)
 
 HUB = "milk-demo-base-databucket-test"
 ANALYTICS = "milk-backend-development-test"
@@ -100,3 +110,50 @@ def test_merged_rows_come_out_in_time_order():
     earlier = capture("CAP-S01-20261124-120000", "2026-11-24T12:00:00+07:00")
     rows = merge_rows(rows_from_captures([later, earlier]), [])
     assert [r["capture_id"] for r in rows] == ["CAP-S01-20261124-120000", "CAP-S01-20261124-130000"]
+
+
+def _row(capture_id, day, audit_ids=()):
+    return {
+        "capture_id": capture_id,
+        "capture_timestamp": f"{day}T12:00:00+07:00",
+        "audit_ids": list(audit_ids),
+        "path": f"{day}/{capture_id}.jpg",
+    }
+
+
+def test_merge_keeps_other_days_and_refreshes_every_audit_list():
+    old = [_row("CAP-S01-20261125-120000", "2026-11-25"), _row("CAP-S01-20261130-100000", "2026-11-30", ["TRN-old"])]
+    fetched = [_row("CAP-S01-20261130-110000", "2026-11-30")]
+    audit_ids = {"CAP-S01-20261125-120000": ["AUD-1"], "CAP-S01-20261130-110000": ["TRN-2"]}
+    rows = merge_manifest(old, fetched, audit_ids, {"2026-11-30"})
+    assert [r["capture_id"] for r in rows] == ["CAP-S01-20261125-120000", "CAP-S01-20261130-110000"]
+    assert [r["audit_ids"] for r in rows] == [["AUD-1"], ["TRN-2"]]
+    assert old[0]["audit_ids"] == []  # the inputs are not changed
+
+
+def test_merge_sorts_by_time_and_clears_audit_ids_no_longer_listed():
+    old = [_row("CAP-S01-20261125-130000", "2026-11-25", ["AUD-gone"])]
+    rows = merge_manifest(old, [_row("CAP-S01-20261124-120000", "2026-11-24")], {}, {"2026-11-24"})
+    assert [r["capture_id"] for r in rows] == ["CAP-S01-20261124-120000", "CAP-S01-20261125-130000"]
+    assert rows[1]["audit_ids"] == []
+
+
+def test_audit_ids_by_capture_collects_every_audit_of_a_capture():
+    audits = [
+        audit("AUD-A", "CAP-1", "2026-11-24T12:00:00+07:00"),
+        audit("TRN-B", "CAP-1", "2026-11-24T12:00:00+07:00"),
+    ]
+    assert audit_ids_by_capture(audits) == {"CAP-1": ["AUD-A", "TRN-B"]}
+
+
+def test_next_range_starts_after_the_last_day_and_ends_yesterday():
+    rows = [_row("a", "2026-11-25"), _row("b", "2026-11-26")]
+    assert next_range(rows, date(2026, 11, 30)) == ("2026-11-27", "2026-11-29")
+
+
+def test_next_range_is_none_when_yesterday_is_there():
+    assert next_range([_row("a", "2026-11-29")], date(2026, 11, 30)) is None
+
+
+def test_next_range_starts_at_first_without_a_manifest():
+    assert next_range([], date(2026, 11, 25)) == ("2026-11-22", "2026-11-24")
