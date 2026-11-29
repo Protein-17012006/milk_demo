@@ -1,0 +1,414 @@
+"""The training set of the Slide can detector, and the night frames that stand for "nothing on the shelf".
+
+build        one 1280 window per labelled frame (window_around the region), the outside of the region grey, plus
+             verified-empty night frames as negatives and a capped sample of the synthetic sets. Class numbers follow
+             --names (the model.names of the weights trained on); a synthetic set whose data.yaml names differ is not
+             used. Scoring frames (AUD-) and held-out time never enter; `check` fails when one is there anyway (exit 5,
+             check.json). Writes data.yaml and README.json (counts, boxes_per_class = real boxes only,
+             synthetic_boxes_per_class, frames = every real frame used).
+negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
+             hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
+             proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
+             night is started from then on (exit 3).
+
+python -m training.store_view.slide_dataset negatives --frames F --config cameras\\CAM-S01-A.json --group slide ^
+    --prompts-from truth.json --yoloe Y --out-dir D [--per-night 20] [--until 05:30]
+python -m training.store_view.slide_dataset build --labels L --segments-dir S --frames F --region 818,113,1520,720 ^
+    --negatives-dir D --synthetic dataset_v2,dataset_v3 --names original145,sourcream150,cheese145,hot160 ^
+    [--previous PREV\\README.json] --out OUT
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import re
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from training.store_view.auto_label_run import window_around
+from training.store_view.dataset import (
+    _link_or_copy,
+    assign,
+    clip_to_window,
+    read_scoring_frames,
+    spread,
+)
+from training.store_view.day_segments import HUB_BUCKET, load_all
+from training.store_view.holdout_days import ICT, holdout
+from training.store_view.labels import from_yolo, to_yolo
+
+DATA_CHECK_FAILED_EXIT = 5
+PAUSE_EXIT = 3
+GREY = 127
+WINDOW = 1280
+SURE_CONF = 0.8
+SURE_LIMIT = 3  # a frame with this many sure Slide boxes in the live reading is not empty
+
+
+def mask_outside(image: np.ndarray, keep: tuple[int, int, int, int], margin: int) -> np.ndarray:
+    """A copy of the image with everything outside `keep` widened by `margin` painted grey (127)."""
+    h, w = image.shape[:2]
+    x0, y0, x1, y1 = keep
+    x0, y0, x1, y1 = max(x0 - margin, 0), max(y0 - margin, 0), min(x1 + margin, w), min(y1 + margin, h)
+    out = np.full_like(image, GREY)
+    out[y0:y1, x0:x1] = image[y0:y1, x0:x1]
+    return out
+
+
+def read_frame_times(frames_dir: Path) -> dict[str, str]:
+    """capture_id -> capture_timestamp from the camera folder's manifest."""
+    manifest = Path(frames_dir) / "manifest.jsonl"
+    rows = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return {r["capture_id"]: r["capture_timestamp"] for r in rows}
+
+
+def read_names(data_yaml: Path) -> list[str] | None:
+    """The `names` of a data.yaml (list, inline list or `i: name` lines), in class order; None when there are none."""
+    text = data_yaml.read_text(encoding="utf-8")
+    m = re.search(r"^names:[ 	]*(.*)$", text, re.M)
+    if not m:
+        return None
+    rest = m.group(1).strip()
+    if rest.startswith("["):
+        return [v.strip().strip("'\"") for v in rest.strip("[]").split(",") if v.strip()]
+    if rest.startswith("{"):
+        pairs = [p.split(":", 1) for p in rest.strip("{}").split(",") if ":" in p]
+        return [v.strip().strip("'\"") for _, v in sorted(pairs, key=lambda p: int(p[0]))]
+    pairs = []
+    for line in text[m.end() :].splitlines():
+        item = re.match(r"^\s+(?:(\d+):\s*|-\s+)(.+?)\s*$", line)
+        if not item:
+            if line.strip():
+                break
+            continue
+        pairs.append((int(item.group(1)) if item.group(1) else len(pairs), item.group(2).strip("'\"")))
+    return [v for _, v in sorted(pairs)]
+
+
+def _usable_synthetic(synthetic: list[Path], names: list[str]) -> list[Path]:
+    usable = []
+    for d in synthetic:
+        yaml = Path(d) / "data.yaml"
+        if yaml.is_file() and read_names(yaml) != names:
+            print(f"synthetic {d}: data.yaml names {read_names(yaml)} differ from {names}; not used")
+            continue
+        usable.append(Path(d))
+    return usable
+
+
+def _synthetic_pool(dirs: list[Path], n_classes: int) -> tuple[list[tuple[Path, Path | None]], int]:
+    """(image, label) of every train image of the synthetic sets; images with a class id out of range are left out."""
+    pool, bad = [], 0
+    for d in dirs:
+        for image in sorted((d / "images" / "train").glob("*.jpg")):
+            label = d / "labels" / "train" / f"{image.stem}.txt"
+            if label.is_file() and any(
+                int(line.split()[0]) >= n_classes for line in label.read_text().splitlines() if line.strip()
+            ):
+                bad += 1
+                continue
+            pool.append((image, label if label.is_file() else None))
+    return pool, bad
+
+
+def build(
+    labels_dir: Path,
+    segments: list[dict],
+    frames_dir: Path,
+    region: tuple[int, int, int, int],
+    negatives: list[str],
+    synthetic: list[Path],
+    names: list[str],
+    out: Path,
+    share: float = 0.1,
+    seed: int = 0,
+    synthetic_ratio: float = 1.0,
+    margin: int = 40,
+) -> dict:
+    import cv2
+
+    rng = random.Random(seed)
+    labels_dir, frames_dir, out = Path(labels_dir), Path(frames_dir), Path(out)
+    scoring = read_scoring_frames(frames_dir)
+    times = read_frame_times(frames_dir)
+    counts: Counter = Counter()
+
+    def allowed(cid: str) -> bool:
+        if cid in scoring:
+            return False
+        if cid not in times or holdout(times[cid]):
+            counts["skipped_holdout"] += 1
+            return False
+        return True
+
+    parts = assign(segments, share, never=scoring)
+    counts["skipped_scoring"] = sum(  # assign leaves them out already; counted here
+        cid in scoring
+        for s in segments
+        if s["split"] == "train" and s["kind"] in ("day", "negative")
+        for cid in s["members"]
+    )
+    jobs: list[tuple[str, str, Path, bool]] = []  # capture id, part, image path, has labels
+    raw = {p.stem: p for p in frames_dir.glob("*/*.jpg")}
+    seen: set[str] = set()
+    for seg in segments:
+        for cid in seg["members"]:
+            if cid not in parts or cid in seen:
+                continue
+            label_file, image_file = labels_dir / "labels" / f"{cid}.txt", labels_dir / "images" / f"{cid}.jpg"
+            if not label_file.is_file() or not image_file.is_file():
+                counts["skipped_no_file"] += 1
+                continue
+            if allowed(cid):
+                seen.add(cid)
+                jobs.append((cid, parts[cid], image_file, True))
+    for cid in dict.fromkeys(negatives):
+        if cid in seen:
+            continue
+        if cid not in raw:
+            counts["skipped_no_file"] += 1
+            continue
+        if allowed(cid):
+            seen.add(cid)
+            jobs.append((cid, "train", raw[cid], False))
+
+    for part in ("train", "val"):
+        (out / "images" / part).mkdir(parents=True, exist_ok=True)
+        (out / "labels" / part).mkdir(parents=True, exist_ok=True)
+    real_boxes: Counter = Counter()
+    frames: list[str] = []
+    keep_x0, keep_y0, keep_x1, keep_y1 = region
+    for cid, part, image_path, labelled in jobs:
+        image = cv2.imread(str(image_path))
+        if image is None:
+            counts["skipped_unreadable"] += 1
+            continue
+        h, w = image.shape[:2]
+        win = window_around(region, (w, h), WINDOW)
+        lines: list[str] = []
+        if labelled:
+            boxes = from_yolo((labels_dir / "labels" / f"{cid}.txt").read_text().splitlines(), w, h)
+            inside = [
+                (cls, b)
+                for cls, b in boxes
+                if keep_x0 - margin <= b[0] + b[2] / 2 <= keep_x1 + margin
+                and keep_y0 - margin <= b[1] + b[3] / 2 <= keep_y1 + margin
+            ]
+            for cls, b in inside:
+                for clipped in clip_to_window([b], win, 0.6):
+                    lines += to_yolo([clipped], win[2] - win[0], win[3] - win[1], cls)
+                    real_boxes[names[cls] if 0 <= cls < len(names) else str(cls)] += 1
+        crop = mask_outside(image, region, margin)[win[1] : win[3], win[0] : win[2]]
+        name = f"real_{cid}_{win[0]}_{win[1]}"
+        cv2.imwrite(str(out / "images" / part / f"{name}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        (out / "labels" / part / f"{name}.txt").write_text("".join(f"{line}\n" for line in lines))
+        counts[f"real_{part}_{'labelled' if labelled else 'negative'}"] += 1
+        frames.append(cid)
+
+    synth_boxes: Counter = Counter()
+    pool, bad = _synthetic_pool(_usable_synthetic(synthetic, names), len(names))
+    counts["synthetic_skipped_class"] = bad
+    take = min(len(pool), round(synthetic_ratio * (counts["real_train_labelled"] + counts["real_train_negative"])))
+    for image, label in (pool[i] for i in sorted(rng.sample(range(len(pool)), take))):
+        stem = f"synth_{image.parent.parent.parent.name}_{image.stem}"
+        _link_or_copy(image.resolve(), out / "images" / "train" / f"{stem}.jpg")
+        text = label.read_text() if label else ""
+        (out / "labels" / "train" / f"{stem}.txt").write_text(text if not text or text.endswith("\n") else text + "\n")
+        for line in text.splitlines():
+            if line.strip():
+                synth_boxes[names[int(line.split()[0])]] += 1
+        counts["synthetic_train"] += 1
+
+    rows = "".join(f"  {i}: {n}\n" for i, n in enumerate(names))
+    (out / "data.yaml").write_text(f"path: {out.resolve()}\ntrain: images/train\nval: images/val\nnames:\n{rows}")
+    summary = {
+        "counts": dict(sorted(counts.items())),
+        "boxes_per_class": {n: real_boxes[n] for n in names},
+        "synthetic_boxes_per_class": {n: synth_boxes[n] for n in names},
+        "frames": frames,
+    }
+    (out / "README.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    return summary
+
+
+def check(
+    summary: dict,
+    previous: dict | None,
+    scoring: set[str],
+    is_holdout: Callable[[str], bool],
+    frame_ts: dict[str, str],
+    names: list[str],
+) -> list[str]:
+    """What is wrong with a built set: a scoring or held-out frame in it, a class without a box (real and synthetic
+    boxes count), a class with under half the real boxes of the previous set."""
+    errors = []
+    for cid in summary.get("frames", []):
+        if cid in scoring:
+            errors.append(f"{cid} is a scoring frame")
+        elif cid not in frame_ts:
+            errors.append(f"{cid} has no capture time, so it cannot be told from held-out time")
+        elif is_holdout(frame_ts[cid]):
+            errors.append(f"{cid} ({frame_ts[cid]}) is held-out time")
+    real, synth = summary.get("boxes_per_class", {}), summary.get("synthetic_boxes_per_class", {})
+    before = (previous or {}).get("boxes_per_class", {})
+    for name in names:
+        if real.get(name, 0) + synth.get(name, 0) == 0:
+            errors.append(f"class {name} has no box")
+        elif before.get(name, 0) > 0 and real.get(name, 0) < before[name] / 2:
+            errors.append(f"class {name} has {real.get(name, 0)} real boxes, under half of {before[name]} before")
+    return errors
+
+
+def _sure_count(row: dict) -> int:
+    n = 0
+    for b in row.get("boxes") or []:
+        sku = b.get("sku_id")
+        n += bool(sku) and not sku.startswith("TMP-MLK") and b.get("conf", 0) >= SURE_CONF
+    return n
+
+
+def resolve_until(text: str, now: datetime) -> datetime:
+    """HH:MM today if it is still ahead of `now`, else tomorrow."""
+    at = datetime.combine(now.date(), time.fromisoformat(text), tzinfo=now.tzinfo)
+    return at if at > now else at + timedelta(days=1)
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def night_negatives(
+    frames_dir: Path,
+    out_dir: Path,
+    count: Callable[[np.ndarray], int],
+    per_night: int = 20,
+    until: datetime | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(ICT),
+    hub_bucket: str = HUB_BUCKET,
+) -> dict:
+    """Write <out_dir>/<YYYYMMDD>.json (capture ids) for each finished day without one; `count` is the number of
+    YOLOE proposals in the region of one frame. Stops before a night when `now() >= until`."""
+    import cv2
+
+    frames_dir, out_dir = Path(frames_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    today = now().astimezone(ICT).date().isoformat()
+    manifest = [
+        json.loads(line)
+        for line in (frames_dir / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    by_day: dict[str, list[dict]] = {}
+    for row in manifest:
+        by_day.setdefault(row["path"].split("/")[0], []).append(row)
+    done, stopped = {}, False
+    for day in sorted(by_day):
+        target = out_dir / f"{day.replace('-', '')}.json"
+        if day >= today or target.exists():
+            continue
+        if until is not None and now() >= until:
+            stopped = True
+            break
+        candidates = [
+            r
+            for r in by_day[day]
+            if r.get("display_visible") is False and r.get("bucket") == hub_bucket and _sure_count(r) < SURE_LIMIT
+        ]
+        kept = []
+        for cid in spread([r["capture_id"] for r in candidates], per_night):
+            path = next(r["path"] for r in candidates if r["capture_id"] == cid)
+            image = cv2.imread(str(frames_dir / path))
+            if image is not None and count(image) == 0:
+                kept.append(cid)
+        _write_atomic(target, json.dumps(kept))
+        done[day] = len(kept)
+    return {"nights": done, "stopped": stopped}
+
+
+def _region(text: str) -> tuple[int, int, int, int]:
+    x0, y0, x1, y1 = (int(v) for v in text.split(","))
+    return x0, y0, x1, y1
+
+
+def _negatives(args) -> None:
+    from training.store_view.auto_label_run import _paths, _prompts, load_group
+    from training.store_view.proposers import Sources
+
+    group = load_group(args.config, args.group)
+    images, boxes = _prompts(group, args.prompts_from, _paths(args.frames))
+    sources = Sources(None, str(args.yoloe), images, boxes, group["region"])
+    until = resolve_until(args.until, datetime.now(ICT)) if args.until else None
+    result = night_negatives(args.frames, args.out_dir, lambda image: len(sources.frame(image)), args.per_night, until)
+    print(json.dumps(result["nights"]), "->", args.out_dir)
+    if result["stopped"]:
+        print(f"stopped at --until {args.until}: the rest waits for the next run")
+        raise SystemExit(PAUSE_EXIT)
+
+
+def _build(args) -> None:
+    names = args.names.split(",")
+    segments = load_all(args.segments_dir)
+    negatives = [
+        cid
+        for path in sorted(args.negatives_dir.glob("[0-9]" * 8 + ".json"))
+        for cid in json.loads(path.read_text(encoding="utf-8"))
+    ]
+    synthetic = [Path(p) for p in args.synthetic.split(",") if p]
+    summary = build(
+        args.labels,
+        segments,
+        args.frames,
+        args.region,
+        negatives,
+        synthetic,
+        names,
+        args.out,
+        args.share,
+        args.seed,
+        args.synthetic_ratio,
+        args.margin,
+    )
+    previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
+    errors = check(summary, previous, read_scoring_frames(args.frames), holdout, read_frame_times(args.frames), names)
+    print(json.dumps({k: summary[k] for k in ("counts", "boxes_per_class", "synthetic_boxes_per_class")}, indent=1))
+    if errors:
+        (args.out / "check.json").write_text(json.dumps(errors, indent=1), encoding="utf-8")
+        print("data check FAILED: " + "; ".join(errors))
+        raise SystemExit(DATA_CHECK_FAILED_EXIT)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+    b = sub.add_parser("build")
+    for name in ("--labels", "--segments-dir", "--frames", "--negatives-dir", "--out"):
+        b.add_argument(name, type=Path, required=True)
+    b.add_argument("--region", type=_region, required=True)
+    b.add_argument("--synthetic", default="", help="DIR[,DIR]")
+    b.add_argument("--names", required=True, help="a,b,c,d: the model.names of the weights trained on")
+    b.add_argument("--previous", type=Path, help="the README.json of the previous set")
+    b.add_argument("--share", type=float, default=0.1)
+    b.add_argument("--seed", type=int, default=0)
+    b.add_argument("--synthetic-ratio", type=float, default=1.0)
+    b.add_argument("--margin", type=int, default=40)
+    n = sub.add_parser("negatives")
+    for name in ("--frames", "--config", "--prompts-from", "--yoloe", "--out-dir"):
+        n.add_argument(name, type=Path, required=True)
+    n.add_argument("--group", default="slide")
+    n.add_argument("--per-night", type=int, default=20)
+    n.add_argument("--until", help="HH:MM: no night is started from then on (exit 3)")
+    args = ap.parse_args(argv)
+    (_build if args.command == "build" else _negatives)(args)
+
+
+if __name__ == "__main__":
+    main()
