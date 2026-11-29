@@ -1,7 +1,7 @@
 """The auto-labeller's commands and camera config (training/store_view/auto_label_run.py)."""
 
 import json
-from datetime import time
+from datetime import datetime, time
 
 import cv2
 import numpy as np
@@ -587,14 +587,41 @@ def test_a_segment_already_proposed_is_left_alone(tmp_path):
     assert (out / "seg-2.json").is_file() and sources.calls == 6  # only seg-2's six frames reached the models
 
 
-def test_propose_stops_before_the_next_segment_at_until(tmp_path):
-    segments, frames, out = propose_setup(tmp_path, 3)
-    clock = iter([time(5, 0), time(5, 30), time(6, 0)])  # one reading before each segment
+def run_until(tmp_path, readings, until, n=4):
+    segments, frames, out = propose_setup(tmp_path, n)
+    clock = iter(readings)  # the first reading is the start, then one before each segment
     summary = propose(
-        segments, frames, FakeSources(), gallery(), "train", 30, out, until=time(5, 30), now=lambda: next(clock)
+        segments, frames, FakeSources(), gallery(), "train", 30, out, until=until, now=lambda: next(clock)
     )
-    assert sorted(p.name for p in out.glob("seg-*.json")) == ["seg-1.json"]
-    assert summary["stopped"] == 1
+    return sorted(p.name for p in out.glob("seg-*.json")), summary
+
+
+def test_propose_stops_before_the_next_segment_at_until_the_next_morning(tmp_path):
+    day, nxt = datetime(2026, 11, 29), datetime(2026, 11, 30)
+    readings = [
+        day.replace(hour=23),
+        day.replace(hour=23, minute=30),
+        nxt.replace(hour=2),
+        nxt.replace(hour=5, minute=30),
+    ]
+    done, summary = run_until(tmp_path, readings, time(5, 30))
+    assert done == ["seg-1.json", "seg-2.json"] and summary["stopped"] == 1
+
+
+def test_propose_with_until_later_the_same_day_stops_that_day(tmp_path):
+    day = datetime(2026, 11, 30)
+    readings = [day.replace(hour=4), day.replace(hour=4, minute=10), day.replace(hour=5, minute=30)]
+    done, summary = run_until(tmp_path, readings, time(5, 30))
+    assert done == ["seg-1.json"] and summary["stopped"] == 1
+
+
+def test_a_truncated_segment_file_is_proposed_again_and_no_tmp_is_left(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 2)
+    out.mkdir()
+    (out / "seg-1.json").write_text('{"segment": "seg-1", "tra')  # a crash mid-write
+    propose(segments, frames, FakeSources(), gallery(), "train", 30, out)
+    assert json.loads((out / "seg-1.json").read_text())["segment"] == "seg-1"
+    assert sorted(p.name for p in out.iterdir()) == ["seg-1.json", "seg-2.json"]
 
 
 def test_propose_keeps_only_the_segments_of_the_keyframes_given(tmp_path):
@@ -662,6 +689,7 @@ def test_redecide_command_writes_one_file_per_segment(tmp_path):
     got = json.loads((tmp_path / "out" / "seg-1.json").read_text())
     assert got["keyframe"] == "F0" and sorted(v[0] for v in got["decisions"].values()) == ["accept", "review"]
     assert [t["id"] for t in got["tracks"]] == [t.id for t in p["tracks"]]
+    assert [f.name for f in (tmp_path / "out").iterdir()] == ["seg-1.json"]  # no .tmp left
 
 
 FAR = (150, 150, 20, 40)  # a can outside the truth region (0, 0, 100, 100)

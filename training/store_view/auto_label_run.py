@@ -41,9 +41,10 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -177,6 +178,22 @@ def _paths(frames_dir: Path) -> dict[str, Path]:
     return {p.stem: p for p in frames_dir.glob("*/*.jpg")}
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """A segment file is whole or absent: written beside, then moved over."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _proposed(path: Path) -> bool:
+    """Whether the segment has a proposal file that reads; a truncated one counts as missing."""
+    try:
+        json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def propose(
     segments: list[dict],
     frames_dir: Path,
@@ -187,11 +204,11 @@ def propose(
     out: Path,
     until: time | None = None,
     keyframes: set[str] | None = None,
-    now: Callable[[], time] = lambda: datetime.now().time(),
+    now: Callable[[], datetime] = datetime.now,
 ) -> Counter:
     """Each day segment of the split once: one that already has <out>/<segment>.json is left alone; with keyframes,
-    only segments whose keyframe is among them; with until (local wall-clock time), no segment is started at or after
-    it (the summary then has "stopped": 1), and one already started finishes and is written."""
+    only segments whose keyframe is among them; with until (HH:MM local time, resolved once at the start to today's if still ahead, else tomorrow's: a run begun
+    at 23:00 with 05:30 stops at 05:30 next morning), no segment is started at or after that moment (the summary then has "stopped": 1), and one already started finishes and is written."""
     import cv2
 
     from training.store_view.dataset import read_scoring_frames, spread
@@ -200,14 +217,20 @@ def propose(
     paths = _paths(frames_dir)
     out.mkdir(parents=True, exist_ok=True)
     summary: Counter = Counter()
+    deadline = None
+    if until is not None:
+        start = now()
+        deadline = datetime.combine(start.date(), until)
+        if deadline <= start:
+            deadline += timedelta(days=1)
     for seg in segments:
         if seg.get("kind") != "day" or seg.get("split") != split:
             continue
         if keyframes is not None and seg.get("keyframe") not in keyframes:
             continue
-        if (out / f"{seg['id']}.json").is_file():
+        if _proposed(out / f"{seg['id']}.json"):
             continue
-        if until is not None and now() >= until:
+        if deadline is not None and now() >= deadline:
             summary["stopped"] = 1
             break
         frame_ids = spread([c for c in seg["members"] if c not in scoring and c in paths], per_segment)
@@ -215,7 +238,7 @@ def propose(
             seg["id"], frame_ids, lambda c: cv2.imread(str(paths[c])), sources, gallery
         )
         body = _segment_json(seg["id"], seg.get("keyframe"), seg["split"], used, tracks, decisions)
-        (out / f"{seg['id']}.json").write_text(json.dumps(body), encoding="utf-8")
+        _write_atomic(out / f"{seg['id']}.json", json.dumps(body))
         summary.update(d.status for d in decisions.values())
     return summary
 
@@ -579,7 +602,7 @@ def main(argv: list[str] | None = None) -> None:
         done: Counter = Counter()
         for p in redecide(load_proposals(args.proposals), _loader(args.frames), gallery):
             body = _segment_json(p["segment"], p["keyframe"], p["split"], p["frames"], p["tracks"], p["decisions"])
-            (args.out / f"{p['segment']}.json").write_text(json.dumps(body), encoding="utf-8")
+            _write_atomic(args.out / f"{p['segment']}.json", json.dumps(body))
             done.update(d.status for d in p["decisions"].values())
         print(json.dumps(dict(done)), "->", args.out)
         return
