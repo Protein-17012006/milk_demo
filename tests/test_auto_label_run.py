@@ -4,8 +4,10 @@ import json
 
 import cv2
 import numpy as np
+import pytest
 
 from training.store_view.auto_label import Track
+from training.store_view.auto_label_review import review_file
 from training.store_view.auto_label_run import (
     _track_from,
     _track_json,
@@ -15,6 +17,8 @@ from training.store_view.auto_label_run import (
     propose,
     run_segment,
 )
+from training.store_view.clean_labels import LabelRow, MissedPoint, save_points, save_rows
+from training.store_view.holdout_days import HOLDOUT_DAYS_ENV, reload_holdout_days
 from training.store_view.proposers import Proposal
 from training.store_view.slide_gallery import Gallery, colour
 
@@ -132,24 +136,13 @@ def test_the_detector_window_is_native_size_and_holds_the_region():
     assert window_around((2400, 1300, 2500, 1400)) == (1280, 160, 2560, 1440)  # pushed back inside the frame
 
 
-def write_frames(root, ids, aud=()):
+def write_frames(root, ids, aud=(), image=None):
     day = root / "2026-11-24"
     day.mkdir(parents=True, exist_ok=True)
     for cid in ids:
-        cv2.imwrite(str(day / f"{cid}.jpg"), two_tone_scene())
+        cv2.imwrite(str(day / f"{cid}.jpg"), two_tone_scene() if image is None else image)
     rows = [{"capture_id": c, "audit_ids": ["AUD-CAM-S01-A-20261124-08"] if c in aud else ["TRN-X"]} for c in ids]
     (root / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-
-
-def trn_audit(cid, stamp):
-    return {
-        "audit_id": f"TRN-{cid}",
-        "status": "done",
-        "capture_id": cid,
-        "capture_timestamp": stamp,
-        "ai_boxes_json": json.dumps([{"box_id": "b1", "box": list(CAN1), "sku_id": "cheese145"}]),
-        "verdicts_json": json.dumps([{"box_id": "b1", "verdict": "correct"}]),
-    }
 
 
 def test_human_precedents_never_use_held_out_truth_or_scoring_frames(tmp_path):
@@ -163,18 +156,37 @@ def test_human_precedents_never_use_held_out_truth_or_scoring_frames(tmp_path):
         {"id": "s2", "kind": "day", "split": "holdout", "keyframe": "K_hold", "members": ["K_hold"]},
         {"id": "s3", "kind": "day", "split": "train", "keyframe": "C_aud", "members": ["C_aud"]},
     ]
-    trn = tmp_path / "trn.json"
-    trn.write_text(
-        json.dumps(
-            [
-                trn_audit("C_aud", "2026-11-24T10:00:00+07:00"),
-                trn_audit("C_hold", "2026-11-25T10:00:00+07:00"),
-                trn_audit("C_ok", "2026-11-24T11:00:00+07:00"),
-            ]
-        )
-    )
-    ps = human_precedents(truth, segments, frames, trn)
+    clean = [
+        ("C_aud", list(CAN1), "cheese145", "2026-11-24T10:00:00+07:00"),
+        ("C_hold", list(CAN1), "cheese145", "2026-11-25T10:00:00+07:00"),
+        ("C_ok", list(CAN1), "cheese145", "2026-11-24T11:00:00+07:00"),
+    ]
+    ps = human_precedents(truth, segments, frames, clean)
     assert sorted(p.source for p in ps) == ["trn:C_ok@10,10", "truth:K_train#0"]
+
+
+@pytest.fixture
+def drawn_day(tmp_path, monkeypatch):
+    """27/11 held out as the drawn day of a cycle (the days file that holdout() reads)."""
+    days = tmp_path / "holdout_days.json"
+    days.write_text(json.dumps([{"day": "2026-11-27", "start": "2026-11-26", "drawn_at": "2026-11-26T10:00:00+07:00"}]))
+    monkeypatch.setenv(HOLDOUT_DAYS_ENV, str(days))
+    reload_holdout_days()
+    yield "2026-11-27"
+    monkeypatch.undo()
+    reload_holdout_days()
+
+
+def test_precedents_never_come_from_a_held_out_capture(tmp_path, drawn_day):
+    frames = tmp_path / "frames"
+    write_frames(frames, ["C_drawn", "C_ok"])
+    (tmp_path / "truth.json").write_text("{}")
+    clean = [
+        ("C_drawn", list(CAN1), "cheese145", f"{drawn_day}T10:00:00+07:00"),
+        ("C_ok", list(CAN1), "cheese145", "2026-11-26T10:00:00+07:00"),
+    ]
+    ps = human_precedents(tmp_path / "truth.json", [], frames, clean)
+    assert [p.source for p in ps] == ["trn:C_ok@10,10"]
 
 
 def seg_file(folder, seg, first, colour_of):
@@ -259,3 +271,147 @@ def test_labels_command_labels_a_can_a_human_decided_on_a_train_keyframe(tmp_pat
         ]
     )
     assert (out / "labels" / "A1.txt").read_text().startswith("1 ")
+
+
+def run_queue(tmp_path, props, frames, *extra):
+    (tmp_path / "truth.json").write_text("{}")
+    (tmp_path / "segments.json").write_text("[]")
+    args = ["--proposals", str(props), "--truth", str(tmp_path / "truth.json"), "--frames", str(frames)]
+    main(["queue", *args, "--segments", str(tmp_path / "segments.json"), *extra])
+    return json.loads((props / "queue.json").read_text())
+
+
+def test_queue_command_skips_segments_that_have_a_review_frame_and_keeps_the_cap(tmp_path):
+    # one can to review on each of three days: seg-1 already has a review frame (pending), one place is left
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    firsts = [f"CAP-S01-{day}-100000-1" for day in ("20261124", "20261126", "20261127")]
+    write_frames(frames, firsts)
+    props.mkdir()
+    yellow = colour(two_tone_scene()[10:50, 10:30])
+    for n, first in enumerate(firsts, start=1):
+        seg_file(props, f"seg-{n}", first, yellow)
+    assert run_queue(tmp_path, props, frames) == {f"seg-{n}": [f"seg-{n}-t0"] for n in (1, 2, 3)}
+    audits = tmp_path / "audits.json"
+    audits.write_text(json.dumps([{"audit_id": "REV-CAM-S01-A-seg-1", "segment_id": "seg-1", "status": "pending"}]))
+    got = run_queue(tmp_path, props, frames, "--existing-review", str(audits), "--cap", "1")
+    assert got == {"seg-2": ["seg-2-t0"]}
+
+
+SLIDE_CLASSES = ["cheese145", "hot160", "original145", "sourcream150"]  # the camera config's order (alphabetical)
+V3_ORDER = "original145,sourcream150,cheese145,hot160"  # model.names of the Slide v3 weights
+
+
+def write_proposal(folder, seg, frames, cans=()):
+    """A train segment's proposal; each can is (box, colour, [status, sku, reason]) and YOLOE sees it in every frame."""
+    folder.mkdir(exist_ok=True)
+    tracks, decisions = [], {}
+    for i, (box, colour_of, decision) in enumerate(cans):
+        t = Track(f"{seg}-t{i}", tuple(float(v) for v in box))
+        t.seen = {f: {"B": Proposal("B", box, 0.8, None)} for f in frames}
+        t.colour = colour_of
+        tracks.append(_track_json(t))
+        decisions[t.id] = decision
+    body = {"segment": seg, "keyframe": frames[0], "split": "train", "frames": frames}
+    (folder / f"{seg}.json").write_text(json.dumps({**body, "tracks": tracks, "decisions": decisions}))
+
+
+def run_labels(tmp_path, frames, props, segments, *extra):
+    group = {"region": [0, 0, 200, 200], "classes": SLIDE_CLASSES, "prompts": {"source": "truth", "keyframes": []}}
+    (tmp_path / "c.json").write_text(json.dumps({"camera": "CAM-S01-A", "groups": {"slide": group}}))
+    (tmp_path / "truth.json").write_text("{}")
+    (tmp_path / "segments.json").write_text(json.dumps(segments))
+    out = tmp_path / "out"
+    args = ["--proposals", str(props), "--frames", str(frames), "--config", str(tmp_path / "c.json")]
+    args += ["--segments", str(tmp_path / "segments.json"), "--truth", str(tmp_path / "truth.json")]
+    main(["labels", *args, "--out", str(out), *extra])
+    return out
+
+
+def day_segment(seg, members):
+    return {"id": seg, "kind": "day", "split": "train", "keyframe": members[0], "members": members}
+
+
+def test_labels_use_the_base_weights_class_order(tmp_path):
+    # the config lists the flavours alphabetically (cheese145 first); the labels follow the weights trained on
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"])
+    write_proposal(props, "seg-1", ["A1"], [(CAN1, None, ["accept", "cheese145", "agree"])])
+    out = run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])], "--class-order", V3_ORDER)
+    assert (out / "labels" / "A1.txt").read_text().startswith("2 ")
+
+
+def test_a_missed_point_on_a_training_frame_masks_its_segment(tmp_path):
+    # a can the model missed, marked on a training frame of seg-1 (T1, not one of the frames written): the arrangement
+    # holds for the whole segment, so it is grey on every frame written of seg-1, and nowhere in seg-2
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1", "A2", "B1"], image=np.full((200, 200, 3), 255, np.uint8))
+    write_proposal(props, "seg-1", ["A1", "A2"])
+    write_proposal(props, "seg-2", ["B1"])
+    point = MissedPoint("TRN-CAM-S01-A-20261124-10", "T1", "2026-11-24T10:00:00+07:00", "ann@x", 100.0, 100.0)
+    save_points(tmp_path / "missed.json", [point])
+    segments = [day_segment("seg-1", ["A1", "T1", "A2"]), day_segment("seg-2", ["B1"])]
+    out = run_labels(tmp_path, frames, props, segments, "--missed", str(tmp_path / "missed.json"))
+    for cid in ("A1", "A2"):
+        image = cv2.imread(str(out / "images" / f"{cid}.jpg"))
+        assert abs(int(image[100, 100, 0]) - 127) <= 4 and int(image[10, 10, 0]) >= 250
+    assert int(cv2.imread(str(out / "images" / "B1.jpg"))[100, 100, 0]) >= 250
+
+
+def capture(hhmm):
+    return f"CAP-S01-20261130-{hhmm}00-1"
+
+
+def stamp(hhmm):
+    return f"2026-11-30T{hhmm[:2]}:{hhmm[2:]}:00+07:00"
+
+
+def test_used_audits_name_every_frame_that_shaped_the_labels(tmp_path):
+    # seg-001's can takes the flavour ann gave on a training frame of the same day (13:00); binh decided seg-002's can
+    # on its review frame; carol's answer at another place shaped nothing
+    c12, c13, f1, f2 = capture("1200"), capture("1300"), capture("1400"), capture("1500")
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, [c12, c13, f1, f2])
+    scene_now = two_tone_scene()
+    yellow, green = colour(scene_now[10:50, 10:30]), colour(scene_now[10:50, 40:60])
+    write_proposal(props, "seg-20261130-001", [f1], [(CAN1, yellow, ["review", None, "disagree"])])
+    write_proposal(props, "seg-20261130-002", [f2], [(CAN2, green, ["review", None, "no_A_flavour"])])
+    save_rows(
+        tmp_path / "rows.json",
+        [
+            LabelRow(
+                "TRN-CAM-S01-A-20261130-13", c13, stamp("1300"), "ann@x", stamp("1310"), CAN1, "flavour", "cheese145"
+            ),
+            LabelRow(
+                "TRN-CAM-S01-A-20261130-12",
+                c12,
+                stamp("1200"),
+                "carol@z",
+                stamp("1210"),
+                (62, 50, 10, 10),
+                "flavour",
+                "hot160",
+            ),
+        ],
+    )
+    asked = {"box_id": 1, "track_id": "seg-20261130-002-t0", "sku_id": None, "conf": 0.0, "box": list(CAN2)}
+    rev = {
+        "audit_id": "REV-CAM-S01-A-seg-20261130-002",
+        "segment_id": "seg-20261130-002",
+        "status": "done",
+        "labeled_by": "binh@y",
+        "ai_boxes_json": json.dumps([{**asked, "needs_flavour": True}]),
+        "verdicts_json": json.dumps(
+            [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True}]
+        ),
+        "missed_json": "[]",
+    }
+    (tmp_path / "review.json").write_text(json.dumps(review_file([rev])))
+    segments = [day_segment("seg-20261130-001", [c12, c13, f1]), day_segment("seg-20261130-002", [f2])]
+    extra = ["--rows", str(tmp_path / "rows.json"), "--review", str(tmp_path / "review.json")]
+    out = run_labels(tmp_path, frames, props, segments, *extra, "--class-order", V3_ORDER)
+    assert json.loads((out / "used_audits.json").read_text()) == {
+        "TRN-CAM-S01-A-20261130-13": "ann@x",
+        "REV-CAM-S01-A-seg-20261130-002": "binh@y",
+    }
+    assert (out / "labels" / f"{f1}.txt").read_text().startswith("2 ")  # ann's cheese145, in the v3 order
+    assert (out / "labels" / f"{f2}.txt").read_text().startswith("0 ")  # binh's original145

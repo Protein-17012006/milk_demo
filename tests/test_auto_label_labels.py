@@ -5,10 +5,12 @@ import numpy as np
 import pytest
 
 from training.store_view.auto_label import Decision, Track
-from training.store_view.auto_label_labels import apply_review, frame_labels, write_segment
+from training.store_view.auto_label_labels import apply_review, frame_labels, segment_missed, used_audits, write_segment
+from training.store_view.clean_labels import LabelRow, MissedPoint
 from training.store_view.proposers import Proposal
 
 CLASSES = ["cheese145", "hot160", "original145", "sourcream150"]
+TS = "2026-11-24T10:00:00+07:00"
 
 
 def can(tid, frames, box=(1000, 300, 70, 160), median=(990, 300, 70, 160)):
@@ -96,3 +98,60 @@ def test_write_segment_skips_scoring_and_holdout_frames(tmp_path):
         {"id": "h", "split": "holdout"}, ["C2"], paths, tracks, decisions, CLASSES, [], tmp_path / "o2"
     )
     assert held["skipped_holdout"] == 1 and not (tmp_path / "o2").exists()
+
+
+def test_only_the_segments_own_training_and_comparison_points_are_masked():
+    points = [
+        MissedPoint("TRN-CAM-S01-A-20261124-10", "T1", TS, "ann@x", 50.0, 60.0),
+        MissedPoint("CMP-CAM-S01-A-20261124-1", "T2", TS, "cam@y", 1.0, 2.0),
+        MissedPoint("REV-CAM-S01-A-s", "T1", TS, "binh@y", 3.0, 4.0),  # the review file brings these
+        MissedPoint("TRN-CAM-S01-A-20261124-11", "X9", TS, "ann@x", 5.0, 6.0),  # a frame of another segment
+        MissedPoint("TRN-CAM-S01-A-20261124-12", "S1", TS, "ann@x", 7.0, 8.0),  # a scoring frame (AUD)
+        MissedPoint("TRN-CAM-S01-A-20261125-09", "H1", "2026-11-25T09:00:00+07:00", "ann@x", 9.0, 9.0),  # held out
+    ]
+    got = segment_missed(points, ["T1", "T2", "S1", "H1"], never={"S1"})
+    assert [m.audit_id for m in got] == ["TRN-CAM-S01-A-20261124-10", "CMP-CAM-S01-A-20261124-1"]
+
+
+def test_used_audits_follow_what_reached_the_written_frames():
+    rows = [
+        LabelRow("TRN-A", "W1", TS, "ann@x", TS, (1, 2, 3, 4), "mask", None),  # a training frame written
+        LabelRow("CMP-B", "W2", TS, "cam@y", TS, (5, 6, 7, 8), "flavour", "hot160"),  # a comparison frame written
+        LabelRow("TRN-C", "U1", TS, "dan@z", TS, (9, 9, 9, 9), "flavour", "cheese145"),  # reused on s2 only
+    ]
+    points = [
+        MissedPoint("TRN-D", "M1", TS, "eve@w", 10.0, 10.0),  # masked on s1
+        MissedPoint("TRN-E", "M2", TS, "fay@v", 20.0, 20.0),  # masked on s2, which wrote no frame
+        MissedPoint("TRN-F", "W2", TS, "hal@t", 30.0, 30.0),  # a missed point only, on a frame written
+    ]
+    review = {
+        "s1": {"tracks": {"s1-t0": {"verdict": "sku", "sku": "hot160"}}, "audit_id": "REV-s1", "labeled_by": "binh@y"},
+        "s3": {
+            "tracks": {"s3-t0": {"verdict": "sku", "sku": "cheese145"}},
+            "audit_id": "REV-s3",
+            "labeled_by": "gus@u",
+        },
+        "s4": {"tracks": {}, "missed": [[1, 1]], "audit_id": "REV-s4", "labeled_by": "ivy@s"},  # nothing written
+    }
+    links = [("s1", "s1-t1", "review:s3-t0", "cheese145"), ("s2", "s2-t0", "trn:U1@9,9", "cheese145")]
+    written = {"s1": ["W1", "W2"], "s2": [], "s3": [], "s4": []}
+    masked = {"s1": [points[0]], "s2": [points[1]]}
+    assert used_audits(links, rows, points, review, written, masked) == {
+        "TRN-A": "ann@x",
+        "CMP-B": "cam@y",
+        "TRN-D": "eve@w",
+        "TRN-F": "hal@t",
+        "REV-s1": "binh@y",
+        "REV-s3": "gus@u",  # s3 wrote nothing, but its answer was reused on s1
+    }
+
+
+def test_a_reused_training_answer_names_its_own_audit():
+    # two audits on one capture: only the clean flavour row became the precedent the link names
+    rows = [
+        LabelRow("TRN-G", "C7", TS, "ann@x", TS, (10, 10, 20, 40), "flavour", "hot160"),
+        LabelRow("CMP-H", "C7", TS, "bob@x", TS, (10, 10, 20, 40), "mask", None),  # a Right with the name shown
+        LabelRow("TRN-G", "C7", TS, "ann@x", TS, (40, 10, 20, 40), "flavour", "cheese145"),
+    ]
+    links = [("s1", "s1-t0", "trn:C7@10,10", "hot160")]
+    assert used_audits(links, rows, [], {}, {"s1": ["W1"]}, {}) == {"TRN-G": "ann@x"}

@@ -2,22 +2,29 @@
 
 propose          each day segment of a split: both sources on up to --per-segment of its frames (never a scoring
                  frame), gallery reads, colours, cans, decisions -> <out>/<segment>.json
-queue            the proposals of a split after reusing people's decisions (train-side truth, TRN verdicts, the
-                 review file): <proposals>/queue.json lists the segments that need a new review frame and the cans
-                 a person decides there
+queue            the proposals of a split after reusing people's decisions (train-side truth, the clean labels of
+                 --rows, the review file): <proposals>/queue.json lists the segments that need a new review frame and
+                 the cans a person decides there, at most --cap segments, never one that already has a review frame
 labels           the training segments' proposals, people's decisions reused -> grey-masked frames and YOLO labels
+                 (class numbers in --class-order, the order of the weights trained on), the missed points of training
+                 and comparison frames masked over their segment, and <out>/used_audits.json {audit_id: labeled_by}
 gate1            the held-out proposals against the hand-drawn truth, people simulated by the truth (design 5.7)
 reuse-pairs      how alike the colours of the train-side truth's same-place cans are: the reuse threshold
 draft-keyframes  YOLOE alone on some frames, to draw a new keyframe faster (any product group); with
                  --check-labels, the share of already labelled boxes the draft covers
 
+--rows is a clean-labels file (clean_labels --out-rows), --missed its missed points (--out-missed).
+
 python -m training.store_view.auto_label_run propose --config cameras\\CAM-S01-A.json --group slide ^
     --segments S --frames F --prompts-from truth.json --gallery G.npz --slide-weights W --yoloe Y ^
     --split holdout --out DIR
 python -m training.store_view.auto_label_run queue --proposals DIR --truth truth.json --segments S --frames F ^
-    [--trn trn_done.json] [--review review.json]
+    [--rows rows.json] [--review review.json] [--cap 20] [--existing-review audits.json]
+python -m training.store_view.auto_label_run labels --proposals DIR --frames F --config C --segments S ^
+    --truth truth.json --out DIR [--rows rows.json] [--missed missed.json] [--review review.json] ^
+    [--class-order original145,sourcream150,cheese145,hot160]
 python -m training.store_view.auto_label_run gate1 --proposals DIR --truth truth.json --segments S --frames F ^
-    [--trn trn_done.json]
+    [--rows rows.json]
 python -m training.store_view.auto_label_run reuse-pairs --truth truth.json --segments S --frames F
 """
 
@@ -33,7 +40,7 @@ import numpy as np
 
 from training.store_view.auto_label import Decision, Track, cluster, decide
 from training.store_view.auto_label_gate import failures, simulate
-from training.store_view.auto_label_labels import apply_review, write_segment
+from training.store_view.auto_label_labels import apply_review, segment_missed, used_audits, write_segment
 from training.store_view.auto_label_reuse import (
     REUSE_MIN_SIM,
     Precedent,
@@ -44,6 +51,8 @@ from training.store_view.auto_label_reuse import (
     trn_precedents,
     truth_precedents,
 )
+from training.store_view.auto_label_review import REVIEW_CAP, cap_queue, reviewed_segments
+from training.store_view.clean_labels import gallery_rows, load_points, load_rows
 from training.store_view.proposers import Proposal, region_prompts
 from training.store_view.slide_gallery import (
     Gallery,
@@ -52,7 +61,6 @@ from training.store_view.slide_gallery import (
     crop_of,
     mean_colour,
     read,
-    trn_rows,
 )
 
 FRAME_SIZE = (2560, 1440)
@@ -188,10 +196,12 @@ def _loader(frames_dir: Path) -> Callable[[str], np.ndarray | None]:
 
 
 def human_precedents(
-    truth_path: Path, segments: list[dict], frames_dir: Path, trn_path: Path | None
+    truth_path: Path, segments: list[dict], frames_dir: Path, rows: list[tuple[str, list[int], str, str]] | None
 ) -> list[Precedent]:
-    """People's decisions a can may reuse (design 5.4b): the truth of train-side keyframes and the done TRN verdicts.
-    Never a scoring frame (AUD), never a held-out keyframe or TRN frame."""
+    """People's decisions a can may reuse (design 5.4b): the truth of train-side keyframes and the clean labels of the
+    frames people labelled (rows of clean_labels.gallery_rows: capture, box, flavour or "none", capture timestamp).
+    Never a scoring frame (AUD), never a held-out keyframe, never a row whose capture is held out (the fixed windows
+    and the drawn days)."""
     from training.store_view.dataset import read_scoring_frames
     from training.store_view.segments import holdout
 
@@ -207,17 +217,26 @@ def human_precedents(
         and s["keyframe"] not in scoring
     )
     out = truth_precedents(truth, keys, load)
-    if trn_path:
-        audits = json.loads(Path(trn_path).read_text(encoding="utf-8"))
-        stamp = {a["capture_id"]: a.get("capture_timestamp", "") for a in audits}
-        rows = [r for r in trn_rows(audits) if r[0] not in scoring and not (stamp.get(r[0]) and holdout(stamp[r[0]]))]
-        out += trn_precedents(rows, load)
+    if rows:
+        kept = [(cid, box, label) for cid, box, label, ts in rows if cid not in scoring and not (ts and holdout(ts))]
+        out += trn_precedents(kept, load)
     return out
 
 
+def reuse_precedents(
+    truth: Path, segments: Path, frames: Path, rows: Path | None, proposals: list[dict], review: dict
+) -> list[Precedent]:
+    """Everything the queue reuses (design 5.4b), read from the commands' files: people's decisions (the train-side
+    truth and the clean rows of a clean_labels --out-rows file) and the answers of the review file. The queue, labels
+    and gate1 commands and auto_label_review.push all take them from here, so a pushed review frame agrees with the
+    queue.json it was made from."""
+    segs = json.loads(Path(segments).read_text(encoding="utf-8"))
+    clean = gallery_rows(load_rows(rows)) if rows else None
+    return human_precedents(truth, segs, frames, clean) + review_precedents(proposals, review)
+
+
 def _precedents(args, proposals: list[dict], review: dict) -> list[Precedent]:
-    segments = json.loads(args.segments.read_text(encoding="utf-8"))
-    return human_precedents(args.truth, segments, args.frames, args.trn) + review_precedents(proposals, review)
+    return reuse_precedents(args.truth, args.segments, args.frames, args.rows, proposals, review)
 
 
 def _prompts(group: dict, prompts_from: Path, paths: dict[str, Path]):
@@ -300,6 +319,46 @@ def _draft(args) -> None:
         print(line)
 
 
+def _labels(args, review: dict) -> None:
+    """The labels command (see the module text)."""
+    from training.store_view.dataset import read_scoring_frames
+
+    group = load_group(args.config, args.group)
+    class_order = (
+        [c.strip() for c in args.class_order.split(",") if c.strip()] if args.class_order else group["classes"]
+    )
+    segs = {s["id"]: s for s in json.loads(args.segments.read_text(encoding="utf-8"))}
+    rows = load_rows(args.rows) if args.rows else []
+    points = load_points(args.missed) if args.missed else []
+    props = load_proposals(args.proposals)
+    for p in props:
+        p["decisions"] = apply_review(p["decisions"], review.get(p["segment"], {}))
+    r = queue(props, _precedents(args, props, review), REUSE_MIN_SIM)
+    scoring, paths, total = read_scoring_frames(args.frames), _paths(args.frames), Counter()
+    written: dict[str, list[str]] = {}
+    masked: dict[str, list] = {}
+    for p in props:
+        seg = segs[p["segment"]]
+        masked[seg["id"]] = segment_missed(points, seg.get("members", []), scoring)
+        missed = review.get(p["segment"], {}).get("missed", []) + [[m.x, m.y] for m in masked[seg["id"]]]
+        total += write_segment(
+            seg,
+            p["frames"],
+            paths,
+            p["tracks"],
+            r.decisions[p["segment"]],
+            class_order,
+            missed,
+            args.out,
+            never=scoring,
+        )
+        written[seg["id"]] = [cid for cid in p["frames"] if (args.out / "labels" / f"{cid}.txt").is_file()]
+    used = used_audits(r.links, rows, points, review, written, masked)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "used_audits.json").write_text(json.dumps(used, indent=1, sort_keys=True), encoding="utf-8")
+    print(json.dumps({**dict(total), "used_audits": len(used)}))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -321,18 +380,22 @@ def main(argv: list[str] | None = None) -> None:
     q = sub.add_parser("queue")
     for name in ("--proposals", "--truth", "--segments", "--frames"):
         q.add_argument(name, type=Path, required=True)
-    q.add_argument("--trn", type=Path)
+    q.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     q.add_argument("--review", type=Path)
+    q.add_argument("--cap", type=int, default=REVIEW_CAP, help="segments that get a review frame, at most")
+    q.add_argument("--existing-review", type=Path, help="an audits export: segments with a REV- audit are skipped")
     lab = sub.add_parser("labels")
     for name in ("--proposals", "--frames", "--config", "--segments", "--truth", "--out"):
         lab.add_argument(name, type=Path, required=True)
-    lab.add_argument("--trn", type=Path)
+    lab.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
+    lab.add_argument("--missed", type=Path, help="their missed points (clean_labels --out-missed)")
     lab.add_argument("--review", type=Path)
+    lab.add_argument("--class-order", help="a,b,c,d: the class names of the weights trained on; default the config's")
     lab.add_argument("--group", default="slide")
     g = sub.add_parser("gate1")
     for name in ("--proposals", "--truth", "--segments", "--frames"):
         g.add_argument(name, type=Path, required=True)
-    g.add_argument("--trn", type=Path)
+    g.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     rp = sub.add_parser("reuse-pairs")
     for name in ("--truth", "--segments", "--frames"):
         rp.add_argument(name, type=Path, required=True)
@@ -381,13 +444,18 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "queue":
         props = load_proposals(args.proposals)
         r = queue(props, _precedents(args, props, review), REUSE_MIN_SIM)
-        (args.proposals / "queue.json").write_text(json.dumps(r.new_frames, indent=1), encoding="utf-8")
+        existing = json.loads(args.existing_review.read_text(encoding="utf-8")) if args.existing_review else []
+        reviewed = reviewed_segments(existing) & set(r.new_frames)
+        kept = cap_queue(r.new_frames, args.cap, reviewed)
+        (args.proposals / "queue.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
         reasons = Counter(d.reason.split(":")[0] for ds in r.decisions.values() for d in ds.values())
         print(
             json.dumps(
                 {
                     "segments": len(props),
-                    "new_frames": len(r.new_frames),
+                    "new_frames": len(kept),
+                    "already_reviewed": len(reviewed),
+                    "over_cap": len(r.new_frames) - len(reviewed) - len(kept),
                     "reused": len(r.links),
                     "waiting": reasons["waits"],
                     "conflict": reasons["reuse_conflict"],
@@ -396,28 +464,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
     if args.command == "labels":
-        from training.store_view.dataset import read_scoring_frames
-
-        group = load_group(args.config, args.group)
-        segs = {s["id"]: s for s in json.loads(args.segments.read_text(encoding="utf-8"))}
-        props = load_proposals(args.proposals)
-        for p in props:
-            p["decisions"] = apply_review(p["decisions"], review.get(p["segment"], {}))
-        r = queue(props, _precedents(args, props, review), REUSE_MIN_SIM)
-        scoring, paths, total = read_scoring_frames(args.frames), _paths(args.frames), Counter()
-        for p in props:
-            total += write_segment(
-                segs[p["segment"]],
-                p["frames"],
-                paths,
-                p["tracks"],
-                r.decisions[p["segment"]],
-                group["classes"],
-                review.get(p["segment"], {}).get("missed", []),
-                args.out,
-                never=scoring,
-            )
-        print(json.dumps(dict(total)))
+        _labels(args, review)
         return
 
     import cv2  # noqa: F401  (frames are read inside propose)

@@ -4,13 +4,14 @@ slide-fusion design 5.1).
 A crop is described by its colour: the middle 70% of its height and 60% of its width, grey-world balanced, a hue x
 saturation histogram (18 x 8) of it, square-rooted and of unit length. A can is read by its 10 nearest crops (cosine):
 a flavour is named only when it holds at least 60% of their weight, at least 3 of the 10, and the gallery has at
-least 20 crops of it; otherwise the read is unsure. Only people's labels enter: the hand-drawn truth and the training
-frames (TRN) labelled on the Model page, never automatic labels, never a scoring frame (AUD), and, for a gallery used
-to measure, never a held-out frame.
+least 20 crops of it; otherwise the read is unsure. Only people's labels enter: the hand-drawn truth and the clean labels
+of the frames people labelled on the Model page (clean_labels: training, review and comparison frames, a flavour only
+where the answer teaches one), never automatic labels, never a scoring frame (AUD), and, for a gallery used to
+measure, never a held-out frame.
 
     python -m training.store_view.slide_gallery export-trn --out trn_done.json            (laptop: TRN- and REV- audits)
-    python -m training.store_view.slide_gallery build --truth T --segments S --frames F --trn trn_done.json ^
-        [--exclude-holdout] --out slide_gallery_CAM-S01-A_<YYYYMMDD>.npz
+    python -m training.store_view.slide_gallery build --truth T --segments S --frames F --rows rows.json ^
+        [--exclude-holdout] --out slide_gallery_CAM-S01-A_<YYYYMMDD>.npz       (rows: clean_labels --out-rows)
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+
+from training.store_view.clean_labels import gallery_rows, load_rows
 
 MIN_IMAGES = 20
 K = 10
@@ -154,14 +157,15 @@ def build(
     truth: dict[str, list[dict]],
     segments: list[dict],
     frames_dir: Path,
-    trn: list[dict],
+    rows: list[tuple[str, list[int], str, str]],
     exclude_holdout: bool,
     per_keyframe: int = 30,
     min_sim: float = 0.85,
 ) -> Gallery:
     """The gallery from the hand-drawn truth (each box cut from up to per_keyframe frames of its segment whose box area
-    still looks like the keyframe's) and from the done TRN and REV audits. Scoring frames never enter; with exclude_holdout,
-    held-out keyframes and held-out TRN frames do not either."""
+    still looks like the keyframe's) and from the given rows of people's clean labels (clean_labels.gallery_rows:
+    capture, box, flavour or "none", capture timestamp). Scoring frames never enter; with exclude_holdout, held-out
+    keyframes and rows whose capture is held out do not either."""
     import cv2
 
     from training.store_view.dataset import read_scoring_frames, spread
@@ -180,13 +184,13 @@ def build(
             objects.append(obj)
 
     seg_of = {s["keyframe"]: s for s in segments if s.get("kind") == "day"}
-    for key, rows in truth.items():
+    for key, drawn in truth.items():
         seg = seg_of.get(key)
         if seg is None or key not in paths or (exclude_holdout and seg.get("split") == "holdout"):
             continue
         key_grey = cv2.imread(str(paths[key]), cv2.IMREAD_GRAYSCALE)
         usable = [
-            (i, r) for i, r in enumerate(rows) if r.get("kind") != "ignore" and r.get("sku") not in (None, "unknown")
+            (i, r) for i, r in enumerate(drawn) if r.get("kind") != "ignore" and r.get("sku") not in (None, "unknown")
         ]
         for cid in spread([c for c in seg["members"] if c not in scoring and c in paths], per_keyframe):
             image = cv2.imread(str(paths[cid]))
@@ -197,10 +201,9 @@ def build(
                 if cid != key and similarity(signature(grey, area), signature(key_grey, area)) < min_sim:
                     continue
                 add(image, r["box"], r["sku"], cid, f"truth:{key}#{i}")
-    stamp = {a["capture_id"]: a.get("capture_timestamp", "") for a in trn}
     cache: dict[str, np.ndarray] = {}
-    for cid, box, label in trn_rows(trn):
-        if cid in scoring or cid not in paths or (exclude_holdout and stamp.get(cid) and holdout(stamp[cid])):
+    for cid, box, label, ts in rows:
+        if cid in scoring or cid not in paths or (exclude_holdout and ts and holdout(ts)):
             continue
         if cid not in cache:
             cache.clear()
@@ -244,7 +247,7 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--truth", type=Path, required=True)
     b.add_argument("--segments", type=Path, required=True)
     b.add_argument("--frames", type=Path, required=True)
-    b.add_argument("--trn", type=Path, required=True)
+    b.add_argument("--rows", type=Path, required=True, help="clean labels (clean_labels --out-rows)")
     b.add_argument("--exclude-holdout", action="store_true")
     b.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
@@ -255,7 +258,7 @@ def main(argv: list[str] | None = None) -> None:
         json.loads(args.truth.read_text(encoding="utf-8")),
         json.loads(args.segments.read_text(encoding="utf-8")),
         args.frames,
-        json.loads(args.trn.read_text(encoding="utf-8")),
+        gallery_rows(load_rows(args.rows)),
         args.exclude_holdout,
     )
     g.save(args.out)

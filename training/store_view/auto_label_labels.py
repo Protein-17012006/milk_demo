@@ -1,13 +1,16 @@
 """People's decisions on the auto-labeller's cans, and the labels written from them (auto-label design 5.5-5.6).
 
 The review file (written by the Model page's Review frames, part 2) holds, per segment, a verdict for each track a
-person looked at, and the points of cans the machine missed:
+person looked at, the points of cans the machine missed, and the review frame's audit and who labelled it:
 
-    {"<segment id>": {"tracks": {"<track id>": {"verdict": "sku", "sku": "original145"}}, "missed": [[x, y]]}}
+    {"<segment id>": {"tracks": {"<track id>": {"verdict": "sku", "sku": "original145"}}, "missed": [[x, y]],
+                      "audit_id": "REV-<camera>-<segment id>", "labeled_by": "<email>"}}
 
 verdict "sku" names the flavour, "not_product" drops the box, "out_of_scope" leaves the can unlabelled (status
 "masked"). A can the labels do not name must never look like background to the detector, so it is painted grey (127)
-on the copy of the frame: cans still under review, out of scope, hidden in that very frame, and the missed points.
+on the copy of the frame: cans still under review, out of scope, hidden in that very frame, and the missed points:
+those of the segment's review frame and those people marked on its training and comparison frames (part 4, Task 5).
+YOLO class numbers follow the class order of the weights the labels will train (model.names), not the camera config.
 """
 
 from __future__ import annotations
@@ -16,10 +19,13 @@ from collections import Counter
 from pathlib import Path
 
 from training.store_view.auto_label import Decision, Track
+from training.store_view.clean_labels import LabelRow, MissedPoint
+from training.store_view.holdout_days import holdout
 from training.store_view.labels import to_yolo
 
 FRAME_SIZE = (2560, 1440)
 GREY = 127
+LABELLED_FRAMES = ("TRN-", "CMP-")  # frames people labelled in full; a review frame's answers come in the review file
 
 
 def apply_review(decisions: dict[str, Decision], review: dict) -> dict[str, Decision]:
@@ -43,12 +49,12 @@ def frame_labels(
     capture_id: str,
     tracks: list[Track],
     decisions: dict[str, Decision],
-    classes: list[str],
+    class_order: list[str],
     missed: list[list[float]],
     mask_radius: int = 40,
     size: tuple[int, int] = FRAME_SIZE,
 ) -> tuple[list[str], list[tuple[int, int, int, int]]]:
-    """YOLO lines and grey areas (x, y, w, h) of one frame."""
+    """YOLO lines (class number = the flavour's place in class_order) and grey areas (x, y, w, h) of one frame."""
     lines, masks = [], []
     for t in tracks:
         d = decisions.get(t.id)
@@ -56,10 +62,10 @@ def frame_labels(
             continue
         own = t.box_in(capture_id)
         if d.status == "accept":
-            if d.sku not in classes:
-                raise ValueError(f"{t.id}: flavour {d.sku!r} is not one of the classes {classes}")
+            if d.sku not in class_order:
+                raise ValueError(f"{t.id}: flavour {d.sku!r} is not in the class order {class_order}")
             if own is not None:
-                lines += to_yolo([list(own)], *size, cls=classes.index(d.sku))
+                lines += to_yolo([list(own)], *size, cls=class_order.index(d.sku))
                 continue
         masks.append(_int_box(own if own is not None else t.box))
     for x, y in missed:
@@ -73,7 +79,7 @@ def write_segment(
     paths: dict[str, Path],
     tracks: list[Track],
     decisions: dict[str, Decision],
-    classes: list[str],
+    class_order: list[str],
     missed: list[list[float]],
     out: Path,
     never: set[str] = frozenset(),
@@ -102,7 +108,7 @@ def write_segment(
             counts["skipped_unreadable"] += 1
             continue
         lines, masks = frame_labels(
-            cid, tracks, decisions, classes, missed, mask_radius, (image.shape[1], image.shape[0])
+            cid, tracks, decisions, class_order, missed, mask_radius, (image.shape[1], image.shape[0])
         )
         for x, y, w, h in masks:
             image[max(y, 0) : max(y + h, 0), max(x, 0) : max(x + w, 0)] = GREY
@@ -112,3 +118,65 @@ def write_segment(
         (out / "labels" / f"{cid}.txt").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
         counts["written"] += 1
     return counts
+
+
+def segment_missed(points: list[MissedPoint], members, never: set[str] = frozenset()) -> list[MissedPoint]:
+    """The missed points people marked on the training and comparison frames of a segment (its members): the
+    arrangement holds for the whole segment, so each is masked on every frame written of it. Never a point of a
+    scoring frame or of a held-out capture."""
+    own = set(members)
+    return [
+        m
+        for m in points
+        if m.audit_id.startswith(LABELLED_FRAMES)
+        and m.capture_id in own
+        and m.capture_id not in never
+        and not (m.capture_timestamp and holdout(m.capture_timestamp))
+    ]
+
+
+def used_audits(
+    links: list[tuple[str, str, str, str]],
+    rows: list[LabelRow],
+    points: list[MissedPoint],
+    review: dict,
+    written: dict[str, list[str]],
+    masked: dict[str, list[MissedPoint]],
+) -> dict[str, str]:
+    """{audit_id: labeled_by} of the frames people labelled whose answers reached the labels written (part 4, Task 5),
+    counting only segments that wrote a frame: the training frame each reused decision came from (a link from
+    "trn:<capture>@x,y", the clean row it was made of), the review frame of each segment whose review entry was applied
+    there or reused there ("review:<track id>"), every training or comparison frame written as a training image, and
+    the frame of every missed point masked. The truth is not an audit, so it never appears.
+
+    links come from the queue (segment, track, source, label); written maps each segment to its frames written; masked
+    maps each segment to the missed points masked on it (segment_missed)."""
+    shaped = {seg for seg, frames in written.items() if frames}
+    made_of: dict[str, list[LabelRow]] = {}
+    for r in rows:
+        if r.kind in ("flavour", "background"):  # the rows precedents are made of
+            made_of.setdefault(f"trn:{r.capture_id}@{r.box[0]},{r.box[1]}", []).append(r)
+    owner = {tid: seg for seg, entry in review.items() for tid in entry.get("tracks", {})}
+    out: dict[str, str] = {}
+
+    def review_frame(seg: str | None) -> None:
+        entry = review.get(seg) or {}
+        if entry.get("audit_id"):
+            out[entry["audit_id"]] = entry.get("labeled_by", "")
+
+    for seg, _, source, _ in links:
+        if seg not in shaped:
+            continue
+        for r in made_of.get(source, []):
+            out[r.audit_id] = r.labeled_by
+        if source.startswith("review:"):
+            review_frame(owner.get(source.removeprefix("review:")))
+    for seg in shaped:
+        review_frame(seg)
+        for m in masked.get(seg, []):
+            out[m.audit_id] = m.labeled_by
+    images = {cid for seg in shaped for cid in written[seg]}
+    for a in (*rows, *points):
+        if a.capture_id in images and a.audit_id.startswith(LABELLED_FRAMES):
+            out[a.audit_id] = a.labeled_by
+    return out

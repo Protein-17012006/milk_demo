@@ -4,11 +4,14 @@ decisions back as the review file that `auto_label_run labels --review` reads.
 A segment the queue (`queue.json`) lists gets one review frame: the frame of the segment that shows most of its cans
 to review. Its boxes are the cans a person must decide (needs_flavour: no flavour shown, no Right offered) and the cans
 already accepted, by the machine or by reuse (their flavour shown and pre-filled Right, so a person corrects only what
-is wrong). Cans waiting on another segment's frame and cans already masked get no box.
+is wrong). Cans waiting on another segment's frame and cans already masked get no box. At most REVIEW_CAP segments get
+a frame each run, never one that already has a review frame (part 4 spec 5.3 step 7).
 
-    python -m training.store_view.auto_label_review push --proposals P --frames F --truth T --segments S [--trn TRN] ^
-        --camera CAM-S01-A --analytics-bucket B --table milk-backend-development-audits --model-version V
+    python -m training.store_view.auto_label_review push --proposals P --frames F --truth T --segments S ^
+        [--rows rows.json] [--review review.json] --camera CAM-S01-A --analytics-bucket B ^
+        --table milk-backend-development-audits --model-version V [--out-json pushed.json]
     python -m training.store_view.auto_label_review export --table milk-backend-development-audits --out review.json
+    python -m training.store_view.auto_label_review export --audits-file audits.json --out review.json
 """
 
 from __future__ import annotations
@@ -23,10 +26,25 @@ from training.store_view.auto_label import Decision
 STORE_ID = "DEMO-S01"
 REGION_NAME = "ap-southeast-1"
 ICT = timezone(timedelta(hours=7))
+REVIEW_CAP = 20  # review frames at most per run (part 4 spec 5.3 step 7)
 
 
 def audit_id(camera: str, segment: str) -> str:
     return f"REV-{camera}-{segment}"
+
+
+def reviewed_segments(audits: list[dict]) -> set[str]:
+    """The segments that already have a review frame: a REV- audit, pending or done."""
+    return {a["segment_id"] for a in audits if str(a.get("audit_id", "")).startswith("REV-") and a.get("segment_id")}
+
+
+def cap_queue(new_frames: dict[str, list[str]], limit: int, skip: set[str] = frozenset()) -> dict[str, list[str]]:
+    """The segments of the queue that get a review frame this run: never one in skip, at most limit of them, those
+    with the most cans to decide first, ties by segment id. The cans of the others stay undecided, so the labels mask
+    them; they are not asked."""
+    ranked = sorted((seg for seg in new_frames if seg not in skip), key=lambda seg: (-len(new_frames[seg]), seg))
+    kept = set(ranked[: max(limit, 0)])
+    return {seg: tracks for seg, tracks in new_frames.items() if seg in kept}
 
 
 def pick_frame(proposal: dict, track_ids: list[str]) -> str:
@@ -104,7 +122,8 @@ def review_item(
 def review_file(audits: list[dict]) -> dict:
     """People's decisions on the done review frames, by segment and can (auto_label_labels' review file):
     Right keeps the box's flavour, Wrong SKU names the chosen one, Not our SKU and Out of scope stay as they are;
-    missed points become [x, y]. Other audits, and review frames not done, are left out."""
+    missed points become [x, y]; each segment also names its review frame's audit and who labelled it. Other audits,
+    and review frames not done, are left out."""
     out: dict = {}
     for a in audits:
         if not str(a.get("audit_id", "")).startswith("REV-") or a.get("status") != "done":
@@ -123,7 +142,12 @@ def review_file(audits: list[dict]) -> dict:
             elif verdict in ("not_product", "out_of_scope"):
                 tracks[b["track_id"]] = {"verdict": verdict}
         missed = [[m["x"], m["y"]] for m in json.loads(a.get("missed_json") or "[]")]
-        out[a["segment_id"]] = {"tracks": tracks, "missed": missed}
+        out[a["segment_id"]] = {
+            "tracks": tracks,
+            "missed": missed,
+            "audit_id": a["audit_id"],
+            "labeled_by": a.get("labeled_by", ""),
+        }
     return out
 
 
@@ -139,7 +163,8 @@ def push(
     frames_dir: Path,
     truth: Path,
     segments: Path,
-    trn: Path | None,
+    rows: Path | None,
+    review: Path | None,
     camera: str,
     analytics_bucket: str,
     table_name: str,
@@ -147,26 +172,28 @@ def push(
     s3,
     ddb,
 ) -> list[str]:
-    """One pending review frame per segment of queue.json: the decisions are those the queue command computes (people's
-    decisions reused); the frame is copied from the hub bucket to the analytics bucket like a sampled frame. An audit
-    that already exists, pending or done, is left alone. Returns the audit ids created now."""
+    """One pending review frame per segment of queue.json: the decisions are those the queue command computes, from the
+    same precedents (auto_label_run.reuse_precedents: the clean rows, the train-side truth and the review file), so the
+    boxes agree with queue.json; the frame is copied from the hub bucket to the analytics bucket like a sampled frame.
+    An audit that already exists, pending or done, is left alone. Returns the audit ids created now."""
     from botocore.exceptions import ClientError
 
     from training.store_view.auto_label_reuse import REUSE_MIN_SIM, queue
-    from training.store_view.auto_label_run import human_precedents, load_proposals
+    from training.store_view.auto_label_run import load_proposals, reuse_precedents
     from training.store_view.dataset import read_scoring_frames
 
     props = {p["segment"]: p for p in load_proposals(proposals_dir)}
-    segs = json.loads(Path(segments).read_text(encoding="utf-8"))
-    decided = queue(list(props.values()), human_precedents(truth, segs, frames_dir, trn), REUSE_MIN_SIM)
-    rows, scoring = _manifest(frames_dir), read_scoring_frames(frames_dir)
+    answered = json.loads(Path(review).read_text(encoding="utf-8")) if review else {}
+    listed = list(props.values())
+    decided = queue(listed, reuse_precedents(truth, segments, frames_dir, rows, listed, answered), REUSE_MIN_SIM)
+    manifest, scoring = _manifest(frames_dir), read_scoring_frames(frames_dir)
     table = ddb.Table(table_name)
     created = []
     for seg, track_ids in json.loads(Path(queue_json).read_text(encoding="utf-8")).items():
         frame = pick_frame(props[seg], track_ids)
         if frame in scoring:
             raise ValueError(f"{seg}: {frame} is a scoring frame (AUD) and can never be a review frame")
-        row = rows[frame]
+        row = manifest[frame]
         key = f"audits/frames/{camera}/{row['capture_timestamp'][:10]}/{row['image_key'].rsplit('/', 1)[-1]}"
         s3.copy_object(Bucket=analytics_bucket, Key=key, CopySource={"Bucket": row["bucket"], "Key": row["image_key"]})
         item = review_item(props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version)
@@ -195,41 +222,53 @@ def export(table_name: str, ddb) -> dict:
 
 
 def main(argv: list[str] | None = None) -> None:
-    import boto3
-
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("push")
     for name in ("--proposals", "--frames", "--truth", "--segments"):
         p.add_argument(name, type=Path, required=True)
     p.add_argument("--queue", type=Path, help="default: <proposals>/queue.json")
-    p.add_argument("--trn", type=Path)
+    p.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
+    p.add_argument("--review", type=Path, help="the review file of the frames already answered (export)")
     for name in ("--camera", "--analytics-bucket", "--table", "--model-version"):
         p.add_argument(name, required=True)
+    p.add_argument("--out-json", type=Path, help='writes {"created": [audit ids created now], "at": <time>}')
     e = sub.add_parser("export")
-    e.add_argument("--table", required=True)
+    source = e.add_mutually_exclusive_group(required=True)
+    source.add_argument("--table")
+    source.add_argument("--audits-file", type=Path, help="an audits export (a JSON list), read instead of DynamoDB")
     e.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
-    ddb = boto3.resource("dynamodb", region_name=REGION_NAME)
     if args.command == "export":
-        decisions = export(args.table, ddb)
+        if args.audits_file:
+            decisions = review_file(json.loads(args.audits_file.read_text(encoding="utf-8")))
+        else:
+            import boto3
+
+            decisions = export(args.table, boto3.resource("dynamodb", region_name=REGION_NAME))
         args.out.write_text(json.dumps(decisions, indent=1), encoding="utf-8")
         print(f"{len(decisions)} done review frames -> {args.out}")
         return
+    import boto3
+
     created = push(
         args.proposals,
         args.queue or args.proposals / "queue.json",
         args.frames,
         args.truth,
         args.segments,
-        args.trn,
+        args.rows,
+        args.review,
         args.camera,
         args.analytics_bucket,
         args.table,
         args.model_version,
         boto3.client("s3", region_name=REGION_NAME),
-        ddb,
+        boto3.resource("dynamodb", region_name=REGION_NAME),
     )
+    if args.out_json:
+        at = datetime.now(ICT).isoformat(timespec="seconds")
+        args.out_json.write_text(json.dumps({"created": created, "at": at}, indent=1), encoding="utf-8")
     print(json.dumps({"created": created}))
 
 

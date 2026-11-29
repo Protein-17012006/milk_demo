@@ -5,9 +5,11 @@ import json
 import cv2
 import numpy as np
 
-from training.store_view.slide_gallery import MIN_IMAGES, Gallery, build, colour, mean_colour, read, trn_rows
+from training.store_view.clean_labels import LabelRow, gallery_rows, label_rows, save_rows
+from training.store_view.slide_gallery import MIN_IMAGES, Gallery, build, colour, main, mean_colour, read, trn_rows
 
 RNG = np.random.default_rng(7)
+SLIDE = frozenset({"original145", "sourcream150", "cheese145", "hot160"})
 
 
 def unit(v):
@@ -128,16 +130,70 @@ def test_build_skips_scoring_frames_and_holdout_trn_when_asked(tmp_path):
         {"capture_id": "C3", "audit_ids": ["TRN-CAM-S01-A-20261125-08"]},
     ]
     (frames / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    box = [{"box_id": 1, "sku_id": "cheese145", "conf": 0.9, "box": [20, 20, 30, 60]}]
-    ok = [{"box_id": 1, "verdict": "correct"}]
-    trn = [
-        audit("TRN-CAM-S01-A-20261124-11", "done", box, ok, cid="C1", ts="2026-11-24T11:00:00+07:00"),
-        audit("TRN-CAM-S01-A-20261124-12", "done", box, ok, cid="C2", ts="2026-11-24T12:00:00+07:00"),
-        audit("TRN-CAM-S01-A-20261125-08", "done", box, ok, cid="C3", ts="2026-11-25T08:00:00+07:00"),
+    box = [20, 20, 30, 60]
+    clean = [
+        ("C1", box, "cheese145", "2026-11-24T11:00:00+07:00"),
+        ("C2", box, "cheese145", "2026-11-24T12:00:00+07:00"),
+        ("C3", box, "cheese145", "2026-11-25T08:00:00+07:00"),
     ]
-    g = build({}, [], frames, trn, exclude_holdout=True)
+    g = build({}, [], frames, clean, exclude_holdout=True)
     assert sorted(set(g.sources.tolist())) == ["C2"]
-    assert sorted(set(build({}, [], frames, trn, exclude_holdout=False).sources.tolist())) == ["C2", "C3"]
+    assert sorted(set(build({}, [], frames, clean, exclude_holdout=False).sources.tolist())) == ["C2", "C3"]
+
+
+def test_the_gallery_takes_only_the_rows_it_is_given(tmp_path):
+    # the rows are the clean labels (clean_labels.gallery_rows): Not our SKU is a "none" crop, a scoring audit (AUD)
+    # gives no row, and a row on a frame that is also a scoring frame (C1) never enters
+    frames = tmp_path / "frames"
+    frame(frames, "2026-11-24", "C1")
+    frame(frames, "2026-11-24", "C2")
+    rows = [
+        {"capture_id": "C1", "audit_ids": ["AUD-CAM-S01-A-20261124-11", "TRN-CAM-S01-A-20261124-11"]},
+        {"capture_id": "C2", "audit_ids": ["TRN-CAM-S01-A-20261124-12"]},
+    ]
+    (frames / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    box = [{"box_id": 1, "sku_id": "cheese145", "conf": 0.9, "box": [20, 20, 30, 60]}]
+    blind_right = [{"box_id": 1, "verdict": "correct", "blind": True}]
+    audits = [
+        audit("AUD-CAM-S01-A-20261124-11", "done", box, blind_right, cid="C1"),
+        audit("TRN-CAM-S01-A-20261124-11", "done", box, blind_right, cid="C1"),
+        audit("TRN-CAM-S01-A-20261124-12", "done", box, [{"box_id": 1, "verdict": "not_product"}], cid="C2"),
+    ]
+    g = build({}, [], frames, gallery_rows(label_rows(audits, SLIDE)), exclude_holdout=True)
+    assert g.labels.tolist() == ["none"] and g.sources.tolist() == ["C2"]
+
+
+def test_build_command_reads_the_clean_labels_file(tmp_path):
+    frames = tmp_path / "frames"
+    frame(frames, "2026-11-24", "C2")
+    (frames / "manifest.jsonl").write_text(json.dumps({"capture_id": "C2", "audit_ids": ["TRN-X"]}) + "\n")
+    ts = "2026-11-24T12:00:00+07:00"
+    save_rows(
+        tmp_path / "rows.json",
+        [
+            LabelRow("TRN-CAM-S01-A-20261124-12", "C2", ts, "ann@x", ts, (20, 20, 30, 60), "flavour", "cheese145"),
+            LabelRow("TRN-CAM-S01-A-20261124-12", "C2", ts, "ann@x", ts, (60, 20, 30, 60), "mask", None),
+        ],
+    )
+    (tmp_path / "truth.json").write_text("{}")
+    (tmp_path / "segments.json").write_text("[]")
+    main(
+        [
+            "build",
+            "--truth",
+            str(tmp_path / "truth.json"),
+            "--segments",
+            str(tmp_path / "segments.json"),
+            "--frames",
+            str(frames),
+            "--rows",
+            str(tmp_path / "rows.json"),
+            "--exclude-holdout",
+            "--out",
+            str(tmp_path / "g.npz"),
+        ]
+    )
+    assert Gallery.load(tmp_path / "g.npz").labels.tolist() == ["cheese145"]  # a mask row only marks a can
 
 
 def test_save_and_load_round_trip(tmp_path):
