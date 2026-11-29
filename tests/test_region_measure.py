@@ -27,3 +27,36 @@ def test_the_camera_config_has_a_training_block_that_is_off():
     assert slide["truth_region"] == [880, 120, 1520, 720]
     r, t = slide["region"], slide["truth_region"]
     assert r[0] <= t[0] and r[1] <= t[1] and r[2] >= t[2] and r[3] >= t[3]
+
+
+class _FakeTable:
+    def __init__(self, items):
+        self.items = items
+
+    def query(self, **_):
+        return {"Items": self.items}
+
+
+def _item(visible, x):
+    det = [{"sku_id": "S", "conf": 0.9, "box": [x, 100, 50, 50]}]
+    item = {"capture_id": "c", "detections_json": json.dumps(det)}
+    if visible is not None:
+        item["display_visible"] = visible
+    return item
+
+
+def test_captures_with_the_display_not_visible_are_left_out():
+    from datetime import date
+
+    from training.store_view.region_measure import read_boxes
+
+    table = _FakeTable([_item(False, 130), _item(True, 900), _item(None, 1000)])
+    boxes = read_boxes(table, "CAM-S01-A", date(2026, 11, 26), date(2026, 11, 29))
+    assert [b[0] for b in boxes] == [900.0, 1000.0]
+
+
+def test_a_region_wider_than_one_window_is_refused():
+    from training.store_view.region_measure import fits_window, union_region
+
+    assert fits_window(union_region((900, 100, 1300, 600), (880, 120, 1520, 720)))
+    assert not fits_window(union_region((133, 114, 1369, 633), (880, 120, 1520, 720)))

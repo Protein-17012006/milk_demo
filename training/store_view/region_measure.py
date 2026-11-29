@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -50,6 +52,17 @@ def region_from(
     )
 
 
+WINDOW = 1280  # the dataset's single training window
+
+
+def union_region(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def fits_window(region: tuple[int, int, int, int], window: int = WINDOW) -> bool:
+    return region[2] - region[0] <= window and region[3] - region[1] <= window
+
+
 def _camera_tag(camera: str) -> str:
     # CAM-S01-A -> S01 (capture ids read CAP-S01-<YYYYMMDD>-<HHMMSS>[-n])
     return camera.split("-")[1]
@@ -63,12 +76,14 @@ def read_boxes(table: Any, camera: str, first: date, last: date) -> list[tuple[f
     hi = f"CAP-{tag}-{last:%Y%m%d}-999999"
     query: dict[str, Any] = {
         "KeyConditionExpression": Key("camera_id").eq(camera) & Key("capture_id").between(lo, hi),
-        "ProjectionExpression": "capture_id, detections_json",
+        "ProjectionExpression": "capture_id, detections_json, display_visible",
     }
     boxes: list[tuple[float, float, float, float]] = []
     while True:
         page = table.query(**query)
         for item in page.get("Items", []):
+            if item.get("display_visible", True) is False:
+                continue
             for det in json.loads(item.get("detections_json") or "[]"):
                 if str(det.get("sku_id", "")).startswith(MILK_PREFIX) or float(det.get("conf", 0)) < SURE:
                     continue
@@ -84,13 +99,16 @@ def read_points(table: Any, camera: str, first: date, last: date) -> list[tuple[
 
     scan: dict[str, Any] = {
         "FilterExpression": Attr("camera_id").eq(camera) & Attr("status").eq("done"),
-        "ProjectionExpression": "audit_id, capture_timestamp, missed_json",
+        "ProjectionExpression": "audit_id, capture_timestamp, missed_json, display_visible",
     }
     points: list[tuple[float, float]] = []
     while True:
         page = table.scan(**scan)
         for item in page.get("Items", []):
-            if not str(item.get("audit_id", "")).startswith(("TRN-", "AUD-")):
+            if (
+                not str(item.get("audit_id", "")).startswith(("TRN-", "AUD-"))
+                or item.get("display_visible", True) is False
+            ):
                 continue
             day = str(item.get("capture_timestamp", ""))[:10]
             if not (first.isoformat() <= day <= last.isoformat()):
@@ -115,9 +133,17 @@ def main(argv: list[str] | None = None) -> int:
     ddb = boto3.Session(profile_name=args.profile, region_name=REGION_NAME).resource("dynamodb")
     boxes = read_boxes(ddb.Table(CAPTURES_TABLE), args.camera, args.first, args.last)
     points = read_points(ddb.Table(AUDITS_TABLE), args.camera, args.first, args.last)
-    x0, y0, x1, y1 = region_from(points, boxes, args.margin)
-    print(f"region {x0},{y0},{x1},{y1}")
+    measured = region_from(points, boxes, args.margin)
+    print(f"measured {','.join(map(str, measured))}")
     print(f"sure Slide boxes read: {len(boxes)}; missed points read: {len(points)}")
+    cfg = json.loads((Path(__file__).parent / "cameras" / f"{args.camera}.json").read_text(encoding="utf-8"))
+    slide = cfg["groups"]["slide"]
+    old = tuple(slide.get("truth_region") or slide["region"])
+    region = union_region(measured, old)  # type: ignore[arg-type]
+    print(f"region {','.join(map(str, region))} (union with the old region {','.join(map(str, old))})")
+    if not fits_window(region):
+        print(f"error: region is wider or taller than one {WINDOW} window; nothing to write", file=sys.stderr)
+        return 2
     return 0
 
 
