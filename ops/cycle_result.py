@@ -139,6 +139,13 @@ def _one_line(text: str) -> str:
     return " ".join(str(text).split())[:_REASON_LIMIT]
 
 
+def _last_line_first(output: str) -> str:
+    """A step's output with its last line first, as cycle._failure puts an error: that line says why (the CLI's
+    error, "no usable day"), and the row's 300 characters would lose it after the other lines (R65)."""
+    lines = [line for line in output.splitlines() if line.strip()]
+    return output if len(lines) < 2 else f"{lines[-1]}\n{output}"
+
+
 def stopped_row(run: RunState, live_id: str, now: str) -> dict:
     """The Model page's row for a run that did not make a release, saying why with the numbers."""
     outcome = run.outcome or {}
@@ -153,7 +160,7 @@ def stopped_row(run: RunState, live_id: str, now: str) -> dict:
             text = "; ".join(str(f) for f in failures)
         else:
             output = detail.get("output")
-            text = "\n".join(output) if isinstance(output, list) else str(output or "")
+            text = _last_line_first("\n".join(output) if isinstance(output, list) else str(output or ""))
         reason = f"Training {run.id}: " + ("gate 1: " if step == "gate1" else "") + text
         numbers = quick_numbers(detail) if step == "gate" and "live" in detail and "new" in detail else None
     row = {

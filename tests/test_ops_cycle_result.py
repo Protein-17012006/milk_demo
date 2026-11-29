@@ -130,6 +130,19 @@ def test_stopped_row_says_why_with_numbers():
     assert "\n" not in reason and "line two" in reason
 
 
+def test_a_stopped_row_puts_the_last_output_line_first():
+    """R65 (the review's Minor 9): the last line says why ("no usable day"); after 19 lines the 300-character cut lost
+    it. The cycle's own errors already lead with it (cycle._failure)."""
+    output = "\n".join([f"day 202611{20 + n}: 0 segments of {n} frames, inside share 0.41" for n in range(9)])
+    out = run_with({"result": "data_failed", "step": "segments", "detail": {"output": output + "\nno usable day"}})
+    reason = cycle_result.stopped_row(out, LIVE, "t")["stopped_reason"]
+    assert reason.startswith(f"Training {RUN_ID}: no usable day ") and len(reason) <= 300
+    listed = run_with({"result": "data_failed", "step": "segments", "detail": {"output": ["first", "", "last"]}})
+    assert cycle_result.stopped_row(listed, LIVE, "t")["stopped_reason"] == f"Training {RUN_ID}: last first last"
+    one = run_with({"result": "data_failed", "step": "s2_check", "detail": {"output": "too few held-out answers"}})
+    assert cycle_result.stopped_row(one, LIVE, "t")["stopped_reason"] == f"Training {RUN_ID}: too few held-out answers"
+
+
 def test_a_failed_run_says_where_it_stopped():
     run = run_with(status="failed", step="train", error="CUDA out of memory\nmore")
     reason = cycle_result.stopped_row(run, LIVE, "t")["stopped_reason"]
