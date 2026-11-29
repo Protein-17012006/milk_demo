@@ -8,7 +8,7 @@ from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_labels import (
     apply_review,
     frame_labels,
-    judged_boxes,
+    segment_judged,
     segment_missed,
     used_audits,
     write_segment,
@@ -123,15 +123,20 @@ def test_a_box_a_person_judged_is_grey_unless_a_track_labels_or_masks_it():
     assert masks == [(1200, 300, 70, 160), (1405, 305, 60, 150), (1600, 300, 70, 160)]
 
 
-def test_judged_boxes_are_the_cans_people_marked_on_training_and_comparison_frames():
+def test_the_cans_people_judged_on_a_segments_training_and_comparison_frames():
+    held = "2026-11-25T09:00:00+07:00"
     rows = [
         LabelRow("TRN-A", "T1", TS, "ann@x", TS, (1, 2, 3, 4), "flavour", "hot160"),
         LabelRow("TRN-A", "T1", TS, "ann@x", TS, (5, 6, 7, 8), "mask", None),
         LabelRow("TRN-A", "T1", TS, "ann@x", TS, (9, 9, 9, 9), "background", None),  # Not our SKU: no can
         LabelRow("CMP-B", "C1", TS, "cam@y", TS, (2, 2, 2, 2), "mask", None),
         LabelRow("REV-CAM-S01-A-s", "R1", TS, "binh@y", TS, (3, 3, 3, 3), "flavour", "cheese145"),  # the review file
+        LabelRow("TRN-C", "X9", TS, "ann@x", TS, (4, 4, 4, 4), "mask", None),  # a frame of another segment
+        LabelRow("TRN-D", "S1", TS, "ann@x", TS, (6, 6, 6, 6), "mask", None),  # a scoring frame (AUD)
+        LabelRow("TRN-E", "H1", held, "ann@x", held, (7, 7, 7, 7), "mask", None),  # held out
     ]
-    assert judged_boxes(rows) == {"T1": [(1, 2, 3, 4), (5, 6, 7, 8)], "C1": [(2, 2, 2, 2)]}
+    got = segment_judged(rows, ["T1", "C1", "R1", "S1", "H1"], never={"S1"})
+    assert [r.box for r in got] == [(1, 2, 3, 4), (5, 6, 7, 8), (2, 2, 2, 2)]
 
 
 def test_only_the_segments_own_training_and_comparison_points_are_masked():

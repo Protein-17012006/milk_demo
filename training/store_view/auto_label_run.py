@@ -7,8 +7,8 @@ queue            the proposals of a split after reusing people's decisions (trai
                  the cans a person decides there, at most --cap segments, never one that already has a review frame
 labels           the training segments' proposals, people's decisions reused -> grey-masked frames and YOLO labels
                  (class numbers in --class-order, the order of the weights trained on), the missed points of training
-                 and comparison frames masked over their segment, the boxes people judged on a training or comparison
-                 frame written masked where no track labels or masks them, and <out>/used_audits.json
+                 and comparison frames masked over their segment, the boxes people judged as cans on those frames
+                 masked over their segment too where no track labels or masks them, and <out>/used_audits.json
                  {audit_id: labeled_by}
 gate1            the held-out proposals against the hand-drawn truth, people simulated by the truth (design 5.7)
 reuse-pairs      how alike the colours of the train-side truth's same-place cans are: the reuse threshold
@@ -16,17 +16,19 @@ draft-keyframes  YOLOE alone on some frames, to draw a new keyframe faster (any 
                  --check-labels, the share of already labelled boxes the draft covers
 
 --rows is a group's clean-labels file (clean_labels --group G --out-rows), --missed its missed points (--out-missed).
+queue, labels and gate1 read people's files for one product group (--config, --group; auto_label_review.group_inputs):
+another product's flavour is never reused nor taught. --class-order names each class of the group once.
 
 python -m training.store_view.auto_label_run propose --config cameras\\CAM-S01-A.json --group slide ^
     --segments S --frames F --prompts-from truth.json --gallery G.npz --slide-weights W --yoloe Y ^
     --split holdout --out DIR
 python -m training.store_view.auto_label_run queue --proposals DIR --truth truth.json --segments S --frames F ^
-    [--rows rows.json] [--review review.json] [--cap 20] [--existing-review audits.json]
+    --config C [--group slide] [--rows rows.json] [--review review.json] [--cap 20] [--existing-review audits.json]
 python -m training.store_view.auto_label_run labels --proposals DIR --frames F --config C --segments S ^
-    --truth truth.json --out DIR [--rows rows.json] [--missed missed.json] [--review review.json] ^
-    [--class-order original145,sourcream150,cheese145,hot160]
+    --truth truth.json --out DIR --class-order original145,sourcream150,cheese145,hot160 [--group slide] ^
+    [--rows rows.json] [--missed missed.json] [--review review.json]
 python -m training.store_view.auto_label_run gate1 --proposals DIR --truth truth.json --segments S --frames F ^
-    [--rows rows.json]
+    --config C [--group slide] [--rows rows.json]
 python -m training.store_view.auto_label_run reuse-pairs --truth truth.json --segments S --frames F
 """
 
@@ -44,7 +46,7 @@ from training.store_view.auto_label import Decision, Track, cluster, decide
 from training.store_view.auto_label_gate import failures, simulate
 from training.store_view.auto_label_labels import (
     apply_review,
-    judged_boxes,
+    segment_judged,
     segment_missed,
     used_audits,
     write_segment,
@@ -59,8 +61,8 @@ from training.store_view.auto_label_reuse import (
     trn_precedents,
     truth_precedents,
 )
-from training.store_view.auto_label_review import REVIEW_CAP, cap_queue, reviewed_segments
-from training.store_view.clean_labels import gallery_rows, load_points, load_rows
+from training.store_view.auto_label_review import REVIEW_CAP, cap_queue, group_inputs, reviewed_segments
+from training.store_view.clean_labels import LabelRow, gallery_rows, load_points
 from training.store_view.proposers import Proposal, region_prompts
 from training.store_view.slide_gallery import (
     Gallery,
@@ -232,19 +234,37 @@ def human_precedents(
 
 
 def reuse_precedents(
-    truth: Path, segments: Path, frames: Path, rows: Path | None, proposals: list[dict], review: dict
+    truth: Path, segments: Path, frames: Path, rows: list[LabelRow], proposals: list[dict], review: dict
 ) -> list[Precedent]:
-    """Everything the queue reuses (design 5.4b), read from the commands' files: people's decisions (the train-side
-    truth and the clean rows of a clean_labels --out-rows file) and the answers of the review file. The queue, labels
-    and gate1 commands and auto_label_review.push all take them from here, so a pushed review frame agrees with the
-    queue.json it was made from."""
+    """Everything the queue reuses (design 5.4b): people's decisions (the train-side truth and the group's clean rows)
+    and the answers of the review file, both as auto_label_review.group_inputs read them. The queue, labels and gate1
+    commands and auto_label_review.push all take them from here, so a pushed review frame agrees with the queue.json it
+    was made from."""
     segs = json.loads(Path(segments).read_text(encoding="utf-8"))
-    clean = gallery_rows(load_rows(rows)) if rows else None
-    return human_precedents(truth, segs, frames, clean) + review_precedents(proposals, review)
+    return human_precedents(truth, segs, frames, gallery_rows(rows) or None) + review_precedents(proposals, review)
 
 
-def _precedents(args, proposals: list[dict], review: dict) -> list[Precedent]:
-    return reuse_precedents(args.truth, args.segments, args.frames, args.rows, proposals, review)
+def _people(args, proposals: list[dict]) -> tuple[list[LabelRow], dict, list[Precedent]]:
+    """A command's clean rows, review file and precedents, read for its product group (--config, --group)."""
+    _, rows, review = group_inputs(args.config, args.group, args.rows, getattr(args, "review", None))
+    return rows, review, reuse_precedents(args.truth, args.segments, args.frames, rows, proposals, review)
+
+
+def class_order_of(text: str, classes: list[str]) -> list[str]:
+    """The class order the labels are numbered in (the model.names of the weights trained on): each of the group's
+    classes exactly once."""
+    names = [name.strip() for name in text.split(",")]
+    if not all(names):
+        raise ValueError(f"--class-order {text!r} has an empty name")
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if twice:
+        raise ValueError(f"--class-order names {', '.join(twice)} more than once")
+    if set(names) != set(classes):
+        missing, others = sorted(set(classes) - set(names)), sorted(set(names) - set(classes))
+        raise ValueError(
+            f"--class-order must name the group's classes {sorted(classes)}: missing {missing}, not ours {others}"
+        )
+    return names
 
 
 def _prompts(group: dict, prompts_from: Path, paths: dict[str, Path]):
@@ -327,29 +347,30 @@ def _draft(args) -> None:
         print(line)
 
 
-def _labels(args, review: dict) -> None:
+def _labels(args) -> None:
     """The labels command (see the module text)."""
     from training.store_view.dataset import read_scoring_frames
 
     group = load_group(args.config, args.group)
-    class_order = (
-        [c.strip() for c in args.class_order.split(",") if c.strip()] if args.class_order else group["classes"]
-    )
+    try:
+        class_order = class_order_of(args.class_order, group["classes"])
+    except ValueError as exc:
+        raise SystemExit(f"labels: {exc}") from None
     segs = {s["id"]: s for s in json.loads(args.segments.read_text(encoding="utf-8"))}
-    rows = load_rows(args.rows) if args.rows else []
     points = load_points(args.missed) if args.missed else []
     props = load_proposals(args.proposals)
+    rows, review, precedents = _people(args, props)
     for p in props:
         p["decisions"] = apply_review(p["decisions"], review.get(p["segment"], {}))
-    r = queue(props, _precedents(args, props, review), REUSE_MIN_SIM)
+    r = queue(props, precedents, REUSE_MIN_SIM)
     scoring, paths, total = read_scoring_frames(args.frames), _paths(args.frames), Counter()
-    judged = judged_boxes(rows)
     written: dict[str, list[str]] = {}
     masked: dict[str, list] = {}
     for p in props:
         seg = segs[p["segment"]]
         masked[seg["id"]] = segment_missed(points, seg.get("members", []), scoring)
         missed = review.get(p["segment"], {}).get("missed", []) + [[m.x, m.y] for m in masked[seg["id"]]]
+        judged = [row.box for row in segment_judged(rows, seg.get("members", []), scoring)]
         total += write_segment(
             seg,
             p["frames"],
@@ -388,8 +409,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--split", choices=["train", "holdout"], required=True)
     p.add_argument("--per-segment", type=int, default=30)
     q = sub.add_parser("queue")
-    for name in ("--proposals", "--truth", "--segments", "--frames"):
+    for name in ("--proposals", "--truth", "--segments", "--frames", "--config"):
         q.add_argument(name, type=Path, required=True)
+    q.add_argument("--group", default="slide")
     q.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     q.add_argument("--review", type=Path)
     q.add_argument("--cap", type=int, default=REVIEW_CAP, help="segments that get a review frame, at most")
@@ -400,11 +422,12 @@ def main(argv: list[str] | None = None) -> None:
     lab.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     lab.add_argument("--missed", type=Path, help="their missed points (clean_labels --out-missed)")
     lab.add_argument("--review", type=Path)
-    lab.add_argument("--class-order", help="a,b,c,d: the class names of the weights trained on; default the config's")
+    lab.add_argument("--class-order", required=True, help="a,b,c,d: the model.names of the weights trained on")
     lab.add_argument("--group", default="slide")
     g = sub.add_parser("gate1")
-    for name in ("--proposals", "--truth", "--segments", "--frames"):
+    for name in ("--proposals", "--truth", "--segments", "--frames", "--config"):
         g.add_argument(name, type=Path, required=True)
+    g.add_argument("--group", default="slide")
     g.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     rp = sub.add_parser("reuse-pairs")
     for name in ("--truth", "--segments", "--frames"):
@@ -439,7 +462,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "gate1":
         props = load_proposals(args.proposals)
         truth = json.loads(args.truth.read_text(encoding="utf-8"))
-        summary = simulate(props, truth, _precedents(args, props, {}), REUSE_MIN_SIM)
+        summary = simulate(props, truth, _people(args, props)[2], REUSE_MIN_SIM)
         print(
             "  ".join(
                 f"{k} {summary[k]:.3f}" if summary[k] is not None else f"{k} -"
@@ -450,10 +473,9 @@ def main(argv: list[str] | None = None) -> None:
         fails = failures(summary)
         print("gate 1 passed" if not fails else "gate 1 FAILED: " + "; ".join(fails))
         return
-    review = json.loads(args.review.read_text(encoding="utf-8")) if getattr(args, "review", None) else {}
     if args.command == "queue":
         props = load_proposals(args.proposals)
-        r = queue(props, _precedents(args, props, review), REUSE_MIN_SIM)
+        r = queue(props, _people(args, props)[2], REUSE_MIN_SIM)
         existing = json.loads(args.existing_review.read_text(encoding="utf-8")) if args.existing_review else []
         reviewed = reviewed_segments(existing) & set(r.new_frames)
         kept = cap_queue(r.new_frames, args.cap, reviewed)
@@ -474,7 +496,7 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
     if args.command == "labels":
-        _labels(args, review)
+        _labels(args)
         return
 
     import cv2  # noqa: F401  (frames are read inside propose)

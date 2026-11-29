@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import boto3
 import cv2
 import numpy as np
+import pytest
 from moto import mock_aws
 
 from training.store_view import auto_label_run
@@ -14,6 +15,7 @@ from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_review import (
     audit_id,
     cap_queue,
+    group_inputs,
     main,
     pick_frame,
     push,
@@ -22,10 +24,19 @@ from training.store_view.auto_label_review import (
     review_item,
 )
 from training.store_view.auto_label_run import _track_json
+from training.store_view.clean_labels import LabelRow, save_rows
 from training.store_view.proposers import Proposal
 
 FRAMES = ["F1", "F2", "F3"]
 REGION = "ap-southeast-1"
+SLIDE = frozenset({"original145", "sourcream150", "cheese145", "hot160"})  # the Slide group: classes and look-alikes
+
+
+def slide_config(tmp_path):
+    (tmp_path / "c.json").write_text(
+        json.dumps({"camera": "CAM-S01-A", "groups": {"slide": {"classes": sorted(SLIDE)}}})
+    )
+    return tmp_path / "c.json"
 
 
 def track(tid, box, frames, sku=None):
@@ -110,14 +121,14 @@ def test_review_file_turns_verdicts_into_track_decisions():
         done(
             "REV-CAM-S01-A-s",
             [
-                {"box_id": 1, "verdict": "correct"},
-                {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+                {"box_id": 1, "verdict": "correct", "blind": True},
+                {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160", "blind": True},
                 {"box_id": 3, "verdict": "out_of_scope"},
             ],
             [{"sku_id": "hot160", "x": 5, "y": 6}],
         )
     ]
-    assert review_file(audits) == {
+    assert review_file(audits, SLIDE, SLIDE) == {
         "s": {
             "tracks": {
                 "s-t0": {"verdict": "sku", "sku": "cheese145"},
@@ -136,12 +147,12 @@ def test_review_file_skips_pending_and_non_review_audits():
         done("REV-CAM-S01-A-s", [{"box_id": 2, "verdict": "not_product"}], status="pending"),
         {**done("TRN-CAM-S01-A-20261124-10", [{"box_id": 1, "verdict": "correct"}]), "segment_id": "x"},
     ]
-    assert review_file(audits) == {}
+    assert review_file(audits, SLIDE, SLIDE) == {}
 
 
 def test_review_file_keeps_a_segment_no_longer_in_the_queue():
     # it reads only the audits: a segment the queue would now resolve still gives the decision a person made
-    got = review_file([done("REV-CAM-S01-A-old", [{"box_id": 2, "verdict": "not_product"}])])
+    got = review_file([done("REV-CAM-S01-A-old", [{"box_id": 2, "verdict": "not_product"}])], SLIDE, SLIDE)
     assert got == {
         "old": {
             "tracks": {"s-t1": {"verdict": "not_product"}},
@@ -157,10 +168,57 @@ def test_review_file_carries_who_labelled_each_review_frame():
         done("REV-CAM-S01-A-seg-20261130-002", [{"box_id": 2, "verdict": "not_product"}], by="binh@y"),
         done("REV-CAM-S01-A-seg-20261130-005", [{"box_id": 2, "verdict": "out_of_scope"}], by="ann@x"),
     ]
-    assert {seg: (e["audit_id"], e["labeled_by"]) for seg, e in review_file(audits).items()} == {
+    assert {seg: (e["audit_id"], e["labeled_by"]) for seg, e in review_file(audits, SLIDE, SLIDE).items()} == {
         "seg-20261130-002": ("REV-CAM-S01-A-seg-20261130-002", "binh@y"),
         "seg-20261130-005": ("REV-CAM-S01-A-seg-20261130-005", "ann@x"),
     }
+
+
+def test_a_review_answer_naming_another_groups_product_is_out_of_scope():
+    # a "?" box offers every product: a TH pack named on a Slide can is masked, never a flavour nor a precedent
+    th = {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "TMP-MLK-TH-00", "blind": True}
+    slide = {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "hot160", "blind": True}
+    tracks = review_file([done("REV-CAM-S01-A-s", [th, slide])], SLIDE, SLIDE)["s"]["tracks"]
+    assert tracks == {"s-t1": {"verdict": "out_of_scope"}, "s-t3": {"verdict": "sku", "sku": "hot160"}}
+
+
+def test_a_prefilled_right_with_the_name_shown_is_no_answer():
+    # push pre-fills Right on the cans already accepted: given while the name was shown, it only marks a can (table
+    # 5.4), so the machine's decision stays and nothing is reused from it; a blind Right names the flavour
+    prefilled = review_file([done("REV-CAM-S01-A-s", [{"box_id": 1, "verdict": "correct"}])], SLIDE, SLIDE)
+    assert prefilled["s"]["tracks"] == {}
+    blind = review_file([done("REV-CAM-S01-A-s", [{"box_id": 1, "verdict": "correct", "blind": True}])], SLIDE, SLIDE)
+    assert blind["s"]["tracks"] == {"s-t0": {"verdict": "sku", "sku": "cheese145"}}
+
+
+def test_group_inputs_read_the_rows_and_the_review_file_for_the_group(tmp_path):
+    # the one place queue, labels, gate1 and push read people's files: another product's flavour is left out of the
+    # rows and is out of scope in a review file, whoever wrote it
+    ts = "2026-11-30T10:00:00+07:00"
+    save_rows(
+        tmp_path / "rows.json",
+        [
+            LabelRow("TRN-1", "C1", ts, "ann@x", ts, (1, 2, 3, 4), "flavour", "TMP-MLK-TH-00"),
+            LabelRow("TRN-1", "C1", ts, "ann@x", ts, (5, 6, 7, 8), "flavour", "hot160"),
+            LabelRow("TRN-1", "C1", ts, "ann@x", ts, (9, 9, 9, 9), "background", None),
+        ],
+    )
+    answers = {"s-t0": {"verdict": "sku", "sku": "TMP-MLK-TH-00"}, "s-t1": {"verdict": "sku", "sku": "cheese145"}}
+    (tmp_path / "review.json").write_text(json.dumps({"s": {"tracks": answers, "missed": [[1, 2]]}}))
+    classes, rows, review = group_inputs(
+        slide_config(tmp_path), "slide", tmp_path / "rows.json", tmp_path / "review.json"
+    )
+    assert classes == SLIDE
+    assert [(r.kind, r.sku) for r in rows] == [("flavour", "hot160"), ("background", None)]
+    assert review == {
+        "s": {
+            "tracks": {"s-t0": {"verdict": "out_of_scope"}, "s-t1": {"verdict": "sku", "sku": "cheese145"}},
+            "missed": [[1, 2]],
+        }
+    }
+    assert group_inputs(slide_config(tmp_path), "slide", None, None)[1:] == ([], {})
+    with pytest.raises(ValueError, match="no classes"):
+        group_inputs(slide_config(tmp_path), "th", None, None)
 
 
 def test_cap_keeps_the_segments_with_the_most_cans():
@@ -185,7 +243,8 @@ def test_export_reads_an_audits_file_and_never_dynamodb(tmp_path, monkeypatch):
         {**done("TRN-CAM-S01-A-20261124-10", [{"box_id": 1, "verdict": "correct"}]), "segment_id": "x"},
     ]
     (tmp_path / "audits.json").write_text(json.dumps(audits))
-    main(["export", "--audits-file", str(tmp_path / "audits.json"), "--out", str(tmp_path / "review.json")])
+    args = ["--audits-file", str(tmp_path / "audits.json"), "--config", str(slide_config(tmp_path))]
+    main(["export", *args, "--out", str(tmp_path / "review.json")])
     assert json.loads((tmp_path / "review.json").read_text()) == {
         "s": {
             "tracks": {"s-t1": {"verdict": "not_product"}},
@@ -239,9 +298,9 @@ def write_proposal(folder, p, decisions):
 
 def run_push(tmp_path, frames, props, s3, ddb, review=None):
     truth, segments = tmp_path / "truth.json", tmp_path / "segments.json"
-    queued = props / "queue.json"
+    queued, group = props / "queue.json", (slide_config(tmp_path), "slide")
     rest = ("CAM-S01-A", "analytics", "audits", "auto-label test", s3, ddb)
-    return push(props, queued, frames, truth, segments, None, review, *rest)
+    return push(props, queued, frames, truth, segments, None, review, *group, *rest)
 
 
 @mock_aws
@@ -295,9 +354,8 @@ def test_push_reuses_the_review_file_like_the_queue_command(tmp_path):
     answered = {"tracks": {"a-t0": {"verdict": "sku", "sku": "cheese145"}}, "missed": []}
     (tmp_path / "review.json").write_text(json.dumps({"a": {**answered, "audit_id": "REV-CAM-S01-A-a"}}))
     args = ["--proposals", str(props), "--truth", str(tmp_path / "truth.json"), "--frames", str(frames)]
-    auto_label_run.main(
-        ["queue", *args, "--segments", str(tmp_path / "segments.json"), "--review", str(tmp_path / "review.json")]
-    )
+    args += ["--segments", str(tmp_path / "segments.json"), "--config", str(slide_config(tmp_path))]
+    auto_label_run.main(["queue", *args, "--review", str(tmp_path / "review.json")])
     assert json.loads((props / "queue.json").read_text()) == {"b": ["b-t1"]}
     assert run_push(tmp_path, frames, props, s3, ddb, tmp_path / "review.json")["created"] == ["REV-CAM-S01-A-b"]
     item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-b"})["Item"]
@@ -317,6 +375,7 @@ def test_push_command_writes_the_audits_it_created(tmp_path, monkeypatch):
     args = ["--proposals", str(props), "--frames", str(frames), "--truth", str(tmp_path / "truth.json")]
     args += ["--segments", str(tmp_path / "segments.json"), "--camera", "CAM-S01-A", "--analytics-bucket", "analytics"]
     args += ["--table", "audits", "--model-version", "auto-label test", "--out-json", str(tmp_path / "pushed.json")]
+    args += ["--config", str(slide_config(tmp_path))]
     main(["push", *args])
     pushed = json.loads((tmp_path / "pushed.json").read_text())
     assert pushed["created"] == ["REV-CAM-S01-A-s"] and pushed["audits"] == ["REV-CAM-S01-A-s"]

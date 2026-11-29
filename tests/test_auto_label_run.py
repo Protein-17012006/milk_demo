@@ -225,6 +225,8 @@ def test_queue_command_writes_only_new_frames(tmp_path):
             str(tmp_path / "segments.json"),
             "--frames",
             str(frames),
+            "--config",
+            str(slide_config(tmp_path)),
         ]
     )
     assert json.loads((props / "queue.json").read_text()) == {"seg-1": ["seg-1-t0"]}
@@ -269,6 +271,8 @@ def test_labels_command_labels_a_can_a_human_decided_on_a_train_keyframe(tmp_pat
             str(tmp_path / "truth.json"),
             "--out",
             str(out),
+            "--class-order",
+            "cheese145,original145",
         ]
     )
     assert (out / "labels" / "A1.txt").read_text().startswith("1 ")
@@ -278,7 +282,8 @@ def run_queue(tmp_path, props, frames, *extra):
     (tmp_path / "truth.json").write_text("{}")
     (tmp_path / "segments.json").write_text("[]")
     args = ["--proposals", str(props), "--truth", str(tmp_path / "truth.json"), "--frames", str(frames)]
-    main(["queue", *args, "--segments", str(tmp_path / "segments.json"), *extra])
+    args += ["--segments", str(tmp_path / "segments.json"), "--config", str(slide_config(tmp_path))]
+    main(["queue", *args, *extra])
     return json.loads((props / "queue.json").read_text())
 
 
@@ -299,6 +304,7 @@ def test_queue_command_skips_segments_that_have_a_review_frame_and_keeps_the_cap
 
 
 SLIDE_CLASSES = ["cheese145", "hot160", "original145", "sourcream150"]  # the camera config's order (alphabetical)
+SLIDE = frozenset(SLIDE_CLASSES)  # the Slide group: classes and look-alikes
 V3_ORDER = "original145,sourcream150,cheese145,hot160"  # model.names of the Slide v3 weights
 
 
@@ -322,13 +328,14 @@ def slide_config(tmp_path):
     return tmp_path / "c.json"
 
 
-def run_labels(tmp_path, frames, props, segments, *extra):
+def run_labels(tmp_path, frames, props, segments, *extra, class_order=V3_ORDER):
     config = slide_config(tmp_path)
     (tmp_path / "truth.json").write_text("{}")
     (tmp_path / "segments.json").write_text(json.dumps(segments))
     out = tmp_path / "out"
     args = ["--proposals", str(props), "--frames", str(frames), "--config", str(config)]
     args += ["--segments", str(tmp_path / "segments.json"), "--truth", str(tmp_path / "truth.json")]
+    args += [] if class_order is None else ["--class-order", class_order]
     main(["labels", *args, "--out", str(out), *extra])
     return out
 
@@ -342,8 +349,28 @@ def test_labels_use_the_base_weights_class_order(tmp_path):
     frames, props = tmp_path / "frames", tmp_path / "props"
     write_frames(frames, ["A1"])
     write_proposal(props, "seg-1", ["A1"], [(CAN1, None, ["accept", "cheese145", "agree"])])
-    out = run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])], "--class-order", V3_ORDER)
+    out = run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])], class_order=V3_ORDER)
     assert (out / "labels" / "A1.txt").read_text().startswith("2 ")
+
+
+@pytest.mark.parametrize(
+    ("order", "named"),
+    [
+        (None, ()),  # no --class-order at all
+        ("original145,original145,sourcream150,cheese145,hot160", ("original145",)),  # a class twice
+        ("original145,sourcream150,cheese145", ("hot160",)),  # a class missing
+        ("original145,,sourcream150,cheese145,hot160", ("empty",)),  # an empty name
+        ("original145,sourcream150,cheese145,hot160,pepsi", ("pepsi",)),  # not a class of the group
+    ],
+)
+def test_labels_needs_each_class_of_the_group_once_in_the_weights_order(tmp_path, order, named):
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"])
+    write_proposal(props, "seg-1", ["A1"], [(CAN1, None, ["accept", "cheese145", "agree"])])
+    with pytest.raises(SystemExit) as stop:
+        run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])], class_order=order)
+    assert stop.value.code not in (0, None) and all(word in str(stop.value.code) for word in named)
+    assert not (tmp_path / "out").exists()  # stopped before writing anything
 
 
 def test_a_missed_point_on_a_training_frame_masks_its_segment(tmp_path):
@@ -411,10 +438,10 @@ def test_used_audits_name_every_frame_that_shaped_the_labels(tmp_path):
         ),
         "missed_json": "[]",
     }
-    (tmp_path / "review.json").write_text(json.dumps(review_file([rev])))
+    (tmp_path / "review.json").write_text(json.dumps(review_file([rev], SLIDE, SLIDE)))
     segments = [day_segment("seg-20261130-001", [c12, c13, f1]), day_segment("seg-20261130-002", [f2])]
     extra = ["--rows", str(tmp_path / "rows.json"), "--review", str(tmp_path / "review.json")]
-    out = run_labels(tmp_path, frames, props, segments, *extra, "--class-order", V3_ORDER)
+    out = run_labels(tmp_path, frames, props, segments, *extra)
     assert json.loads((out / "used_audits.json").read_text()) == {
         "TRN-CAM-S01-A-20261130-13": "ann@x",
         "REV-CAM-S01-A-seg-20261130-002": "binh@y",
@@ -448,27 +475,58 @@ def test_a_th_answer_at_a_slide_cans_place_never_becomes_a_slide_label(tmp_path)
     args = ["--audits", str(tmp_path / "audits.json"), "--config", str(slide_config(tmp_path)), "--group", "slide"]
     clean_labels.main([*args, "--out-rows", str(tmp_path / "rows.json"), "--out-missed", str(tmp_path / "m.json")])
     segments = [day_segment("seg-20261130-001", [th_frame, f1])]
-    out = run_labels(
-        tmp_path, frames, props, segments, "--rows", str(tmp_path / "rows.json"), "--class-order", V3_ORDER
-    )
+    out = run_labels(tmp_path, frames, props, segments, "--rows", str(tmp_path / "rows.json"))
     assert (out / "labels" / f"{f1}.txt").read_text() == ""
+    assert abs(int(cv2.imread(str(out / "images" / f"{f1}.jpg"))[20, 20, 1]) - 127) <= 4  # the can is grey (masked)
 
 
-def test_a_box_a_person_judged_on_a_training_frame_never_becomes_background(tmp_path):
-    # T1 is a training frame written as a training image: the can a person marked where no track is turns grey; the
-    # can a track labels keeps its label and no patch
+def test_a_review_answer_naming_a_th_pack_masks_the_can_and_labels_runs(tmp_path):
+    # a review frame's "?" box offers every product: binh named a TH pack on seg-001's can. The answer is out of scope,
+    # so the can is grey there, and the same can later that day (seg-002) reuses the mask, never the TH flavour
+    f1, f2 = capture("1400"), capture("1500")
     frames, props = tmp_path / "frames", tmp_path / "props"
-    write_frames(frames, ["T1"], image=np.full((200, 200, 3), 255, np.uint8))
+    write_frames(frames, [f1, f2])
+    yellow = colour(two_tone_scene()[10:50, 10:30])
+    write_proposal(props, "seg-20261130-001", [f1], [(CAN1, yellow, ["review", None, "no_A_flavour"])])
+    write_proposal(props, "seg-20261130-002", [f2], [(CAN1, yellow, ["review", None, "no_A_flavour"])])
+    asked = {"box_id": 1, "track_id": "seg-20261130-001-t0", "sku_id": None, "conf": 0.0, "box": list(CAN1)}
+    th_pick = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "TMP-MLK-TH-00", "blind": True}
+    rev = {
+        "audit_id": "REV-CAM-S01-A-seg-20261130-001",
+        "segment_id": "seg-20261130-001",
+        "status": "done",
+        "labeled_by": "binh@y",
+        "ai_boxes_json": json.dumps([{**asked, "needs_flavour": True}]),
+        "verdicts_json": json.dumps([th_pick]),
+        "missed_json": "[]",
+    }
+    (tmp_path / "review.json").write_text(json.dumps(review_file([rev], SLIDE, SLIDE)))
+    segments = [day_segment("seg-20261130-001", [f1]), day_segment("seg-20261130-002", [f2])]
+    out = run_labels(tmp_path, frames, props, segments, "--review", str(tmp_path / "review.json"))
+    for cid in (f1, f2):
+        assert (out / "labels" / f"{cid}.txt").read_text() == ""
+        assert abs(int(cv2.imread(str(out / "images" / f"{cid}.jpg"))[20, 20, 1]) - 127) <= 4
+
+
+def test_a_can_a_person_judged_is_grey_on_every_frame_written_of_its_segment(tmp_path):
+    # on T1, a training frame of seg-1, a person marked a can where no track is: like a missed point it turns grey on
+    # every frame written of seg-1 (T1 and A1) and nowhere in seg-2; the can a track labels keeps its label, no patch
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["T1", "A1", "B1"], image=np.full((200, 200, 3), 255, np.uint8))
     labelled = (20, 20, 40, 80)
-    write_proposal(props, "seg-1", ["T1"], [(labelled, None, ["accept", "cheese145", "agree"])])
+    write_proposal(props, "seg-1", ["T1", "A1"], [(labelled, None, ["accept", "cheese145", "agree"])])
+    write_proposal(props, "seg-2", ["B1"])
     ts = "2026-11-24T10:00:00+07:00"
     rows = [
         LabelRow("TRN-CAM-S01-A-20261124-10", "T1", ts, "ann@x", ts, (120, 20, 40, 80), "mask", None),
         LabelRow("TRN-CAM-S01-A-20261124-10", "T1", ts, "ann@x", ts, labelled, "flavour", "cheese145"),
     ]
     save_rows(tmp_path / "rows.json", rows)
-    out = run_labels(tmp_path, frames, props, [day_segment("seg-1", ["T1"])], "--rows", str(tmp_path / "rows.json"))
-    image = cv2.imread(str(out / "images" / "T1.jpg"))
-    assert abs(int(image[60, 140, 0]) - 127) <= 4  # the marked can, no track there
-    assert int(image[60, 40, 0]) >= 250  # the labelled can
-    assert (out / "labels" / "T1.txt").read_text() == "0 0.200000 0.300000 0.200000 0.400000\n"
+    segments = [day_segment("seg-1", ["T1", "A1"]), day_segment("seg-2", ["B1"])]
+    out = run_labels(tmp_path, frames, props, segments, "--rows", str(tmp_path / "rows.json"))
+    for cid in ("T1", "A1"):
+        image = cv2.imread(str(out / "images" / f"{cid}.jpg"))
+        assert abs(int(image[60, 140, 0]) - 127) <= 4  # the marked can, no track there
+        assert int(image[60, 40, 0]) >= 250  # the labelled can
+        assert (out / "labels" / f"{cid}.txt").read_text() == "2 0.200000 0.300000 0.200000 0.400000\n"
+    assert int(cv2.imread(str(out / "images" / "B1.jpg"))[60, 140, 0]) >= 250

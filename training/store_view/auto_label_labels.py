@@ -10,9 +10,9 @@ verdict "sku" names the flavour, "not_product" drops the box, "out_of_scope" lea
 "masked"). A can the labels do not name must never look like background to the detector, so it is painted grey (127)
 on the copy of the frame: cans still under review, out of scope, hidden in that very frame, and the missed points:
 those of the segment's review frame and those people marked on its training and comparison frames (part 4, Task 5).
-On a training or comparison frame written as a training image, a box a person judged as a can is grey too when no
-track labels or masks it there. YOLO class numbers follow the class order of the weights the labels will train
-(model.names), not the camera config.
+A box a person judged as a can on one of the segment's training or comparison frames is grey too, like a missed
+point, on every frame written of the segment where no track labels or masks it. YOLO class numbers follow the class
+order of the weights the labels will train (model.names), not the camera config.
 """
 
 from __future__ import annotations
@@ -58,8 +58,9 @@ def frame_labels(
     judged=(),
 ) -> tuple[list[str], list[tuple[int, int, int, int]]]:
     """YOLO lines (class number = the flavour's place in class_order) and grey areas (x, y, w, h) of one frame. judged
-    are the boxes a person judged on this very frame (a training or comparison frame): one whose centre lies in no
-    box of a track labelled or masked here is painted grey too, so a can a person saw never becomes background."""
+    are the boxes people judged as a can on the segment's training and comparison frames: one whose centre lies in no
+    box of a track labelled or masked on this frame is painted grey too, so a can a person saw never becomes
+    background."""
     lines, masks, covered = [], [], []
     for t in tracks:
         d = decisions.get(t.id)
@@ -89,15 +90,6 @@ def _holds(outer, box) -> bool:
     return outer[0] <= cx <= outer[0] + outer[2] and outer[1] <= cy <= outer[1] + outer[3]
 
 
-def judged_boxes(rows: list[LabelRow]) -> dict[str, list[tuple[int, int, int, int]]]:
-    """The boxes people judged as a can (flavour and mask rows) on each training and comparison frame."""
-    out: dict[str, list[tuple[int, int, int, int]]] = {}
-    for r in rows:
-        if r.audit_id.startswith(LABELLED_FRAMES) and r.kind in ("flavour", "mask"):
-            out.setdefault(r.capture_id, []).append(tuple(r.box))
-    return out
-
-
 def write_segment(
     segment: dict,
     frames: list[str],
@@ -109,11 +101,12 @@ def write_segment(
     out: Path,
     never: set[str] = frozenset(),
     mask_radius: int = 40,
-    judged: dict[str, list[tuple[int, int, int, int]]] | None = None,
+    judged=(),
 ) -> Counter:
     """A grey-masked copy and a YOLO label file for each frame of a training segment; never a scoring frame, nothing
-    from a held-out segment, nothing from a segment too short to decide. judged (judged_boxes) holds the boxes people
-    judged on training and comparison frames, by capture (see frame_labels)."""
+    from a held-out segment, nothing from a segment too short to decide. judged are the boxes people judged as a can on
+    the segment's training and comparison frames (segment_judged): like the missed points, each is checked on every
+    frame written (see frame_labels)."""
     import cv2
 
     counts: Counter = Counter()
@@ -135,8 +128,7 @@ def write_segment(
             counts["skipped_unreadable"] += 1
             continue
         size = (image.shape[1], image.shape[0])
-        judged_here = (judged or {}).get(cid, ())
-        lines, masks = frame_labels(cid, tracks, decisions, class_order, missed, mask_radius, size, judged_here)
+        lines, masks = frame_labels(cid, tracks, decisions, class_order, missed, mask_radius, size, judged)
         for x, y, w, h in masks:
             image[max(y, 0) : max(y + h, 0), max(x, 0) : max(x + w, 0)] = GREY
         (out / "images").mkdir(parents=True, exist_ok=True)
@@ -159,6 +151,22 @@ def segment_missed(points: list[MissedPoint], members, never: set[str] = frozens
         and m.capture_id in own
         and m.capture_id not in never
         and not (m.capture_timestamp and holdout(m.capture_timestamp))
+    ]
+
+
+def segment_judged(rows: list[LabelRow], members, never: set[str] = frozenset()) -> list[LabelRow]:
+    """The boxes people judged as a can (flavour and mask rows) on the training and comparison frames of a segment (its
+    members), checked on every frame written of it like the missed points. Never a box of a scoring frame or of a
+    held-out capture."""
+    own = set(members)
+    return [
+        r
+        for r in rows
+        if r.audit_id.startswith(LABELLED_FRAMES)
+        and r.kind in ("flavour", "mask")
+        and r.capture_id in own
+        and r.capture_id not in never
+        and not (r.capture_timestamp and holdout(r.capture_timestamp))
     ]
 
 

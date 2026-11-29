@@ -5,13 +5,14 @@ A segment the queue (`queue.json`) lists gets one review frame: the frame of the
 to review. Its boxes are the cans a person must decide (needs_flavour: no flavour shown, no Right offered) and the cans
 already accepted, by the machine or by reuse (their flavour shown and pre-filled Right, so a person corrects only what
 is wrong). Cans waiting on another segment's frame and cans already masked get no box. At most REVIEW_CAP segments get
-a frame each run, never one that already has a review frame (part 4 spec 5.3 step 7).
+a frame each run, never one that already has a review frame (part 4 spec 5.3 step 7). The answers are read for one
+product group (--config, --group): only those that teach a flavour of the group give a flavour.
 
     python -m training.store_view.auto_label_review push --proposals P --frames F --truth T --segments S ^
-        [--rows rows.json] [--review review.json] --camera CAM-S01-A --analytics-bucket B ^
-        --table milk-backend-development-audits --model-version V [--out-json pushed.json]
-    python -m training.store_view.auto_label_review export --table milk-backend-development-audits --out review.json
-    python -m training.store_view.auto_label_review export --audits-file audits.json --out review.json
+        --config C [--group slide] [--rows rows.json] [--review review.json] --camera CAM-S01-A ^
+        --analytics-bucket B --table milk-backend-development-audits --model-version V [--out-json pushed.json]
+    python -m training.store_view.auto_label_review export --config C [--group slide] ^
+        (--table milk-backend-development-audits | --audits-file audits.json) --out review.json
 """
 
 from __future__ import annotations
@@ -22,6 +23,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from training.store_view.auto_label import Decision
+from training.store_view.clean_labels import (
+    LabelRow,
+    answer_kind,
+    group_classes,
+    group_rows,
+    load_rows,
+    look_alikes_of,
+)
 
 STORE_ID = "DEMO-S01"
 REGION_NAME = "ap-southeast-1"
@@ -31,6 +40,39 @@ REVIEW_CAP = 20  # review frames at most per run (part 4 spec 5.3 step 7)
 
 def audit_id(camera: str, segment: str) -> str:
     return f"REV-{camera}-{segment}"
+
+
+def group_of(config: Path, group: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The classes and the look-alikes of a camera config's product group; an error when the group has no classes."""
+    cfg = json.loads(Path(config).read_text(encoding="utf-8"))
+    classes = group_classes(cfg, group)
+    if not classes:
+        raise ValueError(f"{config}: group {group!r} has no classes")
+    return classes, look_alikes_of(cfg, group)
+
+
+def group_review(review: dict, classes: frozenset[str]) -> dict:
+    """A review file read for one product group: an answer naming a flavour outside its classes is out of scope."""
+    out = {}
+    for seg, entry in review.items():
+        tracks = {
+            tid: {"verdict": "out_of_scope"} if v.get("verdict") == "sku" and v.get("sku") not in classes else v
+            for tid, v in (entry.get("tracks") or {}).items()
+        }
+        out[seg] = {**entry, "tracks": tracks}
+    return out
+
+
+def group_inputs(
+    config: Path, group: str, rows: Path | None, review: Path | None
+) -> tuple[frozenset[str], list[LabelRow], dict]:
+    """People's files read for one product group: the group's classes, the clean rows (clean_labels --out-rows) with
+    another product's flavour left out, and the review file with an answer naming one out of scope. The queue, labels
+    and gate1 commands and push all read them here, so no command meets a flavour the group does not have."""
+    classes, _ = group_of(config, group)
+    clean = group_rows(load_rows(rows), classes) if rows else []
+    answers = json.loads(Path(review).read_text(encoding="utf-8")) if review else {}
+    return classes, clean, group_review(answers, classes)
 
 
 def reviewed_segments(audits: list[dict]) -> set[str]:
@@ -119,11 +161,14 @@ def review_item(
     }
 
 
-def review_file(audits: list[dict]) -> dict:
-    """People's decisions on the done review frames, by segment and can (auto_label_labels' review file):
-    Right keeps the box's flavour, Wrong SKU names the chosen one, Not our SKU and Out of scope stay as they are;
-    missed points become [x, y]; each segment also names its review frame's audit and who labelled it. Other audits,
-    and review frames not done, are left out."""
+def review_file(audits: list[dict], classes: frozenset[str], look_alikes: frozenset[str]) -> dict:
+    """People's decisions on the done review frames of one product group, by segment and can (auto_label_labels'
+    review file). A Right or Wrong SKU is read by the clean-label rules (clean_labels.answer_kind, the group's
+    look-alikes): an answer that teaches a flavour gives it when it is one of the group's classes and out of scope
+    otherwise (a TH pack named on a Slide can: masked, never taught); a Right given while the name was shown only marks
+    a can, so it gives nothing and the machine's decision stays. Not our SKU and Out of scope stay as they are. Missed
+    points become [x, y]; each segment also names its review frame's audit and who labelled it. Other audits, and
+    review frames not done, are left out."""
     out: dict = {}
     for a in audits:
         if not str(a.get("audit_id", "")).startswith("REV-") or a.get("status") != "done":
@@ -135,12 +180,14 @@ def review_file(audits: list[dict]) -> dict:
             if b is None or not b.get("track_id"):
                 continue
             verdict = v.get("verdict")
-            if verdict == "correct" and b.get("sku_id"):
-                tracks[b["track_id"]] = {"verdict": "sku", "sku": b["sku_id"]}
-            elif verdict == "wrong_sku" and v.get("true_sku_id"):
-                tracks[b["track_id"]] = {"verdict": "sku", "sku": v["true_sku_id"]}
-            elif verdict in ("not_product", "out_of_scope"):
+            if verdict in ("not_product", "out_of_scope"):
                 tracks[b["track_id"]] = {"verdict": verdict}
+                continue
+            kind, sku = answer_kind(v, b, look_alikes)
+            if kind == "flavour":
+                tracks[b["track_id"]] = (
+                    {"verdict": "sku", "sku": sku} if sku in classes else {"verdict": "out_of_scope"}
+                )
         missed = [[m["x"], m["y"]] for m in json.loads(a.get("missed_json") or "[]")]
         out[a["segment_id"]] = {
             "tracks": tracks,
@@ -165,6 +212,8 @@ def push(
     segments: Path,
     rows: Path | None,
     review: Path | None,
+    config: Path,
+    group: str,
     camera: str,
     analytics_bucket: str,
     table_name: str,
@@ -173,11 +222,11 @@ def push(
     ddb,
 ) -> dict[str, list[str]]:
     """One pending review frame per segment of queue.json: the decisions are those the queue command computes, from the
-    same precedents (auto_label_run.reuse_precedents: the clean rows, the train-side truth and the review file), so the
-    boxes agree with queue.json; the frame is copied from the hub bucket to the analytics bucket like a sampled frame.
-    An audit that already exists, pending or done, is left alone. Returns {"created": the audit ids created now,
-    "audits": the review audit of every segment of queue.json, created now or before}: a push run again after a
-    restart creates nothing and still names the run's review frames."""
+    same files read the same way (group_inputs, then auto_label_run.reuse_precedents: the clean rows, the train-side
+    truth and the review file), so the boxes agree with queue.json; the frame is copied from the hub bucket to the
+    analytics bucket like a sampled frame. An audit that already exists, pending or done, is left alone. Returns
+    {"created": the audit ids created now, "audits": the review audit of every segment of queue.json, created now or
+    before}: a push run again after a restart creates nothing and still names the run's review frames."""
     from botocore.exceptions import ClientError
 
     from training.store_view.auto_label_reuse import REUSE_MIN_SIM, queue
@@ -185,9 +234,9 @@ def push(
     from training.store_view.dataset import read_scoring_frames
 
     props = {p["segment"]: p for p in load_proposals(proposals_dir)}
-    answered = json.loads(Path(review).read_text(encoding="utf-8")) if review else {}
+    _, clean, answered = group_inputs(config, group, rows, review)
     listed = list(props.values())
-    decided = queue(listed, reuse_precedents(truth, segments, frames_dir, rows, listed, answered), REUSE_MIN_SIM)
+    decided = queue(listed, reuse_precedents(truth, segments, frames_dir, clean, listed, answered), REUSE_MIN_SIM)
     manifest, scoring = _manifest(frames_dir), read_scoring_frames(frames_dir)
     table = ddb.Table(table_name)
     created, audits = [], []
@@ -209,8 +258,9 @@ def push(
     return {"created": created, "audits": audits}
 
 
-def export(table_name: str, ddb) -> dict:
-    """The review file from every review frame of the audits table (only done ones give decisions)."""
+def export(table_name: str, ddb, classes: frozenset[str], look_alikes: frozenset[str]) -> dict:
+    """The review file of one product group from every review frame of the audits table (only done ones give
+    decisions)."""
     from boto3.dynamodb.conditions import Attr
 
     table = ddb.Table(table_name)
@@ -220,7 +270,7 @@ def export(table_name: str, ddb) -> dict:
     while "LastEvaluatedKey" in resp:
         resp = table.scan(ExclusiveStartKey=resp["LastEvaluatedKey"], **kw)
         items += resp["Items"]
-    return review_file(items)
+    return review_file(items, classes, look_alikes)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -240,14 +290,19 @@ def main(argv: list[str] | None = None) -> None:
     source.add_argument("--table")
     source.add_argument("--audits-file", type=Path, help="an audits export (a JSON list), read instead of DynamoDB")
     e.add_argument("--out", type=Path, required=True)
+    for command in (p, e):
+        command.add_argument("--config", type=Path, required=True, help="the camera config: the group's classes")
+        command.add_argument("--group", default="slide")
     args = ap.parse_args(argv)
     if args.command == "export":
+        classes, look_alikes = group_of(args.config, args.group)
         if args.audits_file:
-            decisions = review_file(json.loads(args.audits_file.read_text(encoding="utf-8")))
+            audits = json.loads(args.audits_file.read_text(encoding="utf-8"))
+            decisions = review_file(audits, classes, look_alikes)
         else:
             import boto3
 
-            decisions = export(args.table, boto3.resource("dynamodb", region_name=REGION_NAME))
+            decisions = export(args.table, boto3.resource("dynamodb", region_name=REGION_NAME), classes, look_alikes)
         args.out.write_text(json.dumps(decisions, indent=1), encoding="utf-8")
         print(f"{len(decisions)} done review frames -> {args.out}")
         return
@@ -261,6 +316,8 @@ def main(argv: list[str] | None = None) -> None:
         args.segments,
         args.rows,
         args.review,
+        args.config,
+        args.group,
         args.camera,
         args.analytics_bucket,
         args.table,
