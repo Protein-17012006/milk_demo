@@ -215,13 +215,22 @@ runs\<id>\result.json     {"release": "<id>"} khi lần chạy đã tạo releas
 3. Xong thì bật vòng lại.
 
 **Lấy frame (`harvest`):**
-- `--auto-range` (vòng chậm dùng): lấy các ngày từ sau ngày cuối của `manifest.jsonl` tới hôm qua (giờ ICT). Manifest
-  được gộp: dòng của các ngày khác giữ nguyên, và audit id của mọi dòng được đọc lại.
-- `--first/--last` ghi lại `manifest.jsonl` chỉ với các ngày vừa lấy. Đừng chạy lệnh này vào
-  `C:\Users\huyho\Datagent\store_frames` (thư mục vòng chậm đọc): mọi ngày khác sẽ mất khỏi manifest. Hãy lấy vào
-  một thư mục khác.
-- Harvest tìm frame của hub qua bảng captures, mà bảng này chỉ giữ mỗi dòng 7 ngày (hub giữ ảnh 30 ngày). Lấy một ngày
-  cũ hơn 7 ngày thì chỉ còn các frame đã được gán nhãn.
+- `--auto-range` (vòng chậm dùng) lấy các ngày từ ngày cuối của `manifest.jsonl` tới hôm qua (giờ ICT). Ngày cuối
+  được lấy lại, nên một ngày mới lấy được nửa chừng (như 26/11, lấy lúc 14:47) được lấy cho đủ.
+- Manifest được gộp theo capture id: dòng đã có thì giữ, dòng tìm thấy lại thì được cập nhật, dòng mới thì được thêm,
+  không dòng nào bị bỏ. Audit id của mọi dòng được đọc lại. `--first/--last` cũng gộp như vậy.
+- **Task `milk-harvest` hằng ngày.** Harvest tìm frame của hub qua bảng captures, mà bảng này chỉ giữ mỗi dòng 7 ngày
+  (hub giữ ảnh 30 ngày). Một ngày cũ hơn 7 ngày chỉ còn lấy được các frame đã gán nhãn. Vòng chậm chỉ lấy frame khi
+  mỗi chặng bắt đầu, có khi cách nhau tới 14 ngày, nên một task lấy frame mỗi ngày. Task được cài khi đưa vòng chậm
+  lên HUYHOANG:
+  - chạy dưới `SYSTEM`, lúc 12:30 hằng ngày, và chạy bù khi lỡ giờ (máy tắt lúc đó);
+  - lệnh: `C:\Users\huyho\Datagent\.venv-ops\Scripts\python.exe -m training.store_view.harvest --camera CAM-S01-A
+    --auto-range --out C:\Users\huyho\Datagent\store_frames --profile milk`;
+  - output ghi nối vào một file log.
+- **Không bao giờ hai harvest cùng lúc.** Hai harvest chạy cùng lúc sẽ ghi đè manifest của nhau. Mỗi harvest giữ khoá
+  `store_frames\CAM-S01-A\.harvest.lock` suốt lần chạy, từ trước khi đọc manifest tới sau khi ghi xong. Harvest thứ
+  hai chờ tối đa 60 phút (`--lock-wait-min`), rồi dừng với lỗi "another harvest holds …". Khoá tự mở khi tiến trình
+  giữ nó kết thúc, kể cả khi bị kill.
 
 **Chấm lại mù (`rejudge`):** với frame dạy (TRN) và frame so sánh (CMP) cũ, câu trả lời Right không mang `blind`
 trên box Slide chỉ được che xám. Công cụ này mở lại các frame đó để người chấm mù:
