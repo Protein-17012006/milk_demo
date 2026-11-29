@@ -1,8 +1,13 @@
 """Gathering store frames for training (training/store_view/harvest.py): one manifest row per capture."""
 
-from datetime import date
+import json
+from datetime import date, datetime
 from decimal import Decimal
 
+import pytest
+
+from tests.conftest import BUCKET, REGION, TABLE
+from training.store_view import harvest
 from training.store_view.harvest import (
     audit_ids_by_capture,
     capture_prefix,
@@ -157,3 +162,131 @@ def test_next_range_is_none_when_yesterday_is_there():
 
 def test_next_range_starts_at_first_without_a_manifest():
     assert next_range([], date(2026, 11, 25)) == ("2026-11-22", "2026-11-24")
+
+
+# ---- main(), end to end on a fake AWS (moto): the glue that keeps scoring frames out of training ----
+
+CAM = "CAM-S01-A"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--first", "2026-11-22"],
+        ["--last", "2026-11-25"],
+        ["--auto-range", "--first", "2026-11-22"],
+        ["--auto-range", "--first", "2026-11-22", "--last", "2026-11-25"],
+    ],
+)
+def test_bad_range_flags_stop_before_any_aws_call(argv, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        harvest.main([*argv, "--out", str(tmp_path)])
+    assert exc.value.code == 2
+
+
+@pytest.fixture
+def fake_store(aws, monkeypatch, tmp_path):
+    s3, captures = aws
+    import boto3
+
+    audits = boto3.resource("dynamodb", region_name=REGION).create_table(
+        TableName="milk-test-audits",
+        BillingMode="PAY_PER_REQUEST",
+        AttributeDefinitions=[{"AttributeName": "audit_id", "AttributeType": "S"}],
+        KeySchema=[{"AttributeName": "audit_id", "KeyType": "HASH"}],
+    )
+    monkeypatch.setattr(harvest, "CAPTURES_TABLE", TABLE)
+    monkeypatch.setattr(harvest, "AUDITS_TABLE", "milk-test-audits")
+    monkeypatch.setattr(harvest, "ANALYTICS_BUCKET", BUCKET)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 30, 9, 0, tzinfo=tz)
+
+    monkeypatch.setattr(harvest, "datetime", Clock)
+
+    def put_capture(cid, day, hour="100000", with_frame=True):
+        ts = f"{day}T{hour[:2]}:{hour[2:4]}:{hour[4:]}+07:00"
+        key = f"frames/{CAM}/{day}/{cid}.jpg"
+        captures.put_item(
+            Item={
+                "camera_id": CAM,
+                "capture_id": cid,
+                "capture_timestamp": ts,
+                "image_key": key,
+                "source_bucket": BUCKET,
+            }
+        )
+        if with_frame:
+            s3.put_object(Bucket=BUCKET, Key=key, Body=b"jpg")
+        return ts
+
+    def put_audit(audit_id, cid, ts):
+        audits.put_item(
+            Item={"audit_id": audit_id, "camera_id": CAM, "capture_id": cid, "capture_timestamp": ts, "image_key": ""}
+        )
+
+    return put_capture, put_audit, tmp_path
+
+
+def _run(out):
+    harvest.main(["--camera", CAM, "--auto-range", "--out", str(out), "--region", REGION])
+    folder = out / CAM
+    rows = [json.loads(x) for x in (folder / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert not (folder / "manifest.jsonl.tmp").exists()
+    return rows
+
+
+def _old_row(cid, day, audit_ids):
+    return {
+        "capture_id": cid,
+        "capture_timestamp": f"{day}T09:00:00+07:00",
+        "path": f"{day}/{cid}.jpg",
+        "audit_ids": audit_ids,
+    }
+
+
+def _write_old(out, rows):
+    folder = out / CAM
+    folder.mkdir(parents=True)
+    (folder / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_auto_range_fetches_only_the_missing_days_and_merges(fake_store):
+    put_capture, put_audit, out = fake_store
+    old25, old26 = "CAP-S01-20261125-090000", "CAP-S01-20261126-090000"
+    _write_old(out, [_old_row(old25, "2026-11-25", ["AUD-stale"]), _old_row(old26, "2026-11-26", [])])
+    put_audit("AUD-new", old25, "2026-11-25T09:00:00+07:00")  # an old frame turned scoring: must be listed now
+    ts27 = put_capture("CAP-S01-20261127-100000", "2026-11-27")  # first day of the range
+    put_capture("CAP-S01-20261128-100000", "2026-11-28", with_frame=False)  # S3 key is gone
+    put_capture("CAP-S01-20261129-235500", "2026-11-29", hour="235500")  # last day (yesterday)
+    put_capture("CAP-S01-20261130-010000", "2026-11-30")  # today: not fetched yet
+    put_audit("AUD-27", "CAP-S01-20261127-100000", ts27)
+
+    rows = _run(out)
+
+    assert [r["capture_id"] for r in rows] == [
+        old25,
+        old26,
+        "CAP-S01-20261127-100000",
+        "CAP-S01-20261129-235500",
+    ]
+    assert [r["audit_ids"] for r in rows] == [["AUD-new"], [], ["AUD-27"], []]
+    assert (out / CAM / "2026-11-27" / "CAP-S01-20261127-100000.jpg").is_file()
+    assert (out / CAM / "2026-11-29" / "CAP-S01-20261129-235500.jpg").is_file()
+
+
+def test_auto_range_with_no_missing_day_still_refreshes_every_audit_list(fake_store):
+    _, put_audit, out = fake_store
+    a, b = "CAP-S01-20261128-090000", "CAP-S01-20261129-090000"
+    _write_old(out, [_old_row(a, "2026-11-28", ["AUD-gone"]), _old_row(b, "2026-11-29", [])])
+    put_audit("AUD-b", b, "2026-11-29T09:00:00+07:00")
+    put_audit("TRN-b", b, "2026-11-29T09:00:00+07:00")
+
+    rows = _run(out)
+
+    assert [r["capture_id"] for r in rows] == [a, b]
+    assert rows[0]["audit_ids"] == []
+    assert sorted(rows[1]["audit_ids"]) == ["AUD-b", "TRN-b"]
