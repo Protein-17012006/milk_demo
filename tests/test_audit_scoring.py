@@ -622,3 +622,14 @@ def test_a_missed_point_may_name_a_flavour_group_instead_of_a_flavour():
     ]
     errors = validate_labels([], [], bad, catalog, groups=[SLIDE_GROUP])
     assert errors == [f"missed point at ({m['x']}, {m['y']}) needs a product or a flavour group" for m in bad]
+
+
+def test_a_missed_can_whose_flavour_is_not_visible_counts_for_no_flavour():
+    unseen = {"sku_id": None, "look_alikes": SLIDE_GROUP, "x": 50, "y": 50}
+    with_unseen = {**AUDIT_2311, "missed": [*AUDIT_2311["missed"], unseen]}
+    s, before = summarize([with_unseen], []), summarize([AUDIT_2311], [])
+    for key in ("per_sku", "confusion", "kpis", "presence"):
+        assert s[key] == before[key], key
+    assert comparison_rows(with_unseen) == comparison_rows(AUDIT_2311)
+    assert s["missed_flavour_not_visible"] == [{"look_alikes": SLIDE_GROUP, "units": 1}]
+    assert before["missed_flavour_not_visible"] == []

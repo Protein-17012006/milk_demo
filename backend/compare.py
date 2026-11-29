@@ -208,7 +208,8 @@ def tally(audits: list[dict], version: str) -> dict:
             if answer.get("verdict") != "not_product" and true_sku:
                 unit(true_sku, live_right, cand_right)
         for missed in audit.get("missed", []):
-            unit(missed["sku_id"], False, False)
+            if missed["sku_id"] is not None:  # a can whose flavour is not visible is evidence, not a product row
+                unit(missed["sku_id"], False, False)
         if scoring and evidence:
             frames += 1
             days.add(str(audit.get("capture_timestamp", ""))[:10])

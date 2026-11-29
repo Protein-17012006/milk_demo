@@ -4538,3 +4538,22 @@ def test_a_check_sheet_answered_blind_agrees_with_a_key_answered_blind(monkeypat
         json.loads(key["key_verdicts_json"]), [], json.loads(answered["verdicts_json"]), []
     )
     assert (result["boxes"], result["boxes_agree"]) == (2, 1)
+
+
+@mock_aws
+def test_the_summary_names_the_group_of_a_missed_can_whose_flavour_is_not_visible(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _one_pending_audit(ingest)
+    body = {
+        "verdicts": [
+            {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+            {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        ],
+        "missed": [{"sku_id": None, "look_alikes": SLIDE_GROUP, "x": 7, "y": 9}],
+        "misses_checked": True,
+    }
+    assert _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)[0] == 200
+    summary = _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1]
+    assert summary["missed_flavour_not_visible"] == [
+        {"look_alikes": SLIDE_GROUP, "units": 1, "name": "Slide — flavour not visible"}
+    ]

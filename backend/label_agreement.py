@@ -20,6 +20,18 @@ MATCH_PX = 40  # a lid on CAM-S01-A is 60 to 80 px wide on the 2560 x 1440 frame
 ICT = timezone(timedelta(hours=7))
 
 
+def _same_unit(key_mark: dict, mark: dict) -> bool:
+    """Whether two marks name the same kind of can: the same flavour; a flavour inside the group of a mark whose
+    flavour is not visible; or the same group for two such marks."""
+    a, b = key_mark.get("sku_id"), mark.get("sku_id")
+    if a is not None and b is not None:
+        return a == b
+    if a is None and b is None:
+        return set(key_mark.get("look_alikes") or ()) == set(mark.get("look_alikes") or ())
+    named, unseen = (b, key_mark) if a is None else (a, mark)
+    return named in (unseen.get("look_alikes") or ())
+
+
 def compare(key_verdicts: list[dict], key_missed: list[dict], verdicts: list[dict], missed: list[dict]) -> dict:
     """One check sheet against its key: units, agree, and what they are made of (boxes, boxes_agree, marks_key,
     marks_matched, marks_extra); units = boxes + marks_key + marks_extra, agree = boxes_agree + marks_matched."""
@@ -39,7 +51,7 @@ def compare(key_verdicts: list[dict], key_missed: list[dict], verdicts: list[dic
         near = [
             (math.dist((mark["x"], mark["y"]), (key_missed[i]["x"], key_missed[i]["y"])), i)
             for i in free
-            if key_missed[i].get("sku_id") == mark.get("sku_id")
+            if _same_unit(key_missed[i], mark)
         ]
         near = [(d, i) for d, i in near if d <= MATCH_PX]
         if near:

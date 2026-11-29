@@ -132,3 +132,21 @@ def test_a_week_of_frames_without_units_has_no_agreement():
     sheet = {"audit_id": "CHK-1", "labeled_by": "ann@team.vn", "labeled_at": "2026-11-24T09:00:00+07:00"}
     (row,) = weekly([(key, {**sheet, "verdicts": [], "missed": []})])
     assert (row["frames"], row["units"], row["agreement"]) == (1, 0, None)
+
+
+SLIDE_GROUP = ["cheese145", "hot160", "original145", "sourcream150"]
+UNSEEN = {"sku_id": None, "look_alikes": SLIDE_GROUP}
+
+
+def test_a_flavour_not_visible_matches_a_can_of_its_group_at_the_same_place():
+    assert (
+        compare([], [{**UNSEEN, "x": 100, "y": 100}], [], [{"sku_id": "hot160", "x": 110, "y": 100}])["marks_matched"]
+        == 1
+    )
+    assert (
+        compare([], [{"sku_id": "hot160", "x": 100, "y": 100}], [], [{**UNSEEN, "x": 100, "y": 130}])["marks_matched"]
+        == 1
+    )
+    assert compare([], [{**UNSEEN, "x": 100, "y": 100}], [], [{**UNSEEN, "x": 100, "y": 100}])["marks_matched"] == 1
+    th = {"sku_id": "TMP-MLK-TH-00", "x": 100, "y": 100}
+    assert compare([], [{**UNSEEN, "x": 100, "y": 100}], [], [th])["marks_matched"] == 0

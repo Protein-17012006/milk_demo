@@ -2176,17 +2176,24 @@ def _handle_model_summary(event: dict[str, Any], ddb) -> dict[str, Any]:
     ]
     old_rule_frames = sum(1 for a in done if _before_current_rule(a))
     plans, pairs = _against_the_shelf(ddb, chosen)  # each frame is held to its own store's plan
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    look = _look_alikes(masters)
+    result = summarize(chosen, processing, plans)
+    result["missed_flavour_not_visible"] = [
+        {**entry, "name": blind_labels.group_name(look, entry["look_alikes"])}
+        for entry in result["missed_flavour_not_visible"]
+    ]
     return _json_response(
         200,
         {
-            **summarize(chosen, processing, plans),
+            **result,
             "check_level": check_level(pairs, plans),
             "display_check": display_agreement(in_version),
             "old_rule_frames": old_rule_frames,
             "model_versions": sorted(latest, key=lambda v: latest[v], reverse=True),
             "range": {"days": days, "model_version": version},
             # model label -> product name, also for labels whose own row no longer shows in the product list
-            "sku_names": _sku_choices(ddb),
+            "sku_names": _choices_of(masters),
         },
         event,
     )

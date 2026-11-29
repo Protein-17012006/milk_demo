@@ -368,3 +368,17 @@ def test_five_points_down_is_allowed_and_a_product_with_few_units_is_not_judged(
 def test_without_criteria_the_verdict_waits_and_says_so():
     v = compare.verdict({"frames": 40, "days": 4, "cand_wins": 9, "live_wins": 0, "per_sku": {}}, None)
     assert v["state"] == "waiting" and v["missing"] == ["criteria"]
+
+
+def test_a_flavour_not_visible_is_evidence_for_the_frame_and_no_product_row():
+    audit = {
+        **judged("AUD-CAM-S01-A-20261127-10", "v2"),
+        "ai_boxes": [],
+        "verdicts": [],
+        "missed": [
+            {"sku_id": None, "look_alikes": ["cheese145", "hot160", "original145", "sourcream150"], "x": 1, "y": 2}
+        ],
+    }
+    t = compare.tally([audit], "v2")
+    assert (t["frames"], t["days"], t["per_sku"]) == (1, 1, {})
+    json.dumps(t)  # no None key
