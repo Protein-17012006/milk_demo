@@ -280,6 +280,28 @@ def test_tally_counts_days_of_judged_frames():
     assert (t["frames"], t["days"], t["cand_wins"], t["live_wins"]) == (3, 2, 0, 0)
 
 
+def test_a_judged_frame_with_no_judged_box_and_no_missed_unit_is_not_a_judged_frame():
+    # 29/11: seven of the fifteen judged frames of a parallel run showed an empty table (the display packed away);
+    # they told nothing about either release, yet made up the judged frames and days a verdict waits for
+    empty = {**judged("AUD-CAM-S01-A-20261128-15", "v2", day="2026-11-28"), "ai_boxes": [], "verdicts": []}
+    out_of_scope = judged("AUD-CAM-S01-A-20261129-07", "v2", day="2026-11-29")
+    out_of_scope["verdicts"] = [{"box_id": v["box_id"], "verdict": "out_of_scope"} for v in out_of_scope["verdicts"]]
+    t = compare.tally([judged("AUD-CAM-S01-A-20261127-10", "v2"), empty, out_of_scope], "v2")
+    assert (t["frames"], t["days"]) == (1, 1)
+
+
+def test_a_frame_whose_only_evidence_is_a_missed_unit_is_a_judged_frame():
+    audit = {
+        **judged("AUD-CAM-S01-A-20261127-10", "v2"),
+        "ai_boxes": [],
+        "verdicts": [],
+        "missed": [{"sku_id": "hot160", "x": 10, "y": 20}],
+    }
+    t = compare.tally([audit], "v2")
+    assert (t["frames"], t["days"]) == (1, 1)
+    assert t["per_sku"] == {"hot160": {"units": 1, "live_right": 0, "cand_right": 0}}
+
+
 def test_a_box_called_not_a_product_is_a_win_for_the_release_that_did_not_draw_it():
     audit = merged_audit(
         LIVE, CAND, verdicts={1: ("correct", None), 2: ("not_product", None), 3: ("not_product", None)}
