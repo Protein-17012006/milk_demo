@@ -481,9 +481,12 @@ class Runner:
         write_run(self._layout, created)
 
     def _start_stage(self, run_id: str, stage: int, restart: bool) -> None:
+        """Says the stage runs, then launches it. A launch that raises counts toward the run's restarts (R61): the run
+        is put back as it was, to be launched again on a later turn, and after 1 + max_restarts tries, as a stage that
+        keeps stalling, it fails "could not launch stage N"."""
         layout = self._layout
         run = self._own_run(run_id)
-        before = (run.stage, run.status, run.heartbeat_at, run.restarts)
+        before = (run.stage, run.status, run.heartbeat_at)
         run.stage, run.status, run.heartbeat_at = stage, f"stage{stage}_running", self._cycle_stamp()
         if restart:
             run.restarts += 1
@@ -492,8 +495,17 @@ class Runner:
         argv += ["--run", run_id, "--stage", str(stage)]
         try:
             self._launch(argv, layout.repo)
-        except Exception:
-            run.stage, run.status, run.heartbeat_at, run.restarts = before
+        except Exception as exc:
+            limit = load_settings(layout)["max_restarts"]
+            if restart:
+                left = run.restarts < limit  # decide restarts a stalled stage only below the limit
+            else:
+                run.restarts += 1  # the next launch is a restart
+                left = run.restarts <= limit
+            run.stage, run.status, run.heartbeat_at = before
+            if not left:
+                run.status, run.ended_at = "failed", self._cycle_stamp()
+                run.error = f"could not launch stage {stage}: {type(exc).__name__}: {exc}"[:300]
             write_run(layout, run)
             raise
 

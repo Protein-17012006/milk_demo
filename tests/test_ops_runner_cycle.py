@@ -546,18 +546,54 @@ def test_a_stalled_stage_is_restarted_and_counted(world):
     assert quiet(w.runner.tick()) == []
 
 
-def test_a_launch_that_cannot_start_leaves_the_run_as_it_was(world):
+def broken(argv, cwd):
+    raise OSError("no python")
+
+
+def test_a_launch_that_cannot_start_leaves_the_run_as_it_was_and_counts(world):
     w = world
     settle(w)
     a_run(w, status="stage1_paused", step="gate1", heartbeat_at="2026-12-10T21:00:00+07:00")
-
-    def broken(argv, cwd):
-        raise OSError("no python")
-
     w.runner._launch = broken
     assert w.runner.tick() == []
     kept = read_run(w.layout, RUN)
-    assert (kept.status, kept.heartbeat_at) == ("stage1_paused", "2026-12-10T21:00:00+07:00")
+    assert (kept.status, kept.heartbeat_at, kept.error) == ("stage1_paused", "2026-12-10T21:00:00+07:00", None)
+    assert kept.restarts == 1  # R61: the next launch is a restart
+
+
+def test_a_launch_that_keeps_failing_fails_the_run(world):
+    """R61 (T15-a): retried every minute for ever, it was a silent stall; after 1 + max_restarts tries it fails."""
+    w = world
+    settle(w)
+    a_run(w, status="stage1_paused", step="gate1", heartbeat_at="2026-12-10T21:00:00+07:00")
+    w.runner._launch = broken
+    for restarts in (1, 2):
+        assert w.runner.tick() == []
+        assert (read_run(w.layout, RUN).status, read_run(w.layout, RUN).restarts) == ("stage1_paused", restarts)
+        w.clock.advance(minutes=1)
+    assert w.runner.tick() == []
+    failed = read_run(w.layout, RUN)
+    assert (failed.status, failed.error) == ("failed", "could not launch stage 1: OSError: no python")
+    assert failed.ended_at == stamp(w) and failed.step == "gate1"
+    w.clock.advance(minutes=1)
+    assert w.runner.tick() == [("cycle_record", RUN)]
+    assert "could not launch stage 1" in version_row(w, RUN)["stopped_reason"]
+
+
+def test_a_restart_that_cannot_launch_is_counted_once(world):
+    w = world
+    settle(w)
+    stale = "2026-12-10T22:30:00+07:00"  # NIGHT is 23:00: 30 minutes without a beat
+    a_run(w, status="stage1_running", step="proposals", restarts=0, heartbeat_at=stale)
+    w.runner._launch = broken
+    assert w.runner.tick() == []
+    kept = read_run(w.layout, RUN)
+    assert (kept.status, kept.heartbeat_at, kept.restarts) == ("stage1_running", stale, 1)
+    w.clock.advance(minutes=1)
+    assert w.runner.tick() == []  # the second restart: none is left after it
+    failed = read_run(w.layout, RUN)
+    assert (failed.status, failed.restarts) == ("failed", 2)
+    assert failed.error == "could not launch stage 1: OSError: no python"
 
 
 def test_milk_ops_leaves_a_running_stage_alone(world):
