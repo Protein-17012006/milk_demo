@@ -11,8 +11,9 @@ verdict "sku" names the flavour, "not_product" drops the box, "out_of_scope" lea
 on the copy of the frame: cans still under review, out of scope, hidden in that very frame, and the missed points:
 those of the segment's review frame and those people marked on its training and comparison frames (part 4, Task 5).
 A box a person judged as a can on one of the segment's training or comparison frames is grey too, like a missed
-point, on every frame written of the segment where no track labels or masks it. YOLO class numbers follow the class
-order of the weights the labels will train (model.names), not the camera config.
+point, on every frame written of the segment where no track labels or masks it; where a can the machine accepted
+stands there, the person's answer wins (people_over_machine). YOLO class numbers follow the class order of the
+weights the labels will train (model.names), not the camera config.
 """
 
 from __future__ import annotations
@@ -112,6 +113,35 @@ def _holds(outer, box) -> bool:
     return outer[0] <= cx <= outer[0] + outer[2] and outer[1] <= cy <= outer[1] + outer[3]
 
 
+MACHINE_ACCEPT = "agree"  # the reason of auto_label.decide's accept; people's accepts say "human" or "reused:..."
+PERSON = "person"
+
+
+def people_over_machine(
+    tracks: list[Track], decisions: dict[str, Decision], judged: list[LabelRow], class_order: list[str]
+) -> tuple[dict[str, Decision], dict[str, list[LabelRow]]]:
+    """A person's answer on the segment's training and comparison frames (judged, segment_judged) wins over a can the
+    machine accepted at that box (R62): a clean flavour other than the machine's labels it, a mask masks it, on every
+    frame written of the segment. The answers whose box centre lies in one can (its own box on the answer's frame,
+    else its median box) are read together: one clean flavour outweighs masks, two different flavours mask the can.
+    Decisions people made (review answers, reused ones) stay as they are. Returns the decisions with those cans
+    changed, and the answers that changed each can."""
+    out = dict(decisions)
+    changed: dict[str, list[LabelRow]] = {}
+    for t in tracks:
+        d = decisions.get(t.id)
+        if d is None or d.status != "accept" or d.reason != MACHINE_ACCEPT:
+            continue
+        said = [r for r in judged if _holds(t.box_in(r.capture_id) or t.box, r.box)]
+        flavours = {r.sku for r in said if r.kind == "flavour"}
+        if not said or flavours == {d.sku}:
+            continue
+        sku = next(iter(flavours)) if len(flavours) == 1 else None
+        out[t.id] = Decision("accept", sku, PERSON) if sku in class_order else Decision("masked", None, PERSON)
+        changed[t.id] = said
+    return out, changed
+
+
 def write_segment(
     segment: dict,
     frames: list[str],
@@ -208,8 +238,8 @@ def used_audits(
     never appears.
 
     links come from the queue (segment, track, source, label); written maps each segment to its frames written; masked
-    maps each segment to the missed points masked on it (segment_missed) and the judged boxes painted on its frames
-    written (painted_judged)."""
+    maps each segment to the missed points masked on it (segment_missed), the judged boxes painted on its frames
+    written (painted_judged) and the answers that took the place of the machine's decision (people_over_machine)."""
     shaped = {seg for seg, frames in written.items() if frames}
     made_of: dict[str, list[LabelRow]] = {}
     for r in rows:

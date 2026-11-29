@@ -8,8 +8,9 @@ queue            the proposals of a split after reusing people's decisions (trai
 labels           the training segments' proposals, people's decisions reused -> grey-masked frames and YOLO labels
                  (class numbers in --class-order, the order of the weights trained on), the missed points of training
                  and comparison frames masked over their segment, the boxes people judged as cans on those frames
-                 masked over their segment too where no track labels or masks them, and <out>/used_audits.json
-                 {audit_id: labeled_by}
+                 masked over their segment too where no track labels or masks them (and, where the machine accepted
+                 a can there, the person's answer wins), <out>/used_audits.json {audit_id: labeled_by} and
+                 <out>/summary.json (the counts; person_relabelled and person_masked: the cans that answer changed)
 redecide         the decisions of a proposals folder again with another gallery (CPU only): same cans, colours and
                  votes read again -> one file per segment in --out
 gate1            the held-out proposals against the hand-drawn truth, people simulated by the truth (design 5.7)
@@ -54,6 +55,7 @@ from training.store_view.auto_label_gate import failures, simulate
 from training.store_view.auto_label_labels import (
     apply_review,
     painted_judged,
+    people_over_machine,
     segment_judged,
     segment_missed,
     used_audits,
@@ -439,10 +441,12 @@ def _labels(args) -> None:
     scoring, paths, total = read_scoring_frames(args.frames), _paths(args.frames), Counter()
     written: dict[str, list[str]] = {}
     masked: dict[str, list] = {}
+    beaten = Counter()  # cans the machine accepted whose label a person's answer changed (R62)
     for p in props:
-        seg, decisions = segs[p["segment"]], r.decisions[p["segment"]]
+        seg = segs[p["segment"]]
         own_missed = segment_missed(points, seg.get("members", []), scoring)
         judged = segment_judged(rows, seg.get("members", []), scoring)
+        decisions, changed = people_over_machine(p["tracks"], r.decisions[p["segment"]], judged, class_order)
         missed = review.get(p["segment"], {}).get("missed", []) + [[m.x, m.y] for m in own_missed]
         total += write_segment(
             seg,
@@ -457,11 +461,21 @@ def _labels(args) -> None:
             judged=[row.box for row in judged],
         )
         written[seg["id"]] = [cid for cid in p["frames"] if (args.out / "labels" / f"{cid}.txt").is_file()]
-        masked[seg["id"]] = [*own_missed, *painted_judged(judged, written[seg["id"]], p["tracks"], decisions)]
+        answers = [row for said in changed.values() for row in said]
+        masked[seg["id"]] = [*own_missed, *painted_judged(judged, written[seg["id"]], p["tracks"], decisions), *answers]
+        if written[seg["id"]]:
+            beaten.update("person_relabelled" if decisions[t].status == "accept" else "person_masked" for t in changed)
     used = used_audits(r.links, rows, points, review, written, masked)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "used_audits.json").write_text(json.dumps(used, indent=1, sort_keys=True), encoding="utf-8")
-    print(json.dumps({**dict(total), "used_audits": len(used)}))
+    summary = {
+        **dict(total),
+        "person_relabelled": beaten["person_relabelled"],
+        "person_masked": beaten["person_masked"],
+        "used_audits": len(used),
+    }
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True), encoding="utf-8")
+    print(json.dumps(summary))
 
 
 def _clock(text: str) -> time:

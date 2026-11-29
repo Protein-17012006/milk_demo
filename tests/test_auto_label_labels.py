@@ -9,6 +9,7 @@ from training.store_view.auto_label_labels import (
     apply_review,
     frame_labels,
     painted_judged,
+    people_over_machine,
     segment_judged,
     segment_missed,
     used_audits,
@@ -122,6 +123,42 @@ def test_a_box_a_person_judged_is_grey_unless_a_track_labels_or_masks_it():
     assert lines == ["0 0.404297 0.263889 0.027344 0.111111"]
     # covered: the first by the label, the second by the waiting can's mask; a dropped can covers nothing
     assert masks == [(1200, 300, 70, 160), (1405, 305, 60, 150), (1600, 300, 70, 160)]
+
+
+def test_a_persons_answer_beats_a_machine_accepted_can_at_its_box():
+    """R62: on the segment's training and comparison frames a person's answer on a box wins over the machine's
+    accepted can there: a clean flavour labels it, a mask masks it. Decisions people made stay as they are."""
+    places = {f"s-t{i}": (1000 + 200 * i, 300, 70, 160) for i in range(7)}
+    tracks = [can(tid, ["C1"], box=box, median=box) for tid, box in places.items()]
+    machine = Decision("accept", "cheese145", "agree")
+    decisions = {tid: machine for tid in places} | {"s-t1": Decision("accept", "cheese145", "reused:trn:X@1,1")}
+    decisions["s-t6"] = Decision("review", None, "disagree")
+
+    def said(audit, i, kind, sku=None):  # an answer on the box at the place of s-t<i>, on training frame T1
+        x, y, _, _ = places[f"s-t{i}"]
+        return LabelRow(audit, "T1", TS, "ann@x", TS, (x + 5, y + 10, 60, 140), kind, sku)
+
+    rows = [
+        said("TRN-A", 0, "flavour", "hot160"),  # the machine said cheese145: relabelled
+        said("TRN-A", 1, "flavour", "hot160"),  # a reused decision is a person's: left alone
+        said("TRN-A", 2, "flavour", "cheese145"),  # agrees: nothing to change
+        said("CMP-B", 3, "mask"),  # a Right with the name shown, or Out of scope: masked
+        said("TRN-A", 4, "flavour", "hot160"),
+        said("CMP-B", 4, "flavour", "original145"),  # two people disagree: masked
+        said("TRN-A", 5, "flavour", "hot160"),
+        said("CMP-B", 5, "mask"),  # a clean flavour outweighs a mask on the same can
+        said("TRN-A", 6, "flavour", "hot160"),  # not accepted by the machine: the queue and the masks see to it
+    ]
+    out, changed = people_over_machine(tracks, decisions, rows, CLASSES)
+    assert out["s-t0"] == out["s-t5"] == Decision("accept", "hot160", "person")
+    assert out["s-t3"] == out["s-t4"] == Decision("masked", None, "person")
+    assert [out[t] for t in ("s-t1", "s-t2", "s-t6")] == [decisions[t] for t in ("s-t1", "s-t2", "s-t6")]
+    assert sorted(changed) == ["s-t0", "s-t3", "s-t4", "s-t5"]
+    assert changed["s-t4"] == rows[4:6]
+    assert decisions["s-t0"] == machine  # the input is not changed
+    lines, masks = frame_labels("C1", tracks, out, CLASSES, [], judged=[r.box for r in rows])
+    assert sorted(line.split()[0] for line in lines) == ["0", "0", "1", "1"]  # s-t1, s-t2 cheese; s-t0, s-t5 hot
+    assert (1600, 300, 70, 160) in masks and (1800, 300, 70, 160) in masks
 
 
 def test_the_cans_people_judged_on_a_segments_training_and_comparison_frames():

@@ -567,6 +567,35 @@ def test_used_audits_name_a_judged_box_painted_on_another_frame(tmp_path):
     assert json.loads((out / "used_audits.json").read_text()) == {"TRN-CAM-S01-A-20261124-10": "ann@x"}
 
 
+def test_a_persons_flavour_on_a_training_frame_beats_the_machines_on_every_frame_of_the_segment(tmp_path):
+    """R62 (T5-d): the machine accepted both cans as cheese145; on T1 (a training frame of the segment, not written)
+    ann picked hot160 blind for the first and bob gave Out of scope on the second. The first is hot160 on every frame
+    written, the second grey; summary.json counts both, and their audits count as used."""
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1", "A2"], image=np.full((200, 200, 3), 255, np.uint8))
+    first, second = (20, 20, 40, 80), (120, 20, 40, 80)
+    accepted = ["accept", "cheese145", "agree"]
+    write_proposal(props, "seg-1", ["A1", "A2"], [(first, None, accepted), (second, None, accepted)])
+    ts = "2026-11-24T10:00:00+07:00"
+    rows = [
+        LabelRow("TRN-CAM-S01-A-20261124-10", "T1", ts, "ann@x", ts, first, "flavour", "hot160"),
+        LabelRow("TRN-CAM-S01-A-20261124-11", "T1", ts, "bob@x", ts, second, "mask", None),
+    ]
+    save_rows(tmp_path / "rows.json", rows)
+    out = run_labels(
+        tmp_path, frames, props, [day_segment("seg-1", ["T1", "A1", "A2"])], "--rows", str(tmp_path / "rows.json")
+    )
+    for cid in ("A1", "A2"):
+        assert (out / "labels" / f"{cid}.txt").read_text() == "3 0.200000 0.300000 0.200000 0.400000\n"  # hot160
+        assert abs(int(cv2.imread(str(out / "images" / f"{cid}.jpg"))[60, 140, 0]) - 127) <= 4
+    summary = json.loads((out / "summary.json").read_text())
+    assert (summary["person_relabelled"], summary["person_masked"], summary["written"]) == (1, 1, 2)
+    assert json.loads((out / "used_audits.json").read_text()) == {
+        "TRN-CAM-S01-A-20261124-10": "ann@x",
+        "TRN-CAM-S01-A-20261124-11": "bob@x",
+    }
+
+
 def propose_setup(tmp_path, n=3):
     frames = tmp_path / "frames" / "2026-11-24"
     frames.mkdir(parents=True)

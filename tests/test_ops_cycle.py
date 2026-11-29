@@ -663,6 +663,7 @@ def test_the_run_record_gathers_inputs_and_numbers(tmp_path):
         ("gate.json", gate),
         ("dataset/README.json", readme),
         ("labels/used_audits.json", used),
+        ("labels/summary.json", {"written": 40, "person_relabelled": 2, "person_masked": 1, "used_audits": 4}),
         ("rows2.json", rows),
         ("missed2.json", [{"x": 1}, {"x": 2}]),
         ("pushed.json", PUSHED),
@@ -687,6 +688,7 @@ def test_the_run_record_gathers_inputs_and_numbers(tmp_path):
     labels = record["labels"]
     assert labels["by_kind"] == {"flavour": 3, "mask": 1} and labels["by_class"] == {"cheese145": 1, "hot160": 2}
     assert labels["by_source"] == {"REV": 1, "TRN": 3} and labels["missed_points"] == 2
+    assert (record["labels_written"]["person_relabelled"], record["labels_written"]["person_masked"]) == (2, 1)
     assert record["segments"]["dropped_days"] == ["20261128"]
     assert record["segments"]["days"]["20261130"] == {"inside_share": 0.97, "usable": True, "segments": 3}
     assert record["review"]["answered"] == ["REV-a"] and record["review"]["cutoff"] == state.cutoff

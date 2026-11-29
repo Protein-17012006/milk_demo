@@ -873,6 +873,7 @@ def write_run_record(layout: Layout, state: RunState, commit: str) -> Path:
             "answered": answered,
         }
     for key, name in (
+        ("labels_written", "labels/summary.json"),  # with the cans a person's answer took from the machine (R62)
         ("dataset", "dataset/README.json"),
         ("data_check", "dataset/check.json"),
         ("train", "train/train.json"),
