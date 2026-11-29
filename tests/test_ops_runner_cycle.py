@@ -523,3 +523,63 @@ def test_main_defaults_the_audits_and_corrections_table_names():
     args = runner_module.parse_args(["--root", "C:/D", "--camera", CAMERA, "--store-code", "S01"])
     assert args.audits_table == "milk-backend-development-audits"
     assert args.corrections_table == "milk-backend-development-corrections"
+
+
+def test_a_run_without_used_audits_is_recorded_once_and_the_loop_goes_on(world):
+    w = world
+    make_fed_back_case(w)
+    (w.layout.runs / RUN / "labels" / "used_audits.json").unlink()
+    assert w.runner.tick() == [("mark_fed_back", "v2")]
+    said = json.loads((w.layout.runs / RUN / "fed_back.json").read_text(encoding="utf-8"))
+    assert "used_audits.json" in said["error"]
+    assert read_run(w.layout, RUN).fed_back_at
+    assert "mark_fed_back" not in [s[0] for s in w.runner.tick()]  # the loop goes on to its other steps
+    assert correction(w, "c1")["fed_back_to_model"] is False
+
+
+class FakePopen:
+    """Records each try; `fail` says which tries (by index) raise what."""
+
+    def __init__(self, fail=()):
+        self.tries, self.fail = [], list(fail)
+
+    def __call__(self, argv, **kwargs):
+        self.tries.append(kwargs["creationflags"])
+        if len(self.tries) <= len(self.fail) and self.fail[len(self.tries) - 1]:
+            raise self.fail[len(self.tries) - 1]
+
+
+def launch_with(monkeypatch, tmp_path, popen):
+    monkeypatch.setattr(runner_module.subprocess, "Popen", popen)
+    for name, value in (
+        ("DETACHED_PROCESS", 1),
+        ("CREATE_NEW_PROCESS_GROUP", 2),
+        ("IDLE_PRIORITY_CLASS", 4),
+        ("CREATE_BREAKAWAY_FROM_JOB", 8),
+    ):
+        monkeypatch.setattr(runner_module.subprocess, name, value, raising=False)
+    argv = ["py", "-m", "ops.cycle", "--root", str(tmp_path), "--camera", CAMERA, "--run", RUN, "--stage", "1"]
+    runner_module.launch_detached(argv, tmp_path)
+
+
+def test_a_stage_is_launched_away_from_the_tasks_job(monkeypatch, tmp_path, caplog):
+    popen = FakePopen()
+    with caplog.at_level("INFO", logger="ops.runner"):
+        launch_with(monkeypatch, tmp_path, popen)
+    assert popen.tries == [1 | 2 | 4 | 8]
+    assert "outside the task's job" in caplog.text
+
+
+def test_a_refused_breakaway_is_tried_again_without_it(monkeypatch, tmp_path, caplog):
+    popen = FakePopen(fail=[PermissionError(13, "Access is denied")])
+    with caplog.at_level("INFO", logger="ops.runner"):
+        launch_with(monkeypatch, tmp_path, popen)
+    assert popen.tries == [1 | 2 | 4 | 8, 1 | 2 | 4]
+    assert "refused breakaway" in caplog.text and "inside the task's job" in caplog.text
+
+
+def test_any_other_launch_error_is_raised(monkeypatch, tmp_path):
+    popen = FakePopen(fail=[FileNotFoundError(2, "no python")])
+    with pytest.raises(FileNotFoundError):
+        launch_with(monkeypatch, tmp_path, popen)
+    assert len(popen.tries) == 1

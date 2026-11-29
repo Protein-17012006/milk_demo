@@ -505,9 +505,11 @@ class Runner:
         row = _plain(self.table.get_item(Key=self._key(release_id)).get("Item") or {})
         run = self._own_run(row["training_run"])
         run_dir = self._layout.runs / run.id
-        used = json.loads((run_dir / "labels" / "used_audits.json").read_text(encoding="utf-8"))
         try:
+            used = json.loads((run_dir / "labels" / "used_audits.json").read_text(encoding="utf-8"))
             result: dict = {"marked": self._mark_corrections(set(used), release_id)}
+        except (OSError, ValueError) as exc:  # no list of the frames it used: nothing to mark, said once (R51)
+            result = {"error": f"used_audits.json not readable: {exc}"[:300]}
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") != "AccessDeniedException":
                 raise
@@ -560,8 +562,22 @@ def launch_detached(argv: list[str], cwd: Path) -> None:
     flags = sum(
         getattr(subprocess, name, 0) for name in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "IDLE_PRIORITY_CLASS")
     )
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
     with open(log_path, "ab") as out:
-        subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, creationflags=flags)
+        # Away from the scheduled task's job first, so a milk-ops restart (a deploy) does not kill a running stage (R52)
+        for extra in (breakaway, 0) if breakaway else (0,):
+            try:
+                subprocess.Popen(
+                    argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, creationflags=flags | extra
+                )
+            except OSError as exc:
+                refused = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) == 5
+                if not (extra and refused):  # only a refused breakaway is tried again, without it
+                    raise
+                log.warning("stage launch: Windows refused breakaway from the job (%s); launching inside it", exc)
+                continue
+            log.info("stage launched %s the task's job: %s", "outside" if extra else "inside", " ".join(argv[-4:]))
+            return
 
 
 def restart_worker_task() -> None:
