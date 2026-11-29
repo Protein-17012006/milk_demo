@@ -449,6 +449,26 @@ def test_push_skips_a_segment_whose_frame_is_nowhere(tmp_path):
     assert "Item" not in table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})
 
 
+def s3_answering(s3, copy=None, put=None):
+    """The moto client, but copy_object or put_object answers with the given error code instead."""
+
+    class Answering:
+        def copy_object(self, **kwargs):
+            if copy:
+                raise ClientError({"Error": {"Code": copy, "Message": "no"}}, "CopyObject")
+            return s3.copy_object(**kwargs)
+
+        def put_object(self, **kwargs):
+            if put:
+                raise ClientError({"Error": {"Code": put, "Message": "no"}}, "PutObject")
+            return s3.put_object(**kwargs)
+
+        def __getattr__(self, name):
+            return getattr(s3, name)
+
+    return Answering()
+
+
 @mock_aws
 def test_push_raises_any_other_copy_error(tmp_path):
     s3 = boto3.client("s3", region_name=REGION)
@@ -458,13 +478,39 @@ def test_push_raises_any_other_copy_error(tmp_path):
     props = tmp_path / "props"
     write_proposal(props, proposal(), DECISIONS)
     (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
-
-    class Refusing:
-        def copy_object(self, **kwargs):
-            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "CopyObject")
-
-        def __getattr__(self, name):
-            return getattr(s3, name)
-
     with pytest.raises(ClientError):
-        run_push(tmp_path, frames, props, Refusing(), ddb)
+        run_push(tmp_path, frames, props, s3_answering(s3, copy="InternalError"), ddb)
+
+
+@pytest.mark.parametrize("refused", ["AccessDenied", "403"])
+@mock_aws
+def test_push_uploads_the_harvested_copy_when_the_hub_copy_is_refused(tmp_path, refused):
+    """R68: without s3:ListBucket on the hub bucket, S3 answers a copy of a missing key with 403, not 404."""
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    table = audits_table(ddb)
+    frames = hub_frames(tmp_path, s3, FRAMES)
+    props = tmp_path / "props"
+    write_proposal(props, proposal(), DECISIONS)
+    (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
+    pushed = run_push(tmp_path, frames, props, s3_answering(s3, copy=refused), ddb)
+    assert pushed == {"created": ["REV-CAM-S01-A-s"], "audits": ["REV-CAM-S01-A-s"], "skipped": []}
+    item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]
+    stored = s3.get_object(Bucket="analytics", Key=item["image_key"])
+    assert stored["Body"].read() == (frames / "2026-11-24" / "F2.jpg").read_bytes()
+    assert stored["ContentType"] == "image/jpeg"
+
+
+@mock_aws
+def test_push_raises_when_the_upload_of_the_harvested_copy_is_refused_too(tmp_path):
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    table = audits_table(ddb)
+    frames = hub_frames(tmp_path, s3, FRAMES)
+    props = tmp_path / "props"
+    write_proposal(props, proposal(), DECISIONS)
+    (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
+    with pytest.raises(ClientError) as refused:
+        run_push(tmp_path, frames, props, s3_answering(s3, copy="AccessDenied", put="AccessDenied"), ddb)
+    assert refused.value.operation_name == "PutObject"
+    assert "Item" not in table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})

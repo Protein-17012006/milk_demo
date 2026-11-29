@@ -212,17 +212,21 @@ def _manifest(frames_dir: Path) -> dict[str, dict]:
     return {r["capture_id"]: r for r in rows}
 
 
+COPY_FALLBACK = ("404", "NoSuchKey", "403", "AccessDenied")  # S3 says 403 for a missing key without s3:ListBucket
+
+
 def _put_frame(s3, row: dict, frames_dir: Path, bucket: str, key: str) -> bool:
     """The review frame into the analytics bucket: copied from where the manifest says it is, else, once the hub has
-    dropped it (it keeps frames 30 days), the copy harvest kept (`path` in the camera folder: the same bytes). False
-    when neither exists; any other error of the copy is raised."""
+    dropped it (it keeps frames 30 days), the copy harvest kept (`path` in the camera folder: the same bytes). S3
+    answers that copy 404, or 403 when the caller may not list the hub bucket (R68). False when neither exists; any
+    other error of the copy is raised, and so is a refused upload of the harvested copy."""
     from botocore.exceptions import ClientError
 
     try:
         s3.copy_object(Bucket=bucket, Key=key, CopySource={"Bucket": row["bucket"], "Key": row["image_key"]})
         return True
     except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey"):
+        if exc.response.get("Error", {}).get("Code") not in COPY_FALLBACK:
             raise
     kept = Path(frames_dir) / row["path"] if row.get("path") else None
     if kept is None or not kept.is_file():
