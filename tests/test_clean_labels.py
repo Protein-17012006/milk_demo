@@ -1,0 +1,168 @@
+import json
+from dataclasses import replace
+
+from training.store_view.clean_labels import (
+    LabelRow,
+    MissedPoint,
+    answer_kind,
+    count_flavour_rows,
+    gallery_rows,
+    label_rows,
+    load_points,
+    load_rows,
+    look_alikes_of,
+    main,
+    missed_points,
+    save_points,
+    save_rows,
+)
+
+SLIDE = frozenset({"original145", "sourcream150", "cheese145", "hot160"})
+CHEESE_BOX = {"box_id": 1, "sku_id": "cheese145", "box": [10, 20, 30, 40]}
+TS = "2026-11-30T09:00:00+07:00"
+
+
+def audit(prefix="TRN-", verdict=None, box=CHEESE_BOX, status="done", by="bob@x", missed=None, at=TS):
+    return {
+        "audit_id": f"{prefix}001",
+        "status": status,
+        "capture_id": "CAP-1",
+        "capture_timestamp": TS,
+        "labeled_by": by,
+        "labeled_at": at,
+        "ai_boxes_json": json.dumps([box]),
+        "verdicts_json": json.dumps([dict({"box_id": box["box_id"]}, **verdict)] if verdict else []),
+        "missed_json": json.dumps(missed or []),
+    }
+
+
+def test_a_blind_pick_teaches_its_flavour():
+    assert answer_kind({"verdict": "correct", "blind": True}, CHEESE_BOX, SLIDE) == ("flavour", "cheese145")
+    assert answer_kind({"verdict": "wrong_sku", "true_sku_id": "original145", "blind": True}, CHEESE_BOX, SLIDE) == (
+        "flavour",
+        "original145",
+    )
+
+
+def test_a_right_given_while_the_name_was_shown_only_marks_a_can():
+    assert answer_kind({"verdict": "correct"}, CHEESE_BOX, SLIDE) == ("mask", None)
+
+
+def test_a_wrong_sku_before_blind_labels_teaches_the_corrected_flavour():
+    assert answer_kind({"verdict": "wrong_sku", "true_sku_id": "original145"}, CHEESE_BOX, SLIDE) == (
+        "flavour",
+        "original145",
+    )
+
+
+def test_a_question_mark_box_teaches_the_pick():
+    box = {"box_id": 2, "sku_id": None, "needs_flavour": True, "box": [1, 2, 3, 4]}
+    assert answer_kind({"verdict": "wrong_sku", "true_sku_id": "hot160"}, box, SLIDE) == ("flavour", "hot160")
+
+
+def test_products_without_look_alikes_always_teach():
+    th = {"box_id": 3, "sku_id": "TMP-MLK-TH-00", "box": [1, 2, 3, 4]}
+    assert answer_kind({"verdict": "correct"}, th, SLIDE) == ("flavour", "TMP-MLK-TH-00")
+
+
+def test_not_product_is_background_and_out_of_scope_is_a_mask():
+    assert answer_kind({"verdict": "not_product"}, CHEESE_BOX, SLIDE) == ("background", None)
+    assert answer_kind({"verdict": "out_of_scope"}, CHEESE_BOX, SLIDE) == ("mask", None)
+
+
+def test_missing_sku_is_skipped():
+    nobox = {"box_id": 4, "sku_id": None, "box": [1, 2, 3, 4]}
+    assert answer_kind({"verdict": "correct", "blind": True}, nobox, SLIDE) == ("skip", None)
+    assert answer_kind({"verdict": "wrong_sku"}, CHEESE_BOX, SLIDE) == ("skip", None)
+    assert answer_kind({"verdict": "something"}, CHEESE_BOX, SLIDE) == ("skip", None)
+
+
+def test_scoring_frames_and_check_sheets_never_give_rows():
+    blind = {"verdict": "correct", "blind": True}
+    missed = [{"sku_id": None, "x": 5, "y": 6}]
+    audits = [audit("AUD-", blind, missed=missed), audit("CHK-", blind, missed=missed)]
+    assert label_rows(audits, SLIDE) == []
+    assert missed_points(audits) == []
+
+
+def test_pending_audits_give_no_rows():
+    assert label_rows([audit(verdict={"verdict": "correct", "blind": True}, status="pending")], SLIDE) == []
+
+
+def test_rows_carry_the_audit_fields_for_each_teaching_prefix():
+    for prefix in ("TRN-", "REV-", "CMP-"):
+        rows = label_rows([audit(prefix, {"verdict": "correct", "blind": True})], SLIDE)
+        assert rows == [LabelRow(f"{prefix}001", "CAP-1", TS, "bob@x", TS, (10, 20, 30, 40), "flavour", "cheese145")]
+
+
+def test_a_held_labeller_flavour_becomes_a_mask():
+    blind = {"verdict": "correct", "blind": True}
+    row = label_rows([audit(verdict=blind, by="ann@x")], SLIDE, held=frozenset({"ann@x"}))[0]
+    assert (row.kind, row.sku) == ("mask", None)
+    th = {"box_id": 3, "sku_id": "TMP-MLK-TH-00", "box": [1, 2, 3, 4]}
+    row = label_rows([audit(verdict={"verdict": "correct"}, box=th, by="ann@x")], SLIDE, held=frozenset({"ann@x"}))[0]
+    assert (row.kind, row.sku) == ("flavour", "TMP-MLK-TH-00")
+
+
+def test_missed_points_come_from_teaching_frames_only():
+    missed = [{"sku_id": None, "look_alikes": ["cheese145", "hot160"], "x": 5, "y": 6}]
+    assert missed_points([audit("TRN-", missed=missed)]) == [MissedPoint("TRN-001", "CAP-1", TS, "bob@x", 5, 6)]
+    assert missed_points([audit("AUD-", missed=missed)]) == []
+
+
+def _flavour(day, hour):
+    ts = f"{day}T{hour}:00:00+07:00"
+    return LabelRow("TRN-1", "CAP-1", ts, "bob@x", ts, (1, 2, 3, 4), "flavour", "cheese145")
+
+
+def test_count_flavour_rows_counts_only_new_rows_off_held_out_days():
+    rows = [_flavour("2026-11-30", "09"), _flavour("2026-11-30", "11"), _flavour("2026-12-01", "11")]
+
+    def is_holdout(day):
+        return day == "2026-12-01"
+
+    assert count_flavour_rows(rows, "2026-11-30T10:00:00+07:00", is_holdout) == 1
+    assert count_flavour_rows(rows, None, is_holdout) == 2
+    other_zone = replace(rows[0], labeled_at="2026-11-30T04:00:00+00:00")  # 11:00 ICT, after 10:00 ICT
+    assert count_flavour_rows([other_zone], "2026-11-30T10:00:00+07:00", is_holdout) == 1
+    assert count_flavour_rows([replace(rows[0], labeled_at="")], "2026-11-30T10:00:00+07:00", is_holdout) == 0
+    assert count_flavour_rows([replace(rows[0], labeled_at="")], None, is_holdout) == 1
+    assert count_flavour_rows([replace(rows[0], kind="mask", sku=None)], None, is_holdout) == 0
+
+
+def test_gallery_rows_keep_flavours_and_background_only():
+    f = _flavour("2026-11-30", "09")
+    bg = replace(f, kind="background", sku=None)
+    mask = replace(f, kind="mask", sku=None)
+    assert gallery_rows([f, bg, mask]) == [
+        ("CAP-1", [1, 2, 3, 4], "cheese145", f.capture_timestamp),
+        ("CAP-1", [1, 2, 3, 4], "none", f.capture_timestamp),
+    ]
+
+
+def test_look_alikes_of_needs_two_classes():
+    cfg = {"groups": {"slide": {"classes": ["a", "b"]}, "th": {"classes": ["th_true_milk"]}}}
+    assert look_alikes_of(cfg, "slide") == frozenset({"a", "b"})
+    assert look_alikes_of(cfg, "th") == frozenset()
+    assert look_alikes_of(cfg, "nope") == frozenset()
+
+
+def test_save_and_load_roundtrip(tmp_path):
+    rows = [_flavour("2026-11-30", "09")]
+    pts = [MissedPoint("TRN-1", "CAP-1", TS, "bob@x", 5.0, 6.5)]
+    save_rows(tmp_path / "r.json", rows)
+    save_points(tmp_path / "m.json", pts)
+    assert load_rows(tmp_path / "r.json") == rows
+    assert load_points(tmp_path / "m.json") == pts
+
+
+def test_cli_writes_rows_and_points(tmp_path):
+    missed = [{"sku_id": None, "x": 5, "y": 6}]
+    a = audit(verdict={"verdict": "correct", "blind": True}, by="ann@x", missed=missed)
+    (tmp_path / "a.json").write_text(json.dumps([a]))
+    (tmp_path / "c.json").write_text(json.dumps({"groups": {"slide": {"classes": sorted(SLIDE)}}}))
+    args = ["--audits", str(tmp_path / "a.json"), "--config", str(tmp_path / "c.json"), "--group", "slide"]
+    args += ["--out-rows", str(tmp_path / "r.json"), "--out-missed", str(tmp_path / "m.json"), "--held", "ann@x,b@y"]
+    assert main(args) == 0
+    assert [r.kind for r in load_rows(tmp_path / "r.json")] == ["mask"]
+    assert len(load_points(tmp_path / "m.json")) == 1
