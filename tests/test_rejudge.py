@@ -101,6 +101,19 @@ def test_dry_run_changes_nothing(table, capsys):
     assert "1 " in out
 
 
+def test_dry_run_lists_each_frame_with_its_time_and_the_answers_it_loses(table, capsys):
+    """R65 (T16-a): the owner's second OK needs to see what each frame loses, not ids alone."""
+    table.put_item(Item=audit("TRN-1", capture_timestamp="2026-11-26T10:15:00+07:00"))
+    two = [{"box_id": "b1", "verdict": "correct"}, {"box_id": "b2", "verdict": "correct"}]
+    table.put_item(Item=audit("CMP-2", verdicts=two))  # no capture time on the row
+    config = {"groups": {"slide": {"classes": sorted(LOOK)}}}
+    assert run(table, CAMERA, config, "slide", do_apply=False, now=NOW) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "CMP-2  ?  remove b1 cheese145, b2 original145; keep 0" in lines
+    assert "TRN-1  2026-11-26T10:15:00+07:00  remove b1 cheese145; keep 4" in lines
+    assert "2 frames of 2 audits need a blind answer again" in lines
+
+
 def test_apply_keeps_the_old_answers_and_reopens_the_frame(table):
     table.put_item(Item=audit("TRN-1"))
     reopened, skipped = apply(table, STORE, ["TRN-1"], NOW, LOOK)

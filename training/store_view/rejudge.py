@@ -1,9 +1,10 @@
 """Reopen old teaching frames whose look-alike Slide answers followed the model's name, so people answer them blind.
 
 Before blind labels the labeller showed the model's suggested flavour and people confirmed it, so a non-blind Right on a
-look-alike box only masks (clean_labels.answer_kind). Without --apply this only lists those frames and counts them.
-With --apply each frame is reopened (status pending) with its old answers kept in verdicts_before_blind_json and the
-re-judged answers taken out of verdicts_json, in one conditional write.
+look-alike box only masks (clean_labels.answer_kind). Without --apply this only lists those frames (each with its
+capture time, the answers to be taken out with the SKU suggested on their box, and how many answers it keeps) and
+counts them. With --apply each frame is reopened (status pending) with its old answers kept in
+verdicts_before_blind_json and the re-judged answers taken out of verdicts_json, in one conditional write.
 
     python -m training.store_view.rejudge --camera CAM-S01-A --config training/store_view/cameras/CAM-S01-A.json \
         --profile default [--apply]
@@ -45,6 +46,18 @@ def needs_rejudge(audit: dict, look_alikes: frozenset[str]) -> bool:
 
 def plan(audits: list[dict], look_alikes: frozenset[str]) -> list[str]:
     return sorted(a["audit_id"] for a in audits if needs_rejudge(a, look_alikes))
+
+
+def describe(audit: dict, look_alikes: frozenset[str]) -> str:
+    """One frame of the list for the owner's OK (R65): its capture time, the answers taken out (box id and the
+    suggested SKU the person followed) and how many answers it keeps."""
+    boxes = {b.get("box_id"): b for b in json.loads(audit.get("ai_boxes_json") or "[]")}
+    verdicts = json.loads(audit.get("verdicts_json") or "[]")
+    drop = _rejudged(audit, look_alikes)
+    removed = [f"{v.get('box_id')} {boxes[v.get('box_id')].get('sku_id')}" for v in verdicts if v.get("box_id") in drop]
+    kept = sum(1 for v in verdicts if v.get("box_id") not in drop)
+    when = audit.get("capture_timestamp") or "?"
+    return f"{audit['audit_id']}  {when}  remove {', '.join(removed)}; keep {kept}"
 
 
 def apply(
@@ -91,8 +104,9 @@ def run(table, camera: str, config: dict, group: str, do_apply: bool, now: str) 
     audits = scan_audits(table, camera)
     look = look_alikes_of(config, group)
     ids = plan(audits, look)
+    by_id = {a["audit_id"]: a for a in audits}
     for audit_id in ids:
-        print(audit_id)
+        print(describe(by_id[audit_id], look))
     print(f"{len(ids)} frames of {len(audits)} audits need a blind answer again")
     if not do_apply:
         print("dry run: nothing written (use --apply)")
