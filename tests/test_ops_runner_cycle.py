@@ -342,6 +342,43 @@ def test_fed_back_without_permission_is_recorded_once(world):
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("code", ["ResourceNotFoundException", "ValidationException"])
+def test_fed_back_with_a_lasting_error_is_recorded_once(world, code):
+    """R60: an error that will not go by itself (no such table, a request the table refuses) is said once, like a
+    refusal; else, ahead of every other step, it would stall the whole loop."""
+    w = world
+    make_fed_back_case(w, with_corrections=False)
+    calls = []
+
+    class Lasting:
+        def scan(self, **kwargs):
+            calls.append(kwargs)
+            raise ClientError({"Error": {"Code": code, "Message": "no"}}, "Scan")
+
+    w.runner.corrections_table = Lasting()
+    assert w.runner.tick() == [("mark_fed_back", "v2")]
+    assert json.loads((w.layout.runs / RUN / "fed_back.json").read_text(encoding="utf-8")) == {"error": code}
+    assert read_run(w.layout, RUN).fed_back_at
+    w.runner.tick()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("code", ["ProvisionedThroughputExceededException", "InternalServerError"])
+def test_fed_back_with_a_passing_error_is_tried_again(world, code):
+    w = world
+    make_fed_back_case(w)
+
+    class Passing:
+        def scan(self, **kwargs):
+            raise ClientError({"Error": {"Code": code, "Message": "later"}}, "Scan")
+
+    w.runner.corrections_table = Passing()
+    assert w.runner.tick() == []
+    assert not (w.layout.runs / RUN / "fed_back.json").exists() and not read_run(w.layout, RUN).fed_back_at
+    w.runner.corrections_table = w.tables.corrections
+    assert w.runner.tick() == [("mark_fed_back", "v2")]
+
+
 def test_the_training_summary_is_copied_to_the_state_row(world):
     w = world
     w.clock.now = DAY

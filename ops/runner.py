@@ -48,6 +48,7 @@ NightReader = Callable[[str, str | None], list[dict]]
 Launch = Callable[[list[str], Path], None]
 RUNNING = ("stage1_running", "stage2_running")
 FINISHED = ("done", "failed")
+LASTING_ERRORS = ("ResourceNotFoundException", "ValidationException")  # mark_fed_back says them once (R60)
 
 
 def _plain(value):
@@ -526,12 +527,16 @@ class Runner:
         except (OSError, ValueError) as exc:  # no list of the frames it used: nothing to mark, said once (R51)
             result = {"error": f"used_audits.json not readable: {exc}"[:300]}
         else:
-            try:  # an AWS error other than a refusal (a timeout, say) propagates: the step runs again next turn
+            try:  # a passing AWS error (throttling, a 5xx, a timeout) propagates: the step runs again next turn
                 result = {"marked": self._mark_corrections(set(used), release_id)}
             except ClientError as exc:
-                if exc.response.get("Error", {}).get("Code") != "AccessDeniedException":
+                code = exc.response.get("Error", {}).get("Code")
+                if code == "AccessDeniedException":
+                    result = {"error": "not permitted"}
+                elif code in LASTING_ERRORS:  # retried, it would stall every step after it (R60)
+                    result = {"error": code}
+                else:
                     raise
-                result = {"error": "not permitted"}
         path = run_dir / "fed_back.json"
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(result), encoding="utf-8")
