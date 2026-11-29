@@ -84,6 +84,16 @@ def test_review_boxes_show_accepted_cans_with_their_flavour_and_review_cans_with
     assert verdicts == [{"box_id": 1, "verdict": "correct"}]
 
 
+def test_a_question_box_offers_the_groups_flavours():
+    """R65 (the review's Minor 7): the backend gives a "?" box the look-alikes of the names it was drawn with, and a
+    review box has none, so without its own list the labeller would show no quick picks."""
+    picks = ["cheese145", "hot160", "original145", "sourcream150"]
+    boxes, _ = review_boxes(proposal(), DECISIONS, ["s-t1"], "F2", picks)
+    asked = next(b for b in boxes if b.get("needs_flavour"))
+    assert asked["look_alikes"] == picks
+    assert "look_alikes" not in next(b for b in boxes if not b.get("needs_flavour"))  # the backend names those
+
+
 def test_a_can_not_seen_in_the_chosen_frame_gets_no_box():
     boxes, _ = review_boxes(proposal(), DECISIONS, ["s-t1"], "F1")
     assert [b["track_id"] for b in boxes] == ["s-t0"]
@@ -323,6 +333,8 @@ def test_push_writes_one_pending_review_audit_per_queued_segment_and_never_twice
     assert run() == {"created": ["REV-CAM-S01-A-s"], "audits": ["REV-CAM-S01-A-s"], "skipped": []}
     item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]
     assert item["status"] == "pending" and item["capture_id"] == "F2"
+    asked = [b for b in json.loads(item["ai_boxes_json"]) if b.get("needs_flavour")]
+    assert [b["look_alikes"] for b in asked] == [sorted(SLIDE)]  # the config's classes, in its order
     s3.head_object(Bucket="analytics", Key=item["image_key"])
     assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"], "skipped": []}
     table.update_item(

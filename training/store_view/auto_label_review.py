@@ -2,11 +2,14 @@
 decisions back as the review file that `auto_label_run labels --review` reads.
 
 A segment the queue (`queue.json`) lists gets one review frame: the frame of the segment that shows most of its cans
-to review. Its boxes are the cans a person must decide (needs_flavour: no flavour shown, no Right offered) and the cans
-already accepted, by the machine or by reuse (their flavour shown and pre-filled Right, so a person corrects only what
-is wrong). Cans waiting on another segment's frame and cans already masked get no box. At most REVIEW_CAP segments get
-a frame each run, never one that already has a review frame (part 4 spec 5.3 step 7). The answers are read for one
-product group (--config, --group): only those that teach a flavour of the group give a flavour.
+to review. Its boxes are the cans a person must decide (needs_flavour, a "?" box: no flavour shown, no Right offered,
+the group's flavours to pick from) and the cans already accepted, by the machine or by reuse. Those are stored with
+their flavour and a Right, but with blind labels the labeller shows a look-alike can without its name and leaves out a
+Right given without it (backend blind_labels: serve_boxes, serve_verdicts), so a person picks the flavour of every
+Slide can and that answer wins over the machine's (part 4 spec 5.5: no pre-filled Right). Cans waiting on another
+segment's frame and cans already masked get no box. At most REVIEW_CAP segments get a frame each run, never one that
+already has a review frame (part 4 spec 5.3 step 7). The answers are read for one product group (--config, --group):
+only those that teach a flavour of the group give a flavour.
 
     python -m training.store_view.auto_label_review push --proposals P --frames F --truth T --segments S ^
         --config C [--group slide] [--rows rows.json] [--review review.json] --camera CAM-S01-A ^
@@ -49,6 +52,13 @@ def group_of(config: Path, group: str) -> tuple[frozenset[str], frozenset[str]]:
     if not classes:
         raise ValueError(f"{config}: group {group!r} has no classes")
     return classes, look_alikes_of(cfg, group)
+
+
+def group_choices(config: Path, group: str) -> list[str]:
+    """The flavours a "?" box of the group offers, in the camera config's order; none when the group has no
+    look-alikes (one class: nothing to pick between)."""
+    cfg = json.loads(Path(config).read_text(encoding="utf-8"))
+    return sorted(look_alikes_of(cfg, group), key=list(cfg["groups"][group]["classes"]).index)
 
 
 def group_review(review: dict, classes: frozenset[str]) -> dict:
@@ -102,9 +112,11 @@ def pick_frame(proposal: dict, track_ids: list[str]) -> str:
 
 
 def review_boxes(
-    proposal: dict, decisions: dict[str, Decision], track_ids: list[str], frame: str
+    proposal: dict, decisions: dict[str, Decision], track_ids: list[str], frame: str, look_alikes: list[str] = ()
 ) -> tuple[list[dict], list[dict]]:
-    """The boxes of the review frame and the pre-filled verdicts (Right on each accepted can)."""
+    """The boxes of the review frame and the stored verdicts (a Right on each accepted can; the labeller does not show
+    it on a look-alike can, see the module text). A "?" box carries `look_alikes`, the flavours to pick from: the
+    backend finds a "?" box's choices from the names it was drawn with, and a review box has none (R65)."""
     boxes: list[dict] = []
     verdicts: list[dict] = []
     for t in proposal["tracks"]:
@@ -114,16 +126,11 @@ def review_boxes(
         box = [int(round(v)) for v in own]
         d = decisions.get(t.id)
         if t.id in track_ids:
-            boxes.append(
-                {
-                    "box_id": len(boxes) + 1,
-                    "track_id": t.id,
-                    "sku_id": None,
-                    "conf": 0.0,
-                    "box": box,
-                    "needs_flavour": True,
-                }
-            )
+            asked = {"box_id": len(boxes) + 1, "track_id": t.id, "sku_id": None, "conf": 0.0, "box": box}
+            asked["needs_flavour"] = True
+            if look_alikes:
+                asked["look_alikes"] = list(look_alikes)
+            boxes.append(asked)
         elif d is not None and d.status == "accept":
             boxes.append({"box_id": len(boxes) + 1, "track_id": t.id, "sku_id": d.sku, "conf": 1.0, "box": box})
             verdicts.append({"box_id": len(boxes), "verdict": "correct"})
@@ -138,9 +145,10 @@ def review_item(
     manifest_row: dict,
     image_key: str,
     model_version: str,
+    look_alikes: list[str] = (),
 ) -> dict:
     """The pending audit row of one segment's review frame, shaped like the ingest's sampled frames."""
-    boxes, verdicts = review_boxes(proposal, decisions, track_ids, manifest_row["capture_id"])
+    boxes, verdicts = review_boxes(proposal, decisions, track_ids, manifest_row["capture_id"], look_alikes)
     return {
         "store_id": STORE_ID,
         "audit_id": audit_id(camera, proposal["segment"]),
@@ -260,6 +268,7 @@ def push(
     listed = list(props.values())
     decided = queue(listed, reuse_precedents(truth, segments, frames_dir, clean, listed, answered), REUSE_MIN_SIM)
     manifest, scoring = _manifest(frames_dir), read_scoring_frames(frames_dir)
+    choices = group_choices(config, group)
     table = ddb.Table(table_name)
     created, audits, skipped = [], [], []
     for seg, track_ids in json.loads(Path(queue_json).read_text(encoding="utf-8")).items():
@@ -271,7 +280,7 @@ def push(
         if not _put_frame(s3, row, frames_dir, analytics_bucket, key):
             skipped.append(seg)
             continue
-        item = review_item(props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version)
+        item = review_item(props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version, choices)
         try:
             table.put_item(Item=item, ConditionExpression="attribute_not_exists(audit_id)")
             created.append(item["audit_id"])
