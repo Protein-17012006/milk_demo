@@ -28,10 +28,19 @@ NAMES_DIFFER_EXIT = 2
 SMI_QUERY = ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"]
 
 
+class GpuUnreadable(Exception):
+    """GPU memory could not be read (nvidia-smi missing or failing, malformed output, torch without CUDA)."""
+
+
 def free_gb(smi_csv: str) -> float:
     """GiB free on GPU 0 from `nvidia-smi --query-gpu=memory.total,memory.used --format=csv,noheader,nounits`."""
-    line = next(ln for ln in smi_csv.splitlines() if ln.strip())
-    total, used = (float(v) for v in line.split(","))
+    lines = [ln for ln in smi_csv.splitlines() if ln.strip()]
+    if not lines:
+        raise GpuUnreadable("nvidia-smi printed nothing")
+    try:
+        total, used = (float(v) for v in lines[0].split(","))
+    except ValueError:
+        raise GpuUnreadable(f"unexpected nvidia-smi line {lines[0]!r}") from None
     return round((total - used) / 1024, 1)
 
 
@@ -45,32 +54,52 @@ def hours_left(now: datetime, deadline: time, cap: float, margin_min: int = 45) 
     return min(cap, hours) if hours > 0 else 0.0
 
 
-def train(data_yaml: Path, base: Path, out: Path, hours: float, vram_gb: float, batch: int = 8, seed: int = 0) -> Path:
-    """Fine-tune `base` on `data_yaml` for at most `hours`; the best weights (else the last) become out/slide.pt."""
+def train_run(
+    data_yaml: Path, base: Path, out: Path, hours: float, vram_gb: float, batch: int = 8, seed: int = 0
+) -> tuple[Path | None, str | None]:
+    """Fine-tune `base`; returns (out/slide.pt or None, repr of the error that stopped the run or None). When the run
+    raises half-way, the best (else last) checkpoint it wrote is still kept."""
     import torch  # first: see server/milk/torch_first.py
     from ultralytics import YOLO
 
-    total_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
-    torch.cuda.set_per_process_memory_fraction(min(1.0, vram_gb / total_gb))
-    YOLO(str(base)).train(
-        data=str(data_yaml),
-        imgsz=1280,
-        time=hours,
-        batch=batch,
-        hsv_h=0.0,
-        hsv_s=0.0,
-        seed=seed,
-        deterministic=True,
-        workers=8,
-        project=str(out),
-        name="train",
-        exist_ok=True,
-        plots=False,
-    )
+    try:
+        total_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
+        torch.cuda.set_per_process_memory_fraction(min(1.0, vram_gb / total_gb))
+    except Exception as err:
+        raise GpuUnreadable(str(err)) from err
+    stopped = None
+    try:
+        YOLO(str(base)).train(
+            data=str(data_yaml),
+            imgsz=1280,
+            time=hours,
+            batch=batch,
+            hsv_h=0.0,
+            hsv_s=0.0,
+            seed=seed,
+            deterministic=True,
+            workers=8,
+            project=str(out),
+            name="train",
+            exist_ok=True,
+            plots=False,
+        )
+    except Exception as err:  # CUDA OOM, a dataloader error: keep what was learnt so far
+        stopped = repr(err)
     weights = Path(out) / "train" / "weights"
-    chosen = weights / "best.pt" if (weights / "best.pt").exists() else weights / "last.pt"
+    chosen = next((w for w in (weights / "best.pt", weights / "last.pt") if w.exists()), None)
+    if chosen is None:
+        return None, stopped
     result = Path(out) / "slide.pt"
     shutil.copyfile(chosen, result)
+    return result, stopped
+
+
+def train(data_yaml: Path, base: Path, out: Path, hours: float, vram_gb: float, batch: int = 8, seed: int = 0) -> Path:
+    """Fine-tune `base` on `data_yaml` for at most `hours`; the best weights (else the last) become out/slide.pt."""
+    result, stopped = train_run(data_yaml, base, out, hours, vram_gb, batch, seed)
+    if result is None:
+        raise RuntimeError(f"training left no checkpoint: {stopped}")
     return result
 
 
@@ -84,7 +113,10 @@ def base_names(base: Path) -> list[str]:
 
 
 def _nvidia_smi() -> str:
-    return subprocess.run(SMI_QUERY, capture_output=True, text=True, check=True).stdout
+    try:
+        return subprocess.run(SMI_QUERY, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise GpuUnreadable(str(err)) from err
 
 
 def _epochs(out: Path) -> int | None:
@@ -123,24 +155,40 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
         raise SystemExit(NAMES_DIFFER_EXIT)
 
     a.out.mkdir(parents=True, exist_ok=True)
-    free = free_gb(smi())
     hours = hours_left(now or datetime.now(), time.fromisoformat(a.deadline), a.hours)
-    info = {"hours": hours, "epochs": None, "batch": a.batch, "names": names, "base": str(a.base), "free_gb": free}
+    info = {"hours": hours, "epochs": None, "batch": a.batch, "names": names, "base": str(a.base), "free_gb": None}
+
+    def fail(reason: str, code: int) -> None:
+        info["reason"] = reason
+        (a.out / "train.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+        print(reason, file=sys.stderr)
+        raise SystemExit(code)
+
+    try:
+        free = free_gb(smi())
+    except GpuUnreadable as err:
+        fail(f"cannot read GPU memory: {err}", 1)
+    info["free_gb"] = free
     reason = None
     if free < a.min_free_gb:
         reason = f"GPU busy: {free} GB free, {a.min_free_gb} GB needed"
     elif hours <= 0:
         reason = f"no time left before {a.deadline}"
     if reason:
-        info["reason"] = reason
-        (a.out / "train.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
-        print(reason, file=sys.stderr)
-        raise SystemExit(GPU_BUSY_EXIT)
+        fail(reason, GPU_BUSY_EXIT)
 
     (a.out / "train.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
-    train(a.data, a.base, a.out, hours, a.vram_gb, a.batch)
+    try:
+        result, stopped = train_run(a.data, a.base, a.out, hours, a.vram_gb, a.batch)
+    except GpuUnreadable as err:
+        fail(f"cannot read GPU memory: {err}", 1)
     info["epochs"] = _epochs(a.out)
+    if stopped:
+        info["stopped_early"] = stopped
     (a.out / "train.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    if result is None:
+        print(f"training stopped with no checkpoint: {stopped}", file=sys.stderr)
+        return 1
     return 0
 
 

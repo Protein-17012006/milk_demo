@@ -129,3 +129,69 @@ def test_names_subcommand_writes_the_base_class_order(tmp_path, monkeypatch):
     out = tmp_path / "names.json"
     assert st.main(["names", "--base", str(tmp_path / "v3.pt"), "--out", str(out)]) == 0
     assert json.loads(out.read_text()) == NAMES
+
+
+def test_a_run_that_raises_keeps_the_checkpoint_it_wrote(tmp_path, monkeypatch):
+    fake_modules(monkeypatch)
+    yolo = sys.modules["ultralytics"].YOLO
+
+    def crash(self, **kw):
+        weights = Path(kw["project"]) / kw["name"] / "weights"
+        weights.mkdir(parents=True)
+        (weights / "last.pt").write_bytes(b"last")
+        (weights.parent / "results.csv").write_text("epoch\n1\n2\n3\n")
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(yolo, "train", crash)
+    assert run(tmp_path) == 0
+    assert (tmp_path / "out" / "slide.pt").read_bytes() == b"last"
+    info = json.loads((tmp_path / "out" / "train.json").read_text())
+    assert "CUDA out of memory" in info["stopped_early"]
+    assert info["epochs"] == 3
+
+
+def test_a_run_that_raises_before_any_checkpoint_exits_1(tmp_path, monkeypatch):
+    fake_modules(monkeypatch)
+
+    def crash(self, **kw):
+        raise RuntimeError("dataloader died")
+
+    monkeypatch.setattr(sys.modules["ultralytics"].YOLO, "train", crash)
+    assert run(tmp_path) == 1
+    assert not (tmp_path / "out" / "slide.pt").exists()
+    assert "dataloader died" in json.loads((tmp_path / "out" / "train.json").read_text())["stopped_early"]
+
+
+@pytest.mark.parametrize("smi", ["", "\n", "garbage", "32607"])
+def test_unreadable_smi_output_exits_1_not_3(tmp_path, monkeypatch, smi):
+    calls = fake_modules(monkeypatch)
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, smi=smi)
+    assert e.value.code == 1
+    assert calls["train"] == []
+    reason = json.loads((tmp_path / "out" / "train.json").read_text())["reason"]
+    assert reason.startswith("cannot read GPU memory: ")
+
+
+def test_a_missing_nvidia_smi_exits_1(tmp_path, monkeypatch):
+    fake_modules(monkeypatch)
+    monkeypatch.setattr(st.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("nvidia-smi")))
+    argv = ["--data", str(make_data(tmp_path)), "--base", str(tmp_path / "v3.pt"), "--out", str(tmp_path / "out")]
+    with pytest.raises(SystemExit) as e:
+        st.main(argv, now=datetime(2026, 11, 29, 22, 30))
+    assert e.value.code == 1
+    assert "cannot read GPU memory" in json.loads((tmp_path / "out" / "train.json").read_text())["reason"]
+
+
+def test_torch_without_cuda_exits_1(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+
+    def no_cuda(i):
+        raise RuntimeError("Torch not compiled with CUDA enabled")
+
+    sys.modules["torch"].cuda.get_device_properties = no_cuda
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path)
+    assert e.value.code == 1
+    assert calls["train"] == []
+    assert "cannot read GPU memory" in json.loads((tmp_path / "out" / "train.json").read_text())["reason"]
