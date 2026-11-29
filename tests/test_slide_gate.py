@@ -109,6 +109,7 @@ def test_a_box_matches_the_can_its_centre_lies_in():
         "flavour_right": 1,
         "flavour_known": 1,
         "per_sku": {"cheese145": [1, 1]},
+        "sku_units": {"cheese145": 1, "hot160": 1},  # the cans of each known flavour, found or not
         "extra": [(12, 2, 6, 6)],
     }
 
@@ -132,6 +133,8 @@ def test_a_missed_point_is_found_by_a_box_around_it():
     assert (around["found"], around["flavour_right"], around["flavour_known"]) == (1, 1, 1)
     elsewhere = match([((200, 50, 10, 10), 0.9, "hot160")], units)
     assert (elsewhere["found"], elsewhere["cans"], elsewhere["extra"]) == (0, 1, [(200, 50, 10, 10)])
+    # a can nobody found still counts towards its flavour's units
+    assert metrics([elsewhere])["per_sku"] == {"hot160": {"right": 0, "known": 0, "units": 1}}
 
 
 def test_flavour_counts_only_known_flavours():
@@ -146,7 +149,7 @@ def test_flavour_counts_only_known_flavours():
     assert (result["found"], result["cans"], result["flavour_right"], result["flavour_known"]) == (3, 3, 1, 1)
     m = metrics([result])
     assert (m["found"], m["flavour"], m["cans"], m["flavour_known"]) == (1.0, 1.0, 3, 1)
-    assert m["per_sku"] == {"cheese145": {"right": 1, "known": 1}}
+    assert m["per_sku"] == {"cheese145": {"right": 1, "known": 1, "units": 1}}
 
 
 def test_extras_count_only_inside_the_truth_region():
@@ -211,9 +214,13 @@ def release(found=0.9, flavour=0.8, per_sku=None, extras=0.1, night=0.0):
         "S1": m_(extra=extras),
         "S2": m_(),
         "pooled": m_(found, flavour, per_sku),
-        "S3": {"night_per_100": night, "frames": 20},
+        "S3": {"night_per_100": night, "frames": 0 if night is None else 20, "notes": []},
         "TH": {"failures": [], "summary": {}},
     }
+
+
+def cell(right, known, units):
+    return {"right": right, "known": known, "units": units}
 
 
 def test_first_gate_needs_ten_points_more_flavour():
@@ -238,19 +245,19 @@ def test_later_gate_allows_two_points_less():
 
 
 def test_a_flavour_with_fewer_than_20_cans_is_not_judged_alone():
-    live = release(per_sku={"hot160": {"right": 19, "known": 19}, "cheese145": {"right": 20, "known": 20}})
-    new = release(per_sku={"hot160": {"right": 10, "known": 19}, "cheese145": {"right": 18, "known": 20}})
+    # the answers' count decides (cans of a known flavour in S1 + S2, "units"), whichever release found them
+    live = release(per_sku={"cheese145": cell(10, 10, 25), "hot160": cell(10, 10, 15)})
+    new = release(per_sku={"cheese145": cell(9, 10, 25), "hot160": cell(5, 10, 15)})
+    # cheese: 25 known cans, of which the live release found only 10, is judged; hot: 15 known cans is not, however far
+    # it falls (50% vs 100%)
     assert gate(new, live, False, []) == ["cheese145 flavour 90% vs live 100%, may fall at most 5 points"]
-    exactly_five = release(per_sku={"hot160": {"right": 10, "known": 19}, "cheese145": {"right": 19, "known": 20}})
+    exactly_five = release(per_sku={"cheese145": cell(19, 20, 25), "hot160": cell(5, 10, 15)})
     assert gate(exactly_five, live, False, []) == []
-    # the live release's count decides: a flavour it matched on 20 cans is judged however few the new one matched
-    fewer = release(per_sku={"cheese145": {"right": 15, "known": 18}})
-    assert gate(fewer, live, False, []) == ["cheese145 flavour 83% vs live 100%, may fall at most 5 points"]
-    lost = release(per_sku={})
+    lost = release(per_sku={"cheese145": cell(0, 0, 25), "hot160": cell(0, 0, 15)})
     assert gate(lost, live, False, []) == ["cheese145 flavour not measured vs live 100%, may fall at most 5 points"]
-    # ... and one it matched on 19 cans is not judged, however many the new one matched
-    more = release(per_sku={"hot160": {"right": 20, "known": 40}, "cheese145": {"right": 20, "known": 20}})
-    assert gate(more, live, False, []) == []
+    # a flavour the live release found none of has no rate to fall from
+    unseen = release(per_sku={"cheese145": cell(0, 0, 25)})
+    assert gate(release(per_sku={"cheese145": cell(5, 10, 25)}), unseen, False, []) == []
 
 
 def test_extras_above_0_3_per_frame_fail():
@@ -271,11 +278,11 @@ def test_th_failures_fail_the_gate():
 
 def test_a_number_that_could_not_be_measured_fails():
     nothing = release(found=None, flavour=None, extras=None, night=None)
-    assert gate(nothing, release(), False, []) == [
+    # a night without held-out night frames is not judged: S3 notes it instead (R30)
+    assert gate(nothing, release(night=None), False, []) == [
         "found not measured",
         "flavour not measured",
         "extras not measured",
-        "night not measured",
     ]
 
 
@@ -505,7 +512,14 @@ def layout(tmp_path, monkeypatch):
     argv += ["--th-segments", str(th_segments), "--th-labels", str(th_labels), "--config", str(slide_config(tmp_path))]
     argv += ["--group", "slide", "--truth-region", "880,120,1520,720", "--out", str(out)]
     return types.SimpleNamespace(
-        argv=argv, out=out, loads=loads, seen=seen, dets=dets, release_json=release_json, new_weights=new_weights
+        argv=argv,
+        out=out,
+        loads=loads,
+        seen=seen,
+        dets=dets,
+        release_json=release_json,
+        new_weights=new_weights,
+        negatives=negatives,
     )
 
 
@@ -520,7 +534,7 @@ def test_run_scores_both_releases_on_the_same_frames(layout):
         "flavour": 0.5,
         "cans": 3,
         "flavour_known": 2,
-        "per_sku": {"cheese145": {"right": 1, "known": 1}, "hot160": {"right": 0, "known": 1}},
+        "per_sku": {"cheese145": cell(1, 1, 1), "hot160": cell(0, 1, 1)},
         "extra_per_frame": 1.0,
         "frames": 1,
     }
@@ -532,13 +546,14 @@ def test_run_scores_both_releases_on_the_same_frames(layout):
         "flavour": 0.4,
         "cans": 8,
         "flavour_known": 5,
-        "per_sku": {"cheese145": {"right": 2, "known": 3}, "hot160": {"right": 0, "known": 2}},
+        "per_sku": {"cheese145": cell(2, 3, 3), "hot160": cell(0, 2, 2)},
         "extra_per_frame": None,
         "frames": 3,
     }
     assert (new["pooled"]["found"], new["pooled"]["flavour"]) == (0.875, 1.0)
-    assert live["S3"] == {"night_per_100": 0.0, "frames": 2}
-    assert new["S3"] == {"night_per_100": 50.0, "frames": 2}
+    assert {sku: c["units"] for sku, c in new["pooled"]["per_sku"].items()} == {"cheese145": 3, "hot160": 2}
+    assert live["S3"] == {"night_per_100": 0.0, "frames": 2, "notes": []}
+    assert new["S3"] == {"night_per_100": 50.0, "frames": 2, "notes": []}
     for r in (live, new):
         assert r["TH"]["failures"] == []
         assert r["TH"]["summary"]["frames"]["frames"] == 2
@@ -558,8 +573,9 @@ def test_gate_json_has_the_agreed_shape(layout):
         assert set(r) == {"S1", "S2", "pooled", "S3", "TH"}
         for name in ("S1", "S2", "pooled"):
             assert set(r[name]) == {"found", "flavour", "cans", "flavour_known", "per_sku", "extra_per_frame", "frames"}
-            assert all(set(cell) == {"right", "known"} for cell in r[name]["per_sku"].values())
-        assert set(r["S3"]) == {"night_per_100", "frames"}
+            assert all(set(c) == {"right", "known", "units"} for c in r[name]["per_sku"].values())
+        assert set(r["S3"]) == {"night_per_100", "frames", "notes"}
+        assert all(isinstance(note, str) for note in r["S3"]["notes"])
         assert set(r["TH"]) == {"failures", "summary"}
         assert set(r["TH"]["summary"]) == {"frames", "segments"}
 
@@ -600,3 +616,19 @@ def test_a_live_release_from_a_training_run_is_held_to_the_later_rules(layout):
     assert main(layout.argv) == 0
     result = json.loads(layout.out.read_text(encoding="utf-8"))
     assert (result["first"], result["failures"]) == (False, [])
+
+
+def test_a_run_without_held_out_night_frames_is_not_judged_on_the_night(layout):
+    note = "night not measured (no held-out night frames)"
+    nights = layout.negatives / "20261201.json"
+    for no_frames in ("an empty night", "no night file"):
+        if no_frames == "an empty night":
+            write_json(nights, [])
+        else:
+            nights.unlink()
+        layout.seen["live"].clear()
+        assert main(layout.argv) == 0, no_frames  # the new release's box on the night frame is never read
+        result = json.loads(layout.out.read_text(encoding="utf-8"))
+        assert result["live"]["S3"] == result["new"]["S3"] == {"night_per_100": None, "frames": 0, "notes": [note]}
+        assert result["failures"] == []
+        assert sorted(layout.seen["live"]) == [11, 13, 14, 20, 21]

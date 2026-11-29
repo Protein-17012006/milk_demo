@@ -12,7 +12,8 @@ settings the way the worker loads a release:
         a can of that flavour, a Right given while the name was shown a can of unknown flavour
         (clean_labels.answer_kind), Not our SKU no can, Out of scope nothing; a missed point is a can, of its flavour
         when it names one. Only the group's own products count: a TH pack is not a Slide can.
-    S3  the night frames of the held-out days (slide_dataset negatives): named Slide boxes per 100 frames.
+    S3  the night frames of the held-out days (slide_dataset negatives): named Slide boxes per 100 frames. Without
+        any such frame the night is not judged; both releases' S3 carry a note saying so.
     TH  evaluate's TH scoring and gate on the TH held-out segments.
 
 A model box takes a free can when its centre lies in the can's box, or when the can's missed point lies in the model
@@ -51,9 +52,10 @@ S2_PREFIXES = ("AUD-", "TRN-")
 FIRST_GAIN = 0.10  # while the live Slide model never learnt from real frames (v3): flavour must gain 10 points
 LATER_DROP = 0.02  # afterwards found and flavour may each fall 2 points
 SKU_DROP = 0.05  # one flavour may fall 5 points
-MIN_PER_SKU = 20  # a flavour is judged on its own from this many cans with a known flavour (S1 has only 5 Hot cans)
+MIN_PER_SKU = 20  # a flavour is judged on its own from this many of its cans in S1 + S2 (S1 has only 5 Hot cans)
 MAX_EXTRA_PER_FRAME = 0.3
 NIGHT_MARGIN = 1.0  # named Slide boxes per 100 night frames above the live release's
+NIGHT_NOT_MEASURED = "night not measured (no held-out night frames)"
 MIN_S2_KNOWN = 100
 PER_SEGMENT = 30  # TH frames per held-out segment
 EPS = 1e-9  # a number on the bar passes, whatever float sums made of the bar
@@ -127,8 +129,9 @@ def _distance2(a, b) -> float:
 
 
 def match(boxes: list[tuple[tuple, float, str | None]], units: list[Unit]) -> dict:
-    """One frame: model boxes (box x, y, w, h; confidence; sku) against the units. A box that takes no can and does
-    not lie on an ignore unit is an extra box."""
+    """One frame: model boxes (box x, y, w, h; confidence; sku) against the units. per_sku holds [named right, found]
+    for each flavour of the cans found, sku_units the cans of each known flavour, found or not. A box that takes no can
+    and does not lie on an ignore unit is an extra box."""
     cans = [u for u in units if u.can]
     ignored = [u.box for u in units if u.ignore and u.box is not None]
     taken = [False] * len(cans)
@@ -158,6 +161,7 @@ def match(boxes: list[tuple[tuple, float, str | None]], units: list[Unit]) -> di
         "flavour_right": right,
         "flavour_known": known,
         "per_sku": per_sku,
+        "sku_units": dict(Counter(u.sku for u in cans if u.sku is not None)),
         "extra": extra,
     }
 
@@ -167,13 +171,17 @@ def _ratio(part: int, whole: int) -> float | None:
 
 
 def metrics(frames: list[dict], extra_region: tuple | None = None) -> dict:
-    """The numbers of a set of matched frames, from summed counts. Extra boxes are counted only with a region
-    (x0, y0, x1, y1), those whose centre lies in it; without one they are not measured (None)."""
+    """The numbers of a set of matched frames, from summed counts. per_sku gives, for each flavour, the cans found and
+    named right ("right"), the cans found ("known") and every can of that flavour the answers hold ("units"). Extra
+    boxes are counted only with a region (x0, y0, x1, y1), those whose centre lies in it; without one they are not
+    measured (None)."""
     cans, found, right, known = (sum(f[k] for f in frames) for k in ("cans", "found", "flavour_right", "flavour_known"))
     per_sku: dict[str, dict[str, int]] = {}
     for f in frames:
+        for sku, n in f["sku_units"].items():
+            per_sku.setdefault(sku, {"right": 0, "known": 0, "units": 0})["units"] += n
         for sku, (r, k) in f["per_sku"].items():
-            cell = per_sku.setdefault(sku, {"right": 0, "known": 0})
+            cell = per_sku.setdefault(sku, {"right": 0, "known": 0, "units": 0})
             cell["right"] += r
             cell["known"] += k
     extras = None
@@ -230,20 +238,22 @@ def _at_least(name: str, value: float | None, live: float | None, bar: float | N
 
 def gate(new: dict, live: dict, first: bool, th_failures: list[str], min_per_sku: int = MIN_PER_SKU) -> list[str]:
     """What fails gate C (spec 5.8), each a short line with its numbers; empty when the new release may become a
-    candidate. Found and flavour come from S1 + S2 pooled. A flavour is judged on its own when the live release matched
-    at least `min_per_sku` of its cans with a known flavour: the bar is then steady, and a new release that loses
-    those cans is held to it."""
+    candidate. Found and flavour come from S1 + S2 pooled. A flavour is judged on its own when the answers of S1 + S2
+    hold at least `min_per_sku` cans of it ("units", whichever release found them), and the live release found some
+    of them (else there is no rate to fall from). A night without held-out night frames is not judged: S3 notes it."""
     got, was = new["pooled"], live["pooled"]
     found_bar = None if was["found"] is None else was["found"] - (0.0 if first else LATER_DROP)
     flavour_bar = None if was["flavour"] is None else was["flavour"] + (FIRST_GAIN if first else -LATER_DROP)
     failures = _at_least("found", got["found"], was["found"], found_bar)
     failures += _at_least("flavour", got["flavour"], was["flavour"], flavour_bar)
-    for sku, cell in sorted(was["per_sku"].items()):
-        if cell["known"] < min_per_sku:
+    for sku in sorted(set(was["per_sku"]) | set(got["per_sku"])):
+        old, mine = was["per_sku"].get(sku) or {}, got["per_sku"].get(sku) or {}
+        if max(old.get("units", 0), mine.get("units", 0)) < min_per_sku:
             continue
-        before = cell["right"] / cell["known"]
-        mine = got["per_sku"].get(sku) or {"right": 0, "known": 0}
-        now = _ratio(mine["right"], mine["known"])
+        before = _ratio(old.get("right", 0), old.get("known", 0))
+        if before is None:
+            continue
+        now = _ratio(mine.get("right", 0), mine.get("known", 0))
         if now is None or now < before - SKU_DROP - EPS:
             shown = "not measured" if now is None else _pct(now)
             failures.append(
@@ -255,9 +265,7 @@ def gate(new: dict, live: dict, first: bool, th_failures: list[str], min_per_sku
     elif extras > MAX_EXTRA_PER_FRAME + EPS:
         failures.append(f"extras {extras:.1f} per frame, needs at most {MAX_EXTRA_PER_FRAME:.1f}")
     night, night_live = new["S3"]["night_per_100"], live["S3"]["night_per_100"]
-    if night is None or night_live is None:
-        failures.append("night not measured")
-    elif night > night_live + NIGHT_MARGIN + EPS:
+    if night is not None and night_live is not None and night > night_live + NIGHT_MARGIN + EPS:
         failures.append(
             f"night {night:.1f} per 100 vs live {night_live:.1f}, needs at most {night_live + NIGHT_MARGIN:.1f}"
         )
@@ -304,7 +312,10 @@ def _slide_boxes(dets: list) -> list[tuple[tuple, float, str]]:
 
 
 def _night(counts: list[int]) -> dict:
-    return {"night_per_100": 100 * sum(counts) / len(counts) if counts else None, "frames": len(counts)}
+    """S3 of one release: named Slide boxes per 100 night frames; without frames the night is not judged, and noted."""
+    if not counts:
+        return {"night_per_100": None, "frames": 0, "notes": [NIGHT_NOT_MEASURED]}
+    return {"night_per_100": 100 * sum(counts) / len(counts), "frames": len(counts), "notes": []}
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -413,6 +424,8 @@ def run(args: argparse.Namespace) -> int:
         cells.append("TH passed" if not r["TH"]["failures"] else "TH FAILED")
         print(f"{name:<5} " + "  ".join(cells))
     print(f"first training of this Slide model: {first}; S2 holds {result['s2_known']} cans with a known flavour")
+    for note in result["new"]["S3"]["notes"]:
+        print(note)
     print("gate passed" if not result["failures"] else "gate FAILED: " + "; ".join(result["failures"]))
     return GATE_FAILED_EXIT if result["failures"] else 0
 
