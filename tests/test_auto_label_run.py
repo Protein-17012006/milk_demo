@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from training.store_view import clean_labels
 from training.store_view.auto_label import Track
 from training.store_view.auto_label_review import review_file
 from training.store_view.auto_label_run import (
@@ -315,13 +316,18 @@ def write_proposal(folder, seg, frames, cans=()):
     (folder / f"{seg}.json").write_text(json.dumps({**body, "tracks": tracks, "decisions": decisions}))
 
 
-def run_labels(tmp_path, frames, props, segments, *extra):
+def slide_config(tmp_path):
     group = {"region": [0, 0, 200, 200], "classes": SLIDE_CLASSES, "prompts": {"source": "truth", "keyframes": []}}
     (tmp_path / "c.json").write_text(json.dumps({"camera": "CAM-S01-A", "groups": {"slide": group}}))
+    return tmp_path / "c.json"
+
+
+def run_labels(tmp_path, frames, props, segments, *extra):
+    config = slide_config(tmp_path)
     (tmp_path / "truth.json").write_text("{}")
     (tmp_path / "segments.json").write_text(json.dumps(segments))
     out = tmp_path / "out"
-    args = ["--proposals", str(props), "--frames", str(frames), "--config", str(tmp_path / "c.json")]
+    args = ["--proposals", str(props), "--frames", str(frames), "--config", str(config)]
     args += ["--segments", str(tmp_path / "segments.json"), "--truth", str(tmp_path / "truth.json")]
     main(["labels", *args, "--out", str(out), *extra])
     return out
@@ -415,3 +421,54 @@ def test_used_audits_name_every_frame_that_shaped_the_labels(tmp_path):
     }
     assert (out / "labels" / f"{f1}.txt").read_text().startswith("2 ")  # ann's cheese145, in the v3 order
     assert (out / "labels" / f"{f2}.txt").read_text().startswith("0 ")  # binh's original145
+
+
+def test_a_th_answer_at_a_slide_cans_place_never_becomes_a_slide_label(tmp_path):
+    # a Right on a TH box (TH has no look-alikes, so it is a clean flavour) on a training frame of the same day, at the
+    # place and colour of a Slide can waiting for review: the slide rows file leaves it out, so labels never meets a
+    # flavour outside the class order, and the can stays masked for a person
+    th_frame, f1 = capture("1000"), capture("1100")
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, [th_frame, f1])
+    yellow = colour(two_tone_scene()[10:50, 10:30])
+    write_proposal(props, "seg-20261130-001", [f1], [(CAN1, yellow, ["review", None, "no_A_flavour"])])
+    th_box = {"box_id": 1, "sku_id": "TMP-MLK-TH-00", "conf": 0.9, "box": list(CAN1)}
+    th_right = {
+        "audit_id": "TRN-CAM-S01-A-20261130-10",
+        "status": "done",
+        "capture_id": th_frame,
+        "capture_timestamp": stamp("1000"),
+        "labeled_by": "ann@x",
+        "labeled_at": stamp("1005"),
+        "ai_boxes_json": json.dumps([th_box]),
+        "verdicts_json": json.dumps([{"box_id": 1, "verdict": "correct"}]),
+        "missed_json": "[]",
+    }
+    (tmp_path / "audits.json").write_text(json.dumps([th_right]))
+    args = ["--audits", str(tmp_path / "audits.json"), "--config", str(slide_config(tmp_path)), "--group", "slide"]
+    clean_labels.main([*args, "--out-rows", str(tmp_path / "rows.json"), "--out-missed", str(tmp_path / "m.json")])
+    segments = [day_segment("seg-20261130-001", [th_frame, f1])]
+    out = run_labels(
+        tmp_path, frames, props, segments, "--rows", str(tmp_path / "rows.json"), "--class-order", V3_ORDER
+    )
+    assert (out / "labels" / f"{f1}.txt").read_text() == ""
+
+
+def test_a_box_a_person_judged_on_a_training_frame_never_becomes_background(tmp_path):
+    # T1 is a training frame written as a training image: the can a person marked where no track is turns grey; the
+    # can a track labels keeps its label and no patch
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["T1"], image=np.full((200, 200, 3), 255, np.uint8))
+    labelled = (20, 20, 40, 80)
+    write_proposal(props, "seg-1", ["T1"], [(labelled, None, ["accept", "cheese145", "agree"])])
+    ts = "2026-11-24T10:00:00+07:00"
+    rows = [
+        LabelRow("TRN-CAM-S01-A-20261124-10", "T1", ts, "ann@x", ts, (120, 20, 40, 80), "mask", None),
+        LabelRow("TRN-CAM-S01-A-20261124-10", "T1", ts, "ann@x", ts, labelled, "flavour", "cheese145"),
+    ]
+    save_rows(tmp_path / "rows.json", rows)
+    out = run_labels(tmp_path, frames, props, [day_segment("seg-1", ["T1"])], "--rows", str(tmp_path / "rows.json"))
+    image = cv2.imread(str(out / "images" / "T1.jpg"))
+    assert abs(int(image[60, 140, 0]) - 127) <= 4  # the marked can, no track there
+    assert int(image[60, 40, 0]) >= 250  # the labelled can
+    assert (out / "labels" / "T1.txt").read_text() == "0 0.200000 0.300000 0.200000 0.400000\n"

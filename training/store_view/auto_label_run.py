@@ -7,13 +7,15 @@ queue            the proposals of a split after reusing people's decisions (trai
                  the cans a person decides there, at most --cap segments, never one that already has a review frame
 labels           the training segments' proposals, people's decisions reused -> grey-masked frames and YOLO labels
                  (class numbers in --class-order, the order of the weights trained on), the missed points of training
-                 and comparison frames masked over their segment, and <out>/used_audits.json {audit_id: labeled_by}
+                 and comparison frames masked over their segment, the boxes people judged on a training or comparison
+                 frame written masked where no track labels or masks them, and <out>/used_audits.json
+                 {audit_id: labeled_by}
 gate1            the held-out proposals against the hand-drawn truth, people simulated by the truth (design 5.7)
 reuse-pairs      how alike the colours of the train-side truth's same-place cans are: the reuse threshold
 draft-keyframes  YOLOE alone on some frames, to draw a new keyframe faster (any product group); with
                  --check-labels, the share of already labelled boxes the draft covers
 
---rows is a clean-labels file (clean_labels --out-rows), --missed its missed points (--out-missed).
+--rows is a group's clean-labels file (clean_labels --group G --out-rows), --missed its missed points (--out-missed).
 
 python -m training.store_view.auto_label_run propose --config cameras\\CAM-S01-A.json --group slide ^
     --segments S --frames F --prompts-from truth.json --gallery G.npz --slide-weights W --yoloe Y ^
@@ -40,7 +42,13 @@ import numpy as np
 
 from training.store_view.auto_label import Decision, Track, cluster, decide
 from training.store_view.auto_label_gate import failures, simulate
-from training.store_view.auto_label_labels import apply_review, segment_missed, used_audits, write_segment
+from training.store_view.auto_label_labels import (
+    apply_review,
+    judged_boxes,
+    segment_missed,
+    used_audits,
+    write_segment,
+)
 from training.store_view.auto_label_reuse import (
     REUSE_MIN_SIM,
     Precedent,
@@ -335,6 +343,7 @@ def _labels(args, review: dict) -> None:
         p["decisions"] = apply_review(p["decisions"], review.get(p["segment"], {}))
     r = queue(props, _precedents(args, props, review), REUSE_MIN_SIM)
     scoring, paths, total = read_scoring_frames(args.frames), _paths(args.frames), Counter()
+    judged = judged_boxes(rows)
     written: dict[str, list[str]] = {}
     masked: dict[str, list] = {}
     for p in props:
@@ -351,6 +360,7 @@ def _labels(args, review: dict) -> None:
             missed,
             args.out,
             never=scoring,
+            judged=judged,
         )
         written[seg["id"]] = [cid for cid in p["frames"] if (args.out / "labels" / f"{cid}.txt").is_file()]
     used = used_audits(r.links, rows, points, review, written, masked)

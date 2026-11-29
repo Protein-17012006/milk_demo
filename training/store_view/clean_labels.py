@@ -3,7 +3,9 @@
 Only the teaching audits (TRN-, REV-, CMP-) that are done give rows. A Right given while the product's name was shown, on
 a box of a look-alike group (the Slide flavours), only marks a can (a "mask"): it is not evidence of the flavour. A
 blind answer, a corrected flavour, a question-mark box and any product without look-alikes teach the flavour. Scoring
-frames (AUD-) and check sheets (CHK-) never give rows.
+frames (AUD-) and check sheets (CHK-) never give rows. The rows file the CLI writes is the group's: another product's
+flavour (a TH pack or a milk box, for the Slide labeller) is left out, since it is neither a Slide precedent nor a Slide
+gallery crop; background and mask rows are kept, and so is every missed point.
 
     python -m training.store_view.clean_labels --audits A.json --config C.json --group slide ^
         --out-rows R.json --out-missed M.json [--held a@x,b@y]
@@ -47,6 +49,16 @@ def look_alikes_of(config: dict, group: str) -> frozenset[str]:
     """The classes of a camera config group when it has two or more, else nothing (nothing to confuse)."""
     classes = ((config.get("groups") or {}).get(group) or {}).get("classes") or []
     return frozenset(classes) if len(classes) >= 2 else frozenset()
+
+
+def group_classes(config: dict, group: str) -> frozenset[str]:
+    """Every class of a camera config group."""
+    return frozenset(((config.get("groups") or {}).get(group) or {}).get("classes") or [])
+
+
+def group_rows(rows: list[LabelRow], classes: frozenset[str]) -> list[LabelRow]:
+    """The rows a group's labeller reads: the flavours of its own classes, every background row and every mask row."""
+    return [r for r in rows if r.kind != "flavour" or r.sku in classes]
 
 
 def answer_kind(verdict: dict, box: dict, look_alikes: frozenset[str]) -> tuple[str, str | None]:
@@ -165,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     audits = json.loads(Path(args.audits).read_text(encoding="utf-8"))
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     held = frozenset(h for h in args.held.split(",") if h)
-    rows = label_rows(audits, look_alikes_of(config, args.group), held)
+    rows = group_rows(label_rows(audits, look_alikes_of(config, args.group), held), group_classes(config, args.group))
     points = missed_points(audits)
     save_rows(args.out_rows, rows)
     save_points(args.out_missed, points)

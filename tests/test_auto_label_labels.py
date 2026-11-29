@@ -5,7 +5,14 @@ import numpy as np
 import pytest
 
 from training.store_view.auto_label import Decision, Track
-from training.store_view.auto_label_labels import apply_review, frame_labels, segment_missed, used_audits, write_segment
+from training.store_view.auto_label_labels import (
+    apply_review,
+    frame_labels,
+    judged_boxes,
+    segment_missed,
+    used_audits,
+    write_segment,
+)
 from training.store_view.clean_labels import LabelRow, MissedPoint
 from training.store_view.proposers import Proposal
 
@@ -98,6 +105,33 @@ def test_write_segment_skips_scoring_and_holdout_frames(tmp_path):
         {"id": "h", "split": "holdout"}, ["C2"], paths, tracks, decisions, CLASSES, [], tmp_path / "o2"
     )
     assert held["skipped_holdout"] == 1 and not (tmp_path / "o2").exists()
+
+
+def test_a_box_a_person_judged_is_grey_unless_a_track_labels_or_masks_it():
+    accepted = can("s-t0", ["C1"])  # labelled with its own box (1000, 300, 70, 160)
+    waiting = can("s-t1", ["C1"], box=(1200, 300, 70, 160), median=(1200, 300, 70, 160))
+    ghost = can("s-t2", ["C1"], box=(1400, 300, 70, 160), median=(1400, 300, 70, 160))
+    decisions = {
+        "s-t0": Decision("accept", "cheese145", "agree"),
+        "s-t1": Decision("review", None, "disagree"),
+        "s-t2": Decision("drop", None, "ghost"),
+    }
+    judged = [(1005, 310, 60, 140), (1210, 310, 50, 140), (1405, 305, 60, 150), (1600, 300, 70, 160)]
+    lines, masks = frame_labels("C1", [accepted, waiting, ghost], decisions, CLASSES, [], judged=judged)
+    assert lines == ["0 0.404297 0.263889 0.027344 0.111111"]
+    # covered: the first by the label, the second by the waiting can's mask; a dropped can covers nothing
+    assert masks == [(1200, 300, 70, 160), (1405, 305, 60, 150), (1600, 300, 70, 160)]
+
+
+def test_judged_boxes_are_the_cans_people_marked_on_training_and_comparison_frames():
+    rows = [
+        LabelRow("TRN-A", "T1", TS, "ann@x", TS, (1, 2, 3, 4), "flavour", "hot160"),
+        LabelRow("TRN-A", "T1", TS, "ann@x", TS, (5, 6, 7, 8), "mask", None),
+        LabelRow("TRN-A", "T1", TS, "ann@x", TS, (9, 9, 9, 9), "background", None),  # Not our SKU: no can
+        LabelRow("CMP-B", "C1", TS, "cam@y", TS, (2, 2, 2, 2), "mask", None),
+        LabelRow("REV-CAM-S01-A-s", "R1", TS, "binh@y", TS, (3, 3, 3, 3), "flavour", "cheese145"),  # the review file
+    ]
+    assert judged_boxes(rows) == {"T1": [(1, 2, 3, 4), (5, 6, 7, 8)], "C1": [(2, 2, 2, 2)]}
 
 
 def test_only_the_segments_own_training_and_comparison_points_are_masked():

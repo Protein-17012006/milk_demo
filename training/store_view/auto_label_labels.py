@@ -10,7 +10,9 @@ verdict "sku" names the flavour, "not_product" drops the box, "out_of_scope" lea
 "masked"). A can the labels do not name must never look like background to the detector, so it is painted grey (127)
 on the copy of the frame: cans still under review, out of scope, hidden in that very frame, and the missed points:
 those of the segment's review frame and those people marked on its training and comparison frames (part 4, Task 5).
-YOLO class numbers follow the class order of the weights the labels will train (model.names), not the camera config.
+On a training or comparison frame written as a training image, a box a person judged as a can is grey too when no
+track labels or masks it there. YOLO class numbers follow the class order of the weights the labels will train
+(model.names), not the camera config.
 """
 
 from __future__ import annotations
@@ -53,9 +55,12 @@ def frame_labels(
     missed: list[list[float]],
     mask_radius: int = 40,
     size: tuple[int, int] = FRAME_SIZE,
+    judged=(),
 ) -> tuple[list[str], list[tuple[int, int, int, int]]]:
-    """YOLO lines (class number = the flavour's place in class_order) and grey areas (x, y, w, h) of one frame."""
-    lines, masks = [], []
+    """YOLO lines (class number = the flavour's place in class_order) and grey areas (x, y, w, h) of one frame. judged
+    are the boxes a person judged on this very frame (a training or comparison frame): one whose centre lies in no
+    box of a track labelled or masked here is painted grey too, so a can a person saw never becomes background."""
+    lines, masks, covered = [], [], []
     for t in tracks:
         d = decisions.get(t.id)
         if d is None or d.status == "drop":
@@ -66,11 +71,31 @@ def frame_labels(
                 raise ValueError(f"{t.id}: flavour {d.sku!r} is not in the class order {class_order}")
             if own is not None:
                 lines += to_yolo([list(own)], *size, cls=class_order.index(d.sku))
+                covered.append(own)
                 continue
         masks.append(_int_box(own if own is not None else t.box))
+        covered.append(masks[-1])
     for x, y in missed:
         masks.append((int(round(x)) - mask_radius, int(round(y)) - mask_radius, 2 * mask_radius, 2 * mask_radius))
+    for box in judged:
+        if not any(_holds(c, box) for c in covered):
+            masks.append(_int_box(box))
     return lines, masks
+
+
+def _holds(outer, box) -> bool:
+    """Whether the centre of box lies in outer (both x, y, w, h)."""
+    cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
+    return outer[0] <= cx <= outer[0] + outer[2] and outer[1] <= cy <= outer[1] + outer[3]
+
+
+def judged_boxes(rows: list[LabelRow]) -> dict[str, list[tuple[int, int, int, int]]]:
+    """The boxes people judged as a can (flavour and mask rows) on each training and comparison frame."""
+    out: dict[str, list[tuple[int, int, int, int]]] = {}
+    for r in rows:
+        if r.audit_id.startswith(LABELLED_FRAMES) and r.kind in ("flavour", "mask"):
+            out.setdefault(r.capture_id, []).append(tuple(r.box))
+    return out
 
 
 def write_segment(
@@ -84,9 +109,11 @@ def write_segment(
     out: Path,
     never: set[str] = frozenset(),
     mask_radius: int = 40,
+    judged: dict[str, list[tuple[int, int, int, int]]] | None = None,
 ) -> Counter:
     """A grey-masked copy and a YOLO label file for each frame of a training segment; never a scoring frame, nothing
-    from a held-out segment, nothing from a segment too short to decide."""
+    from a held-out segment, nothing from a segment too short to decide. judged (judged_boxes) holds the boxes people
+    judged on training and comparison frames, by capture (see frame_labels)."""
     import cv2
 
     counts: Counter = Counter()
@@ -107,9 +134,9 @@ def write_segment(
         if image is None:
             counts["skipped_unreadable"] += 1
             continue
-        lines, masks = frame_labels(
-            cid, tracks, decisions, class_order, missed, mask_radius, (image.shape[1], image.shape[0])
-        )
+        size = (image.shape[1], image.shape[0])
+        judged_here = (judged or {}).get(cid, ())
+        lines, masks = frame_labels(cid, tracks, decisions, class_order, missed, mask_radius, size, judged_here)
         for x, y, w, h in masks:
             image[max(y, 0) : max(y + h, 0), max(x, 0) : max(x + w, 0)] = GREY
         (out / "images").mkdir(parents=True, exist_ok=True)

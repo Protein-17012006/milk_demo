@@ -171,11 +171,13 @@ def push(
     model_version: str,
     s3,
     ddb,
-) -> list[str]:
+) -> dict[str, list[str]]:
     """One pending review frame per segment of queue.json: the decisions are those the queue command computes, from the
     same precedents (auto_label_run.reuse_precedents: the clean rows, the train-side truth and the review file), so the
     boxes agree with queue.json; the frame is copied from the hub bucket to the analytics bucket like a sampled frame.
-    An audit that already exists, pending or done, is left alone. Returns the audit ids created now."""
+    An audit that already exists, pending or done, is left alone. Returns {"created": the audit ids created now,
+    "audits": the review audit of every segment of queue.json, created now or before}: a push run again after a
+    restart creates nothing and still names the run's review frames."""
     from botocore.exceptions import ClientError
 
     from training.store_view.auto_label_reuse import REUSE_MIN_SIM, queue
@@ -188,7 +190,7 @@ def push(
     decided = queue(listed, reuse_precedents(truth, segments, frames_dir, rows, listed, answered), REUSE_MIN_SIM)
     manifest, scoring = _manifest(frames_dir), read_scoring_frames(frames_dir)
     table = ddb.Table(table_name)
-    created = []
+    created, audits = [], []
     for seg, track_ids in json.loads(Path(queue_json).read_text(encoding="utf-8")).items():
         frame = pick_frame(props[seg], track_ids)
         if frame in scoring:
@@ -199,12 +201,12 @@ def push(
         item = review_item(props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version)
         try:
             table.put_item(Item=item, ConditionExpression="attribute_not_exists(audit_id)")
+            created.append(item["audit_id"])
         except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-                continue
-            raise
-        created.append(item["audit_id"])
-    return created
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+        audits.append(item["audit_id"])
+    return {"created": created, "audits": audits}
 
 
 def export(table_name: str, ddb) -> dict:
@@ -232,7 +234,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--review", type=Path, help="the review file of the frames already answered (export)")
     for name in ("--camera", "--analytics-bucket", "--table", "--model-version"):
         p.add_argument(name, required=True)
-    p.add_argument("--out-json", type=Path, help='writes {"created": [audit ids created now], "at": <time>}')
+    p.add_argument("--out-json", type=Path, help="writes the created and existing review audits and the time")
     e = sub.add_parser("export")
     source = e.add_mutually_exclusive_group(required=True)
     source.add_argument("--table")
@@ -251,7 +253,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     import boto3
 
-    created = push(
+    pushed = push(
         args.proposals,
         args.queue or args.proposals / "queue.json",
         args.frames,
@@ -266,10 +268,10 @@ def main(argv: list[str] | None = None) -> None:
         boto3.client("s3", region_name=REGION_NAME),
         boto3.resource("dynamodb", region_name=REGION_NAME),
     )
+    record = {**pushed, "at": datetime.now(ICT).isoformat(timespec="seconds")}
     if args.out_json:
-        at = datetime.now(ICT).isoformat(timespec="seconds")
-        args.out_json.write_text(json.dumps({"created": created, "at": at}, indent=1), encoding="utf-8")
-    print(json.dumps({"created": created}))
+        args.out_json.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    print(json.dumps(record))
 
 
 if __name__ == "__main__":

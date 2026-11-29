@@ -257,18 +257,18 @@ def test_push_writes_one_pending_review_audit_per_queued_segment_and_never_twice
     def run():
         return run_push(tmp_path, frames, props, s3, ddb)
 
-    assert run() == ["REV-CAM-S01-A-s"]
+    assert run() == {"created": ["REV-CAM-S01-A-s"], "audits": ["REV-CAM-S01-A-s"]}
     item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]
     assert item["status"] == "pending" and item["capture_id"] == "F2"
     s3.head_object(Bucket="analytics", Key=item["image_key"])
-    assert run() == []
+    assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"]}
     table.update_item(
         Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"},
         UpdateExpression="SET #s = :d",
         ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={":d": "done"},
     )
-    assert run() == []
+    assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"]}
     assert table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]["status"] == "done"
 
 
@@ -299,7 +299,7 @@ def test_push_reuses_the_review_file_like_the_queue_command(tmp_path):
         ["queue", *args, "--segments", str(tmp_path / "segments.json"), "--review", str(tmp_path / "review.json")]
     )
     assert json.loads((props / "queue.json").read_text()) == {"b": ["b-t1"]}
-    assert run_push(tmp_path, frames, props, s3, ddb, tmp_path / "review.json") == ["REV-CAM-S01-A-b"]
+    assert run_push(tmp_path, frames, props, s3, ddb, tmp_path / "review.json")["created"] == ["REV-CAM-S01-A-b"]
     item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-b"})["Item"]
     shown = [(b["track_id"], b["sku_id"]) for b in json.loads(item["ai_boxes_json"])]
     assert shown == [("b-t0", "cheese145"), ("b-t1", None)]
@@ -319,7 +319,8 @@ def test_push_command_writes_the_audits_it_created(tmp_path, monkeypatch):
     args += ["--table", "audits", "--model-version", "auto-label test", "--out-json", str(tmp_path / "pushed.json")]
     main(["push", *args])
     pushed = json.loads((tmp_path / "pushed.json").read_text())
-    assert pushed["created"] == ["REV-CAM-S01-A-s"]
+    assert pushed["created"] == ["REV-CAM-S01-A-s"] and pushed["audits"] == ["REV-CAM-S01-A-s"]
     assert datetime.fromisoformat(pushed["at"]).utcoffset() == timedelta(hours=7)
-    main(["push", *args])  # nothing new: the file says so
-    assert json.loads((tmp_path / "pushed.json").read_text())["created"] == []
+    main(["push", *args])  # a second push of the same queue (a restarted step): nothing new, the same review frames
+    again = json.loads((tmp_path / "pushed.json").read_text())
+    assert again["created"] == [] and again["audits"] == ["REV-CAM-S01-A-s"]

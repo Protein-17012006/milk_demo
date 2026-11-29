@@ -168,6 +168,30 @@ def test_cli_writes_rows_and_points(tmp_path):
     assert len(load_points(tmp_path / "m.json")) == 1
 
 
+def test_cli_writes_the_groups_flavours_only(tmp_path):
+    # a TH pack or a milk box is not a Slide can: the slide rows file leaves out their flavours and keeps the Slide
+    # flavour, Not our SKU and the masks; every missed point stays
+    th = {"box_id": 3, "sku_id": "TMP-MLK-TH-00", "box": [50, 60, 70, 80]}
+    milk = {"box_id": 4, "sku_id": "vinamilk_fresh_no_sugar", "box": [90, 60, 20, 40]}
+    audits = [
+        audit(verdict={"verdict": "correct"}, box=th, missed=[{"sku_id": "TMP-MLK-TH-00", "x": 55, "y": 66}]),
+        audit(verdict={"verdict": "correct"}, box=milk),
+        audit(verdict={"verdict": "correct", "blind": True}),
+        audit(verdict={"verdict": "not_product"}, box={**CHEESE_BOX, "box": [1, 1, 5, 5]}),
+        audit(verdict={"verdict": "correct"}, box={**CHEESE_BOX, "box": [7, 7, 5, 5]}),
+    ]
+    (tmp_path / "a.json").write_text(json.dumps(audits))
+    (tmp_path / "c.json").write_text(json.dumps({"groups": {"slide": {"classes": sorted(SLIDE)}}}))
+    args = ["--audits", str(tmp_path / "a.json"), "--config", str(tmp_path / "c.json"), "--group", "slide"]
+    assert main([*args, "--out-rows", str(tmp_path / "r.json"), "--out-missed", str(tmp_path / "m.json")]) == 0
+    assert [(r.kind, r.sku, r.box) for r in load_rows(tmp_path / "r.json")] == [
+        ("flavour", "cheese145", (10, 20, 30, 40)),
+        ("background", None, (1, 1, 5, 5)),
+        ("mask", None, (7, 7, 5, 5)),
+    ]
+    assert [(p.x, p.y) for p in load_points(tmp_path / "m.json")] == [(55, 66)]
+
+
 def test_is_holdout_receives_the_full_capture_timestamp():
     seen = []
 
