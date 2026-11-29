@@ -3,6 +3,12 @@
  "groups": {
   "slide": {
    "region": [
+    133,
+    114,
+    1520,
+    720
+   ],
+   "truth_region": [
     880,
     120,
     1520,
@@ -42,5 +48,32 @@
     ]
    }
   }
+ },
+ "training": {
+  "enabled": false,
+  "group": "slide",
+  "schedule_days": 14,
+  "first_trained_at": "2026-11-21T21:03:14+07:00",
+  "min_clean_labels": 300,
+  "check_every_minutes": 30,
+  "night": [
+   "22:00",
+   "06:00"
+  ],
+  "review_cap": 20,
+  "review_cutoff": "21:00",
+  "holdout_span_days": 3,
+  "holdout_wait_hours": 48,
+  "min_s2_units": 100,
+  "per_segment": 30,
+  "train_hours": 4,
+  "train_deadline": "05:30",
+  "vram_gb": 16,
+  "min_free_gb": 18,
+  "synthetic_ratio": 1.0,
+  "stall_minutes": 10,
+  "max_restarts": 2,
+  "error_backoff_hours": 24,
+  "min_agreement": null
  }
 }
