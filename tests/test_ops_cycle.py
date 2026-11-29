@@ -1,0 +1,719 @@
+"""The stage process of a training run: resumable steps, GPU only at night, pause and outcome exits, the run record."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import io
+import itertools
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+from test_release import write_release
+
+from milk import release
+from ops import cycle, cycle_result
+from ops.cycle_state import Layout, RunState, load_settings, read_run, write_run
+from training.store_view.holdout_days import ICT
+
+REPO = Path(__file__).resolve().parents[1]
+CAMERA = "CAM-S01-A"
+RUN_ID = "train-20261130-2200"
+LIVE = "long-store-v1-det+slide-v3"
+LIVE_WEIGHTS = "C:/Users/huyho/Datagent/slide_pilot/runs_v3/best.pt"
+NAMES = ["original145", "sourcream150", "cheese145", "hot160"]  # v3's model.names, not the config's order
+NEW_RELEASE = "long-store-v1-det+slide-v4real-20261202"
+NIGHT1 = "2026-11-30T23:00:00+07:00"
+NIGHT2 = "2026-12-01T23:00:00+07:00"
+SETTINGS = {
+    "group": "slide",
+    "night": ["22:00", "06:00"],
+    "review_cap": 20,
+    "review_cutoff": "21:00",
+    "min_s2_units": 100,
+    "per_segment": 30,
+    "train_hours": 4,
+    "train_deadline": "05:30",
+    "vram_gb": 16,
+    "min_free_gb": 18,
+    "synthetic_ratio": 1.0,
+}
+STAGE1_STEPS = [
+    "harvest",
+    "segments",
+    "audits",
+    "rows",
+    "gallery",
+    "propose_train",
+    "propose_holdout",
+    "negatives",
+    "redecide_train",
+    "redecide_holdout",
+    "gate1",
+    "review_prev",
+    "queue",
+    "push",
+]
+STAGE2_STEPS = [
+    "harvest2",
+    "audits2",
+    "rows2",
+    "names",
+    "review_export",
+    "labels",
+    "s2_check",
+    "dataset",
+    "train",
+    "gate",
+    "result",
+]
+OPS_STEPS = ["harvest", "audits", "rows", "harvest2", "audits2", "rows2", "result"]
+WORKER_STEPS = ["names", "train", "gate"]
+VENVS = {
+    name: "ops" if name in OPS_STEPS else "worker" if name in WORKER_STEPS else "label"
+    for name in STAGE1_STEPS + STAGE2_STEPS
+}
+
+
+def make_layout(tmp_path, status="created", done=()):
+    layout = Layout(tmp_path / "Datagent", CAMERA)
+    layout.camera_config.parent.mkdir(parents=True)
+    group = {"region": [818, 113, 1520, 720], "truth_region": [880, 120, 1520, 720], "classes": sorted(NAMES)}
+    config = {"camera": CAMERA, "groups": {"slide": group}, "training": SETTINGS}
+    layout.camera_config.write_text(json.dumps(config), encoding="utf-8")
+    env = {"MILK_PIPELINE": "long+slide", "MILK_SLIDE_WEIGHTS": LIVE_WEIGHTS}
+    write_release(layout.releases, LIVE, env=env, kind="baseline")
+    release.write_pointer(layout.releases, release.Pointer(live=LIVE))
+    run = RunState(
+        id=RUN_ID,
+        status=status,
+        stage=1,
+        created_at="2026-11-30T21:30:00+07:00",
+        trigger="labels",
+        done=list(done),
+    )
+    write_run(layout, run)
+    return layout
+
+
+def writes(name, data):
+    """A step's effect: the JSON file it writes in the run folder."""
+
+    def effect(run_dir):
+        path = run_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    return effect
+
+
+PUSHED = {"created": ["REV-CAM-S01-A-seg-20261130-004"], "audits": ["REV-a", "REV-b"], "at": "2026-11-30T23:00:00"}
+EFFECTS = {
+    "push": writes("pushed.json", PUSHED),
+    "names": writes("names.json", NAMES),
+    "result": writes("result.json", {"release": NEW_RELEASE}),
+}
+
+
+def current(layout):
+    """The run's state as another process reads it (the heartbeat may be replacing the file right then)."""
+    for _ in range(100):
+        try:
+            return read_run(layout, RUN_ID)
+        except (OSError, ValueError):
+            time.sleep(0.01)
+    return read_run(layout, RUN_ID)
+
+
+class Steps:
+    """A fake `call`: records the step it is asked to run (the state's `step`), its argv, cwd and env, runs the step's
+    effect (the files a real step writes) and returns the scripted exit code and output (default 0)."""
+
+    def __init__(self, layout, script=None, effects=None):
+        self.layout = layout
+        self.script = dict(script or {})
+        self.effects = {**EFFECTS, **(effects or {})}
+        self.runs = []
+
+    def __call__(self, argv, cwd, env):
+        step = current(self.layout).step
+        self.runs.append((step, list(argv), cwd, dict(env)))
+        if step in self.effects:
+            self.effects[step](self.layout.runs / RUN_ID)
+        return self.script.get(step, (0, f"{step} ok"))
+
+    @property
+    def names(self):
+        return [name for name, *_ in self.runs]
+
+    def argv(self, step):
+        """What followed `python -m` for the step's last run."""
+        return [argv for name, argv, *_ in self.runs if name == step][-1][2:]
+
+
+def at(text):
+    moment = datetime.fromisoformat(text)
+    return lambda: moment
+
+
+def run(layout, stage, steps, clock=NIGHT1, **kwargs):
+    return cycle.run_stage(layout, RUN_ID, stage, SETTINGS, call=steps, now=at(clock), **kwargs)
+
+
+def flags(argv):
+    """The --name value pairs of a command line; a bare --name is True."""
+    out, i = {}, 0
+    while i < len(argv):
+        if argv[i].startswith("--"):
+            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                out[argv[i]] = argv[i + 1]
+                i += 2
+                continue
+            out[argv[i]] = True
+        i += 1
+    return out
+
+
+def test_steps_already_done_are_skipped(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_running", done=["harvest", "segments", "audits"])
+    steps = Steps(layout)
+    state = run(layout, 1, steps)
+    assert steps.names == STAGE1_STEPS[3:]
+    assert state.status == "stage1_done" and state.done == STAGE1_STEPS
+    assert read_run(layout, RUN_ID) == state
+
+
+def test_a_gpu_step_waits_for_the_night(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    state = run(layout, 1, steps, clock="2026-11-30T14:00:00+07:00")
+    assert steps.names == STAGE1_STEPS[:5]  # harvest, segments, audits, rows and gallery run by day
+    assert (state.status, state.step, state.done) == ("stage1_paused", "propose_train", STAGE1_STEPS[:5])
+    assert state.heartbeat_at == "2026-11-30T14:00:00+07:00" and state.error is None
+    later = run(layout, 1, steps, clock=NIGHT1)
+    assert steps.names == STAGE1_STEPS and later.status == "stage1_done"
+    assert {s.name for s in cycle.STAGE1 + cycle.STAGE2 if s.gpu} == {
+        "propose_train",
+        "propose_holdout",
+        "negatives",
+        "train",
+        "gate",
+    }
+
+
+def test_a_gpu_step_does_not_start_after_its_own_stop_time(tmp_path):
+    """A stop time that has passed reads as the next day's (R19): a proposer started at 05:50 with --until 05:45, or a
+    training started at 05:35 with --deadline 05:30, would run through the day."""
+    layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:5])
+    steps = Steps(layout)
+    paused = run(layout, 1, steps, clock="2026-12-01T05:50:00+07:00")
+    assert (paused.status, paused.step, steps.names) == ("stage1_paused", "propose_train", [])
+
+    layout2 = make_layout(tmp_path / "b", status="stage2_paused", done=STAGE1_STEPS + STAGE2_STEPS[:8])
+    steps2 = Steps(layout2)
+    paused = run(layout2, 2, steps2, clock="2026-12-01T05:35:00+07:00")
+    assert (paused.status, paused.step, steps2.names) == ("stage2_paused", "train", [])
+    done = run(layout2, 2, steps2, clock="2026-12-02T05:20:00+07:00")
+    assert steps2.names == ["train", "gate", "result"] and done.status == "done"
+
+
+def test_exit_3_pauses_the_stage(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout, script={"propose_train": (3, "stopped at --until 05:45: the rest waits for the next run")})
+    state = run(layout, 1, steps, clock=NIGHT1)
+    assert (state.status, state.step) == ("stage1_paused", "propose_train")
+    assert "propose_train" not in state.done and state.error is None and state.outcome is None
+    steps.script = {}
+    again = run(layout, 1, steps, clock=NIGHT2)
+    assert steps.names == STAGE1_STEPS[:6] + STAGE1_STEPS[5:]  # the next night goes on from propose_train
+    assert again.status == "stage1_done"
+
+    busy_gpu = make_layout(tmp_path / "b", status="stage1_done", done=STAGE1_STEPS)
+    steps = Steps(busy_gpu, script={"train": (3, "GPU busy: 12.0 GB free, 18 GB needed")})
+    state = run(busy_gpu, 2, steps, clock=NIGHT2)
+    assert (state.status, state.step, state.error, state.ended_at) == ("stage2_paused", "train", None, None)
+
+
+def test_exit_4_ends_the_run_with_its_numbers(tmp_path):
+    layout = make_layout(tmp_path)
+    numbers = {"real": 0.97, "flavour": 0.8, "counts": {"cans": 40}, "failures": ["flavour 0.800 < 0.900"]}
+    steps = Steps(
+        layout,
+        script={"gate1": (4, "gate 1 FAILED: flavour 0.800 < 0.900")},
+        effects={"gate1": writes("gate1.json", numbers)},
+    )
+    state = run(layout, 1, steps)
+    assert steps.names == STAGE1_STEPS[:11]  # no review frame is pushed after a failed gate 1
+    assert (state.status, state.ended_at) == ("done", NIGHT1)
+    assert state.outcome == {"result": "gate_failed", "step": "gate1", "detail": numbers}
+    row = cycle_result.stopped_row(state, LIVE, NIGHT1)
+    assert row["stopped_reason"] == f"Training {RUN_ID}: gate 1: flavour 0.800 < 0.900"
+
+    layout2 = make_layout(tmp_path / "b", status="stage1_done", done=STAGE1_STEPS)
+    gate = {"first": True, "failures": ["flavour 74% vs live 71%, needs 81%"], "s2_known": 140}
+    steps = Steps(layout2, script={"gate": (4, "gate FAILED")}, effects={"gate": writes("gate.json", gate)})
+    state = run(layout2, 2, steps, clock=NIGHT2)
+    assert state.outcome == {"result": "gate_failed", "step": "gate", "detail": gate}
+    assert "result" not in steps.names
+
+
+def test_exit_5_ends_the_run_with_what_the_data_check_found(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+    errors = ["class hot160 has no box", "CAP-S01-20261125-101500 is a scoring frame"]
+    steps = Steps(
+        layout,
+        script={"dataset": (5, "data check FAILED")},
+        effects={"dataset": writes("dataset/check.json", errors)},
+    )
+    state = run(layout, 2, steps, clock=NIGHT2)
+    assert state.status == "done" and "train" not in steps.names
+    assert state.outcome == {"result": "data_failed", "step": "dataset", "detail": {"failures": errors}}
+
+    layout2 = make_layout(tmp_path / "b", status="stage1_done", done=STAGE1_STEPS)
+    line = "too few held-out answers (S2: 64 cans with a known flavour, needs 100)"
+    state = run(layout2, 2, Steps(layout2, script={"s2_check": (5, line)}), clock=NIGHT2)
+    assert state.outcome == {"result": "data_failed", "step": "s2_check", "detail": {"output": line}}
+    assert line in cycle_result.stopped_row(state, LIVE, NIGHT2)["stopped_reason"]
+
+    layout3 = make_layout(tmp_path / "c")
+    state = run(layout3, 1, Steps(layout3, script={"segments": (5, "3 days known, 0 segments\nno usable day")}))
+    assert state.outcome["result"] == "data_failed" and state.outcome["step"] == "segments"
+
+
+def test_a_crash_fails_the_run_with_the_step_and_its_output(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+    cause = "ValueError: --class-order names cheese145 more than once"
+    frames = "".join(
+        f'  File "C:\\Users\\huyho\\Datagent\\milk_demo\\training\\x{n}.py", line {n}, in f\n' for n in range(9)
+    )
+    tail = "Traceback (most recent call last):\n" + frames + cause
+    steps = Steps(layout, script={"labels": (1, tail)})
+    state = run(layout, 2, steps, clock=NIGHT2)
+    assert steps.names == STAGE2_STEPS[:6]
+    assert (state.status, state.step) == ("failed", "labels")
+    assert state.error == f"labels: {cause}\n{tail}"  # the cause first, then the last 20 lines
+    assert state.ended_at == NIGHT2 and state.outcome is None
+    reason = cycle_result.stopped_row(state, LIVE, NIGHT2)["stopped_reason"]
+    assert reason.startswith(f"Training {RUN_ID} stopped at labels: ") and cause in reason
+
+    silent = make_layout(tmp_path / "b")
+    state = run(silent, 1, Steps(silent, script={"harvest": (1, "")}))
+    assert state.error == "harvest: exit 1 without output"
+
+
+def test_stage2_does_not_start_before_stage1_is_done(tmp_path):
+    """It would train on labels nobody proposed."""
+    layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:5])
+    before = read_run(layout, RUN_ID)
+    steps = Steps(layout)
+    with pytest.raises(ValueError, match="stage 1 is not done"):
+        run(layout, 2, steps, clock=NIGHT2)
+    assert steps.names == [] and read_run(layout, RUN_ID) == before
+
+
+def test_a_step_that_cannot_start_fails_the_run(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=[*STAGE1_STEPS, "harvest2", "audits2", "rows2", "names"])
+    state = run(layout, 2, Steps(layout), clock=NIGHT2)  # names is done but its names.json is gone
+    assert (state.status, state.step) == ("failed", "labels") and "names.json" in state.error
+
+    layout2 = make_layout(tmp_path / "b")
+
+    def no_python(argv, cwd, env):
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    state = cycle.run_stage(layout2, RUN_ID, 1, SETTINGS, call=no_python, now=at(NIGHT1))
+    assert (state.status, state.step) == ("failed", "harvest")
+    assert state.error.startswith("harvest: FileNotFoundError")
+
+    layout3 = make_layout(tmp_path / "c", status="stage1_done", done=STAGE1_STEPS)
+    (layout3.releases / "live.json").unlink()  # stage 2 cannot tell which release it trains from
+    steps = Steps(layout3)
+    state = run(layout3, 2, steps, clock=NIGHT2)
+    assert (state.status, state.step, steps.names) == ("failed", "start", [])
+    assert state.error.startswith("start: ") and "live.json" in state.error
+
+
+def test_stage1_sets_the_cutoff_to_21_00_the_next_day(tmp_path):
+    layout = make_layout(tmp_path)
+    state = run(layout, 1, Steps(layout), clock="2026-11-30T23:30:00+07:00")
+    assert (state.status, state.step) == ("stage1_done", None)
+    assert state.pushed_at == "2026-11-30T23:30:00+07:00"
+    assert state.cutoff == "2026-12-01T21:00:00+07:00"
+    assert state.review_audits == ["REV-a", "REV-b"]  # every review frame of the queue, pushed now or before (R14)
+
+
+@pytest.mark.parametrize(
+    ("pushed", "cutoff"),
+    [
+        ("2026-11-30T23:30:00+07:00", "2026-12-01T21:00:00+07:00"),  # the night, before midnight: the next day
+        ("2026-12-01T03:10:00+07:00", "2026-12-01T21:00:00+07:00"),  # the same night after midnight: that day
+        ("2026-12-01T06:30:00+07:00", "2026-12-02T21:00:00+07:00"),  # after the night: the next day
+        ("2026-11-30T16:30:00+00:00", "2026-12-01T21:00:00+07:00"),  # 23:30 in ICT, written in UTC
+    ],
+)
+def test_the_cutoff_is_21_00_of_the_day_after_the_night_of_the_push(pushed, cutoff):
+    got = cycle.review_cutoff(datetime.fromisoformat(pushed), ("22:00", "06:00"), "21:00")
+    assert got.isoformat() == cutoff
+
+
+def test_heartbeat_is_written_while_a_step_runs(tmp_path):
+    layout = make_layout(tmp_path)
+    start, ticks = datetime(2026, 11, 30, 23, 0, tzinfo=ICT), itertools.count()
+    beats = []
+
+    def clock():
+        return start + timedelta(seconds=next(ticks))
+
+    def harvest_waits_for_a_beat(run_dir):
+        first = current(layout)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            seen = current(layout)
+            if seen.heartbeat_at != first.heartbeat_at:
+                beats.append((first, seen))
+                return
+            time.sleep(0.01)
+
+    steps = Steps(layout, effects={"harvest": harvest_waits_for_a_beat})
+    state = cycle.run_stage(layout, RUN_ID, 1, SETTINGS, call=steps, now=clock, beat_every_s=0.01)
+    assert beats, "no heartbeat was written while harvest ran"
+    first, seen = beats[0]
+    assert (first.status, first.step) == ("stage1_running", "harvest")  # written before the step starts
+    assert (seen.status, seen.step) == ("stage1_running", "harvest") and seen.heartbeat_at > first.heartbeat_at
+    assert state.status == "stage1_done"
+
+
+def test_steps_get_the_held_out_days_file_in_their_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("AWS_PROFILE", "milk")  # what run-ops.ps1 gives milk-ops, and milk-ops the stage
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    run(layout, 1, steps, clock=NIGHT1)
+    run(layout, 2, steps, clock=NIGHT2)
+    assert steps.names == STAGE1_STEPS + STAGE2_STEPS
+    for name, argv, cwd, env in steps.runs:
+        assert env["MILK_HOLDOUT_DAYS"] == str(layout.holdout_file), name
+        assert env["PYTHONUNBUFFERED"] == "1" and env["AWS_PROFILE"] == "milk"
+        assert cwd == layout.repo
+        assert argv[:2] == [str(layout.python(VENVS[name])), "-m"], name
+
+
+def test_every_command_parses_with_its_own_cli(tmp_path, monkeypatch):
+    """Each step's argv goes through the real argparse of the module it runs: no unknown or missing flag."""
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    run(layout, 1, steps, clock=NIGHT1)
+    run(layout, 2, steps, clock=NIGHT2)
+
+    class Parsed(Exception):
+        pass
+
+    parse = argparse.ArgumentParser.parse_args
+
+    def parsed(self, args=None, namespace=None):
+        raise Parsed(parse(self, args, namespace))
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parsed)
+    for name in STAGE1_STEPS + STAGE2_STEPS:
+        module, *rest = steps.argv(name)
+        with pytest.raises(Parsed):
+            importlib.import_module(module).main(rest)
+
+
+def test_stage1_commands_carry_their_inputs(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    run(layout, 1, steps, clock=NIGHT1)
+    r, t = layout.runs / RUN_ID, layout.training
+    segments, until = str(t / "segments" / "slide" / "all.json"), "05:45"
+
+    assert steps.argv("harvest") == [
+        "training.store_view.harvest",
+        "--camera",
+        CAMERA,
+        "--auto-range",
+        "--out",
+        str(layout.root / "store_frames"),
+        "--profile",
+        "milk",
+    ]
+    assert flags(steps.argv("segments")) == {
+        "--frames": str(layout.frames),
+        "--region": "818,113,1520,720",
+        "--truth": str(layout.truth),
+        "--out": str(t / "segments" / "slide"),
+    }
+    assert steps.argv("audits") == ["ops.audit_facts", "export", "--camera", CAMERA, "--out", str(r / "audits.json")]
+    assert flags(steps.argv("rows"))["--out-rows"] == str(r / "rows.json")
+    gallery = flags(steps.argv("gallery"))
+    assert gallery["--exclude-holdout"] is True and gallery["--rows"] == str(r / "rows.json")
+
+    train = flags(steps.argv("propose_train"))
+    assert train["--split"] == "train" and train["--until"] == until and "--keyframes-in" not in train
+    assert train["--slide-weights"] == LIVE_WEIGHTS and train["--yoloe"] == str(layout.yoloe)
+    assert train["--gallery"] == str(r / "gallery.npz") and train["--out"] == str(t / "proposals" / "slide")
+    assert train["--segments"] == segments and train["--per-segment"] == "30"
+    holdout = flags(steps.argv("propose_holdout"))
+    assert holdout["--split"] == "holdout" and holdout["--keyframes-in"] == str(layout.truth)
+    assert holdout["--out"] == str(t / "proposals" / "slide_holdout") and holdout["--until"] == until
+    negatives = flags(steps.argv("negatives"))
+    assert negatives["--until"] == until and negatives["--per-night"] == "20"
+    assert negatives["--out-dir"] == str(layout.negatives_dir)
+
+    assert flags(steps.argv("redecide_train"))["--out"] == str(r / "proposals")
+    assert flags(steps.argv("redecide_holdout"))["--proposals"] == str(t / "proposals" / "slide_holdout")
+    gate1 = flags(steps.argv("gate1"))
+    assert gate1["--score-region"] == "880,120,1520,720" and gate1["--json-out"] == str(r / "gate1.json")
+    assert gate1["--proposals"] == str(r / "proposals_holdout") and gate1["--group"] == "slide"
+    assert flags(steps.argv("review_prev"))["--audits-file"] == str(r / "audits.json")
+    queue = flags(steps.argv("queue"))
+    assert queue["--review"] == str(r / "review_prev.json") and queue["--cap"] == "20"
+    assert queue["--existing-review"] == str(r / "audits.json") and queue["--config"] == str(layout.camera_config)
+    push = flags(steps.argv("push"))
+    assert push["--review"] == str(r / "review_prev.json") and push["--model-version"] == LIVE
+    assert push["--out-json"] == str(r / "pushed.json") and push["--camera"] == CAMERA
+    assert push["--analytics-bucket"] == "milk-backend-development-754361433393"
+    assert push["--table"] == "milk-backend-development-audits"
+
+
+def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+    steps = Steps(layout)
+    state = run(layout, 2, steps, clock=NIGHT2)
+    r, order = layout.runs / RUN_ID, ",".join(NAMES)
+    assert steps.names == STAGE2_STEPS  # harvest2 first: the held-out day's frames are on disk before the gate (R33)
+    assert steps.argv("harvest2") == [
+        "training.store_view.harvest",
+        "--camera",
+        CAMERA,
+        "--auto-range",
+        "--out",
+        str(layout.root / "store_frames"),
+        "--profile",
+        "milk",
+    ]
+    assert flags(steps.argv("audits2"))["--out"] == str(r / "audits2.json")
+    assert flags(steps.argv("rows2"))["--out-missed"] == str(r / "missed2.json")
+    assert flags(steps.argv("names")) == {"--base": LIVE_WEIGHTS, "--out": str(r / "names.json")}
+    assert flags(steps.argv("review_export"))["--out"] == str(r / "review.json")
+    labels = flags(steps.argv("labels"))
+    assert labels["--class-order"] == order and labels["--rows"] == str(r / "rows2.json")
+    assert labels["--missed"] == str(r / "missed2.json") and labels["--review"] == str(r / "review.json")
+    s2 = flags(steps.argv("s2_check"))
+    assert s2["--min"] == "100" and s2["--holdout-days"] == str(layout.holdout_file)
+    dataset = flags(steps.argv("dataset"))
+    assert dataset["--names"] == order and "--previous" not in dataset  # no earlier run
+    assert dataset["--synthetic"] == ",".join(str(p) for p in layout.synthetic)
+    assert dataset["--region"] == "818,113,1520,720" and dataset["--out"] == str(r / "dataset")
+    assert flags(steps.argv("train")) == {
+        "--data": str(r / "dataset" / "data.yaml"),
+        "--base": LIVE_WEIGHTS,
+        "--out": str(r / "train"),
+        "--hours": "4",
+        "--deadline": "05:30",
+        "--vram-gb": "16",
+        "--min-free-gb": "18",
+    }
+    gate = flags(steps.argv("gate"))
+    assert gate["--live-release"] == str(layout.releases / LIVE / "release.json")
+    assert gate["--new-weights"] == str(r / "train" / "slide.pt") and gate["--truth-region"] == "880,120,1520,720"
+    assert gate["--env-file"] == str(layout.worker_env) and gate["--th-segments"] == str(layout.th_segments)
+    assert steps.argv("result") == [
+        "ops.cycle_result",
+        "make",
+        "--root",
+        str(layout.root),
+        "--camera",
+        CAMERA,
+        "--run",
+        RUN_ID,
+    ]
+    assert state.status == "done" and state.step is None and state.ended_at == NIGHT2
+    assert state.outcome == {"result": "passed", "step": "result", "detail": {"release": NEW_RELEASE}}
+    assert (state.stage, state.stage2_started_at, state.base_release) == (2, NIGHT2, LIVE)
+    assert state.labels_until == NIGHT2  # the export of stage 2: new clean labels count from here
+
+
+def test_the_dataset_is_compared_with_the_latest_earlier_set_that_passed(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+
+    def earlier(run_id, passed):
+        done = ["dataset"] if passed else []
+        write_run(layout, RunState(id=run_id, status="done", stage=2, created_at="x", trigger="schedule", done=done))
+        readme = layout.runs / run_id / "dataset" / "README.json"
+        readme.parent.mkdir(parents=True)
+        readme.write_text(json.dumps({"boxes_per_class": {"original145": 100}}), encoding="utf-8")
+        return readme
+
+    good = earlier("train-20261115-2200", passed=True)
+    earlier("train-20261120-2200", passed=False)  # its check failed: it says nothing of the labels before
+    earlier("train-20261214-2200", passed=True)  # not earlier than this run
+    corrupt = earlier("train-20261122-2200", passed=True).parent.parent / "state.json"
+    corrupt.write_text("[]", encoding="utf-8")  # a state that cannot be read is no measure either
+    steps = Steps(layout)
+    run(layout, 2, steps, clock=NIGHT2)
+    assert flags(steps.argv("dataset"))["--previous"] == str(good)
+
+
+def test_stage2_records_its_start_and_base_release_once(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+    steps = Steps(layout, script={"train": (3, "GPU busy")})
+    paused = run(layout, 2, steps, clock=NIGHT2)
+    assert (paused.stage2_started_at, paused.base_release) == (NIGHT2, LIVE)
+    write_release(layout.releases, "other", env={"MILK_SLIDE_WEIGHTS": "C:/other.pt"}, kind="detector")
+    release.write_pointer(layout.releases, release.Pointer(live="other", previous=LIVE))
+    steps.script = {}
+    done = run(layout, 2, steps, clock="2026-12-02T23:00:00+07:00")
+    assert (done.status, done.stage2_started_at, done.base_release) == ("done", NIGHT2, LIVE)
+
+
+def test_a_run_that_ended_is_not_run_again(tmp_path):
+    for status in ("done", "failed"):
+        layout = make_layout(tmp_path / status, status=status, done=STAGE1_STEPS[:10])
+        steps = Steps(layout)
+        assert run(layout, 1, steps).status == status and steps.names == []
+
+
+def test_the_run_record_gathers_inputs_and_numbers(tmp_path):
+    layout = make_layout(tmp_path)
+    r, segments = layout.runs / RUN_ID, layout.training / "segments" / "slide"
+    gate = {
+        "first": True,
+        "live": {"pooled": {"found": 0.86, "flavour": 0.71}},
+        "new": {"pooled": {"found": 0.9, "flavour": 0.83}},
+        "s2_known": 140,
+        "failures": [],
+    }
+    readme = {
+        "counts": {"real_train_labelled": 40, "synthetic_train": 40},
+        "boxes_per_class": {"original145": 120, "sourcream150": 300, "cheese145": 90, "hot160": 25},
+        "frames": ["CAP-S01-20261130-101500", "CAP-S01-20261130-102000"],
+    }
+    used = {"TRN-CAM-S01-A-1": "alice", "TRN-CAM-S01-A-2": "bob", "REV-CAM-S01-A-seg-20261130-001": "alice"}
+    used["CMP-CAM-S01-A-1"] = "carol"
+    rows = [
+        {"audit_id": "TRN-CAM-S01-A-1", "kind": "flavour", "sku": "hot160"},
+        {"audit_id": "TRN-CAM-S01-A-2", "kind": "flavour", "sku": "hot160"},
+        {"audit_id": "REV-CAM-S01-A-seg-20261130-001", "kind": "flavour", "sku": "cheese145"},
+        {"audit_id": "TRN-CAM-S01-A-2", "kind": "mask", "sku": None},
+    ]
+    days = {"20261130": {"inside_share": 0.97, "usable": True}, "20261128": {"inside_share": 0.41, "usable": False}}
+    for name, data in (
+        ("gate.json", gate),
+        ("dataset/README.json", readme),
+        ("labels/used_audits.json", used),
+        ("rows2.json", rows),
+        ("missed2.json", [{"x": 1}, {"x": 2}]),
+        ("pushed.json", PUSHED),
+        ("audits2.json", [{"audit_id": "REV-a", "status": "done"}, {"audit_id": "REV-b", "status": "pending"}]),
+    ):
+        writes(name, data)(r)
+    writes("days.json", days)(segments)
+    writes("all.json", [{"id": f"seg-20261130-00{n}", "kind": "day", "split": "train"} for n in (1, 2, 3)])(segments)
+    state = read_run(layout, RUN_ID)
+    state.cutoff, state.outcome = "2026-12-01T21:00:00+07:00", {"result": "passed", "step": "result", "detail": {}}
+
+    path = cycle.write_run_record(layout, state, "abc123")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert path == r / "run.json"
+    assert (record["id"], record["group"], record["trigger"], record["commit"]) == (RUN_ID, "slide", "labels", "abc123")
+    assert record["gate"]["new"]["pooled"]["flavour"] == 0.83 and record["gate"]["first"] is True
+    assert record["dataset"]["boxes_per_class"] == readme["boxes_per_class"]
+    assert record["dataset"]["counts"]["synthetic_train"] == 40
+    assert record["used_audits"]["count"] == {"CMP": 1, "REV": 1, "TRN": 2}
+    assert record["used_audits"]["ids"]["TRN"] == ["TRN-CAM-S01-A-1", "TRN-CAM-S01-A-2"]
+    assert (record["used_audits"]["label_frames"], record["used_audits"]["labellers"]) == (4, 3)
+    labels = record["labels"]
+    assert labels["by_kind"] == {"flavour": 3, "mask": 1} and labels["by_class"] == {"cheese145": 1, "hot160": 2}
+    assert labels["by_source"] == {"REV": 1, "TRN": 3} and labels["missed_points"] == 2
+    assert record["segments"]["dropped_days"] == ["20261128"]
+    assert record["segments"]["days"]["20261130"] == {"inside_share": 0.97, "usable": True, "segments": 3}
+    assert record["review"]["answered"] == ["REV-a"] and record["review"]["cutoff"] == state.cutoff
+    assert record["region"] == [818, 113, 1520, 720] and record["outcome"] == state.outcome
+    assert "train" not in record and "gate1" not in record  # files not there yet are left out
+
+
+def test_the_record_is_written_at_the_end_of_every_stage(tmp_path, monkeypatch):
+    monkeypatch.setattr(cycle, "head_commit", lambda repo: "abc123")
+    layout = make_layout(tmp_path)
+    run(layout, 1, Steps(layout), clock="2026-11-30T14:00:00+07:00")  # paused by day
+    record = json.loads((layout.runs / RUN_ID / "run.json").read_text(encoding="utf-8"))
+    assert (record["status"], record["step"], record["commit"]) == ("stage1_paused", "propose_train", "abc123")
+    harvest = record["steps"]["harvest"]
+    assert len(harvest) == 1 and harvest[0]["exit"] == 0
+    assert harvest[0]["started_at"] == harvest[0]["ended_at"] == "2026-11-30T14:00:00+07:00"
+    assert "propose_train" not in record["steps"]  # it never started
+
+    run(layout, 1, Steps(layout, script={"propose_train": (1, "CUDA error")}), clock=NIGHT1)
+    record = json.loads((layout.runs / RUN_ID / "run.json").read_text(encoding="utf-8"))
+    assert record["status"] == "failed" and record["error"] == "propose_train: CUDA error"
+    assert record["steps"]["propose_train"][0]["exit"] == 1
+
+
+def test_run_idle_returns_the_exit_code_and_the_last_20_lines(tmp_path, capsys):
+    script = "import os, sys\nfor i in range(30): print('line', i)\nprint(os.environ['MARK'], file=sys.stderr)\n"
+    script += "open('here.txt', 'w').close()\nsys.exit(7)"
+    env = {**os.environ, "MARK": "the end", "PYTHONUNBUFFERED": "1"}
+    code, tail = cycle.run_idle([sys.executable, "-c", script], tmp_path, env)
+    lines = tail.splitlines()
+    assert code == 7 and len(lines) == 20
+    assert lines[0] == "line 11" and lines[-1] == "the end"  # stderr too
+    assert (tmp_path / "here.txt").exists()  # it ran in the folder given
+    assert "line 0" in capsys.readouterr().out  # the whole output goes on to this process's log
+
+
+def test_run_idle_starts_steps_at_idle_priority_on_windows(tmp_path, monkeypatch):
+    seen = {}
+
+    class FakePopen:
+        def __init__(self, argv, **kwargs):
+            seen.update(kwargs, argv=argv)
+            self.stdout = io.StringIO("one\ntwo\n")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(cycle.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(cycle.sys, "platform", "win32")
+    assert cycle.run_idle(["python", "-m", "x"], tmp_path, {"A": "1"}) == (0, "one\ntwo")
+    assert seen["creationflags"] == 0x40 and seen["cwd"] == tmp_path and seen["env"] == {"A": "1"}
+
+
+def test_the_stage_process_imports_neither_numpy_nor_cv2():
+    """It runs in milk-ops' venv (.venv-ops), which has boto3 and the standard library only."""
+    code = "import sys, ops.cycle; print(sorted(m for m in ('numpy', 'cv2', 'ultralytics') if m in sys.modules))"
+    done = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
+
+
+def test_the_commit_comes_from_git_or_is_empty(tmp_path):
+    commit = cycle.head_commit(REPO)
+    assert len(commit) == 40 and int(commit, 16) >= 0
+    assert cycle.head_commit(tmp_path) == ""
+
+
+def test_the_cli_runs_one_stage_with_the_camera_settings(tmp_path, monkeypatch):
+    layout = make_layout(tmp_path)
+    seen = {}
+
+    def fake(lay, run_id, stage, settings, **kwargs):
+        seen.update(layout=lay, run=run_id, stage=stage, settings=settings)
+        state = read_run(lay, run_id)
+        state.status = "failed"
+        return state
+
+    monkeypatch.setattr(cycle, "run_stage", fake)
+    argv = ["--root", str(layout.root), "--camera", CAMERA, "--run", RUN_ID, "--stage", "2"]
+    assert cycle.main(argv) == 1
+    assert seen == {"layout": layout, "run": RUN_ID, "stage": 2, "settings": load_settings(layout)}
