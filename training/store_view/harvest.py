@@ -10,8 +10,12 @@ Runs on the laptop, which has the AWS access. The frames go to a folder outside 
 Writes <out>/<camera>/<YYYY-MM-DD>/<capture_id>.jpg (store days, ICT) and <out>/<camera>/manifest.jsonl. Frames
 already on disk are not fetched again.
 
-With --auto-range the days are the ones after the manifest's last day up to yesterday (ICT), and the manifest is
-merged: rows of the other days stay, and every row's audit ids are read again from all the camera's audits.
+The hub's frames are found through the captures table, which keeps a row 7 days (the frames stay 30), so a day older
+than that comes back with its labelled frames only. Hence the manifest is merged by capture id (R66): every row it
+had stays, a capture found again takes its fetched row, a new one is added, and every row's audit ids are read again
+from all the camera's audits; nothing is dropped. With --auto-range the days run from the manifest's last day,
+which is listed again so that a day harvested half-way is completed, up to yesterday (ICT); --first/--last merge the
+same way.
 """
 
 from __future__ import annotations
@@ -99,19 +103,21 @@ def audit_ids_by_capture(audits: list[dict]) -> dict[str, list[str]]:
     return out
 
 
-def merge_manifest(old: list[dict], fetched: list[dict], audit_ids: dict[str, list[str]], days: set[str]) -> list[dict]:
-    """The manifest after a fetch: rows of the days not fetched stay, rows of `days` are the fetched ones, and
-    every row's audit ids are the given ones (a frame turns scoring or training every hour), in time order."""
-    kept = [r for r in old if r["path"][:10] not in days]
-    rows = [{**r, "audit_ids": list(audit_ids.get(r["capture_id"], []))} for r in kept + fetched]
+def merge_manifest(old: list[dict], fetched: list[dict], audit_ids: dict[str, list[str]]) -> list[dict]:
+    """The manifest after a fetch, merged by capture id (R66): every row it had stays (a day listed again after the
+    captures table dropped its rows still has its frames on disk), a capture found again takes its fetched row, a new
+    one is added; every row's audit ids are the given ones (a frame turns scoring or training every hour), in time
+    order."""
+    by_id = {r["capture_id"]: r for r in old}
+    by_id.update((r["capture_id"], r) for r in fetched)
+    rows = [{**r, "audit_ids": list(audit_ids.get(r["capture_id"], []))} for r in by_id.values()]
     return sorted(rows, key=lambda r: (r["capture_timestamp"], r["capture_id"]))
 
 
 def next_range(rows: list[dict], today: date, first: str = "2026-11-22") -> tuple[str, str] | None:
-    """The store days still to fetch: from the day after the manifest's last day (or `first`) to yesterday."""
-    start = (
-        date.fromisoformat(max(r["path"][:10] for r in rows)) + timedelta(days=1) if rows else date.fromisoformat(first)
-    )
+    """The store days to fetch: from the manifest's last day, listed again so that a day harvested half-way is
+    completed (without a manifest, from `first`), to yesterday; None once the manifest reaches today."""
+    start = date.fromisoformat(max(r["path"][:10] for r in rows)) if rows else date.fromisoformat(first)
     end = today - timedelta(days=1)
     return None if start > end else (start.isoformat(), end.isoformat())
 
@@ -139,7 +145,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--camera", default="CAM-S01-A")
     ap.add_argument("--first", help="first store day, YYYY-MM-DD")
     ap.add_argument("--last", help="last store day, YYYY-MM-DD")
-    ap.add_argument("--auto-range", action="store_true", help="the days after the manifest's last day, to yesterday")
+    ap.add_argument("--auto-range", action="store_true", help="from the manifest's last day (again) to yesterday")
     ap.add_argument("--out", type=Path, required=True, help="a folder outside OneDrive")
     ap.add_argument("--profile", default="default")
     ap.add_argument("--region", default="ap-southeast-1")
@@ -155,9 +161,9 @@ def main(argv: list[str] | None = None) -> None:
     out = args.out / args.camera
     manifest = out / "manifest.jsonl"
     old: list[dict] = []
+    if manifest.is_file():  # merged into, whatever the range (R66)
+        old = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
     if args.auto_range:
-        if manifest.is_file():
-            old = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
         span = next_range(old, datetime.now(ICT).date())
         if span is not None:
             args.first, args.last = span
@@ -169,7 +175,7 @@ def main(argv: list[str] | None = None) -> None:
     all_audits = _all(ddb.Table(AUDITS_TABLE).scan, FilterExpression=Attr("camera_id").eq(args.camera))
     if span is None:
         # every day is there; the audit lists still change every hour, so they are refreshed
-        _write_manifest(manifest, merge_manifest(old, [], audit_ids_by_capture(all_audits), set()))
+        _write_manifest(manifest, merge_manifest(old, [], audit_ids_by_capture(all_audits)))
         print("no day was missing; audit ids refreshed on", len(old), "manifest rows")
         return
     prefix = capture_prefix(args.camera)
@@ -204,15 +210,11 @@ def main(argv: list[str] | None = None) -> None:
     with ThreadPoolExecutor(args.workers) as pool:
         results = list(pool.map(fetch, rows))
     present = [row for row, result in zip(rows, results, strict=True) if result != "missing"]
-    if args.auto_range:
-        days = {
-            (date.fromisoformat(args.first) + timedelta(days=n)).isoformat()
-            for n in range((date.fromisoformat(args.last) - date.fromisoformat(args.first)).days + 1)
-        }
-        present = merge_manifest(old, present, audit_ids_by_capture(all_audits), days)
-    _write_manifest(manifest, present)
-    print("frames:", dict(Counter(results)), "| manifest rows:", len(present))
-    print("per day:", dict(sorted(Counter(r["path"][:10] for r in present).items())))
+    merged = merge_manifest(old, present, audit_ids_by_capture(all_audits))
+    out.mkdir(parents=True, exist_ok=True)
+    _write_manifest(manifest, merged)
+    print("frames:", dict(Counter(results)), "| manifest rows:", len(merged), f"({len(old)} before)")
+    print("per day:", dict(sorted(Counter(r["path"][:10] for r in merged).items())))
 
 
 if __name__ == "__main__":

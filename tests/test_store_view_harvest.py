@@ -126,19 +126,38 @@ def _row(capture_id, day, audit_ids=()):
     }
 
 
-def test_merge_keeps_other_days_and_refreshes_every_audit_list():
+def test_merge_keeps_every_row_and_takes_the_fetched_row_of_a_capture_found_again():
+    """R66: a union by capture id. Rows already there stay, a capture found again takes its fetched row, new rows are
+    added, nothing is dropped; every row's audit ids are read again."""
     old = [_row("CAP-S01-20261125-120000", "2026-11-25"), _row("CAP-S01-20261130-100000", "2026-11-30", ["TRN-old"])]
-    fetched = [_row("CAP-S01-20261130-110000", "2026-11-30")]
+    again = {**_row("CAP-S01-20261130-100000", "2026-11-30"), "bucket": "analytics"}
+    fetched = [again, _row("CAP-S01-20261130-110000", "2026-11-30")]
     audit_ids = {"CAP-S01-20261125-120000": ["AUD-1"], "CAP-S01-20261130-110000": ["TRN-2"]}
-    rows = merge_manifest(old, fetched, audit_ids, {"2026-11-30"})
-    assert [r["capture_id"] for r in rows] == ["CAP-S01-20261125-120000", "CAP-S01-20261130-110000"]
-    assert [r["audit_ids"] for r in rows] == [["AUD-1"], ["TRN-2"]]
-    assert old[0]["audit_ids"] == []  # the inputs are not changed
+    rows = merge_manifest(old, fetched, audit_ids)
+    assert [r["capture_id"] for r in rows] == [
+        "CAP-S01-20261125-120000",
+        "CAP-S01-20261130-100000",
+        "CAP-S01-20261130-110000",
+    ]
+    assert rows[1]["bucket"] == "analytics"  # found again: its fetched row
+    assert [r["audit_ids"] for r in rows] == [["AUD-1"], [], ["TRN-2"]]
+    assert old[0]["audit_ids"] == [] and "bucket" not in old[1]  # the inputs are not changed
+
+
+def test_a_day_listed_again_after_its_capture_rows_expired_keeps_every_row():
+    """R66: the captures table keeps a row 7 days; a re-list of an older day finds only its labelled frames' copies.
+    Replacing the day's rows by them dropped its other frames from the manifest (R59 as first written)."""
+    day = "2026-11-26"
+    old = [_row(f"CAP-S01-20261126-1{m}0000", day) for m in range(5)]  # frames on disk
+    labelled = {**_row("CAP-S01-20261126-120000", day), "bucket": "analytics"}  # the only one listed again
+    rows = merge_manifest(old, [labelled], {})
+    assert [r["capture_id"] for r in rows] == [r["capture_id"] for r in old]
+    assert rows[2]["bucket"] == "analytics"
 
 
 def test_merge_sorts_by_time_and_clears_audit_ids_no_longer_listed():
     old = [_row("CAP-S01-20261125-130000", "2026-11-25", ["AUD-gone"])]
-    rows = merge_manifest(old, [_row("CAP-S01-20261124-120000", "2026-11-24")], {}, {"2026-11-24"})
+    rows = merge_manifest(old, [_row("CAP-S01-20261124-120000", "2026-11-24")], {})
     assert [r["capture_id"] for r in rows] == ["CAP-S01-20261124-120000", "CAP-S01-20261125-130000"]
     assert rows[1]["audit_ids"] == []
 
@@ -151,13 +170,15 @@ def test_audit_ids_by_capture_collects_every_audit_of_a_capture():
     assert audit_ids_by_capture(audits) == {"CAP-1": ["AUD-A", "TRN-B"]}
 
 
-def test_next_range_starts_after_the_last_day_and_ends_yesterday():
+def test_next_range_starts_at_the_last_day_so_a_half_harvested_day_is_completed():
+    """R59/R66: HUYHOANG's manifest was written 26/11 14:47; the rest of 26/11 is fetched by listing that day again."""
     rows = [_row("a", "2026-11-25"), _row("b", "2026-11-26")]
-    assert next_range(rows, date(2026, 11, 30)) == ("2026-11-27", "2026-11-29")
+    assert next_range(rows, date(2026, 11, 30)) == ("2026-11-26", "2026-11-29")
 
 
-def test_next_range_is_none_when_yesterday_is_there():
-    assert next_range([_row("a", "2026-11-29")], date(2026, 11, 30)) is None
+def test_next_range_lists_yesterday_again_and_is_none_once_the_manifest_reaches_today():
+    assert next_range([_row("a", "2026-11-29")], date(2026, 11, 30)) == ("2026-11-29", "2026-11-29")
+    assert next_range([_row("a", "2026-11-30")], date(2026, 11, 30)) is None
 
 
 def test_next_range_starts_at_first_without_a_manifest():
@@ -254,12 +275,16 @@ def _write_old(out, rows):
     (folder / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
-def test_auto_range_fetches_only_the_missing_days_and_merges(fake_store):
+def test_auto_range_completes_the_last_day_fetches_the_missing_ones_and_merges(fake_store):
     put_capture, put_audit, out = fake_store
     old25, old26 = "CAP-S01-20261125-090000", "CAP-S01-20261126-090000"
     _write_old(out, [_old_row(old25, "2026-11-25", ["AUD-stale"]), _old_row(old26, "2026-11-26", [])])
     put_audit("AUD-new", old25, "2026-11-25T09:00:00+07:00")  # an old frame turned scoring: must be listed now
-    ts27 = put_capture("CAP-S01-20261127-100000", "2026-11-27")  # first day of the range
+    # 26/11, the manifest's last day, was harvested at 14:47: its afternoon is fetched now. old26 is no longer in the
+    # captures table (it keeps a row 7 days), and stays.
+    afternoon = "CAP-S01-20261126-150000"
+    put_capture(afternoon, "2026-11-26", hour="150000")
+    ts27 = put_capture("CAP-S01-20261127-100000", "2026-11-27")
     put_capture("CAP-S01-20261128-100000", "2026-11-28", with_frame=False)  # S3 key is gone
     put_capture("CAP-S01-20261129-235500", "2026-11-29", hour="235500")  # last day (yesterday)
     put_capture("CAP-S01-20261130-010000", "2026-11-30")  # today: not fetched yet
@@ -270,12 +295,34 @@ def test_auto_range_fetches_only_the_missing_days_and_merges(fake_store):
     assert [r["capture_id"] for r in rows] == [
         old25,
         old26,
+        afternoon,
         "CAP-S01-20261127-100000",
         "CAP-S01-20261129-235500",
     ]
-    assert [r["audit_ids"] for r in rows] == [["AUD-new"], [], ["AUD-27"], []]
+    assert [r["audit_ids"] for r in rows] == [["AUD-new"], [], [], ["AUD-27"], []]
+    assert (out / CAM / "2026-11-26" / f"{afternoon}.jpg").is_file()
     assert (out / CAM / "2026-11-27" / "CAP-S01-20261127-100000.jpg").is_file()
     assert (out / CAM / "2026-11-29" / "CAP-S01-20261129-235500.jpg").is_file()
+
+
+def test_an_explicit_range_adds_its_days_and_keeps_every_other_day(fake_store):
+    """R66: --first/--last wrote a manifest of only the days asked for, wiping every other day's rows."""
+    put_capture, _, out = fake_store
+    kept = [
+        _old_row("CAP-S01-20261125-090000", "2026-11-25", []),
+        _old_row("CAP-S01-20261126-090000", "2026-11-26", []),
+    ]
+    _write_old(out, kept)
+    put_capture("CAP-S01-20261127-100000", "2026-11-27")
+    harvest.main(
+        ["--camera", CAM, "--first", "2026-11-27", "--last", "2026-11-27", "--out", str(out), "--region", REGION]
+    )
+    rows = [json.loads(x) for x in (out / CAM / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["capture_id"] for r in rows] == [
+        "CAP-S01-20261125-090000",
+        "CAP-S01-20261126-090000",
+        "CAP-S01-20261127-100000",
+    ]
 
 
 def test_auto_range_with_no_missing_day_still_refreshes_every_audit_list(fake_store):
