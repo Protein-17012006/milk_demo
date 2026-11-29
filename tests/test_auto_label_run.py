@@ -400,7 +400,7 @@ def stamp(hhmm):
 
 def test_used_audits_name_every_frame_that_shaped_the_labels(tmp_path):
     # seg-001's can takes the flavour ann gave on a training frame of the same day (13:00); binh decided seg-002's can
-    # on its review frame; carol's answer at another place shaped nothing
+    # on its review frame; carol's answer, at another place on a frame of a segment that writes nothing, shaped nothing
     c12, c13, f1, f2 = capture("1200"), capture("1300"), capture("1400"), capture("1500")
     frames, props = tmp_path / "frames", tmp_path / "props"
     write_frames(frames, [c12, c13, f1, f2])
@@ -439,7 +439,7 @@ def test_used_audits_name_every_frame_that_shaped_the_labels(tmp_path):
         "missed_json": "[]",
     }
     (tmp_path / "review.json").write_text(json.dumps(review_file([rev], SLIDE, SLIDE)))
-    segments = [day_segment("seg-20261130-001", [c12, c13, f1]), day_segment("seg-20261130-002", [f2])]
+    segments = [day_segment(f"seg-20261130-00{n}", m) for n, m in enumerate([[c12], [c13, f1], [f2]])]
     extra = ["--rows", str(tmp_path / "rows.json"), "--review", str(tmp_path / "review.json")]
     out = run_labels(tmp_path, frames, props, segments, *extra)
     assert json.loads((out / "used_audits.json").read_text()) == {
@@ -530,3 +530,22 @@ def test_a_can_a_person_judged_is_grey_on_every_frame_written_of_its_segment(tmp
         assert int(image[60, 40, 0]) >= 250  # the labelled can
         assert (out / "labels" / f"{cid}.txt").read_text() == "2 0.200000 0.300000 0.200000 0.400000\n"
     assert int(cv2.imread(str(out / "images" / "B1.jpg"))[60, 140, 0]) >= 250
+
+
+def test_used_audits_name_a_judged_box_painted_on_another_frame(tmp_path):
+    # ann marked a can on T1, a training frame of seg-1 that is not written: it is painted on A1, so her answer went
+    # into a mask (spec 5.10). bob's box on T2 lies under the can a track labels on A1: never painted, not counted
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"], image=np.full((200, 200, 3), 255, np.uint8))
+    labelled = (20, 20, 40, 80)
+    write_proposal(props, "seg-1", ["A1"], [(labelled, None, ["accept", "cheese145", "agree"])])
+    ts = "2026-11-24T10:00:00+07:00"
+    rows = [
+        LabelRow("TRN-CAM-S01-A-20261124-10", "T1", ts, "ann@x", ts, (120, 20, 40, 80), "mask", None),
+        LabelRow("TRN-CAM-S01-A-20261124-11", "T2", ts, "bob@x", ts, labelled, "flavour", "cheese145"),
+    ]
+    save_rows(tmp_path / "rows.json", rows)
+    segments = [day_segment("seg-1", ["T1", "T2", "A1"])]
+    out = run_labels(tmp_path, frames, props, segments, "--rows", str(tmp_path / "rows.json"))
+    assert abs(int(cv2.imread(str(out / "images" / "A1.jpg"))[60, 140, 0]) - 127) <= 4  # ann's can, painted
+    assert json.loads((out / "used_audits.json").read_text()) == {"TRN-CAM-S01-A-20261124-10": "ann@x"}

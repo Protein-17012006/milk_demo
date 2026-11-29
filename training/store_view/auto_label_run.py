@@ -46,6 +46,7 @@ from training.store_view.auto_label import Decision, Track, cluster, decide
 from training.store_view.auto_label_gate import failures, simulate
 from training.store_view.auto_label_labels import (
     apply_review,
+    painted_judged,
     segment_judged,
     segment_missed,
     used_audits,
@@ -367,23 +368,24 @@ def _labels(args) -> None:
     written: dict[str, list[str]] = {}
     masked: dict[str, list] = {}
     for p in props:
-        seg = segs[p["segment"]]
-        masked[seg["id"]] = segment_missed(points, seg.get("members", []), scoring)
-        missed = review.get(p["segment"], {}).get("missed", []) + [[m.x, m.y] for m in masked[seg["id"]]]
-        judged = [row.box for row in segment_judged(rows, seg.get("members", []), scoring)]
+        seg, decisions = segs[p["segment"]], r.decisions[p["segment"]]
+        own_missed = segment_missed(points, seg.get("members", []), scoring)
+        judged = segment_judged(rows, seg.get("members", []), scoring)
+        missed = review.get(p["segment"], {}).get("missed", []) + [[m.x, m.y] for m in own_missed]
         total += write_segment(
             seg,
             p["frames"],
             paths,
             p["tracks"],
-            r.decisions[p["segment"]],
+            decisions,
             class_order,
             missed,
             args.out,
             never=scoring,
-            judged=judged,
+            judged=[row.box for row in judged],
         )
         written[seg["id"]] = [cid for cid in p["frames"] if (args.out / "labels" / f"{cid}.txt").is_file()]
+        masked[seg["id"]] = [*own_missed, *painted_judged(judged, written[seg["id"]], p["tracks"], decisions)]
     used = used_audits(r.links, rows, points, review, written, masked)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "used_audits.json").write_text(json.dumps(used, indent=1, sort_keys=True), encoding="utf-8")

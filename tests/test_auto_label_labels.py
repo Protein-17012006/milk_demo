@@ -8,6 +8,7 @@ from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_labels import (
     apply_review,
     frame_labels,
+    painted_judged,
     segment_judged,
     segment_missed,
     used_audits,
@@ -137,6 +138,25 @@ def test_the_cans_people_judged_on_a_segments_training_and_comparison_frames():
     ]
     got = segment_judged(rows, ["T1", "C1", "R1", "S1", "H1"], never={"S1"})
     assert [r.box for r in got] == [(1, 2, 3, 4), (5, 6, 7, 8), (2, 2, 2, 2)]
+
+
+def test_a_judged_box_counts_on_the_frames_where_it_is_painted():
+    # s-t0 waits for a person; its own box is at x 1000 in C1 but at x 1100 in C2. s-t1 is labelled in both frames.
+    waiting = Track("s-t0", (1050.0, 300.0, 70.0, 160.0))
+    waiting.seen = {
+        "C1": {"A": Proposal("A", (1000, 300, 70, 160), 0.9, "cheese145")},
+        "C2": {"A": Proposal("A", (1100, 300, 70, 160), 0.9, "cheese145")},
+    }
+    labelled = can("s-t1", ["C1", "C2"], box=(1400, 300, 70, 160), median=(1400, 300, 70, 160))
+    decisions = {"s-t0": Decision("review", None, "disagree"), "s-t1": Decision("accept", "cheese145", "agree")}
+    covered_in_c1 = LabelRow("TRN-A", "T1", TS, "ann@x", TS, (1005, 310, 60, 140), "mask", None)
+    always_covered = LabelRow("TRN-B", "T1", TS, "bob@x", TS, (1405, 310, 60, 140), "flavour", "cheese145")
+    no_track = LabelRow("CMP-C", "T2", TS, "cam@y", TS, (1600, 300, 70, 160), "mask", None)
+    judged = [covered_in_c1, always_covered, no_track]
+    tracks = [waiting, labelled]
+    assert painted_judged(judged, ["C1"], tracks, decisions) == [no_track]
+    assert painted_judged(judged, ["C1", "C2"], tracks, decisions) == [covered_in_c1, no_track]
+    assert painted_judged(judged, [], tracks, decisions) == []  # nothing written, nothing painted
 
 
 def test_only_the_segments_own_training_and_comparison_points_are_masked():

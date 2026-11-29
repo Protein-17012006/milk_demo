@@ -61,7 +61,7 @@ def frame_labels(
     are the boxes people judged as a can on the segment's training and comparison frames: one whose centre lies in no
     box of a track labelled or masked on this frame is painted grey too, so a can a person saw never becomes
     background."""
-    lines, masks, covered = [], [], []
+    lines, masks = [], []
     for t in tracks:
         d = decisions.get(t.id)
         if d is None or d.status == "drop":
@@ -72,16 +72,38 @@ def frame_labels(
                 raise ValueError(f"{t.id}: flavour {d.sku!r} is not in the class order {class_order}")
             if own is not None:
                 lines += to_yolo([list(own)], *size, cls=class_order.index(d.sku))
-                covered.append(own)
                 continue
         masks.append(_int_box(own if own is not None else t.box))
-        covered.append(masks[-1])
     for x, y in missed:
         masks.append((int(round(x)) - mask_radius, int(round(y)) - mask_radius, 2 * mask_radius, 2 * mask_radius))
-    for box in judged:
-        if not any(_holds(c, box) for c in covered):
-            masks.append(_int_box(box))
+    covering = covering_boxes(capture_id, tracks, decisions)
+    masks += [_int_box(box) for box in judged if uncovered(box, covering)]
     return lines, masks
+
+
+def covering_boxes(capture_id: str, tracks: list[Track], decisions: dict[str, Decision]) -> list[tuple]:
+    """The box of each track labelled or masked on this frame (frame_labels): an accepted can seen here by its own
+    box, any other can by the grey area painted for it. A dropped can covers nothing."""
+    out = []
+    for t in tracks:
+        d = decisions.get(t.id)
+        if d is None or d.status == "drop":
+            continue
+        own = t.box_in(capture_id)
+        out.append(own if d.status == "accept" and own is not None else _int_box(own if own is not None else t.box))
+    return out
+
+
+def uncovered(box, covering: list[tuple]) -> bool:
+    """Whether a judged box's centre lies in none of the covering boxes: then it is painted grey."""
+    return not any(_holds(c, box) for c in covering)
+
+
+def painted_judged(judged: list[LabelRow], frames: list[str], tracks: list[Track], decisions) -> list[LabelRow]:
+    """The judged boxes (segment_judged) painted grey on at least one of these frames, the frames written of their
+    segment: those answers went into a mask of the training set (spec 5.10)."""
+    covers = [covering_boxes(cid, tracks, decisions) for cid in frames]
+    return [row for row in judged if any(uncovered(row.box, covering) for covering in covers)]
 
 
 def _holds(outer, box) -> bool:
@@ -176,16 +198,18 @@ def used_audits(
     points: list[MissedPoint],
     review: dict,
     written: dict[str, list[str]],
-    masked: dict[str, list[MissedPoint]],
+    masked: dict[str, list[MissedPoint | LabelRow]],
 ) -> dict[str, str]:
     """{audit_id: labeled_by} of the frames people labelled whose answers reached the labels written (part 4, Task 5),
     counting only segments that wrote a frame: the training frame each reused decision came from (a link from
     "trn:<capture>@x,y", the clean row it was made of), the review frame of each segment whose review entry was applied
     there or reused there ("review:<track id>"), every training or comparison frame written as a training image, and
-    the frame of every missed point masked. The truth is not an audit, so it never appears.
+    the frame of every missed point masked and of every judged box painted grey. The truth is not an audit, so it
+    never appears.
 
     links come from the queue (segment, track, source, label); written maps each segment to its frames written; masked
-    maps each segment to the missed points masked on it (segment_missed)."""
+    maps each segment to the missed points masked on it (segment_missed) and the judged boxes painted on its frames
+    written (painted_judged)."""
     shaped = {seg for seg, frames in written.items() if frames}
     made_of: dict[str, list[LabelRow]] = {}
     for r in rows:
