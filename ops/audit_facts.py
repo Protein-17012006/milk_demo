@@ -27,6 +27,7 @@ class Facts:
     clean_new: int
     holdout_pending: dict[str, int]
     review_pending: frozenset[str]
+    skipped: int = 0  # audits and rows that could not be read, left out rather than raised (R56)
 
 
 def _plain(value):
@@ -68,23 +69,28 @@ def facts(
     held: frozenset[str] = frozenset(),
     classes: frozenset[str] = frozenset(),
 ) -> Facts:
-    rows = [r for r in label_rows(audits, look_alikes, held) if not classes or r.kind != "flavour" or r.sku in classes]
-    clean_new = count_flavour_rows(rows, after, lambda ts: is_held_out(ts, holdout_days))
+    """The facts of the audits. One that cannot be read (bad JSON, a missing key, an empty or unreadable time) is left
+    out and counted in `skipped`, never raised: else one bad row stops the labels trigger and stage 2 for good (R56)."""
+    skipped: list[str] = []
+    found = label_rows(audits, look_alikes, held, skipped)
+    rows = [r for r in found if not classes or r.kind != "flavour" or r.sku in classes]
+    clean_new = count_flavour_rows(rows, after, lambda ts: is_held_out(ts, holdout_days), skipped)
 
     pending = {day: 0 for day in holdout_days}
     for a in audits:
         if not str(a.get("audit_id", "")).startswith(SCORING_PREFIX) or a.get("status") == "done":
             continue
-        ts = a.get("capture_timestamp")
-        if not ts:
+        try:
+            day = datetime.fromisoformat(a.get("capture_timestamp") or "").astimezone(ICT).date().isoformat()
+        except (TypeError, ValueError) as exc:
+            skipped.append(f"{a.get('audit_id')}: {exc}")
             continue
-        day = datetime.fromisoformat(ts).astimezone(ICT).date().isoformat()
         if day in pending:
             pending[day] += 1
 
     by_id = {a.get("audit_id"): a for a in audits}
     review_pending = frozenset(i for i in review_audits if i not in by_id or by_id[i].get("status") != "done")
-    return Facts(clean_new, pending, review_pending)
+    return Facts(clean_new, pending, review_pending, len(skipped))
 
 
 def main(argv: list[str] | None = None) -> int:

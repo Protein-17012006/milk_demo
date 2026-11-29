@@ -16,6 +16,7 @@ from training.store_view.clean_labels import (
     save_points,
     save_rows,
 )
+from training.store_view.holdout_days import is_held_out
 
 SLIDE = frozenset({"original145", "sourcream150", "cheese145", "hot160"})
 CHEESE_BOX = {"box_id": 1, "sku_id": "cheese145", "box": [10, 20, 30, 40]}
@@ -190,6 +191,70 @@ def test_cli_writes_the_groups_flavours_only(tmp_path):
         ("mask", None, (7, 7, 5, 5)),
     ]
     assert [(p.x, p.y) for p in load_points(tmp_path / "m.json")] == [(55, 66)]
+
+
+BLIND = {"verdict": "correct", "blind": True}
+
+
+def test_a_malformed_audit_gives_no_rows_and_is_named_not_raised():
+    """R56 (T1-b): one bad audit must not stop every reader of the labels."""
+    good = audit(verdict=BLIND)
+    bad_json = {**audit(verdict=BLIND), "audit_id": "TRN-002", "verdicts_json": "{not json"}
+    no_capture = {k: v for k, v in audit(verdict=BLIND).items() if k != "capture_id"} | {"audit_id": "TRN-003"}
+    no_box_id = {**audit(verdict=BLIND), "audit_id": "TRN-004", "ai_boxes_json": json.dumps([{"box": [1, 2, 3, 4]}])}
+    short_box = {**audit(verdict=BLIND, box={**CHEESE_BOX, "box": [1, 2, 3]}), "audit_id": "TRN-005"}
+    not_a_list = {**audit(verdict=BLIND), "audit_id": "TRN-006", "verdicts_json": "null"}
+    skipped: list[str] = []
+    audits = [good, bad_json, no_capture, no_box_id, short_box, not_a_list]
+    assert [r.audit_id for r in label_rows(audits, SLIDE, skipped=skipped)] == ["TRN-001"]
+    assert [s.split(":")[0] for s in skipped] == ["TRN-002", "TRN-003", "TRN-004", "TRN-005", "TRN-006"]
+    assert [r.audit_id for r in label_rows(audits, SLIDE)] == ["TRN-001"]  # nothing to count into: still no error
+
+
+def test_a_malformed_missed_point_skips_its_audits_points():
+    no_y = {**audit(missed=[{"x": 5}]), "audit_id": "TRN-009"}
+    bad_json = {**audit(), "audit_id": "TRN-010", "missed_json": "[{"}
+    good = audit(missed=[{"x": 5, "y": 6}])
+    skipped: list[str] = []
+    assert missed_points([no_y, bad_json, good], skipped) == [MissedPoint("TRN-001", "CAP-1", TS, "bob@x", 5, 6)]
+    assert [s.split(":")[0] for s in skipped] == ["TRN-009", "TRN-010"]
+
+
+def test_count_flavour_rows_skips_a_row_whose_times_cannot_be_read():
+    """R56 (the review's Minor 1a, T1-a): an empty or unreadable capture time, or a labelled-at time that cannot be
+    compared with the cut, is skipped and counted, never raised."""
+    good = _flavour("2026-11-30", "11")
+    rows = [
+        good,
+        replace(good, capture_timestamp=""),
+        replace(good, capture_timestamp="garbage"),
+        replace(good, capture_timestamp="2026-11-30T11:00:00"),  # no offset: the held-out windows cannot be compared
+        replace(good, labeled_at="garbage"),
+        replace(good, labeled_at="2026-11-30T11:00:00"),  # no offset, against a cut with one
+        replace(good, labeled_at=""),
+    ]
+    skipped: list[str] = []
+
+    def is_holdout(ts):
+        return is_held_out(ts, [])
+
+    assert count_flavour_rows(rows, "2026-11-30T10:00:00+07:00", is_holdout, skipped) == 1
+    assert len(skipped) == 6
+    skipped.clear()
+    assert count_flavour_rows(rows, None, is_holdout, skipped) == 4  # without a cut the labelled-at time is not read
+    assert len(skipped) == 3
+    assert count_flavour_rows(rows, None, is_holdout) == 4
+
+
+def test_the_cli_names_the_audits_it_skipped(tmp_path, capsys):
+    bad = {**audit(verdict=BLIND), "audit_id": "TRN-002", "ai_boxes_json": "{not json"}
+    (tmp_path / "a.json").write_text(json.dumps([audit(verdict=BLIND), bad]))
+    (tmp_path / "c.json").write_text(json.dumps({"groups": {"slide": {"classes": sorted(SLIDE)}}}))
+    args = ["--audits", str(tmp_path / "a.json"), "--config", str(tmp_path / "c.json"), "--group", "slide"]
+    assert main([*args, "--out-rows", str(tmp_path / "r.json"), "--out-missed", str(tmp_path / "m.json")]) == 0
+    out = capsys.readouterr().out
+    assert "1 rows" in out and "1 audits skipped" in out and "TRN-002" in out
+    assert len(load_rows(tmp_path / "r.json")) == 1
 
 
 def test_is_holdout_receives_the_full_capture_timestamp():

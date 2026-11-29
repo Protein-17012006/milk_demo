@@ -6,6 +6,7 @@ import pytest
 from training.store_view import holdout_days
 from training.store_view.holdout_days import (
     HOLDOUT_DAYS_ENV,
+    capture_held_out,
     draw_day,
     holdout,
     is_held_out,
@@ -80,6 +81,33 @@ def test_holdout_without_env_or_file(tmp_path, reloading):
     reloading.setenv(HOLDOUT_DAYS_ENV, str(tmp_path / "missing.json"))
     reload_holdout_days()
     assert not holdout("2026-12-01T09:00:00+07:00")
+
+
+def test_a_capture_is_held_out_by_its_timestamp_else_by_the_time_in_its_id():
+    """R56: an audit row that lost its capture_timestamp must not let a held-out capture through."""
+    days = ["2026-12-01"]
+    assert capture_held_out("CAP-S01-20261124-101500", "2026-11-25T10:15:00+07:00", [])  # the timestamp decides
+    assert not capture_held_out("CAP-S01-20261125-101500", "2026-11-24T10:15:00+07:00", [])
+    for missing in ("", None, "garbage", "2026-11-24T10:15:00"):  # absent, unreadable, or without an offset
+        assert capture_held_out("CAP-S01-20261125-101500", missing, []), missing  # 25/11: the fixed window
+        assert not capture_held_out("CAP-S01-20261124-101500", missing, []), missing
+    assert capture_held_out("CAP-S01-20261201-090000-3", "", days)  # a drawn day; the id may carry a suffix
+    assert not capture_held_out("CAP-S01-20261202-090000-3", "", days)
+    assert capture_held_out("CAP-S01-20261123-180000", "", [])  # 23/11 18:00-21:00 ICT
+    assert not capture_held_out("CAP-S01-20261123-175959", "", [])
+
+
+def test_a_capture_whose_time_cannot_be_told_is_held_out():
+    for capture_id in ("K1", "", "CAP-S01-2026112-101500", "CAP-S01-20261340-101500", None):
+        assert capture_held_out(capture_id, "", []), capture_id
+
+
+def test_capture_held_out_reads_the_days_file_by_default(tmp_path, reloading):
+    f = tmp_path / "holdout_days.json"
+    f.write_text(json.dumps([{"day": "2026-12-01", "start": "2026-11-30", "drawn_at": "2026-11-30T10:00:00+07:00"}]))
+    reloading.setenv(HOLDOUT_DAYS_ENV, str(f))
+    reload_holdout_days()
+    assert capture_held_out("CAP-S01-20261201-090000", "") and not capture_held_out("CAP-S01-20261202-090000", "")
 
 
 def test_segments_reexports():

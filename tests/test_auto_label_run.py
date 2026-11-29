@@ -194,6 +194,18 @@ def test_precedents_never_come_from_a_held_out_capture(tmp_path, drawn_day):
     assert [p.source for p in ps] == ["trn:C_ok@10,10"]
 
 
+def test_a_held_out_capture_without_its_timestamp_never_becomes_a_precedent(tmp_path):
+    """R56 (T5-c): a 25/11 capture whose audit row lost its capture_timestamp is held out by the time in its id; a
+    capture whose time cannot be told at all is held out too."""
+    frames = tmp_path / "frames"
+    held, kept = "CAP-S01-20261125-101500", "CAP-S01-20261124-101500"
+    write_frames(frames, [held, kept, "K9"])
+    (tmp_path / "truth.json").write_text("{}")
+    clean = [(cid, list(CAN1), "cheese145", "") for cid in (held, kept, "K9")]
+    ps = human_precedents(tmp_path / "truth.json", [], frames, clean)
+    assert [p.source for p in ps] == [f"trn:{kept}@10,10"]
+
+
 def seg_file(folder, seg, first, colour_of):
     t = Track(f"{seg}-t0", tuple(float(v) for v in CAN1))
     t.seen = {first: {"B": Proposal("B", CAN1, 0.8, None)}}

@@ -141,6 +141,19 @@ def test_build_skips_scoring_frames_and_holdout_trn_when_asked(tmp_path):
     assert sorted(set(build({}, [], frames, clean, exclude_holdout=False).sources.tolist())) == ["C2", "C3"]
 
 
+def test_build_leaves_out_a_held_out_capture_whose_row_lost_its_timestamp(tmp_path):
+    """R56 (T5-c): without capture_timestamp the time in the capture id decides; with neither the row stays out."""
+    frames = tmp_path / "frames"
+    held, kept = "CAP-S01-20261125-101500", "CAP-S01-20261124-101500"
+    frame(frames, "2026-11-25", held)
+    frame(frames, "2026-11-24", kept)
+    frame(frames, "2026-11-24", "C9")
+    rows = [{"capture_id": cid, "audit_ids": ["TRN-X"]} for cid in (held, kept, "C9")]
+    (frames / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    clean = [(cid, [20, 20, 30, 60], "cheese145", "") for cid in (held, kept, "C9")]
+    assert sorted(set(build({}, [], frames, clean, exclude_holdout=True).sources.tolist())) == [kept]
+
+
 def test_the_gallery_takes_only_the_rows_it_is_given(tmp_path):
     # the rows are the clean labels (clean_labels.gallery_rows): Not our SKU is a "none" crop, a scoring audit (AUD)
     # gives no row, and a row on a frame that is also a scoring frame (C1) never enters

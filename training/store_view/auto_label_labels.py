@@ -22,7 +22,7 @@ from pathlib import Path
 
 from training.store_view.auto_label import Decision, Track
 from training.store_view.clean_labels import LabelRow, MissedPoint
-from training.store_view.holdout_days import holdout
+from training.store_view.holdout_days import capture_held_out
 from training.store_view.labels import to_yolo
 
 FRAME_SIZE = (2560, 1440)
@@ -164,7 +164,7 @@ def write_segment(
 def segment_missed(points: list[MissedPoint], members, never: set[str] = frozenset()) -> list[MissedPoint]:
     """The missed points people marked on the training and comparison frames of a segment (its members): the
     arrangement holds for the whole segment, so each is masked on every frame written of it. Never a point of a
-    scoring frame or of a held-out capture."""
+    scoring frame or of a held-out capture (capture_held_out: placed by the capture id when its timestamp is lost)."""
     own = set(members)
     return [
         m
@@ -172,14 +172,14 @@ def segment_missed(points: list[MissedPoint], members, never: set[str] = frozens
         if m.audit_id.startswith(LABELLED_FRAMES)
         and m.capture_id in own
         and m.capture_id not in never
-        and not (m.capture_timestamp and holdout(m.capture_timestamp))
+        and not capture_held_out(m.capture_id, m.capture_timestamp)
     ]
 
 
 def segment_judged(rows: list[LabelRow], members, never: set[str] = frozenset()) -> list[LabelRow]:
     """The boxes people judged as a can (flavour and mask rows) on the training and comparison frames of a segment (its
     members), checked on every frame written of it like the missed points. Never a box of a scoring frame or of a
-    held-out capture."""
+    held-out capture (capture_held_out, as segment_missed)."""
     own = set(members)
     return [
         r
@@ -188,7 +188,7 @@ def segment_judged(rows: list[LabelRow], members, never: set[str] = frozenset())
         and r.kind in ("flavour", "mask")
         and r.capture_id in own
         and r.capture_id not in never
-        and not (r.capture_timestamp and holdout(r.capture_timestamp))
+        and not capture_held_out(r.capture_id, r.capture_timestamp)
     ]
 
 

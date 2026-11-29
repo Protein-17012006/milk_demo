@@ -106,6 +106,7 @@ class Runner:
         self._facts: Facts | None = None
         self._facts_at: float | None = None
         self._audit_rows: list[dict] | None = None
+        self._skipped_seen = 0
 
     # --- reading ------------------------------------------------------------------------------------------------
 
@@ -448,6 +449,11 @@ class Runner:
         except Exception:  # noqa: BLE001 - without facts no labels trigger and no stage 2 (R40)
             log.exception("facts not worked out")
             self._facts = None
+        skipped = self._facts.skipped if self._facts else 0
+        if skipped != self._skipped_seen:  # said when it changes, not on every turn
+            self._skipped_seen = skipped
+            if skipped:
+                log.warning("facts: %d malformed audit row%s skipped", skipped, "" if skipped == 1 else "s")
         return self._facts
 
     def _own_run(self, run_id: str) -> RunState:

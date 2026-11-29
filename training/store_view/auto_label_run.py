@@ -71,6 +71,7 @@ from training.store_view.auto_label_reuse import (
 )
 from training.store_view.auto_label_review import REVIEW_CAP, cap_queue, group_inputs, reviewed_segments
 from training.store_view.clean_labels import LabelRow, gallery_rows, load_points
+from training.store_view.holdout_days import capture_held_out
 from training.store_view.proposers import Proposal, region_prompts
 from training.store_view.slide_gallery import (
     Gallery,
@@ -282,9 +283,8 @@ def human_precedents(
     """People's decisions a can may reuse (design 5.4b): the truth of train-side keyframes and the clean labels of the
     frames people labelled (rows of clean_labels.gallery_rows: capture, box, flavour or "none", capture timestamp).
     Never a scoring frame (AUD), never a held-out keyframe, never a row whose capture is held out (the fixed windows
-    and the drawn days)."""
+    and the drawn days; told by the capture id when the row lost its timestamp, and held out when neither tells)."""
     from training.store_view.dataset import read_scoring_frames
-    from training.store_view.segments import holdout
 
     scoring = read_scoring_frames(frames_dir)
     load = _loader(frames_dir)
@@ -299,7 +299,9 @@ def human_precedents(
     )
     out = truth_precedents(truth, keys, load)
     if rows:
-        kept = [(cid, box, label) for cid, box, label, ts in rows if cid not in scoring and not (ts and holdout(ts))]
+        kept = [
+            (cid, box, label) for cid, box, label, ts in rows if cid not in scoring and not capture_held_out(cid, ts)
+        ]
         out += trn_precedents(kept, load)
     return out
 

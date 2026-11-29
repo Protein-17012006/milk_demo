@@ -397,6 +397,34 @@ def test_a_failed_facts_read_keeps_the_last_facts_and_is_logged(world, caplog):
     assert w.runner._facts == first and "throttled" in caplog.text
 
 
+def labelled(audit_id, ts="2026-12-05T10:00:00+07:00"):
+    """A done teaching frame with one clean (blind) flavour answer of the world's group."""
+    return {
+        "audit_id": audit_id,
+        "status": "done",
+        "capture_id": "CAP-S01-20261205-100000",
+        "capture_timestamp": ts,
+        "labeled_by": "ann@x",
+        "labeled_at": "2026-12-05T11:00:00+07:00",
+        "ai_boxes_json": json.dumps([{"box_id": 1, "sku_id": "a", "box": [1, 2, 3, 4]}]),
+        "verdicts_json": json.dumps([{"box_id": 1, "verdict": "correct", "blind": True}]),
+    }
+
+
+def test_one_malformed_audit_does_not_leave_the_loop_without_facts(world, caplog):
+    """R56 (the review's Minor 1a): it is skipped and counted, and logged once, not on every turn."""
+    w = world
+    w.runner._audits_reader = lambda: [labelled("TRN-1"), labelled("TRN-2", ts=""), {**labelled("TRN-3"), "x": 1}]
+    settle(w)
+    with caplog.at_level("WARNING", logger="ops.runner"):
+        w.runner.tick()
+        w.clock.advance(minutes=1)
+        w.runner.tick()
+    assert w.runner._facts is not None
+    assert (w.runner._facts.clean_new, w.runner._facts.skipped) == (2, 1)
+    assert caplog.text.count("1 malformed audit row skipped") == 1
+
+
 def test_a_corrupt_run_state_does_not_stop_the_door_steps(world, tables, caplog):
     w = world
     running_in_parallel(w.releases, tables.versions, w.worker)

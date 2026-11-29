@@ -172,6 +172,17 @@ def test_only_the_segments_own_training_and_comparison_points_are_masked():
     assert [m.audit_id for m in got] == ["TRN-CAM-S01-A-20261124-10", "CMP-CAM-S01-A-20261124-1"]
 
 
+def test_a_held_out_capture_without_its_timestamp_is_never_masked_from():
+    """R56 (T5-c): a row or point that lost its capture_timestamp is held out by the time in its capture id, and by
+    default when the id tells no time."""
+    held, kept = "CAP-S01-20261125-101500", "CAP-S01-20261124-101500"
+    members = [held, kept, "T9"]
+    rows = [LabelRow(f"TRN-{cid}", cid, "", "ann@x", TS, (1, 2, 3, 4), "mask", None) for cid in members]
+    assert [r.capture_id for r in segment_judged(rows, members)] == [kept]
+    points = [MissedPoint(f"TRN-{cid}", cid, "", "ann@x", 1.0, 2.0) for cid in members]
+    assert [m.capture_id for m in segment_missed(points, members)] == [kept]
+
+
 def test_used_audits_follow_what_reached_the_written_frames():
     rows = [
         LabelRow("TRN-A", "W1", TS, "ann@x", TS, (1, 2, 3, 4), "mask", None),  # a training frame written

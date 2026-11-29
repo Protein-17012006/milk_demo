@@ -61,6 +61,21 @@ def test_facts_report_pending_scoring_frames_on_held_out_days():
     assert f.holdout_pending == {"2026-11-28": 2, "2026-12-01": 0}
 
 
+def test_facts_skip_a_malformed_audit_and_count_it():
+    """R56 (the review's Minor 1a): an empty capture time, bad JSON or an unreadable scoring-frame time used to raise,
+    which left the runner without facts on every turn: no labels trigger and no stage 2."""
+    audits = [
+        teaching("TRN-1", "original145", "2026-11-27T10:00:00+07:00"),
+        teaching("TRN-2", "cheese145", "2026-11-27T10:00:00+07:00", ts=""),
+        {**teaching("TRN-3", "cheese145", "2026-11-27T10:00:00+07:00"), "verdicts_json": "{not json"},
+        {"audit_id": "AUD-1", "capture_timestamp": "garbage", "status": "pending"},
+        {"audit_id": "AUD-2", "capture_timestamp": "2026-11-28T09:00:00+07:00", "status": "pending"},
+    ]
+    f = facts(audits, LOOK, None, ["2026-11-28"])
+    assert (f.clean_new, f.holdout_pending, f.skipped) == (1, {"2026-11-28": 1}, 3)
+    assert facts(audits[:1], LOOK, None, []).skipped == 0
+
+
 def test_facts_report_review_frames_not_done():
     audits = [
         {"audit_id": "REV-1", "status": "done"},

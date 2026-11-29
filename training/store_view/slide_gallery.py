@@ -165,11 +165,13 @@ def build(
     """The gallery from the hand-drawn truth (each box cut from up to per_keyframe frames of its segment whose box area
     still looks like the keyframe's) and from the given rows of people's clean labels (clean_labels.gallery_rows:
     capture, box, flavour or "none", capture timestamp). Scoring frames never enter; with exclude_holdout, held-out
-    keyframes and rows whose capture is held out do not either."""
+    keyframes and rows whose capture is held out do not either (a row that lost its timestamp is placed by its capture
+    id, and held out when that tells no time either)."""
     import cv2
 
     from training.store_view.dataset import read_scoring_frames, spread
-    from training.store_view.segments import holdout, signature, similarity
+    from training.store_view.holdout_days import capture_held_out
+    from training.store_view.segments import signature, similarity
 
     scoring = read_scoring_frames(frames_dir)
     paths = {p.stem: p for p in frames_dir.glob("*/*.jpg")}
@@ -203,7 +205,7 @@ def build(
                 add(image, r["box"], r["sku"], cid, f"truth:{key}#{i}")
     cache: dict[str, np.ndarray] = {}
     for cid, box, label, ts in rows:
-        if cid in scoring or cid not in paths or (exclude_holdout and ts and holdout(ts)):
+        if cid in scoring or cid not in paths or (exclude_holdout and capture_held_out(cid, ts)):
             continue
         if cid not in cache:
             cache.clear()
