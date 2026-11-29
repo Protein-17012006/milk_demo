@@ -77,14 +77,62 @@ def test_mask_outside_keeps_the_margin():
 
 
 def test_val_is_chosen_by_segment(tmp_path):
-    cids = [f"CAP-{i}" for i in range(1, 7)]
+    cids = [f"CAP-{i}" for i in range(1, 9)]
     frames, labels, _ = _setup(tmp_path, cids)
-    segs = [_seg(f"seg-2026112{i}-001", [c]) for i, c in zip(range(1, 7), cids, strict=True)]
+    segs = [_seg(f"seg-2026112{k}-001", cids[2 * k - 2 : 2 * k]) for k in range(1, 5)]
     out = tmp_path / "out"
     sd.build(labels, segs, frames, REGION, [], [], NAMES, out, share=0.5)
-    val = {p.name.split("_")[1] for p in (out / "images" / "val").glob("real_*.jpg")}
-    train = {p.name.split("_")[1] for p in (out / "images" / "train").glob("real_*.jpg")}
-    assert val and train and not val & train and len(val | train) == 6
+    part_of = {}
+    for part in ("train", "val"):
+        for p in (out / "images" / part).glob("real_*.jpg"):
+            part_of[p.name.split("_")[1]] = part
+    assert len(part_of) == 8
+    seg_parts = {tuple(part_of[c] for c in seg["members"]) for seg in segs}
+    assert all(a == b for a, b in seg_parts)  # both members of a segment share a part
+    assert {a for a, _ in seg_parts} == {"train", "val"}
+
+
+def test_rebuild_leaves_no_trace_of_a_frame_that_became_held_out(tmp_path, monkeypatch):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1", "CAP-2"])
+    segs = [_seg("seg-1", ["CAP-1", "CAP-2"])]
+    out = tmp_path / "out"
+    sd.build(labels, segs, frames, REGION, [], [], NAMES, out, share=0)
+    (out / "check.json").write_text("[]")
+    assert list(out.rglob("real_CAP-2_*"))
+    monkeypatch.setattr(sd, "holdout", lambda ts: ts.startswith("2026-11-22"))
+    sd.build(labels, segs, frames, REGION, [], [], NAMES, out, share=0)
+    assert not list(out.rglob("real_CAP-2_*")) and list(out.rglob("real_CAP-1_*"))
+    assert not (out / "check.json").exists()
+
+
+def test_build_refuses_an_out_with_a_foreign_file(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "notes.txt").write_text("mine")
+    with pytest.raises(SystemExit, match="notes.txt"):
+        sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [], NAMES, out, share=0)
+    assert (out / "notes.txt").read_text() == "mine" and sorted(p.name for p in out.iterdir()) == ["notes.txt"]
+
+
+def test_a_real_label_class_outside_names_fails_the_check(tmp_path):
+    bad = _yolo(7, 900, 200, 100, 100) + _yolo(-1, 900, 400, 100, 100) + _yolo(0, 900, 600, 100, 100)
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"], {"CAP-1": bad})
+    summary = sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [], NAMES, tmp_path / "out", share=0)
+    errors = sd.check(summary, None, set(), lambda t: False, {"CAP-1": "2026-11-21T10:00:00+07:00"}, NAMES)
+    assert any("CAP-1" in e and "label class 7 not in names" in e for e in errors)
+    assert any("label class -1 not in names" in e for e in errors)
+
+
+def test_a_synthetic_label_class_outside_names_is_skipped_and_counted(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    v3 = tmp_path / "v3"
+    _synth(v3, 3, NAMES, cls=1)
+    (v3 / "labels" / "train" / "s0.txt").write_text(_yolo(-1, 10, 10, 20, 20))
+    (v3 / "labels" / "train" / "s1.txt").write_text(_yolo(9, 10, 10, 20, 20))
+    out = tmp_path / "out"
+    summary = sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [v3], NAMES, out, synthetic_ratio=5)
+    assert summary["counts"]["synthetic_skipped_class"] == 2 and summary["counts"]["synthetic_train"] == 1
 
 
 def test_class_ids_follow_the_names_given(tmp_path):
@@ -253,3 +301,15 @@ def test_negatives_stop_at_until(tmp_path):
     late = datetime(2026, 11, 30, 5, 30, tzinfo=ICT)
     result = sd.night_negatives(frames, out, _count, until=until, now=lambda: late)
     assert result["stopped"] is True and not list(out.glob("*.json"))
+
+
+def test_a_night_with_an_unreadable_frame_is_written_on_a_later_run(tmp_path, capsys):
+    frames, out = _night_frames(tmp_path), tmp_path / "nights"
+    now = datetime(2026, 11, 29, 22, 0, tzinfo=ICT)
+    good = (frames / "2026-11-26" / "N6.jpg").read_bytes()
+    (frames / "2026-11-26" / "N6.jpg").write_bytes(b"not an image")
+    sd.night_negatives(frames, out, _count, now=lambda: now)
+    assert not (out / "20261126.json").exists() and "20261126: 1 of 3 frames unreadable" in capsys.readouterr().out
+    (frames / "2026-11-26" / "N6.jpg").write_bytes(good)
+    sd.night_negatives(frames, out, _count, now=lambda: now)
+    assert json.loads((out / "20261126.json").read_text()) == ["N1", "N6"]

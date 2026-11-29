@@ -25,6 +25,7 @@ import json
 import os
 import random
 import re
+import shutil
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, time, timedelta
@@ -103,6 +104,14 @@ def _usable_synthetic(synthetic: list[Path], names: list[str]) -> list[Path]:
     return usable
 
 
+def _class_ok(line: str, n_classes: int) -> bool:
+    """Whether a label line starts with an integer class id in 0..n_classes-1."""
+    try:
+        return 0 <= int(line.split()[0]) < n_classes
+    except (ValueError, IndexError):
+        return False
+
+
 def _synthetic_pool(dirs: list[Path], n_classes: int) -> tuple[list[tuple[Path, Path | None]], int]:
     """(image, label) of every train image of the synthetic sets; images with a class id out of range are left out."""
     pool, bad = [], 0
@@ -110,12 +119,30 @@ def _synthetic_pool(dirs: list[Path], n_classes: int) -> tuple[list[tuple[Path, 
         for image in sorted((d / "images" / "train").glob("*.jpg")):
             label = d / "labels" / "train" / f"{image.stem}.txt"
             if label.is_file() and any(
-                int(line.split()[0]) >= n_classes for line in label.read_text().splitlines() if line.strip()
+                not _class_ok(line, n_classes) for line in label.read_text().splitlines() if line.strip()
             ):
                 bad += 1
                 continue
             pool.append((image, label if label.is_file() else None))
     return pool, bad
+
+
+OUTPUTS = ("images", "labels", "data.yaml", "README.json", "check.json")
+
+
+def _clear_outputs(out: Path) -> None:
+    """Start from an empty --out: refuse a directory holding anything but a set's own outputs, else remove those."""
+    if not out.exists():
+        return
+    for entry in sorted(out.iterdir()):
+        if entry.name not in OUTPUTS:
+            raise SystemExit(f"build: {entry} is not an output of this command; use an empty or earlier --out")
+    for name in OUTPUTS:
+        target = out / name
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
 
 
 def build(
@@ -136,6 +163,7 @@ def build(
 
     rng = random.Random(seed)
     labels_dir, frames_dir, out = Path(labels_dir), Path(frames_dir), Path(out)
+    _clear_outputs(out)
     scoring = read_scoring_frames(frames_dir)
     times = read_frame_times(frames_dir)
     counts: Counter = Counter()
@@ -184,6 +212,7 @@ def build(
         (out / "labels" / part).mkdir(parents=True, exist_ok=True)
     real_boxes: Counter = Counter()
     frames: list[str] = []
+    bad_classes: list[str] = []
     keep_x0, keep_y0, keep_x1, keep_y1 = region
     for cid, part, image_path, labelled in jobs:
         image = cv2.imread(str(image_path))
@@ -194,7 +223,14 @@ def build(
         win = window_around(region, (w, h), WINDOW)
         lines: list[str] = []
         if labelled:
-            boxes = from_yolo((labels_dir / "labels" / f"{cid}.txt").read_text().splitlines(), w, h)
+            raw_lines = (labels_dir / "labels" / f"{cid}.txt").read_text().splitlines()
+            good = []
+            for line in raw_lines:
+                if line.strip() and not _class_ok(line, len(names)):
+                    bad_classes.append(f"{cid}: label class {line.split()[0]} not in names")
+                elif line.strip():
+                    good.append(line)
+            boxes = from_yolo(good, w, h)
             inside = [
                 (cls, b)
                 for cls, b in boxes
@@ -204,7 +240,7 @@ def build(
             for cls, b in inside:
                 for clipped in clip_to_window([b], win, 0.6):
                     lines += to_yolo([clipped], win[2] - win[0], win[3] - win[1], cls)
-                    real_boxes[names[cls] if 0 <= cls < len(names) else str(cls)] += 1
+                    real_boxes[names[cls]] += 1
         crop = mask_outside(image, region, margin)[win[1] : win[3], win[0] : win[2]]
         name = f"real_{cid}_{win[0]}_{win[1]}"
         cv2.imwrite(str(out / "images" / part / f"{name}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
@@ -233,6 +269,7 @@ def build(
         "boxes_per_class": {n: real_boxes[n] for n in names},
         "synthetic_boxes_per_class": {n: synth_boxes[n] for n in names},
         "frames": frames,
+        "bad_classes": bad_classes,
     }
     (out / "README.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
@@ -248,7 +285,7 @@ def check(
 ) -> list[str]:
     """What is wrong with a built set: a scoring or held-out frame in it, a class without a box (real and synthetic
     boxes count), a class with under half the real boxes of the previous set."""
-    errors = []
+    errors = list(summary.get("bad_classes", []))
     for cid in summary.get("frames", []):
         if cid in scoring:
             errors.append(f"{cid} is a scoring frame")
@@ -323,12 +360,21 @@ def night_negatives(
             for r in by_day[day]
             if r.get("display_visible") is False and r.get("bucket") == hub_bucket and _sure_count(r) < SURE_LIMIT
         ]
-        kept = []
-        for cid in spread([r["capture_id"] for r in candidates], per_night):
+        kept, unreadable = [], 0
+        chosen = spread([r["capture_id"] for r in candidates], per_night)
+        for cid in chosen:
             path = next(r["path"] for r in candidates if r["capture_id"] == cid)
             image = cv2.imread(str(frames_dir / path))
-            if image is not None and count(image) == 0:
-                kept.append(cid)
+            try:
+                if image is None:
+                    unreadable += 1
+                elif count(image) == 0:
+                    kept.append(cid)
+            except Exception:  # noqa: BLE001  (a failing read of one frame leaves the night for the next run)
+                unreadable += 1
+        if unreadable:
+            print(f"{day.replace('-', '')}: {unreadable} of {len(chosen)} frames unreadable")
+            continue
         _write_atomic(target, json.dumps(kept))
         done[day] = len(kept)
     return {"nights": done, "stopped": stopped}
