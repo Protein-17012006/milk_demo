@@ -19,16 +19,31 @@ Steps:
     ("restart_worker",)              for a request; or alone, when the worker runs something else than live.json names
     ("confirm", request_id, version) wait for the worker to say it runs `version`, then answer the request
     ("sync_status", id, numbers)     copy the worker's numbers about the candidate to its row
+
+cycle_steps (the slow loop, at the end of this file) returns at most one step of its own:
+    ("holdout_draw", start)          draw the next held-out days, starting on `start`
+    ("cycle_start", id, trigger)     begin a training run ("schedule" or "labels")
+    ("cycle_launch", id, stage)      start or resume a stage, at night
+    ("cycle_restart", id, stage)     a stage stopped beating: start it again
+    ("cycle_fail", id, reason)       it stopped beating too often: end the run as failed
+    ("cycle_record", id)             write the Stopped row of a run that did not pass
+    ("mark_fed_back", release_id)    the live release came from a run: its labels have been used
+    ("sync_training", summary)       copy the summary of the loop to the state row
 """
 
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
+from typing import TYPE_CHECKING
 
 from model_versions import request_running
 
 from milk.release import Pointer
+from ops.cycle_state import RunState, in_night, new_run_id
+
+if TYPE_CHECKING:
+    from ops.audit_facts import Facts
 
 NIGHT_FRAMES = 100  # frames without the display a candidate must have read before the night rule speaks
 NIGHT_LIMIT = 1.0  # named boxes per 100 such frames beyond the live release's; more stops the candidate
@@ -184,3 +199,231 @@ def next_steps(
     elif not _runs_what_is_named(worker_started, pointer):
         steps.append(("restart_worker",))
     return steps
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The slow loop (operations-loop part 4). cycle_steps reads what it is given and returns at most one step.
+# ---------------------------------------------------------------------------------------------------------------
+ICT = timezone(timedelta(hours=7))
+PAUSE_RETRY = timedelta(minutes=30)  # a paused stage is tried again no sooner than this after it paused
+RUNNING = ("stage1_running", "stage2_running")
+ENDED = ("done", "failed")
+
+
+def _when(text: str | None) -> datetime | None:
+    return datetime.fromisoformat(text) if text else None
+
+
+def _by_created(runs: list[RunState]) -> list[RunState]:
+    return sorted(runs, key=lambda r: r.created_at)
+
+
+def _passed(run: RunState) -> bool:
+    return (run.outcome or {}).get("result") == "passed"
+
+
+def _anchor(runs: list[RunState]) -> RunState | None:
+    """The previous training (R39): the latest run that reached stage 2, or that ended `done` without passing in
+    stage 1. A failed run (an error) moves nothing."""
+    found = [r for r in runs if r.stage2_started_at or (r.status == "done" and not _passed(r))]
+    return _by_created(found)[-1] if found else None
+
+
+def _two_errors(runs: list[RunState]) -> RunState | None:
+    """The latest failed run when the two latest finished runs both failed, else None."""
+    ended = _by_created([r for r in runs if r.status in ENDED])
+    if len(ended) >= 2 and ended[-1].status == "failed" and ended[-2].status == "failed":
+        return ended[-1]
+    return None
+
+
+def _next_schedule(runs: list[RunState], settings: dict) -> datetime:
+    last = _two_errors(runs) or _anchor(runs)
+    return _when(last.created_at if last else settings["first_trained_at"]) + timedelta(days=settings["schedule_days"])
+
+
+def _backoff_end(runs: list[RunState], settings: dict) -> datetime | None:
+    failed = _by_created([r for r in runs if r.status == "failed"])
+    if not failed:
+        return None
+    last = failed[-1]
+    began = _when(last.ended_at or last.heartbeat_at or last.created_at)
+    return began + timedelta(hours=settings["error_backoff_hours"])
+
+
+def _candidate_in_hand(state: dict, versions: dict[str, dict]) -> bool:
+    return bool(state.get("candidate")) or any(v.get("status") == "candidate" for v in versions.values())
+
+
+def _holdout_due(runs: list[RunState], entries: list[dict]) -> bool:
+    """Held-out days are drawn when the loop is first turned on, then right after each training began."""
+    if not entries:
+        return True
+    trained = [r for r in _by_created(runs) if r.stage2_started_at]
+    if not trained:
+        return False
+    began = _when(trained[-1].stage2_started_at)
+    return not any(_when(e["drawn_at"]) > began for e in entries)
+
+
+def _holdout_wait(run: RunState, entries: list[dict], settings: dict) -> tuple[str, datetime, datetime] | None:
+    """(day, end of the day, end of the labelling wait) of the newest held-out day. A resumed stage 2 looks at the
+    days drawn before it began, not at the next cycle's."""
+    began = _when(run.stage2_started_at)
+    known = [e for e in entries if run.status != "stage2_paused" or not began or _when(e["drawn_at"]) <= began]
+    if not known:
+        return None
+    day = max(e["day"] for e in known)
+    over = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(), tzinfo=ICT)
+    return day, over, over + timedelta(hours=settings["holdout_wait_hours"])
+
+
+def _launch_wait(
+    now: datetime,
+    run: RunState,
+    state: dict,
+    versions: dict[str, dict],
+    facts: Facts | None,
+    entries: list[dict],
+    settings: dict,
+) -> tuple[str | None, str | None] | None:
+    """None when the stage may be launched now; else (waiting_for, until), both None when only a missing read holds it."""
+    if not in_night(now, tuple(settings["night"])):
+        return "the night", None
+    if run.status.endswith("_paused") and run.heartbeat_at:
+        retry = _when(run.heartbeat_at) + PAUSE_RETRY
+        if now < retry:
+            return "a retry after a pause", retry.isoformat()
+    if _candidate_in_hand(state, versions):
+        return "the parallel run to end", None
+    if run.status in ("created", "stage1_paused"):
+        return None
+    if facts is None:
+        return None, None
+    cutoff = _when(run.cutoff)
+    if facts.review_pending and not (cutoff and now >= cutoff):
+        n = len(facts.review_pending)
+        return f"{n} review frame{'' if n == 1 else 's'}", run.cutoff
+    wait = _holdout_wait(run, entries, settings)
+    if wait is None:
+        return "a held-out day to be drawn", None
+    day, over, ends = wait
+    if now < over or (facts.holdout_pending.get(day, 0) and now < ends):
+        return f"held-out day {day}", ends.isoformat()
+    return None
+
+
+def _last_result(runs: list[RunState]) -> dict | None:
+    ended = _by_created([r for r in runs if r.status in ENDED])
+    if not ended:
+        return None
+    last = ended[-1]
+    result = (last.outcome or {}).get("result") if last.status == "done" else "failed"
+    found = {"run": last.id, "result": result or "failed", "at": last.ended_at}
+    if last.status == "done" and _passed(last):
+        found["release"] = ((last.outcome or {}).get("detail") or {}).get("release")
+    return found
+
+
+def _summary(
+    now: datetime,
+    state: dict,
+    versions: dict[str, dict],
+    runs: list[RunState],
+    facts: Facts | None,
+    entries: list[dict],
+    settings: dict,
+) -> dict:
+    """What the website shows of the loop. The same inputs give the same dict: no countdown is put in, only the time a
+    wait ends (else it would be written on every tick)."""
+    unfinished = _by_created([r for r in runs if r.status not in ENDED])
+    shown = unfinished[-1] if unfinished else (_by_created(runs)[-1] if runs else None)
+    waiting_for = until = None
+    if unfinished and unfinished[0].status not in RUNNING:
+        held = _launch_wait(now, unfinished[0], state, versions, facts, entries, settings)
+        waiting_for, until = held if held else (None, None)
+    elif not unfinished:
+        end = _backoff_end(runs, settings)
+        if end and now < end:
+            waiting_for, until = "a retry after an error", end.isoformat()
+    return {
+        "enabled": True,
+        "run": shown.id if shown else None,
+        "status": shown.status if shown else None,
+        "step": shown.step if shown else None,
+        "waiting_for": waiting_for,
+        "until": until,
+        "next_schedule": _next_schedule(runs, settings).isoformat(),
+        "clean_new": facts.clean_new if facts else None,
+        "min_clean_labels": settings["min_clean_labels"],
+        "last_result": _last_result(runs),
+    }
+
+
+def _start_trigger(
+    now: datetime, state: dict, versions: dict[str, dict], runs: list[RunState], facts: Facts | None, settings: dict
+) -> str | None:
+    if any(r.status not in ENDED for r in runs) or _candidate_in_hand(state, versions):
+        return None
+    end = _backoff_end(runs, settings)
+    if end and now < end:
+        return None
+    if now >= _next_schedule(runs, settings):
+        return "schedule"
+    if _two_errors(runs) is None and facts is not None and facts.clean_new >= settings["min_clean_labels"]:
+        return "labels"
+    return None
+
+
+def _to_mark_fed_back(state: dict, versions: dict[str, dict], runs: list[RunState]) -> str | None:
+    live = state.get("live")
+    made_by = (versions.get(live) or {}).get("training_run") if live else None
+    if made_by and any(r.id == made_by and not r.fed_back_at for r in runs):
+        return live
+    return None
+
+
+def cycle_steps(
+    now: datetime,
+    state: dict,
+    versions: dict[str, dict],
+    runs: list[RunState],
+    facts: Facts | None,
+    holdout_entries: list[dict],
+    settings: dict,
+) -> list[tuple]:
+    """The one step the slow loop is due to take (or none), in this order: end or restart a stalled stage, record a run
+    that did not pass, mark the labels of the live release as fed back, draw the held-out days, launch a stage, start
+    a run, copy the summary. `facts` is None until the audits have been read."""
+    if request_running(state):
+        return []
+    if not settings.get("enabled"):
+        off = {"enabled": False}
+        return [] if state.get("training") == off else [("sync_training", off)]
+
+    ordered = _by_created(runs)
+    for run in ordered:
+        if run.status in RUNNING:
+            beat = _when(run.heartbeat_at)
+            if beat is None or now - beat > timedelta(minutes=settings["stall_minutes"]):
+                if run.restarts < settings["max_restarts"]:
+                    return [("cycle_restart", run.id, run.stage)]
+                return [("cycle_fail", run.id, f"stalled at {run.step or 'start'}")]
+    for run in ordered:
+        if not run.recorded_at and (run.status == "failed" or (run.status == "done" and not _passed(run))):
+            return [("cycle_record", run.id)]
+    marked = _to_mark_fed_back(state, versions, runs)
+    if marked:
+        return [("mark_fed_back", marked)]
+    if _holdout_due(runs, holdout_entries):
+        return [("holdout_draw", now.astimezone(ICT).date() + timedelta(days=1))]
+    for run in ordered:
+        if run.status in ("created", "stage1_paused", "stage1_done", "stage2_paused"):
+            if _launch_wait(now, run, state, versions, facts, holdout_entries, settings) is None:
+                return [("cycle_launch", run.id, 1 if run.status in ("created", "stage1_paused") else 2)]
+            break
+    trigger = _start_trigger(now, state, versions, runs, facts, settings)
+    if trigger:
+        return [("cycle_start", new_run_id(now), trigger)]
+    summary = _summary(now, state, versions, runs, facts, holdout_entries, settings)
+    return [("sync_training", summary)] if summary != state.get("training") else []
