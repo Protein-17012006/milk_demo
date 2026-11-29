@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import io
 import itertools
@@ -10,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -132,18 +134,20 @@ def current(layout):
 
 
 class Steps:
-    """A fake `call`: records the step it is asked to run (the state's `step`), its argv, cwd and env, runs the step's
-    effect (the files a real step writes) and returns the scripted exit code and output (default 0)."""
+    """A fake `call`: records the step it is asked to run (the state's `step`), its argv, cwd, env and timeout, runs
+    the step's effect (the files a real step writes) and returns the scripted exit code and output (default 0)."""
 
     def __init__(self, layout, script=None, effects=None):
         self.layout = layout
         self.script = dict(script or {})
         self.effects = {**EFFECTS, **(effects or {})}
         self.runs = []
+        self.timeouts = {}
 
-    def __call__(self, argv, cwd, env):
+    def __call__(self, argv, cwd, env, timeout_s=None):
         step = current(self.layout).step
         self.runs.append((step, list(argv), cwd, dict(env)))
+        self.timeouts[step] = timeout_s
         if step in self.effects:
             self.effects[step](self.layout.runs / RUN_ID)
         return self.script.get(step, (0, f"{step} ok"))
@@ -297,14 +301,14 @@ def test_a_crash_fails_the_run_with_the_step_and_its_output(tmp_path):
     state = run(layout, 2, steps, clock=NIGHT2)
     assert steps.names == STAGE2_STEPS[:6]
     assert (state.status, state.step) == ("failed", "labels")
-    assert state.error == f"labels: {cause}\n{tail}"  # the cause first, then the last 20 lines
+    assert state.error == f"{cause}\n{tail}"  # the cause first, then the last 20 lines; the step is in `step` (R37)
     assert state.ended_at == NIGHT2 and state.outcome is None
     reason = cycle_result.stopped_row(state, LIVE, NIGHT2)["stopped_reason"]
-    assert reason.startswith(f"Training {RUN_ID} stopped at labels: ") and cause in reason
+    assert reason.startswith(f"Training {RUN_ID} stopped at labels: {cause}")  # the step named once
 
     silent = make_layout(tmp_path / "b")
     state = run(silent, 1, Steps(silent, script={"harvest": (1, "")}))
-    assert state.error == "harvest: exit 1 without output"
+    assert (state.step, state.error) == ("harvest", "exit 1 without output")
 
 
 def test_stage2_does_not_start_before_stage1_is_done(tmp_path):
@@ -324,19 +328,19 @@ def test_a_step_that_cannot_start_fails_the_run(tmp_path):
 
     layout2 = make_layout(tmp_path / "b")
 
-    def no_python(argv, cwd, env):
+    def no_python(argv, cwd, env, timeout_s=None):
         raise FileNotFoundError(2, "The system cannot find the file specified")
 
     state = cycle.run_stage(layout2, RUN_ID, 1, SETTINGS, call=no_python, now=at(NIGHT1))
     assert (state.status, state.step) == ("failed", "harvest")
-    assert state.error.startswith("harvest: FileNotFoundError")
+    assert state.error.startswith("FileNotFoundError")
 
     layout3 = make_layout(tmp_path / "c", status="stage1_done", done=STAGE1_STEPS)
     (layout3.releases / "live.json").unlink()  # stage 2 cannot tell which release it trains from
     steps = Steps(layout3)
     state = run(layout3, 2, steps, clock=NIGHT2)
     assert (state.status, state.step, steps.names) == ("failed", "start", [])
-    assert state.error.startswith("start: ") and "live.json" in state.error
+    assert state.error.startswith("ValueError: ") and "live.json" in state.error
 
 
 def test_stage1_sets_the_cutoff_to_21_00_the_next_day(tmp_path):
@@ -651,7 +655,7 @@ def test_the_record_is_written_at_the_end_of_every_stage(tmp_path, monkeypatch):
 
     run(layout, 1, Steps(layout, script={"propose_train": (1, "CUDA error")}), clock=NIGHT1)
     record = json.loads((layout.runs / RUN_ID / "run.json").read_text(encoding="utf-8"))
-    assert record["status"] == "failed" and record["error"] == "propose_train: CUDA error"
+    assert (record["status"], record["step"], record["error"]) == ("failed", "propose_train", "CUDA error")
     assert record["steps"]["propose_train"][0]["exit"] == 1
 
 
@@ -688,6 +692,81 @@ def test_run_idle_starts_steps_at_idle_priority_on_windows(tmp_path, monkeypatch
     monkeypatch.setattr(cycle.sys, "platform", "win32")
     assert cycle.run_idle(["python", "-m", "x"], tmp_path, {"A": "1"}) == (0, "one\ntwo")
     assert seen["creationflags"] == 0x40 and seen["cwd"] == tmp_path and seen["env"] == {"A": "1"}
+    assert seen["start_new_session"] is False  # POSIX only: there the step gets a process group of its own
+
+
+def test_each_step_has_a_timeout_and_the_night_s_steps_their_night(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    run(layout, 1, steps, clock="2026-11-30T22:00:00+07:00")
+    run(layout, 2, steps, clock="2026-12-01T22:00:00+07:00")
+    hour = 3600
+    assert steps.timeouts["harvest"] == steps.timeouts["gate1"] == 6 * hour  # step_timeout_hours absent: 6 h (R38)
+    assert steps.timeouts["propose_train"] == (7.75 + 1) * hour  # it works until 05:45, then may finish its segment
+    assert steps.timeouts["train"] == (7.5 + 1) * hour  # until its deadline 05:30
+    assert steps.timeouts["result"] == 6 * hour
+
+    longer = make_layout(tmp_path / "b")
+    steps = Steps(longer)
+    settings = {**SETTINGS, "step_timeout_hours": 10}
+    cycle.run_stage(longer, RUN_ID, 1, settings, call=steps, now=at("2026-11-30T22:00:00+07:00"))
+    assert steps.timeouts["harvest"] == steps.timeouts["propose_train"] == 10 * hour
+
+
+def test_a_step_past_its_timeout_is_killed_and_fails_the_run(tmp_path, monkeypatch):
+    layout = make_layout(tmp_path)
+    killed, pids = threading.Event(), []
+
+    class Hanging:
+        """A step that never ends by itself: its output stops until it is killed."""
+
+        pid = 4242
+
+        def __init__(self, argv, **kwargs):
+            self.stdout = self.lines()
+
+        def lines(self):
+            yield "harvest: 3 days to fetch\n"
+            killed.wait(30)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def poll(self):
+            return 1 if killed.is_set() else None
+
+        def wait(self):
+            return 1
+
+    def kill(pid):
+        pids.append(pid)
+        killed.set()
+
+    monkeypatch.setattr(cycle.subprocess, "Popen", Hanging)
+    settings = {**SETTINGS, "step_timeout_hours": 0.0001}  # 0.36 s
+    call = functools.partial(cycle.run_idle, kill=kill)
+    state = cycle.run_stage(layout, RUN_ID, 1, settings, call=call, now=at(NIGHT1), beat_every_s=0.01)
+    assert (state.status, state.step, state.error) == ("failed", "harvest", "timed out after 0.0001 h")
+    assert state.ended_at == NIGHT1
+    assert pids == [4242]  # the step's own pid: kill_tree ends it with every process it started
+    assert not [t for t in threading.enumerate() if t.name == "heartbeat"]  # the heartbeat stopped with the step
+    reason = cycle_result.stopped_row(state, LIVE, NIGHT1)["stopped_reason"]
+    assert reason == f"Training {RUN_ID} stopped at harvest: timed out after 0.0001 h"
+
+
+def test_run_idle_kills_the_whole_step_at_its_timeout(tmp_path):
+    """A venv's python.exe runs the real interpreter as its child, and a step may start more: all of them must end,
+    else the step's output pipe stays open and the stage waits on it."""
+    grandchild = "import time; open('grandchild.txt', 'w').close(); time.sleep(120)"
+    script = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {grandchild!r}])\ntime.sleep(120)"
+    started = time.monotonic()
+    with pytest.raises(cycle.StepTimedOut):
+        cycle.run_idle([sys.executable, "-c", script], tmp_path, {**os.environ, "PYTHONUNBUFFERED": "1"}, timeout_s=3)
+    assert (tmp_path / "grandchild.txt").exists()  # it had started before the kill
+    assert time.monotonic() - started < 60  # had the grandchild lived, its pipe would have kept this for 120 s
 
 
 def test_the_stage_process_imports_neither_numpy_nor_cv2():

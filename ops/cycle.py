@@ -9,7 +9,8 @@ again, after a pause or a restart of the machine, goes on from its first step no
 only at night, and not after its own stop time. Exit codes of a step: 0 done; 3 the stage pauses until another night
 (the night is over, the GPU is busy); 4 a gate failed, 5 the data failed: the run is done with that outcome; any other
 code fails the run. While a step runs, the heartbeat in state.json is renewed every minute (milk-ops restarts a stage
-whose heartbeat stopped). Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11).
+whose heartbeat stopped); a step running past step_timeout_hours is killed with every process it started and fails
+the run. Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11).
 
 This process never touches live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
@@ -22,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -42,6 +44,8 @@ PAUSE_EXITS = {3}
 OUTCOME_EXITS = {4: "gate_failed", 5: "data_failed"}
 IDLE_PRIORITY_CLASS = 0x00000040  # subprocess.IDLE_PRIORITY_CLASS, defined on Windows only
 TAIL_LINES = 20
+DEFAULT_STEP_TIMEOUT_HOURS = 6  # settings step_timeout_hours: a step running longer is killed and fails the run (R38)
+STOP_GRACE_HOURS = 1  # a step that works until its own stop time is not killed before that time plus this
 NIGHT_STOP_MARGIN_MIN = 15  # night work starts nothing new this long before the night ends
 STEPS_FILE = "steps.json"  # each step's attempts: when they started and ended, and their exit codes
 RECORD_FILE = "run.json"
@@ -385,11 +389,45 @@ def _echo(text: str) -> None:
     out.flush()
 
 
-def run_idle(argv: list[str], cwd: Path, env: dict) -> tuple[int, str]:
+class StepTimedOut(Exception):
+    """A step ran past its time and was killed, with every process it had started."""
+
+
+def kill_tree(pid: int) -> None:
+    """Ends a step and every process it started: a venv's python.exe runs the real interpreter as its child, and
+    training starts data-loading workers. Windows: taskkill /T /F; elsewhere the step's process group (run_idle starts
+    it in a session of its own), else the process."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                os.kill(pid, signal.SIGTERM)  # TerminateProcess: the step itself at least
+            except OSError:
+                pass
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def run_idle(
+    argv: list[str],
+    cwd: Path,
+    env: dict,
+    timeout_s: float | None = None,
+    kill: Callable[[int], None] = kill_tree,
+) -> tuple[int, str]:
     """Runs one step at Idle priority (on Windows), passing its output on; returns its exit code and the last 20 lines
-    of its output (stderr included)."""
+    of its output (stderr included). Past `timeout_s` the step's process tree is killed (`kill` with the step's pid)
+    and StepTimedOut is raised."""
     tail: deque[str] = deque(maxlen=TAIL_LINES)
-    flags = IDLE_PRIORITY_CLASS if sys.platform == "win32" else 0
+    windows = sys.platform == "win32"
+    timed_out = threading.Event()
     with subprocess.Popen(
         argv,
         cwd=cwd,
@@ -398,12 +436,30 @@ def run_idle(argv: list[str], cwd: Path, env: dict) -> tuple[int, str]:
         stderr=subprocess.STDOUT,
         encoding="utf-8",
         errors="replace",
-        creationflags=flags,
+        creationflags=IDLE_PRIORITY_CLASS if windows else 0,
+        start_new_session=not windows,  # its own process group, which kill_tree ends as a whole
     ) as proc:
-        for line in proc.stdout:
-            _echo(line)
-            tail.append(line.rstrip("\r\n"))
-        code = proc.wait()
+
+        def expire() -> None:
+            if proc.poll() is None:
+                timed_out.set()
+                kill(proc.pid)
+
+        timer = None if timeout_s is None else threading.Timer(timeout_s, expire)
+        if timer is not None:
+            timer.daemon = True
+            timer.start()
+        try:
+            for line in proc.stdout:  # ends once every process holding the pipe has ended
+                _echo(line)
+                tail.append(line.rstrip("\r\n"))
+            code = proc.wait()
+        finally:
+            if timer is not None:
+                timer.cancel()
+                timer.join()
+    if timed_out.is_set():
+        raise StepTimedOut(f"killed after {timeout_s:g} s")
     return code, "\n".join(tail)
 
 
@@ -451,7 +507,21 @@ def _describe(exc: BaseException) -> str:
 
 
 def _fail(state: RunState, step: str, message: str, at: str) -> None:
-    state.status, state.step, state.error, state.ended_at = "failed", step, f"{step}: {message}", at
+    """The run failed at `step`; `error` is what went wrong only, the step being in `step` (R37)."""
+    state.status, state.step, state.error, state.ended_at = "failed", step, message, at
+
+
+def _timeout_hours(step: Step, settings: dict, now: datetime) -> float:
+    """How long a step may run: step_timeout_hours (default 6). A step that works until its own stop time (the night's
+    proposers until 05:45, from 22:00 on) is not killed before that time plus an hour."""
+    hours = float(settings.get("step_timeout_hours", DEFAULT_STEP_TIMEOUT_HOURS))
+    if step.stop is not None:
+        hour, minute = (int(v) for v in step.stop(settings).split(":"))
+        stop = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if stop <= now:
+            stop += timedelta(days=1)
+        hours = max(hours, (stop - now).total_seconds() / 3600 + STOP_GRACE_HOURS)
+    return hours
 
 
 def _failure(code: int | None, output: str) -> str:
@@ -503,7 +573,8 @@ def _attempt(layout, state, step, settings, call, now, every_s, save, env) -> tu
         argv = [str(layout.python(step.venv)), "-m", *step.args(layout, state, settings)]
     except Exception as exc:  # an input the steps before should have made is missing or unreadable
         return None, _describe(exc)
-    started = _iso(now())
+    start = now()
+    started, hours = _iso(start), _timeout_hours(step, settings, start)
     _note_attempt(run_dir, step.name, started_at=started, argv=argv)
     _echo(f"[{started}] {step.name}: {' '.join(argv)}\n")
 
@@ -512,7 +583,9 @@ def _attempt(layout, state, step, settings, call, now, every_s, save, env) -> tu
         save()
 
     try:
-        code, output = _with_heartbeat(lambda: call(argv, layout.repo, env), beat, every_s)
+        code, output = _with_heartbeat(lambda: call(argv, layout.repo, env, timeout_s=hours * 3600), beat, every_s)
+    except StepTimedOut:  # the heartbeat stopped with the step
+        code, output = None, f"timed out after {hours:.3g} h"
     except Exception as exc:  # the venv's python is missing, say
         code, output = None, _describe(exc)
     ended = _iso(now())
@@ -586,7 +659,7 @@ def run_stage(
     run_id: str,
     stage: int,
     settings: dict,
-    call: Callable[[list[str], Path, dict], tuple[int, str]] = run_idle,
+    call: Callable[..., tuple[int, str]] = run_idle,
     now: Callable[[], datetime] = lambda: datetime.now(ICT),
     beat_every_s: float = 60,
 ) -> RunState:
