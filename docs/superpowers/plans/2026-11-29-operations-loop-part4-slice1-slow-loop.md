@@ -27,6 +27,7 @@ Các quyết định dưới đây được đưa ra trong lúc xây. Chúng tha
 - **Tải frame:** manifest gộp theo capture id và không bao giờ mất dòng; ngày cuối được tải lại. Mỗi lúc chỉ một harvest (khoá). Task `milk-harvest` chạy mỗi ngày, vì bảng captures chỉ giữ dòng 7 ngày.
 - **milk-ops:** facts được tính lại mỗi lượt từ các dòng audits đọc mỗi 30 phút. Lỗi tạm thời của AWS được thử lại; lỗi lâu dài (không có quyền, không có bảng) ghi một lần. Lần khởi động chặng bị lỗi được tính vào số lần khởi động lại. Tiến trình chặng tách khỏi job của task khi Windows cho phép.
 - **Chấm lại mù:** mở lại frame và bỏ các câu Right cũ trên box trông giống nhau khỏi `verdicts_json` (bản cũ giữ ở `verdicts_before_blind_json`), vì trang gán nhãn điền sẵn câu đã lưu.
+- **Cổng 1 (hoang 30/11):** tỉ lệ đoạn cần hỏi người (`review_share`) chỉ để báo, không chặn; cổng 1 chặn theo bốn ngưỡng còn lại (lon thật, đúng vị, phủ, dùng lại đúng). Lý do: trên ngày giữ riêng, luật cấm dùng lại câu trả lời ở ảnh giữ riêng làm tỉ lệ này luôn cao (diễn tập 30/11: 0,70 trong khi bốn ngưỡng kia đạt tối đa), và số frame review mỗi lần đã có giới hạn 20.
 - Danh sách đầy đủ (R1–R74) có trong sổ của lần xây và trong tin nhắn đóng lát 1.
 
 ## Global Constraints

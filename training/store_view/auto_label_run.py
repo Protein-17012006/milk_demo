@@ -51,7 +51,7 @@ from pathlib import Path
 import numpy as np
 
 from training.store_view.auto_label import Decision, Track, cluster, decide
-from training.store_view.auto_label_gate import failures, simulate
+from training.store_view.auto_label_gate import GATE1_NOTES, failures, simulate
 from training.store_view.auto_label_labels import (
     apply_review,
     painted_judged,
@@ -583,7 +583,9 @@ def main(argv: list[str] | None = None) -> None:
         fails = failures(summary)
         print("gate 1 passed" if not fails else "gate 1 FAILED: " + "; ".join(fails))
         if args.json_out:
-            args.json_out.write_text(json.dumps({**summary, "failures": fails}, indent=1), encoding="utf-8")
+            args.json_out.write_text(
+                json.dumps({**summary, "failures": fails, "notes": GATE1_NOTES}, indent=1), encoding="utf-8"
+            )
         if fails:
             raise SystemExit(GATE1_FAILED_EXIT)
         return

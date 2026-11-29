@@ -790,6 +790,20 @@ def test_gate1_exits_4_when_it_fails(tmp_path):
     assert any(f.startswith("real") for f in json.loads(out.read_text())["failures"])
 
 
+def test_gate1_passes_with_a_high_review_share_reported(tmp_path, monkeypatch, capsys):
+    from training.store_view import auto_label_run
+
+    args = gate1_args(tmp_path, [{"box": list(CAN1), "sku": "cheese145", "kind": "face"}], [(CAN1, "cheese145")])
+    summary = {"real": 1.0, "flavour": 1.0, "coverage": 1.0, "review_share": 0.9, "reuse_right": 1.0, "counts": {}}
+    monkeypatch.setattr(auto_label_run, "simulate", lambda *a, **k: summary)  # the four blocking numbers all pass
+    out = tmp_path / "s.json"
+    main([*args, "--json-out", str(out)])  # returns, no SystemExit
+    got = json.loads(out.read_text())
+    assert got["review_share"] == 0.9 and got["failures"] == []
+    assert any("review_share is reported, not blocking" in n for n in got["notes"])
+    assert "review_share 0.900" in capsys.readouterr().out
+
+
 def test_gate1_exits_0_when_it_passes(tmp_path, monkeypatch):
     from training.store_view import auto_label_run
 

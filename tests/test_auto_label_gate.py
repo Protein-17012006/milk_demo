@@ -3,7 +3,7 @@
 import numpy as np
 
 from training.store_view.auto_label import Decision, Track
-from training.store_view.auto_label_gate import GATE1, failures, score, simulate, truth_label
+from training.store_view.auto_label_gate import GATE1, REVIEW_SHARE_REPORTED_AT, failures, score, simulate, truth_label
 from training.store_view.proposers import Proposal
 
 KEY = "K1"
@@ -74,12 +74,19 @@ def test_review_share_is_per_segment():
 
 
 def test_failures_lists_each_metric_off_its_limit():
-    assert set(GATE1) == {"real", "flavour", "coverage", "review_share", "reuse_right"}
-    got = failures({"real": 0.95, "flavour": 0.99, "coverage": 0.90, "review_share": 0.5, "reuse_right": 0.9})
-    assert len(got) == 4 and any("real" in f for f in got) and any("review_share" in f for f in got)
-    assert any(f.startswith("reuse_right") for f in got)
+    assert set(GATE1) == {"real", "flavour", "coverage", "reuse_right"}
+    got = failures({"real": 0.95, "flavour": 0.96, "coverage": 0.90, "review_share": 0.5, "reuse_right": 0.9})
+    assert len(got) == 4 and any(f.startswith("real") for f in got) and any(f.startswith("flavour") for f in got)
+    assert any(f.startswith("coverage") for f in got) and any(f.startswith("reuse_right") for f in got)
+    assert not any("review_share" in f for f in got)
     ok = {"real": None, "flavour": 1.0, "coverage": 1.0, "review_share": 0.0, "reuse_right": 1.0}
     assert failures(ok) == ["real not measured"]
+
+
+def test_a_high_review_share_alone_does_not_fail_gate1():
+    assert REVIEW_SHARE_REPORTED_AT == 0.40
+    ok = {"real": 1.0, "flavour": 1.0, "coverage": 1.0, "review_share": 0.9, "reuse_right": 1.0}
+    assert failures(ok) == []
 
 
 ROW = {"box": [95, 495, 80, 170], "sku": "cheese145", "kind": "face"}

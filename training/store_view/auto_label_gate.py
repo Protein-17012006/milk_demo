@@ -9,7 +9,9 @@ whose box holds its centre (cans the machine accepted are matched before the oth
     flavour       those machine-accepted cans matching a row with a known flavour that have that flavour
     coverage      truth rows (not ignore) matched by a can that is accepted, masked or sent to review
     review_share  segments that need a new review frame (after reusing decisions, design 5.4b), among segments not too
-                  short to decide; without that list, segments with any can sent to review
+                  short to decide; without that list, segments with any can sent to review. Reported, not blocking
+                  (hoang, 30/11): held-out days cannot reuse answers from held-out captures, so it stays high though the
+                  other four pass
     reuse_right   reused decisions that do not name a flavour the truth contradicts (another flavour, or no can
                   there), over reused cans in segments with a truth (hoang, 26/11). A reused "no label" never teaches
                   background (it masks), and a flavour where the truth says unknown (a half-hidden lid) is reported in
@@ -32,9 +34,10 @@ GATE1 = {
     "real": (">=", 0.99),
     "flavour": (">=", 0.98),
     "coverage": (">=", 0.95),
-    "review_share": ("<=", 0.40),
     "reuse_right": (">=", 0.99),
 }
+REVIEW_SHARE_REPORTED_AT = 0.40  # review_share is reported, not blocking; this was its limit (hoang, 30/11)
+GATE1_NOTES = [f"review_share is reported, not blocking (was <= {REVIEW_SHARE_REPORTED_AT:.2f})"]
 COVERED = ("accept", "review", "masked")
 WRONG_REUSE = ("flavour_swap", "flavour_where_no_can")  # a reused label the truth contradicts
 
