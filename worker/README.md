@@ -128,6 +128,114 @@ ghi đúng bản mới.
   torch thì pyarrow (lancedb dùng) làm tiến trình chết với lỗi 0xC0000005. Chi tiết ở `server/milk/torch_first.py`.
   Sau mỗi lần nâng torch hoặc pyarrow, chạy `python -m pytest tests/test_torch_first.py` trên máy đó.
 
+## Vòng chậm (phần 4)
+
+Vòng chậm tự train lại model đếm lon Slide trên máy HUYHOANG, bằng nhãn người gán, rồi đưa bản mới qua cửa của phần
+1: nó chỉ tạo một thư mục release, không bao giờ sửa `live.json` hay khởi động lại worker. Thiết kế:
+`docs/superpowers/specs/2026-11-29-operations-loop-part4-slow-loop-design.md`.
+
+Task `milk-ops` (`python -m ops.runner`) quyết định khi nào làm gì (`ops/decide.py`, hàm `cycle_steps`), mỗi phút
+một bước. Mỗi chặng của một lần train là một tiến trình riêng, `python -m ops.cycle`, chạy ở mức ưu tiên thấp. Tiến
+trình đó chạy lần lượt các lệnh `python -m training.store_view.…`, và chạy tiếp từ bước chưa xong khi bị dừng giữa
+chừng hay khi máy khởi động lại.
+
+- **Khi nào bắt đầu:** 14 ngày sau lần train trước, hoặc khi có 300 nhãn vị sạch mới; xét mỗi 30 phút. Không bắt
+  đầu khi có bản ứng viên đang chạy song song hay đang chờ.
+- **Chặng 1** chạy ngay:
+  - Lấy frame về (`harvest`), chia đoạn, xuất audit, dựng nhãn sạch và kho ảnh màu.
+  - Tới đêm (22:00–06:00) mới chạy các bước dùng GPU: đề xuất lon trên các đoạn train và đoạn giữ riêng, ảnh nền ban
+    đêm.
+  - Quyết lại với kho ảnh mới, áp cổng 1, rồi đẩy tối đa 20 frame review lên trang Model.
+- **Chặng 2** chạy vào đêm đầu tiên thoả cả ba điều kiện:
+  - mọi frame review đã xong, hoặc đã tới 21:00 của ngày sau đêm đẩy frame;
+  - ngày giữ riêng mới nhất đã qua, và frame chấm điểm của nó đã chấm xong hoặc đã quá 48 giờ;
+  - không có bản ứng viên.
+
+  Các bước: lấy frame, xuất audit và câu trả lời review, viết nhãn, kiểm S2, dựng và kiểm tập train, train (GPU), ảnh
+  nền của các đêm mới (`negatives2`, GPU), cổng C (GPU), rồi tạo release.
+- **Kết quả:**
+  - Qua cổng: có thư mục mới trong `releases\` (id dạng `…+slide-v4real-<YYYYMMDD>`). `milk-ops` cho nó chạy song
+    song như mọi bản khác.
+  - Không qua (cổng 1, kiểm dữ liệu, cổng C) hay lỗi: trang Model có một dòng "Stopped" mang tên lần chạy, kèm lý do.
+- **GPU bận hay hết giờ:**
+  - Một bước GPU không bắt đầu ngoài đêm hay sau giờ chặn của nó: 05:45; train 05:30; cổng C 05:15.
+  - Train cần GPU trống ít nhất 18 GB, và đủ trọn 4 giờ trước 05:30 (trừ 45 phút dự phòng). Cổng C cũng cần 18 GB.
+  - Thiếu thì chặng tạm dừng (`stage1_paused` hay `stage2_paused`) và chỉ chạy lại vào một đêm sau, không phải ngay
+    đêm đó.
+- **Lỗi:**
+  - Một chặng thôi ghi nhịp sống quá 10 phút thì được chạy lại, tối đa 2 lần. Một lần không khởi chạy được chặng cũng
+    tính vào đó. Quá số đó thì lần chạy thành `failed`.
+  - Sau một lần chạy lỗi, 24 giờ sau mới bắt đầu lần mới. Lỗi hai lần liền thì chờ tới lịch 14 ngày.
+
+**Bật và tắt:** ghi `C:\Users\huyho\Datagent\training\CAM-S01-A\settings.json` dạng `{"enabled": true}` hoặc
+`{"enabled": false}`, rồi khởi động lại `milk-ops` (`Stop-ScheduledTask milk-ops; Start-ScheduledTask milk-ops`).
+- Cấu hình camera trong repo (`training/store_view/cameras/CAM-S01-A.json`, khối `training`) để `"enabled": false`.
+  `settings.json` ghi đè từng khoá của khối đó, nên cũng dùng để đổi một ngưỡng mà không sửa repo, ví dụ
+  `min_train_hours` (mặc định bằng `train_hours`), `train_batch` (mặc định 8), `min_free_gb`, `review_cap`.
+- Tắt vòng không dừng một chặng đang chạy: chặng đó chạy tiếp tới khi tự tạm dừng (bước GPU ngoài đêm) hay xong.
+  Muốn dừng ngay thì kết thúc tiến trình `python -m ops.cycle` của nó cùng các tiến trình con
+  (`taskkill /T /F /PID <pid>`).
+
+**File trạng thái:** tất cả nằm dưới `C:\Users\huyho\Datagent\training\CAM-S01-A\`, không bao giờ vào repo.
+
+```
+settings.json             cờ bật/tắt, và các khoá ghi đè khối "training" của cấu hình camera
+holdout_days.json         các ngày giữ riêng đã rút: chỉ thêm, không bao giờ xoá
+runs\<id>\state.json      trạng thái lần chạy: status, bước đang chạy, các bước đã xong, nhịp sống, lỗi, kết quả
+runs\<id>\run.json        sổ của lần chạy (spec 5.11), ghi lại mỗi khi một chặng dừng
+runs\<id>\stage<N>.log    output của tiến trình chặng N
+runs\<id>\steps.json      từng lần thử của mỗi bước: giờ bắt đầu, giờ kết thúc, mã thoát, lệnh
+runs\<id>\gate1.json      số của cổng 1
+runs\<id>\gate.json       số của cổng C
+runs\<id>\pushed.json     frame review đã đẩy, và các đoạn bị bỏ qua vì không còn frame nào
+runs\<id>\result.json     {"release": "<id>"} khi lần chạy đã tạo release
+```
+
+- Trong `runs\<id>\` còn có `labels\` (nhãn, `used_audits.json`, `summary.json` đếm các lon mà câu trả lời của người
+  đổi so với máy), `dataset\` (`README.json`, `check.json`), `train\` (`train.json`, `slide.pt`) và `fed_back.json`.
+- `segments\slide\`, `proposals\` và `negatives\` dùng chung giữa các lần chạy.
+- **`#state.training`:** dòng `#state` của camera trong bảng model-versions có bản tóm tắt cho website: `enabled`,
+  `run`, `status`, `step`, `waiting_for` và `until` (chờ gì, tới khi nào), `next_schedule`, `clean_new` và
+  `min_clean_labels`, `last_result`.
+- Log của `milk-ops` ở `logs\ops-<ngày>.log`.
+
+**Chạy tay một chặng:**
+1. Tắt vòng trước (như trên). Kiểm `state.json`: không có chặng nào của lần chạy đó đang chạy (`stage1_running` hay
+   `stage2_running` với nhịp sống mới). Nếu không, hai tiến trình ghi đè trạng thái của nhau.
+2. Từ `C:\Users\huyho\Datagent\milk_demo`, dưới tài khoản người dùng máy:
+
+   ```
+   $env:AWS_PROFILE = "milk"
+   C:\Users\huyho\Datagent\.venv-ops\Scripts\python.exe -m ops.cycle --root C:\Users\huyho\Datagent `
+       --camera CAM-S01-A --run <id> --stage 1
+   ```
+
+   Dùng `--stage 2` cho chặng 2. Bước đã xong được bỏ qua, và bước GPU ngoài đêm làm chặng tạm dừng. Chặng 2 không
+   chạy khi chặng 1 chưa xong. Một lần chạy đã kết thúc (`done` hay `failed`) không chạy lại.
+3. Xong thì bật vòng lại.
+
+**Lấy frame (`harvest`):**
+- `--auto-range` (vòng chậm dùng): lấy các ngày từ sau ngày cuối của `manifest.jsonl` tới hôm qua (giờ ICT). Manifest
+  được gộp: dòng của các ngày khác giữ nguyên, và audit id của mọi dòng được đọc lại.
+- `--first/--last` ghi lại `manifest.jsonl` chỉ với các ngày vừa lấy. Đừng chạy lệnh này vào
+  `C:\Users\huyho\Datagent\store_frames` (thư mục vòng chậm đọc): mọi ngày khác sẽ mất khỏi manifest. Hãy lấy vào
+  một thư mục khác.
+- Harvest tìm frame của hub qua bảng captures, mà bảng này chỉ giữ mỗi dòng 7 ngày (hub giữ ảnh 30 ngày). Lấy một ngày
+  cũ hơn 7 ngày thì chỉ còn các frame đã được gán nhãn.
+
+**Chấm lại mù (`rejudge`):** với frame dạy (TRN) và frame so sánh (CMP) cũ, câu trả lời Right không mang `blind`
+trên box Slide chỉ được che xám. Công cụ này mở lại các frame đó để người chấm mù:
+
+```
+C:\Users\huyho\Datagent\.venv-ops\Scripts\python.exe -m training.store_view.rejudge --camera CAM-S01-A `
+    --config training\store_view\cameras\CAM-S01-A.json --profile milk
+```
+
+- Không có `--apply` thì lệnh chỉ in danh sách và không ghi gì. Mỗi frame có giờ chụp, các câu trả lời sẽ bị bỏ (kèm
+  SKU gợi ý trên box) và số câu trả lời giữ lại.
+- Chỉ chạy với `--apply` khi hoang đã OK danh sách đó. Mỗi frame được đặt về `pending`; câu trả lời cũ được giữ ở
+  `verdicts_before_blind_json`.
+
 ## Chạy nền
 
 Theo quy tắc dùng máy chung (job dài hơn 30 phút thì ghi vào `RESOURCES.md`), chạy bằng
