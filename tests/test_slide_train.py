@@ -86,6 +86,27 @@ def test_no_time_left_exits_3_without_training(tmp_path, monkeypatch):
     assert "reason" in json.loads((tmp_path / "out" / "train.json").read_text())
 
 
+@pytest.mark.parametrize("now", [datetime(2026, 11, 30, 1, 0), datetime(2026, 11, 30, 4, 30)])
+def test_less_than_the_full_hours_left_pauses_with_exit_3(tmp_path, monkeypatch, now):
+    """R58: 3.75 h left at 01:00, 0.25 h at 04:30: a short run would most likely fail gate C and move the anchor."""
+    calls = fake_modules(monkeypatch)
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, now=now)  # --min-hours defaults to --hours (4)
+    assert e.value.code == 3
+    assert calls["train"] == []
+    info = json.loads((tmp_path / "out" / "train.json").read_text())
+    assert "4 h needed" in info["reason"] and info["hours"] < 4
+
+
+def test_a_lower_min_hours_trains_with_the_hours_left(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    assert run(tmp_path, "--min-hours", "3", now=datetime(2026, 11, 30, 1, 0)) == 0
+    assert calls["train"][0]["time"] == pytest.approx(3.75)
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, "--min-hours", "3", now=datetime(2026, 11, 30, 2, 0))  # 2.75 h left
+    assert e.value.code == 3
+
+
 def test_training_never_jitters_hue_or_saturation(tmp_path, monkeypatch):
     calls = fake_modules(monkeypatch)
     assert run(tmp_path) == 0

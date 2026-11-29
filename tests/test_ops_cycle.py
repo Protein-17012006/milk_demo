@@ -527,6 +527,7 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
         "--base": LIVE_WEIGHTS,
         "--out": str(r / "train"),
         "--hours": "4",
+        "--min-hours": "4",  # min_train_hours absent: the full train_hours (R58)
         "--deadline": "05:30",
         "--vram-gb": "16",
         "--min-free-gb": "18",
@@ -549,6 +550,14 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
     assert state.outcome == {"result": "passed", "step": "result", "detail": {"release": NEW_RELEASE}}
     assert (state.stage, state.stage2_started_at, state.base_release) == (2, NIGHT2, LIVE)
     assert state.labels_until == NIGHT2  # the export of stage 2: new clean labels count from here
+
+
+def test_training_needs_the_hours_the_settings_ask_for(tmp_path):
+    layout = make_layout(tmp_path, status="stage1_done", done=STAGE1_STEPS)
+    steps = Steps(layout)
+    settings = {**SETTINGS, "min_train_hours": 3}
+    cycle.run_stage(layout, RUN_ID, 2, settings, call=steps, now=at(NIGHT2))
+    assert flags(steps.argv("train"))["--min-hours"] == "3"
 
 
 def test_the_dataset_is_compared_with_the_latest_earlier_set_that_passed(tmp_path):

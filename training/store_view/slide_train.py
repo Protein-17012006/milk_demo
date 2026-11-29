@@ -1,13 +1,14 @@
 """Fine-tune the live Slide can detector overnight, from the live weights, on the dataset slide_dataset built.
 
     python -m training.store_view.slide_train --data D/data.yaml --base live.pt --out OUT
-        [--hours 4] [--deadline 05:30] [--vram-gb 16] [--min-free-gb 18] [--batch 8]
+        [--hours 4] [--min-hours 4] [--deadline 05:30] [--vram-gb 16] [--min-free-gb 18] [--batch 8]
     python -m training.store_view.slide_train names --base live.pt --out names.json
 
 The counting worker shares the GPU, so this process caps its own VRAM and does not start when less than
-`--min-free-gb` is free, or when the run would not finish before `--deadline` (the next time that clock reads, less a
-margin). Exit codes: 0 trained; 2 the data.yaml names differ from the base weights' names; 3 GPU busy or no time left
-(train.json says why). Hue and saturation are never jittered: the Slide flavours differ by colour.
+`--min-free-gb` is free, or when fewer than `--min-hours` (default: `--hours`) are left before `--deadline` (the next
+time that clock reads, less a margin): a run trains its full hours or waits for another night. Exit codes: 0 trained;
+2 the data.yaml names differ from the base weights' names; 3 GPU busy or not enough time left (train.json says why).
+Hue and saturation are never jittered: the Slide flavours differ by colour.
 """
 
 from __future__ import annotations
@@ -143,6 +144,7 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
     p.add_argument("--base", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--hours", type=float, default=4)
+    p.add_argument("--min-hours", type=float, help="hours that must be left before the deadline; default --hours")
     p.add_argument("--deadline", default="05:30", help="HH:MM, the next time the clock reads it")
     p.add_argument("--vram-gb", type=float, default=16)
     p.add_argument("--min-free-gb", type=float, default=18)
@@ -169,11 +171,14 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
     except GpuUnreadable as err:
         fail(f"cannot read GPU memory: {err}", 1)
     info["free_gb"] = free
+    min_hours = a.hours if a.min_hours is None else a.min_hours
     reason = None
     if free < a.min_free_gb:
         reason = f"GPU busy: {free} GB free, {a.min_free_gb} GB needed"
     elif hours <= 0:
         reason = f"no time left before {a.deadline}"
+    elif hours < min_hours:
+        reason = f"{hours:.2f} h left before {a.deadline} (less the margin), {min_hours:g} h needed"
     if reason:
         fail(reason, GPU_BUSY_EXIT)
 

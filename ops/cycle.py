@@ -338,10 +338,13 @@ def _dataset(layout, state, settings):
 
 
 def _train(layout, state, settings):
+    # a run trains its full hours or waits for another night (R58): min_train_hours, by default train_hours
+    hours = settings["train_hours"]
     return [
         *("training.store_view.slide_train", "--data", _r(layout, state, "dataset/data.yaml")),
         *("--base", base_weights(state, layout), "--out", _r(layout, state, "train")),
-        *("--hours", str(settings["train_hours"]), "--deadline", settings["train_deadline"]),
+        *("--hours", str(hours), "--min-hours", str(settings.get("min_train_hours", hours))),
+        *("--deadline", settings["train_deadline"]),
         *("--vram-gb", str(settings["vram_gb"]), "--min-free-gb", str(settings["min_free_gb"])),
     ]
 

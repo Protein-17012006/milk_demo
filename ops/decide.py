@@ -205,13 +205,21 @@ def next_steps(
 # The slow loop (operations-loop part 4). cycle_steps reads what it is given and returns at most one step.
 # ---------------------------------------------------------------------------------------------------------------
 ICT = timezone(timedelta(hours=7))
-PAUSE_RETRY = timedelta(minutes=30)  # a paused stage is tried again no sooner than this after it paused
 RUNNING = ("stage1_running", "stage2_running")
 ENDED = ("done", "failed")
 
 
 def _when(text: str | None) -> datetime | None:
     return datetime.fromisoformat(text) if text else None
+
+
+def night_start(now: datetime, night: tuple[str, str]) -> datetime:
+    """The start of the night window `now` lies in; by day, the start of the next one (in `now`'s time zone)."""
+    hour, minute = (int(v) for v in night[0].split(":"))
+    today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if in_night(now, night):
+        return today if today <= now else today - timedelta(days=1)
+    return today if today > now else today + timedelta(days=1)
 
 
 def _by_created(runs: list[RunState]) -> list[RunState]:
@@ -296,7 +304,8 @@ def _launch_wait(
 ) -> tuple[str | None, str | None] | None:
     """None when the stage may be launched now; else (waiting_for, until), both None when only a missing read holds it.
     The night comes last, so the reason shown by day is the real one. A new run (`created`) starts stage 1 at any
-    hour (R49): its GPU steps pause themselves by day. A paused stage and stage 2 wait for the night."""
+    hour (R49): its GPU steps pause themselves by day. Stage 2 waits for the night; a paused stage waits for a later
+    night than the one it paused in (R57: the GPU was busy or the night too short), until the next night start."""
     if _candidate_in_hand(state, versions):
         return "the parallel run to end", None
     if run.status in ("stage1_done", "stage2_paused"):
@@ -314,12 +323,12 @@ def _launch_wait(
             return f"held-out day {day}", ends.isoformat()
     if run.status == "created":
         return None
-    if not in_night(now, tuple(settings["night"])):
-        return "the night", None
-    if run.status.endswith("_paused") and run.heartbeat_at:
-        retry = _when(run.heartbeat_at) + PAUSE_RETRY
-        if now < retry:
-            return "a retry after a pause", retry.isoformat()
+    night = tuple(settings["night"])
+    paused = run.status.endswith("_paused")
+    if not in_night(now, night):
+        return "the night", night_start(now, night).isoformat() if paused else None
+    if paused and run.heartbeat_at and _when(run.heartbeat_at) >= night_start(now, night):
+        return "the night", (night_start(now, night) + timedelta(days=1)).isoformat()
     return None
 
 
