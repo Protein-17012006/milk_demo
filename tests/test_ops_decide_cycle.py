@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from ops.audit_facts import Facts
 from ops.cycle_state import RunState
-from ops.decide import cycle_steps
+from ops.decide import cycle_steps, labels_after
 
 ICT = timezone(timedelta(hours=7))
 SETTINGS = {
@@ -111,12 +111,19 @@ def test_a_failed_run_waits_24_hours_and_two_failures_wait_for_the_schedule():
     err = finished("train-a", "failed", created="2026-12-01T01:00:00+07:00", ended="2026-12-01T02:00:00+07:00")
     assert steps(at(2026, 12, 2, 1, 59), [err], facts(500)) == []
     assert steps(at(2026, 12, 2, 2, 1), [err], facts(500))[0][2] == "labels"
-    # Two errors in a row: labels no longer start a run, the schedule does, counted from the last error.
+
+
+def test_two_errors_in_a_row_wait_for_the_schedule_from_the_last_error():
     first = finished("train-0", "failed", created="2026-11-28T01:00:00+07:00", ended="2026-11-28T02:00:00+07:00")
     last = finished("train-1", "failed", created="2026-11-29T01:00:00+07:00", ended="2026-11-29T02:00:00+07:00")
-    assert steps(at(2026, 12, 3, 12), [first, last], facts(900)) == []
+    assert steps(at(2026, 12, 3, 12), [first, last], facts(900)) == []  # labels no longer start a run
     assert steps(at(2026, 12, 13, 0, 59), [first, last], facts(0)) == []
     assert steps(at(2026, 12, 13, 1, 1), [first, last], facts(0))[0][2] == "schedule"
+    # The summary says the wait lasts until that schedule, not until the 24 hours are over.
+    for now in (at(2026, 11, 30, 1), at(2026, 12, 3, 12)):
+        s = steps(now, [first, last], facts(900), summary=True)[0][1]
+        assert (s["waiting_for"], s["until"]) == ("a retry after an error", "2026-12-13T01:00:00+07:00")
+        assert s["next_schedule"] == "2026-12-13T01:00:00+07:00"
 
 
 def test_one_error_retries_after_24_hours():
@@ -134,12 +141,15 @@ def test_a_gate1_stop_moves_the_schedule_and_the_label_anchor():
     assert sync[1]["next_schedule"] == "2026-12-18T22:30:00+07:00"
 
 
-def test_stage1_is_launched_only_at_night():
+def test_a_new_run_starts_stage1_at_once_and_a_paused_stage1_waits_for_the_night():
     created = [run(status="created")]
-    assert steps(DAY, created, facts()) == []
-    assert steps(NIGHT, created, facts()) == [("cycle_launch", "train-20261201-1000", 1)]
-    assert steps(at(2026, 12, 2, 5, 59), created, facts())[0][0] == "cycle_launch"
-    assert steps(at(2026, 12, 2, 6, 0), created, facts()) == []
+    for now in (DAY, NIGHT, at(2026, 12, 2, 6, 0)):  # R49: any hour; the stage pauses itself at its GPU step
+        assert steps(now, created, facts()) == [("cycle_launch", "train-20261201-1000", 1)]
+    paused = [run(status="stage1_paused", heartbeat_at=iso(DAY - timedelta(hours=2)))]
+    assert steps(DAY, paused, facts()) == []
+    assert steps(NIGHT, paused, facts()) == [("cycle_launch", paused[0].id, 1)]
+    assert steps(at(2026, 12, 2, 6, 0), paused, facts()) == []
+    assert steps(DAY, paused, facts(), summary=True)[0][1]["waiting_for"] == "the night"
 
 
 def test_stage1_waits_while_a_candidate_runs_or_waits():
@@ -156,6 +166,52 @@ def test_a_paused_stage_waits_30_minutes_and_the_night():
     assert steps(DAY, [paused], facts()) == []
     two = run(status="stage2_paused", heartbeat_at=iso(NIGHT - timedelta(minutes=29)), cutoff=iso(DAY))
     assert steps(NIGHT, [two], facts()) == []
+
+
+def test_a_paused_stage2_resumes_against_the_day_drawn_before_it_began():
+    # R47: stage 2 began 01/12 05:00; the next cycle's day (05/12) was drawn after that and must not hold it.
+    entries = [
+        {"day": "2026-11-30", "start": "2026-11-29", "drawn_at": "2026-11-29T10:00:00+07:00"},
+        {"day": "2026-12-05", "start": "2026-12-04", "drawn_at": "2026-12-01T09:00:00+07:00"},
+    ]
+    paused = run(
+        status="stage2_paused",
+        stage2_started_at="2026-12-01T05:00:00+07:00",
+        heartbeat_at=iso(NIGHT - timedelta(minutes=40)),
+        cutoff=iso(DAY),
+    )
+    assert steps(NIGHT, [paused], facts(), entries=entries) == [("cycle_launch", paused.id, 2)]
+    assert steps(DAY, [paused], facts(), entries=entries) == []
+    # The same entries hold a stage 1 that is done: it waits for the newest day.
+    waiting = stage1_done(cutoff=iso(DAY))
+    assert steps(NIGHT, [waiting], facts(), entries=entries) == []
+    s = steps(NIGHT, [waiting], facts(), entries=entries, summary=True)[0][1]
+    assert s["waiting_for"] == "held-out day 2026-12-05"
+
+
+def test_labels_are_counted_from_the_previous_training():
+    assert labels_after([]) is None
+    reached = trained(created="2026-11-30T10:00:00+07:00", labels_until="2026-11-29T00:00:00+07:00")
+    assert labels_after([reached]) == "2026-11-29T00:00:00+07:00"
+    plain = trained(id="train-b", created="2026-11-30T10:00:00+07:00")
+    assert labels_after([plain]) == "2026-11-30T10:00:00+07:00"
+    stop = finished("train-g", "done", "gate_failed", created="2026-12-04T22:30:00+07:00")
+    assert labels_after([plain, stop]) == "2026-12-04T22:30:00+07:00"
+    error = finished("train-e", "failed", created="2026-12-06T10:00:00+07:00")
+    assert labels_after([plain, stop, error]) == "2026-12-04T22:30:00+07:00"
+    assert labels_after([error]) is None
+
+
+def test_the_summary_names_the_real_reason_by_day_too():
+    waiting = stage1_done(cutoff=iso(at(2026, 12, 2, 21)))
+    pending = facts(review_pending={f"f{i}" for i in range(6)})
+    for now in (DAY, NIGHT):
+        s = steps(now, [waiting], pending, summary=True)[0][1]
+        assert (s["waiting_for"], s["until"]) == ("6 review frames", iso(at(2026, 12, 2, 21)))
+    s = steps(DAY, [stage1_done(cutoff=iso(DAY))], facts(), summary=True)[0][1]
+    assert s["waiting_for"] == "the night"
+    s = steps(DAY, [run(status="stage1_paused")], facts(), st=state(candidate="c"), summary=True)[0][1]
+    assert s["waiting_for"] == "the parallel run to end"
 
 
 def stage1_done(**kw):
@@ -276,8 +332,9 @@ def test_the_summary_says_what_the_run_waits_for():
         return steps(now, runs, f, summary=True, **kw)[0][1]
 
     created = run(status="created")
-    s = summary(DAY, [created], facts())
-    assert (s["run"], s["status"], s["waiting_for"], s["until"]) == (created.id, "created", "the night", None)
+    paused = run(status="stage1_paused", heartbeat_at=iso(DAY - timedelta(hours=2)))
+    s = summary(DAY, [paused], facts())
+    assert (s["run"], s["status"], s["waiting_for"], s["until"]) == (paused.id, "stage1_paused", "the night", None)
     cutoff = at(2026, 12, 2, 1, 0)
     s = summary(NIGHT, [stage1_done(cutoff=iso(cutoff))], facts(review_pending={"a", "b"}))
     assert (s["waiting_for"], s["until"]) == ("2 review frames", iso(cutoff))

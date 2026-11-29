@@ -237,6 +237,13 @@ def _two_errors(runs: list[RunState]) -> RunState | None:
     return None
 
 
+def labels_after(runs: list[RunState]) -> str | None:
+    """Where the count of new clean labels starts (R39, R48): the previous training's labels_until, else its
+    created_at; None when no run has trained or stopped at gate 1."""
+    last = _anchor(runs)
+    return (last.labels_until or last.created_at) if last else None
+
+
 def _next_schedule(runs: list[RunState], settings: dict) -> datetime:
     last = _two_errors(runs) or _anchor(runs)
     return _when(last.created_at if last else settings["first_trained_at"]) + timedelta(days=settings["schedule_days"])
@@ -287,29 +294,32 @@ def _launch_wait(
     entries: list[dict],
     settings: dict,
 ) -> tuple[str | None, str | None] | None:
-    """None when the stage may be launched now; else (waiting_for, until), both None when only a missing read holds it."""
+    """None when the stage may be launched now; else (waiting_for, until), both None when only a missing read holds it.
+    The night comes last, so the reason shown by day is the real one. A new run (`created`) starts stage 1 at any
+    hour (R49): its GPU steps pause themselves by day. A paused stage and stage 2 wait for the night."""
+    if _candidate_in_hand(state, versions):
+        return "the parallel run to end", None
+    if run.status in ("stage1_done", "stage2_paused"):
+        if facts is None:
+            return None, None
+        cutoff = _when(run.cutoff)
+        if facts.review_pending and not (cutoff and now >= cutoff):
+            n = len(facts.review_pending)
+            return f"{n} review frame{'' if n == 1 else 's'}", run.cutoff
+        wait = _holdout_wait(run, entries, settings)
+        if wait is None:
+            return "a held-out day to be drawn", None
+        day, over, ends = wait
+        if now < over or (facts.holdout_pending.get(day, 0) and now < ends):
+            return f"held-out day {day}", ends.isoformat()
+    if run.status == "created":
+        return None
     if not in_night(now, tuple(settings["night"])):
         return "the night", None
     if run.status.endswith("_paused") and run.heartbeat_at:
         retry = _when(run.heartbeat_at) + PAUSE_RETRY
         if now < retry:
             return "a retry after a pause", retry.isoformat()
-    if _candidate_in_hand(state, versions):
-        return "the parallel run to end", None
-    if run.status in ("created", "stage1_paused"):
-        return None
-    if facts is None:
-        return None, None
-    cutoff = _when(run.cutoff)
-    if facts.review_pending and not (cutoff and now >= cutoff):
-        n = len(facts.review_pending)
-        return f"{n} review frame{'' if n == 1 else 's'}", run.cutoff
-    wait = _holdout_wait(run, entries, settings)
-    if wait is None:
-        return "a held-out day to be drawn", None
-    day, over, ends = wait
-    if now < over or (facts.holdout_pending.get(day, 0) and now < ends):
-        return f"held-out day {day}", ends.isoformat()
     return None
 
 
@@ -344,7 +354,10 @@ def _summary(
         waiting_for, until = held if held else (None, None)
     elif not unfinished:
         end = _backoff_end(runs, settings)
-        if end and now < end:
+        later = _next_schedule(runs, settings)
+        if _two_errors(runs) and now < later:  # only the schedule can start a run now
+            waiting_for, until = "a retry after an error", later.isoformat()
+        elif end and now < end:
             waiting_for, until = "a retry after an error", end.isoformat()
     return {
         "enabled": True,
