@@ -1,0 +1,131 @@
+import json
+import sys
+import types
+from datetime import datetime, time
+from pathlib import Path
+
+import pytest
+
+from training.store_view import slide_train as st
+
+NAMES = ["original145", "sourcream150", "cheese145", "hot160"]
+SMI_OK = "32607, 1000\n"  # 30.9 GB free
+
+
+def fake_modules(monkeypatch, names=None, total_bytes=32 * 1024**3):
+    calls = {"train": [], "fraction": [], "loaded": []}
+    names = NAMES if names is None else names
+
+    class FakeYOLO:
+        def __init__(self, path):
+            calls["loaded"].append(str(path))
+            self.names = dict(enumerate(names))
+
+        def train(self, **kw):
+            calls["train"].append(kw)
+            weights = Path(kw["project"]) / kw["name"] / "weights"
+            weights.mkdir(parents=True, exist_ok=True)
+            (weights / "best.pt").write_bytes(b"best")
+            (weights / "last.pt").write_bytes(b"last")
+
+    cuda = types.SimpleNamespace(
+        set_per_process_memory_fraction=lambda f: calls["fraction"].append(f),
+        get_device_properties=lambda i: types.SimpleNamespace(total_memory=total_bytes),
+    )
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
+    return calls
+
+
+def make_data(tmp_path, names=None):
+    names = NAMES if names is None else names
+    rows = "".join(f"  {i}: {n}\n" for i, n in enumerate(names))
+    p = tmp_path / "data.yaml"
+    p.write_text(f"path: {tmp_path}\ntrain: images/train\nval: images/val\nnames:\n{rows}")
+    return p
+
+
+def run(tmp_path, *extra, smi=SMI_OK, now=datetime(2026, 11, 29, 22, 30)):
+    argv = ["--data", str(make_data(tmp_path)), "--base", str(tmp_path / "v3.pt"), "--out", str(tmp_path / "out")]
+    return st.main(argv + list(extra), now=now, smi=lambda: smi)
+
+
+def test_free_gb_reads_nvidia_smi():
+    assert st.free_gb("32607, 13972") == 18.2
+    assert st.free_gb("32607, 13972\n32607, 0\n") == 18.2  # GPU 0 only
+
+
+def test_hours_left_is_the_next_occurrence_minus_the_margin():
+    assert st.hours_left(datetime(2026, 11, 29, 22, 30), time(5, 30), 4) == 4
+    assert st.hours_left(datetime(2026, 11, 29, 22, 30), time(5, 30), 10) == pytest.approx(7 - 0.75)
+    assert st.hours_left(datetime(2026, 11, 30, 1, 0), time(5, 30), 10) == pytest.approx(4.5 - 0.75)
+
+
+def test_no_time_left_after_the_deadline():
+    assert st.hours_left(datetime(2026, 11, 30, 5, 0), time(5, 30), 4) == 0
+    assert st.hours_left(datetime(2026, 11, 30, 5, 10), time(5, 30), 4) == 0
+
+
+def test_a_busy_gpu_pauses_with_exit_3(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, smi="32607, 20607\n")  # 12 GB free, 18 needed
+    assert e.value.code == st.GPU_BUSY_EXIT == 3
+    assert calls["train"] == []
+    info = json.loads((tmp_path / "out" / "train.json").read_text())
+    assert info["free_gb"] == 11.7
+    assert info["reason"]
+
+
+def test_no_time_left_exits_3_without_training(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, now=datetime(2026, 11, 30, 5, 10))
+    assert e.value.code == 3
+    assert calls["train"] == []
+    assert "reason" in json.loads((tmp_path / "out" / "train.json").read_text())
+
+
+def test_training_never_jitters_hue_or_saturation(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    assert run(tmp_path) == 0
+    (kw,) = calls["train"]
+    assert kw["hsv_h"] == 0.0 and kw["hsv_s"] == 0.0 and kw["imgsz"] == 1280
+    assert kw["seed"] == 0 and kw["deterministic"] is True and kw["workers"] == 8
+    assert kw["batch"] == 8 and kw["plots"] is False and kw["name"] == "train" and kw["exist_ok"] is True
+    assert kw["time"] == 4  # capped by --hours (7 h to the deadline minus the margin is more)
+    assert calls["fraction"] == [0.5]  # 16 GB of 32
+    assert (tmp_path / "out" / "slide.pt").read_bytes() == b"best"
+    info = json.loads((tmp_path / "out" / "train.json").read_text())
+    assert {"hours", "epochs", "batch", "names", "base", "free_gb"} <= set(info)
+    assert info["names"] == NAMES and info["batch"] == 8 and info["free_gb"] == 30.9
+
+
+def test_last_pt_is_used_when_there_is_no_best(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    yolo = sys.modules["ultralytics"].YOLO
+    original = yolo.train
+
+    def only_last(self, **kw):
+        original(self, **kw)
+        (Path(kw["project"]) / kw["name"] / "weights" / "best.pt").unlink()
+
+    monkeypatch.setattr(yolo, "train", only_last)
+    out = st.train(make_data(tmp_path), tmp_path / "v3.pt", tmp_path / "out", 1.0, 64.0)
+    assert out.read_bytes() == b"last"
+    assert calls["fraction"] == [1.0]  # never above 1
+
+
+def test_names_must_match_the_base_weights(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch, names=["a", "b", "c", "d"])
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path)
+    assert e.value.code == st.NAMES_DIFFER_EXIT == 2
+    assert calls["train"] == []
+
+
+def test_names_subcommand_writes_the_base_class_order(tmp_path, monkeypatch):
+    fake_modules(monkeypatch)
+    out = tmp_path / "names.json"
+    assert st.main(["names", "--base", str(tmp_path / "v3.pt"), "--out", str(out)]) == 0
+    assert json.loads(out.read_text()) == NAMES
