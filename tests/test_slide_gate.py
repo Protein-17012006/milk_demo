@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from milk.cvoutput import Detection
+from training.store_view import slide_train
 from training.store_view.labels import to_yolo
 from training.store_view.slide_gate import (
     GATE_FAILED_EXIT,
@@ -415,6 +416,7 @@ def layout(tmp_path, monkeypatch):
     for key in [k for k in os.environ if k.startswith("MILK_")]:
         monkeypatch.delenv(key)
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+    monkeypatch.setattr(slide_train, "_nvidia_smi", lambda: "32607, 1000\n")  # 30.9 GB free
     frames = tmp_path / "frames"
     manifest = []
 
@@ -562,6 +564,31 @@ def layout(tmp_path, monkeypatch):
         frames=frames,
         truth=truth,
     )
+
+
+def test_a_busy_gpu_pauses_the_gate_before_any_release_is_loaded(layout, monkeypatch, capsys):
+    """R64: on a GPU the machine's user keeps busy, the gate ran out of memory, failed the run and threw the trained
+    weights away; now the stage pauses (exit 3) and the gate runs another night on the same weights."""
+    monkeypatch.setattr(slide_train, "_nvidia_smi", lambda: "32607, 20607\n")  # 11.7 GB free
+    assert main(layout.argv) == 3  # --min-free-gb defaults to 18, as for training
+    assert layout.loads == [] and not layout.out.exists()
+    assert "GPU busy: 11.7 GB free, 18 GB needed" in capsys.readouterr().err
+    assert main(layout.argv + ["--min-free-gb", "10"]) == GATE_FAILED_EXIT  # the bar is the caller's
+
+
+@pytest.mark.parametrize("reading", ["", "garbage", "32607"])
+def test_unreadable_gpu_memory_fails_the_gate_without_a_pause(layout, monkeypatch, reading):
+    monkeypatch.setattr(slide_train, "_nvidia_smi", lambda: reading)
+    assert main(layout.argv) == 1 and layout.loads == []
+
+
+def test_an_error_while_scoring_is_no_pause(layout, monkeypatch):
+    def out_of_memory(self, image):
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(FakePipeline, "detect", out_of_memory)
+    with pytest.raises(RuntimeError):  # uncaught: the CLI exits 1, and the run fails as before
+        main(layout.argv)
 
 
 def test_run_scores_both_releases_on_the_same_frames(layout):

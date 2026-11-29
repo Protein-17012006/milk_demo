@@ -358,6 +358,7 @@ def _gate(layout, state, settings):
         *("--holdout-days", str(layout.holdout_file), "--frames", str(layout.frames)),
         *("--negatives-dir", str(layout.negatives_dir), "--th-segments", str(layout.th_segments)),
         *("--th-labels", str(layout.th_labels), "--truth-region", _box(layout, settings, "truth_region")),
+        *("--min-free-gb", str(settings["min_free_gb"])),  # else exit 3: a busy GPU pauses the gate (R64)
         *(*_group(layout, settings), "--out", _r(layout, state, "gate.json")),
     ]
 

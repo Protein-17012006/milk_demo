@@ -543,6 +543,7 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
     assert negatives["--until"] == "05:45" and negatives["--per-night"] == "20"
     assert negatives["--out-dir"] == str(layout.negatives_dir) and negatives["--frames"] == str(layout.frames)
     gate = flags(steps.argv("gate"))
+    assert gate["--min-free-gb"] == "18"  # R64: a busy GPU pauses the gate as it pauses training
     assert gate["--live-release"] == str(layout.releases / LIVE / "release.json")
     assert gate["--new-weights"] == str(r / "train" / "slide.pt") and gate["--truth-region"] == "880,120,1520,720"
     assert gate["--env-file"] == str(layout.worker_env) and gate["--th-segments"] == str(layout.th_segments)

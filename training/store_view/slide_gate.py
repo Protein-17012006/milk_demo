@@ -28,7 +28,9 @@ counts; extra boxes are counted on S1 only, inside --truth-region (the truth is 
         --min 100                                                              (exit 5: too few held-out answers)
     python -m training.store_view.slide_gate run --live-release REL.json --new-weights W --env-file worker.env ^
         --truth T --audits A.json --holdout-days F --frames F --negatives-dir D --th-segments S --th-labels L ^
-        --config C --group slide --truth-region x0,y0,x1,y1 --out gate.json    (exit 4: the gate failed)
+        --config C --group slide --truth-region x0,y0,x1,y1 [--min-free-gb 18] --out gate.json
+        (exit 4: the gate failed; exit 3: less than --min-free-gb of GPU memory free, checked before any release is
+        loaded, so the stage pauses and the gate runs another night on the same weights; 1: an error)
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from training.store_view.evaluate import frame_result, summarize
 from training.store_view.evaluate import gate as th_gate
 from training.store_view.holdout_days import ICT, is_held_out, read_days
 
+GPU_BUSY_EXIT = 3  # the stage pauses until another night (ops.cycle)
 GATE_FAILED_EXIT = 4
 S2_SHORT_EXIT = 5
 PIPELINE = "long+slide"  # the worker's counting path
@@ -354,9 +357,30 @@ def _show(value: float | None, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
 
-def run(args: argparse.Namespace) -> int:
+def _gpu_check(args: argparse.Namespace, smi) -> int | None:
+    """None when the GPU has --min-free-gb free; else the exit code: GPU_BUSY_EXIT (pause until another night: a busy
+    GPU would run the gate out of memory, and a failed run throws its trained weights away), 1 when the memory cannot
+    be read. The reading is slide_train's."""
+    from training.store_view import slide_train
+
+    try:
+        free = slide_train.free_gb((smi or slide_train._nvidia_smi)())
+    except slide_train.GpuUnreadable as err:
+        print(f"cannot read GPU memory: {err}", file=sys.stderr)
+        return 1
+    if free < args.min_free_gb:
+        print(f"GPU busy: {free} GB free, {args.min_free_gb:g} GB needed", file=sys.stderr)
+        return GPU_BUSY_EXIT
+    print(f"GPU: {free} GB free")
+    return None
+
+
+def run(args: argparse.Namespace, smi=None) -> int:
     import torch  # noqa: F401  first on Windows
 
+    busy = _gpu_check(args, smi)  # before any release is loaded (R64)
+    if busy is not None:
+        return busy
     server = str(Path(__file__).resolve().parents[2] / "server")
     if server not in sys.path:
         sys.path.insert(0, server)
@@ -473,7 +497,7 @@ def _region(text: str) -> tuple[int, int, int, int]:
     return x0, y0, x1, y1
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, smi=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     c = sub.add_parser("s2-check", help="exit 5 when the held-out days hold too few answers")
@@ -490,8 +514,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--truth-region", type=_region, required=True, help="x0,y0,x1,y1: S1 extra boxes count inside it")
     r.add_argument("--per-segment", type=int, default=PER_SEGMENT, help="TH frames per held-out segment")
     r.add_argument("--th-day", default=TH_DAY, help="YYYY-MM-DD: TH is scored on held-out segments starting that day")
+    r.add_argument("--min-free-gb", type=float, default=18, help="GPU memory needed free, else exit 3 (pause)")
     args = ap.parse_args(argv)
-    return _s2_check(args) if args.command == "s2-check" else run(args)
+    return _s2_check(args) if args.command == "s2-check" else run(args, smi)
 
 
 if __name__ == "__main__":
