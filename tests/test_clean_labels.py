@@ -118,8 +118,8 @@ def _flavour(day, hour):
 def test_count_flavour_rows_counts_only_new_rows_off_held_out_days():
     rows = [_flavour("2026-11-30", "09"), _flavour("2026-11-30", "11"), _flavour("2026-12-01", "11")]
 
-    def is_holdout(day):
-        return day == "2026-12-01"
+    def is_holdout(ts):
+        return ts.startswith("2026-12-01")
 
     assert count_flavour_rows(rows, "2026-11-30T10:00:00+07:00", is_holdout) == 1
     assert count_flavour_rows(rows, None, is_holdout) == 2
@@ -166,3 +166,14 @@ def test_cli_writes_rows_and_points(tmp_path):
     assert main(args) == 0
     assert [r.kind for r in load_rows(tmp_path / "r.json")] == ["mask"]
     assert len(load_points(tmp_path / "m.json")) == 1
+
+
+def test_is_holdout_receives_the_full_capture_timestamp():
+    seen = []
+
+    def is_holdout(ts):
+        seen.append(ts)
+        return False
+
+    count_flavour_rows([_flavour("2026-11-30", "09")], None, is_holdout)
+    assert seen == ["2026-11-30T09:00:00+07:00"]

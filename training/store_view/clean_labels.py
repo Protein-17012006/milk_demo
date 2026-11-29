@@ -125,11 +125,11 @@ def gallery_rows(rows: list[LabelRow]) -> list[tuple[str, list[int], str, str]]:
 
 
 def count_flavour_rows(rows: list[LabelRow], after: str | None, is_holdout: Callable[[str], bool]) -> int:
-    """Flavour rows labelled after `after` (None = all) whose capture day (YYYY-MM-DD) is not held out."""
+    """Flavour rows labelled after `after` (None = all) whose capture timestamp is not held out (is_holdout takes the full ISO timestamp)."""
     cut = datetime.fromisoformat(after) if after else None
     n = 0
     for r in rows:
-        if r.kind != "flavour" or is_holdout(r.capture_timestamp[:10]):
+        if r.kind != "flavour" or is_holdout(r.capture_timestamp):
             continue
         if cut is not None and (not r.labeled_at or datetime.fromisoformat(r.labeled_at) <= cut):
             continue
