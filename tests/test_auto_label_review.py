@@ -8,6 +8,7 @@ import boto3
 import cv2
 import numpy as np
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from training.store_view import auto_label_run
@@ -279,7 +280,8 @@ def hub_frames(tmp_path, s3, frame_ids):
         key = f"frames/CAM-S01-A/2026-11-24/{cid}.jpg"
         s3.put_object(Bucket="hub-data", Key=key, Body=b"jpg")
         stamp = "2026-11-24T10:00:00+07:00"
-        rows.append({"capture_id": cid, "capture_timestamp": stamp, "bucket": "hub-data", "image_key": key})
+        path = f"2026-11-24/{cid}.jpg"  # where harvest kept it
+        rows.append({"capture_id": cid, "capture_timestamp": stamp, "bucket": "hub-data", "image_key": key, "path": path})
     (frames / "manifest.jsonl").write_text("".join(json.dumps({**r, "audit_ids": []}) + "\n" for r in rows))
     (tmp_path / "truth.json").write_text("{}")
     (tmp_path / "segments.json").write_text("[]")
@@ -316,18 +318,18 @@ def test_push_writes_one_pending_review_audit_per_queued_segment_and_never_twice
     def run():
         return run_push(tmp_path, frames, props, s3, ddb)
 
-    assert run() == {"created": ["REV-CAM-S01-A-s"], "audits": ["REV-CAM-S01-A-s"]}
+    assert run() == {"created": ["REV-CAM-S01-A-s"], "audits": ["REV-CAM-S01-A-s"], "skipped": []}
     item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]
     assert item["status"] == "pending" and item["capture_id"] == "F2"
     s3.head_object(Bucket="analytics", Key=item["image_key"])
-    assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"]}
+    assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"], "skipped": []}
     table.update_item(
         Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"},
         UpdateExpression="SET #s = :d",
         ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={":d": "done"},
     )
-    assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"]}
+    assert run() == {"created": [], "audits": ["REV-CAM-S01-A-s"], "skipped": []}
     assert table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]["status"] == "done"
 
 
@@ -383,3 +385,72 @@ def test_push_command_writes_the_audits_it_created(tmp_path, monkeypatch):
     main(["push", *args])  # a second push of the same queue (a restarted step): nothing new, the same review frames
     again = json.loads((tmp_path / "pushed.json").read_text())
     assert again["created"] == [] and again["audits"] == ["REV-CAM-S01-A-s"]
+    assert again["skipped"] == []
+
+
+def expire_hub_frames(s3, frame_ids):
+    """30 days on: the hub's lifecycle rule removed the frames (harvest still has its copies)."""
+    for cid in frame_ids:
+        s3.delete_object(Bucket="hub-data", Key=f"frames/CAM-S01-A/2026-11-24/{cid}.jpg")
+
+
+@mock_aws
+def test_push_uploads_the_harvested_copy_once_the_hub_frame_expired(tmp_path):
+    """R55: the queue covers every train segment since 22/11 and the hub keeps frames 30 days; the review frame then
+    comes from the harvested copy, the same bytes."""
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    table = audits_table(ddb)
+    frames = hub_frames(tmp_path, s3, FRAMES)
+    props = tmp_path / "props"
+    write_proposal(props, proposal(), DECISIONS)
+    (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
+    expire_hub_frames(s3, FRAMES)
+    assert run_push(tmp_path, frames, props, s3, ddb) == {
+        "created": ["REV-CAM-S01-A-s"],
+        "audits": ["REV-CAM-S01-A-s"],
+        "skipped": [],
+    }
+    item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]
+    stored = s3.get_object(Bucket="analytics", Key=item["image_key"])
+    assert stored["Body"].read() == (frames / "2026-11-24" / "F2.jpg").read_bytes()
+    assert stored["ContentType"] == "image/jpeg"
+
+
+@mock_aws
+def test_push_skips_a_segment_whose_frame_is_nowhere(tmp_path):
+    """Neither the hub nor the harvest has the frame: the segment gets no review frame (its cans stay undecided, so
+    the labels mask them) and pushed.json names it; the run goes on."""
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    table = audits_table(ddb)
+    frames = hub_frames(tmp_path, s3, FRAMES)
+    props = tmp_path / "props"
+    write_proposal(props, proposal(), DECISIONS)
+    (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
+    expire_hub_frames(s3, FRAMES)
+    for cid in FRAMES:
+        (frames / "2026-11-24" / f"{cid}.jpg").unlink()
+    assert run_push(tmp_path, frames, props, s3, ddb) == {"created": [], "audits": [], "skipped": ["s"]}
+    assert "Item" not in table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})
+
+
+@mock_aws
+def test_push_raises_any_other_copy_error(tmp_path):
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    audits_table(ddb)
+    frames = hub_frames(tmp_path, s3, FRAMES)
+    props = tmp_path / "props"
+    write_proposal(props, proposal(), DECISIONS)
+    (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
+
+    class Refusing:
+        def copy_object(self, **kwargs):
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "CopyObject")
+
+        def __getattr__(self, name):
+            return getattr(s3, name)
+
+    with pytest.raises(ClientError):
+        run_push(tmp_path, frames, props, Refusing(), ddb)

@@ -204,6 +204,26 @@ def _manifest(frames_dir: Path) -> dict[str, dict]:
     return {r["capture_id"]: r for r in rows}
 
 
+def _put_frame(s3, row: dict, frames_dir: Path, bucket: str, key: str) -> bool:
+    """The review frame into the analytics bucket: copied from where the manifest says it is, else, once the hub has
+    dropped it (it keeps frames 30 days), the copy harvest kept (`path` in the camera folder: the same bytes). False
+    when neither exists; any other error of the copy is raised."""
+    from botocore.exceptions import ClientError
+
+    try:
+        s3.copy_object(Bucket=bucket, Key=key, CopySource={"Bucket": row["bucket"], "Key": row["image_key"]})
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey"):
+            raise
+    kept = Path(frames_dir) / row["path"] if row.get("path") else None
+    if kept is None or not kept.is_file():
+        return False
+    with open(kept, "rb") as body:
+        s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="image/jpeg")
+    return True
+
+
 def push(
     proposals_dir: Path,
     queue_json: Path,
@@ -224,9 +244,11 @@ def push(
     """One pending review frame per segment of queue.json: the decisions are those the queue command computes, from the
     same files read the same way (group_inputs, then auto_label_run.reuse_precedents: the clean rows, the train-side
     truth and the review file), so the boxes agree with queue.json; the frame is copied from the hub bucket to the
-    analytics bucket like a sampled frame. An audit that already exists, pending or done, is left alone. Returns
-    {"created": the audit ids created now, "audits": the review audit of every segment of queue.json, created now or
-    before}: a push run again after a restart creates nothing and still names the run's review frames."""
+    analytics bucket like a sampled frame, or uploaded from the harvested copy once the hub dropped it (_put_frame). An
+    audit that already exists, pending or done, is left alone. Returns {"created": the audit ids created now,
+    "audits": the review audit of every segment of queue.json, created now or before, "skipped": the segments whose
+    frame is neither in the hub nor on disk, which get no review frame (their cans stay undecided, so the labels mask
+    them)}: a push run again after a restart creates nothing and still names the run's review frames."""
     from botocore.exceptions import ClientError
 
     from training.store_view.auto_label_reuse import REUSE_MIN_SIM, queue
@@ -239,14 +261,16 @@ def push(
     decided = queue(listed, reuse_precedents(truth, segments, frames_dir, clean, listed, answered), REUSE_MIN_SIM)
     manifest, scoring = _manifest(frames_dir), read_scoring_frames(frames_dir)
     table = ddb.Table(table_name)
-    created, audits = [], []
+    created, audits, skipped = [], [], []
     for seg, track_ids in json.loads(Path(queue_json).read_text(encoding="utf-8")).items():
         frame = pick_frame(props[seg], track_ids)
         if frame in scoring:
             raise ValueError(f"{seg}: {frame} is a scoring frame (AUD) and can never be a review frame")
         row = manifest[frame]
         key = f"audits/frames/{camera}/{row['capture_timestamp'][:10]}/{row['image_key'].rsplit('/', 1)[-1]}"
-        s3.copy_object(Bucket=analytics_bucket, Key=key, CopySource={"Bucket": row["bucket"], "Key": row["image_key"]})
+        if not _put_frame(s3, row, frames_dir, analytics_bucket, key):
+            skipped.append(seg)
+            continue
         item = review_item(props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version)
         try:
             table.put_item(Item=item, ConditionExpression="attribute_not_exists(audit_id)")
@@ -255,7 +279,7 @@ def push(
             if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                 raise
         audits.append(item["audit_id"])
-    return {"created": created, "audits": audits}
+    return {"created": created, "audits": audits, "skipped": skipped}
 
 
 def export(table_name: str, ddb, classes: frozenset[str], look_alikes: frozenset[str]) -> dict:
