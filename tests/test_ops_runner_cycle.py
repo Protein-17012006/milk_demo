@@ -1,0 +1,525 @@
+"""The job runner's slow-loop steps (operations-loop part 4): after the door's steps it asks ops.decide.cycle_steps what
+is due and carries out the one step it names. The tables are moto's; `launch` is a recorder, so no process starts."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+from test_ops_runner import CAMERA, ICT, STATE, Worker, ask, running_in_parallel
+from test_release import write_release
+
+import ops.runner as runner_module
+from milk import release
+from ops.cycle_state import Layout, RunState, read_run, write_run
+from ops.runner import Runner
+
+REGION = "ap-southeast-1"
+NIGHT = datetime(2026, 12, 10, 23, 0, tzinfo=ICT)
+DAY = datetime(2026, 12, 10, 12, 0, tzinfo=ICT)
+RUN = "train-20261201-2200"
+TRAINING = {
+    "enabled": True,
+    "group": "slide",
+    "schedule_days": 14,
+    "first_trained_at": "2026-11-21T21:03:14+07:00",
+    "min_clean_labels": 300,
+    "check_every_minutes": 30,
+    "night": ["22:00", "06:00"],
+    "holdout_wait_hours": 48,
+    "stall_minutes": 10,
+    "max_restarts": 2,
+    "error_backoff_hours": 24,
+}
+DRAWN = [{"day": "2026-12-12", "start": "2026-12-11", "drawn_at": "2026-12-10T01:00:00+07:00"}]
+PASSED = {"result": "passed", "step": "gate", "detail": {}}
+CYCLE_STEPS = {
+    "holdout_draw",
+    "cycle_start",
+    "cycle_launch",
+    "cycle_restart",
+    "cycle_fail",
+    "cycle_record",
+    "mark_fed_back",
+    "sync_training",
+}
+
+
+def _table(name, hash_key, range_key):
+    return boto3.resource("dynamodb", region_name=REGION).create_table(
+        TableName=name,
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": hash_key, "KeyType": "HASH"}, {"AttributeName": range_key, "KeyType": "RANGE"}],
+        AttributeDefinitions=[
+            {"AttributeName": hash_key, "AttributeType": "S"},
+            {"AttributeName": range_key, "AttributeType": "S"},
+        ],
+    )
+
+
+@pytest.fixture
+def tables(monkeypatch):
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        monkeypatch.setenv(key, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    with mock_aws():
+        yield SimpleNamespace(
+            versions=_table("test-model-versions", "camera_id", "version_id"),
+            audits=_table("test-audits", "store_id", "audit_id"),
+            corrections=_table("test-corrections", "store_id", "correction_id"),
+        )
+
+
+class Clock:
+    """The time of the test: `now` for the slow loop's decisions, `seconds` for the facts' read interval."""
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def seconds(self) -> float:
+        return self.now.timestamp()
+
+    def advance(self, **kwargs) -> None:
+        self.now += timedelta(**kwargs)
+
+
+@pytest.fixture
+def world(tmp_path, tables):
+    """A Datagent root with v1 live, the camera config and a runner whose launches are recorded."""
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    write_release(releases, "v1", env={"MILK_PIPELINE": "null"}, kind="baseline")
+    release.write_pointer(releases, release.Pointer(live="v1"))
+    layout = Layout(tmp_path, CAMERA)
+    layout.camera_config.parent.mkdir(parents=True)
+    layout.camera_config.write_text(
+        json.dumps({"camera": CAMERA, "groups": {"slide": {"classes": ["a", "b"]}}, "training": TRAINING}),
+        encoding="utf-8",
+    )
+    layout.training.mkdir(parents=True)
+    layout.holdout_file.write_text(json.dumps(DRAWN), encoding="utf-8")
+    clock = Clock(NIGHT)
+    launched: list[tuple[list[str], object]] = []
+    reads: list[int] = []
+
+    def read_audits():
+        reads.append(1)
+        return []
+
+    worker = Worker(releases)
+    runner = Runner(
+        releases,
+        CAMERA,
+        tables.versions,
+        restart=worker.restart,
+        confirm_timeout_s=5.0,
+        poll_s=0.01,
+        clock=clock.seconds,
+        layout=layout,
+        audits_reader=read_audits,
+        corrections_table=tables.corrections,
+        launch=lambda argv, cwd: launched.append((argv, cwd)),
+        now=lambda: clock.now,
+    )
+    return SimpleNamespace(
+        releases=releases,
+        layout=layout,
+        clock=clock,
+        launched=launched,
+        reads=reads,
+        worker=worker,
+        runner=runner,
+        tables=tables,
+    )
+
+
+def settle(w) -> None:
+    """One turn of the door alone (init_state, register): the slow loop waits for the next one."""
+    layout, w.runner._layout = w.runner._layout, None
+    try:
+        w.runner.tick()
+    finally:
+        w.runner._layout = layout
+
+
+def quiet(steps):
+    """The steps without the summary copy, which follows every change of the loop."""
+    return [s for s in steps if s[0] != "sync_training"]
+
+
+def a_run(w, **kw) -> RunState:
+    kw.setdefault("created_at", "2026-12-01T22:00:00+07:00")
+    kw.setdefault("trigger", "schedule")
+    state = RunState(id=kw.pop("id", RUN), stage=kw.pop("stage", 1), status=kw.pop("status", "created"), **kw)
+    write_run(w.layout, state)
+    return state
+
+
+def version_row(w, version_id):
+    return w.tables.versions.get_item(Key={"camera_id": CAMERA, "version_id": version_id}).get("Item")
+
+
+def stamp(w) -> str:
+    return w.clock.now.isoformat(timespec="seconds")
+
+
+def test_door_requests_are_carried_out_before_any_training_step(world, tables):
+    w = world
+    running_in_parallel(w.releases, tables.versions, w.worker)
+    ask(tables.versions, "put_live", "v2")
+    steps = w.runner.tick()
+    assert [s[0] for s in steps] == ["point", "restart_worker", "confirm"]
+    assert version_row(w, "v2")["status"] == "live"
+    assert not w.launched and not w.layout.runs.exists()
+    steps = w.runner.tick()  # the request is answered: now the schedule (overdue) starts a run
+    assert [s[0] for s in steps] == ["cycle_start"]
+    assert read_run(w.layout, steps[0][1]).status == "created"
+
+
+def test_a_trigger_writes_a_run_and_launches_it_at_night(world):
+    w = world
+    settle(w)
+    steps = w.runner.tick()
+    assert [s[0] for s in steps] == ["cycle_start"]
+    run_id = steps[0][1]
+    assert run_id == "train-20261210-2300"
+    created = read_run(w.layout, run_id)
+    assert (created.status, created.stage, created.trigger) == ("created", 1, "schedule")
+    assert created.created_at == stamp(w) and not w.launched
+    w.clock.advance(minutes=1)
+    assert w.runner.tick() == [("cycle_launch", run_id, 1)]
+    started = read_run(w.layout, run_id)
+    assert started.status == "stage1_running" and started.heartbeat_at == stamp(w)
+    ((argv, cwd),) = w.launched
+    assert argv == [
+        str(w.layout.python("ops")),
+        "-m",
+        "ops.cycle",
+        "--root",
+        str(w.layout.root),
+        "--camera",
+        CAMERA,
+        "--run",
+        run_id,
+        "--stage",
+        "1",
+    ]
+    assert cwd == w.layout.repo
+    assert quiet(w.runner.tick()) == []  # running with a fresh heartbeat: nothing for milk-ops to do
+
+
+def test_a_run_that_failed_its_gate_leaves_a_stopped_row_with_numbers(world):
+    w = world
+    settle(w)
+    pooled = {"found": 0.9, "flavour": 0.71, "cans": 100, "flavour_known": 100, "per_sku": {}}
+    detail = {
+        "first": False,
+        "live": {"pooled": pooled},
+        "new": {"pooled": {**pooled, "flavour": 0.7}},
+        "s2_known": 100,
+        "failures": ["flavour 70% vs live 71%, needs 81%"],
+        "notes": [],
+    }
+    a_run(
+        w,
+        status="done",
+        stage=2,
+        stage2_started_at="2026-12-01T22:30:00+07:00",
+        base_release="v1",
+        ended_at="2026-12-02T03:00:00+07:00",
+        outcome={"result": "gate_failed", "step": "gate", "detail": detail},
+    )
+    assert w.runner.tick() == [("cycle_record", RUN)]
+    stopped = version_row(w, RUN)
+    assert (stopped["status"], stopped["parent"], stopped["training_run"]) == ("stopped", "v1", RUN)
+    assert "flavour 70% vs live 71%, needs 81%" in stopped["stopped_reason"]
+    assert float(stopped["quick_numbers"]["flavour"]["new"]) == 0.7
+    assert read_run(w.layout, RUN).recorded_at
+    assert quiet(w.runner.tick()) == []  # recorded once
+
+
+def test_a_stopped_row_without_a_base_release_names_the_live_one(world):
+    w = world
+    settle(w)
+    a_run(w, status="failed", step="gate1", error="boom", ended_at="2026-12-02T03:00:00+07:00")
+    assert w.runner.tick() == [("cycle_record", RUN)]
+    assert version_row(w, RUN)["parent"] == "v1"
+
+
+def make_fed_back_case(w, with_corrections=True):
+    """v2 is live and came from RUN; AUD-1 and AUD-2 were used by it."""
+    shutil.rmtree(w.releases / "v1")
+    write_release(w.releases, "v2", env={"MILK_PIPELINE": "null"}, kind="detector", parent="v1")
+    release.write_pointer(w.releases, release.Pointer(live="v2"))
+    settle(w)
+    w.tables.versions.update_item(
+        Key={"camera_id": CAMERA, "version_id": "v2"},
+        UpdateExpression="SET training_run = :r",
+        ExpressionAttributeValues={":r": RUN},
+    )
+    a_run(
+        w,
+        status="done",
+        stage=2,
+        stage2_started_at="2026-12-01T22:30:00+07:00",
+        base_release="v1",
+        outcome=PASSED,
+        recorded_at="x",
+        ended_at="2026-12-02T04:00:00+07:00",
+    )
+    labels = w.layout.runs / RUN / "labels"
+    labels.mkdir(parents=True)
+    (labels / "used_audits.json").write_text(json.dumps({"AUD-1": "ann", "AUD-2": "bob"}), encoding="utf-8")
+    if with_corrections:
+        for cid, audit in (("c1", "AUD-1"), ("c2", "AUD-2"), ("c3", "AUD-9"), ("c4", None)):
+            item = {"store_id": "S01", "correction_id": cid, "fed_back_to_model": False}
+            if audit:
+                item["label_audit_id"] = audit
+            w.tables.corrections.put_item(Item=item)
+
+
+def correction(w, cid):
+    return w.tables.corrections.get_item(Key={"store_id": "S01", "correction_id": cid})["Item"]
+
+
+def test_fed_back_marks_the_corrections_of_used_frames(world):
+    w = world
+    make_fed_back_case(w)
+    assert w.runner.tick() == [("mark_fed_back", "v2")]
+    assert [correction(w, c)["fed_back_to_model"] for c in ("c1", "c2", "c3", "c4")] == [True, True, False, False]
+    assert correction(w, "c1")["fed_back_version"] == "v2" and "fed_back_version" not in correction(w, "c3")
+    assert json.loads((w.layout.runs / RUN / "fed_back.json").read_text(encoding="utf-8")) == {"marked": 2}
+    assert read_run(w.layout, RUN).fed_back_at
+    assert "mark_fed_back" not in [s[0] for s in w.runner.tick()]
+
+
+def test_fed_back_does_not_bring_back_a_correction_deleted_meanwhile(world):
+    w = world
+    make_fed_back_case(w)
+    real_scan = w.tables.corrections.scan
+
+    class Racing:
+        """The scan sees c2, then c2 is deleted before it is marked."""
+
+        def scan(self, **kwargs):
+            found = real_scan(**kwargs)
+            w.tables.corrections.delete_item(Key={"store_id": "S01", "correction_id": "c2"})
+            return found
+
+        def __getattr__(self, name):
+            return getattr(w.tables.corrections, name)
+
+    w.runner.corrections_table = Racing()
+    w.runner.tick()
+    assert "Item" not in w.tables.corrections.get_item(Key={"store_id": "S01", "correction_id": "c2"})
+    assert json.loads((w.layout.runs / RUN / "fed_back.json").read_text(encoding="utf-8")) == {"marked": 1}
+
+
+def test_fed_back_without_permission_is_recorded_once(world):
+    w = world
+    make_fed_back_case(w, with_corrections=False)
+    calls = []
+
+    class Denied:
+        def scan(self, **kwargs):
+            calls.append(kwargs)
+            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "Scan")
+
+    w.runner.corrections_table = Denied()
+    assert w.runner.tick() == [("mark_fed_back", "v2")]
+    assert json.loads((w.layout.runs / RUN / "fed_back.json").read_text(encoding="utf-8")) == {"error": "not permitted"}
+    assert read_run(w.layout, RUN).fed_back_at
+    w.runner.tick()
+    w.runner.tick()
+    assert len(calls) == 1
+
+
+def test_the_training_summary_is_copied_to_the_state_row(world):
+    w = world
+    w.clock.now = DAY
+    a_run(
+        w,
+        status="done",
+        stage=2,
+        stage2_started_at="2026-12-09T22:30:00+07:00",
+        base_release="v1",
+        recorded_at="x",
+        outcome=PASSED,
+        ended_at="2026-12-10T04:00:00+07:00",
+        created_at="2026-12-09T22:00:00+07:00",
+    )
+    settle(w)
+    assert [s[0] for s in w.runner.tick()] == ["sync_training"]
+    state = w.tables.versions.get_item(Key={"camera_id": CAMERA, "version_id": STATE})["Item"]
+    training = state["training"]
+    assert training["enabled"] is True and training["min_clean_labels"] == 300 and training["last_result"]
+    assert w.runner.tick() == []  # the same summary is not written again
+
+
+def test_facts_are_read_at_most_every_30_minutes(world):
+    w = world
+    settle(w)
+    w.runner.tick()
+    count = len(w.reads)
+    assert count == 1
+    w.clock.advance(minutes=1)
+    w.runner.tick()
+    w.clock.advance(minutes=20)
+    w.runner.tick()
+    assert len(w.reads) == count
+    w.clock.advance(minutes=10)
+    w.runner.tick()
+    assert len(w.reads) == count + 1
+
+
+def test_a_failed_facts_read_keeps_the_last_facts_and_is_logged(world, caplog):
+    w = world
+    settle(w)
+    w.runner.tick()
+    first = w.runner._facts
+    assert first is not None
+
+    def broken():
+        w.reads.append(1)
+        raise RuntimeError("throttled")
+
+    w.runner._audits_reader = broken
+    w.clock.advance(minutes=31)
+    w.runner.tick()
+    assert w.runner._facts is first and "throttled" in caplog.text
+
+
+def test_a_corrupt_run_state_does_not_stop_the_door_steps(world, tables, caplog):
+    w = world
+    running_in_parallel(w.releases, tables.versions, w.worker)
+    bad = w.layout.runs / "train-20261201-0000"
+    bad.mkdir(parents=True)
+    (bad / "state.json").write_text("{not json", encoding="utf-8")
+    ask(tables.versions, "put_live", "v2")
+    assert [s[0] for s in w.runner.tick()] == ["point", "restart_worker", "confirm"]
+    assert w.runner.tick() == []  # the cycle part fails and is logged; nothing escapes
+    assert version_row(w, "v2")["status"] == "live" and "cycle part failed" in caplog.text
+
+
+def test_the_learning_anchor_is_passed_to_facts(world, monkeypatch):
+    w = world
+    seen = []
+    real = runner_module.read_facts
+
+    def spy(audits, look_alikes, after, *args, **kwargs):
+        seen.append(after)
+        return real(audits, look_alikes, after, *args, **kwargs)
+
+    monkeypatch.setattr(runner_module, "read_facts", spy)
+    settle(w)
+    w.runner.tick()
+    assert seen[-1] is None  # no run has trained
+    a_run(
+        w,
+        id="train-20261201-1000",
+        status="done",
+        stage=2,
+        created_at="2026-12-01T10:00:00+07:00",
+        stage2_started_at="2026-12-01T10:30:00+07:00",
+        labels_until="2026-12-01T09:00:00+07:00",
+        recorded_at="x",
+        outcome=PASSED,
+    )
+    w.clock.advance(minutes=31)
+    w.runner.tick()
+    assert seen[-1] == "2026-12-01T09:00:00+07:00"  # its labels_until
+    a_run(
+        w,
+        id="train-20261205-1000",
+        status="done",
+        stage=1,
+        created_at="2026-12-05T10:00:00+07:00",
+        recorded_at="x",
+        outcome={"result": "gate_failed", "step": "gate1", "detail": {}},
+    )
+    w.clock.advance(minutes=31)
+    w.runner.tick()
+    assert seen[-1] == "2026-12-05T10:00:00+07:00"  # a gate-1 stop: its created_at
+
+
+def test_cycle_fail_sets_ended_at(world):
+    w = world
+    settle(w)
+    a_run(w, status="stage1_running", step="proposals", restarts=2, heartbeat_at="2026-12-10T22:00:00+07:00")
+    assert w.runner.tick() == [("cycle_fail", RUN, "stalled at proposals")]
+    failed = read_run(w.layout, RUN)
+    assert failed.status == "failed" and failed.error == "stalled at proposals"
+    assert failed.ended_at == stamp(w)
+
+
+def test_a_stalled_stage_is_restarted_and_counted(world):
+    w = world
+    settle(w)
+    a_run(
+        w,
+        status="stage2_running",
+        stage=2,
+        step="train",
+        restarts=1,
+        heartbeat_at="2026-12-10T22:30:00+07:00",
+        stage2_started_at="2026-12-09T22:10:00+07:00",
+        base_release="v1",
+    )
+    assert w.runner.tick() == [("cycle_restart", RUN, 2)]
+    restarted = read_run(w.layout, RUN)
+    assert (restarted.status, restarted.restarts) == ("stage2_running", 2)
+    assert restarted.heartbeat_at == stamp(w)
+    assert w.launched[0][0][-2:] == ["--stage", "2"]
+    assert quiet(w.runner.tick()) == []
+
+
+def test_a_launch_that_cannot_start_leaves_the_run_as_it_was(world):
+    w = world
+    settle(w)
+    a_run(w, status="stage1_paused", step="gate1", heartbeat_at="2026-12-10T21:00:00+07:00")
+
+    def broken(argv, cwd):
+        raise OSError("no python")
+
+    w.runner._launch = broken
+    assert w.runner.tick() == []
+    kept = read_run(w.layout, RUN)
+    assert (kept.status, kept.heartbeat_at) == ("stage1_paused", "2026-12-10T21:00:00+07:00")
+
+
+def test_milk_ops_leaves_a_running_stage_alone(world):
+    w = world
+    settle(w)
+    a_run(w, status="stage1_running", step="proposals", heartbeat_at=stamp(w))
+    path = w.layout.runs / RUN / "state.json"
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        w.runner._do_cycle_fail(RUN, "stalled at proposals")  # a fresh heartbeat: a stage process owns the file
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_launch_detached_writes_the_stage_log_and_does_not_wait(tmp_path, monkeypatch):
+    seen = {}
+
+    class Popen:
+        def __init__(self, argv, **kwargs):
+            seen["argv"], seen["kwargs"] = argv, kwargs
+
+    monkeypatch.setattr(runner_module.subprocess, "Popen", Popen)
+    argv = ["py", "-m", "ops.cycle", "--root", str(tmp_path), "--camera", CAMERA, "--run", RUN, "--stage", "2"]
+    runner_module.launch_detached(argv, tmp_path)
+    assert seen["argv"] == argv and seen["kwargs"]["cwd"] == tmp_path
+    assert (Layout(tmp_path, CAMERA).runs / RUN / "stage2.log").is_file()
+
+
+def test_main_defaults_the_audits_and_corrections_table_names():
+    args = runner_module.parse_args(["--root", "C:/D", "--camera", CAMERA, "--store-code", "S01"])
+    assert args.audits_table == "milk-backend-development-audits"
+    assert args.corrections_table == "milk-backend-development-corrections"

@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import subprocess
 import time
 from collections.abc import Callable
@@ -28,17 +29,25 @@ from pathlib import Path
 
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
-from model_versions import STATE_ID
+from model_versions import STATE_ID, request_running
 
 from milk import release
-from ops.cycle_result import TRAINING_FIELDS
-from ops.decide import next_steps, night_rate
+from ops.audit_facts import Facts, scan_audits
+from ops.audit_facts import facts as read_facts
+from ops.cycle_result import TRAINING_FIELDS, stopped_row
+from ops.cycle_state import Layout, RunState, list_runs, load_settings, read_run, write_run
+from ops.decide import cycle_steps, labels_after, next_steps, night_rate
+from training.store_view.clean_labels import group_classes, look_alikes_of
+from training.store_view.holdout_days import draw_day, read_days, read_entries
 
 log = logging.getLogger("ops.runner")
 ICT = timezone(timedelta(hours=7))
 NIGHT_EVERY_S = 30 * 60  # the night rule reads many capture rows: twice an hour is enough
 RECONCILE_EVERY_S = 5 * 60  # a restart asked only because the worker runs something else: not more often
 NightReader = Callable[[str, str | None], list[dict]]
+Launch = Callable[[list[str], Path], None]
+RUNNING = ("stage1_running", "stage2_running")
+FINISHED = ("done", "failed")
 
 
 def _plain(value):
@@ -68,6 +77,11 @@ class Runner:
         poll_s: float = 2.0,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
+        layout: Layout | None = None,
+        audits_reader: Callable[[], list[dict]] | None = None,
+        corrections_table=None,
+        launch: Launch | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self.root = Path(root)
         self.camera_id = camera_id
@@ -83,6 +97,14 @@ class Runner:
         self._night_value: float | None = None
         self._night_of: str | None = None
         self._reconciled_at = float("-inf")
+        # the slow loop (ops.decide.cycle_steps); without a layout the runner is only the door
+        self._layout = layout
+        self._audits_reader = audits_reader
+        self.corrections_table = corrections_table
+        self._launch: Launch = launch or launch_detached
+        self._cycle_now: Callable[[], datetime] = now or (lambda: datetime.now(ICT))
+        self._facts: Facts | None = None
+        self._facts_at: float | None = None
 
     # --- reading ------------------------------------------------------------------------------------------------
 
@@ -140,6 +162,7 @@ class Runner:
             worker_started=release.read_worker_status(self.root),
         )
         done: list[tuple] = []
+        door_failed = False
         asked_by_a_request = any(s[0] == "confirm" for s in steps)
         for step in steps:
             if step == ("restart_worker",) and not asked_by_a_request:
@@ -151,9 +174,12 @@ class Runner:
                 getattr(self, "_do_" + step[0])(*step[1:])
             except Exception:  # noqa: BLE001 - the next turn reads the state again and goes on
                 log.exception("step %s failed", step)
+                door_failed = True
                 break
             log.info("done: %s", step)
             done.append(step)
+        if self._layout is not None and not done and not door_failed:
+            done.extend(self._cycle_turn(state, rows))  # what the door just did changes what it read: next turn
         self._heartbeat()
         return done
 
@@ -360,6 +386,183 @@ class Runner:
             remove.append("previous")
         self._set(STATE_ID, values, remove=tuple(remove))
 
+    # --- the slow loop's turn (ops.decide.cycle_steps) ----------------------------------------------------------
+
+    def _cycle_turn(self, state: dict, versions: dict[str, dict]) -> list[tuple]:
+        """Asks cycle_steps what the slow loop is due to do and carries out that one step. Whatever goes wrong here (a
+        corrupt state.json, the audits table, the disk) is logged and ends only this part of the turn (R42)."""
+        try:
+            if request_running(state):
+                return []
+            layout = self._layout
+            settings = load_settings(layout)
+            runs = list_runs(layout)
+            facts = self._facts_for(settings, runs) if settings.get("enabled") else self._facts
+            steps = cycle_steps(
+                self._cycle_now(), state, versions, runs, facts, read_entries(layout.holdout_file), settings
+            )
+        except Exception:  # noqa: BLE001 - never stops the door's steps
+            log.exception("cycle part failed")
+            return []
+        done: list[tuple] = []
+        for step in steps:
+            try:
+                getattr(self, "_do_" + step[0])(*step[1:])
+            except Exception:  # noqa: BLE001 - the next turn reads the state again and goes on
+                log.exception("step %s failed", step)
+                break
+            log.info("done: %s", step)
+            done.append(step)
+        return done
+
+    def _facts_for(self, settings: dict, runs: list[RunState]) -> Facts | None:
+        """The audits' facts, read again only every check_every_minutes; a read that fails keeps the last ones."""
+        if self._audits_reader is None:
+            return None
+        every_s = settings.get("check_every_minutes", 30) * 60
+        if self._facts_at is not None and self._clock() - self._facts_at < every_s:
+            return self._facts
+        self._facts_at = self._clock()
+        try:
+            layout = self._layout
+            config = json.loads(layout.camera_config.read_text(encoding="utf-8"))
+            group = settings["group"]
+            unfinished = sorted((r for r in runs if r.status not in FINISHED), key=lambda r: r.created_at)
+            self._facts = read_facts(
+                self._audits_reader(),
+                look_alikes_of(config, group),
+                labels_after(runs),
+                read_days(layout.holdout_file),
+                review_audits=frozenset(unfinished[-1].review_audits) if unfinished else frozenset(),
+                held=frozenset(),
+                classes=group_classes(config, group),
+            )
+        except Exception:  # noqa: BLE001 - AWS may be away; the last facts stand until the next check
+            log.exception("audits not read")
+        return self._facts
+
+    def _own_run(self, run_id: str) -> RunState:
+        """The run to change, but only when no stage process owns its state.json: a running stage saves its whole state
+        on every heartbeat and would overwrite this write (R42). Created, paused, done, failed and stalled runs are free."""
+        run = read_run(self._layout, run_id)
+        if run.status in RUNNING and run.heartbeat_at:
+            stall = timedelta(minutes=load_settings(self._layout)["stall_minutes"])
+            if self._cycle_now() - datetime.fromisoformat(run.heartbeat_at) <= stall:
+                raise RuntimeError(f"{run_id} is {run.status} with a heartbeat at {run.heartbeat_at}: a stage owns it")
+        return run
+
+    def _cycle_stamp(self) -> str:
+        return self._cycle_now().isoformat(timespec="seconds")
+
+    def _do_holdout_draw(self, start) -> None:
+        span = load_settings(self._layout).get("holdout_span_days", 3)
+        draw_day(self._layout.holdout_file, self.camera_id, start, span=span)
+
+    def _do_cycle_start(self, run_id: str, trigger: str) -> None:
+        if (self._layout.runs / run_id / "state.json").exists():  # the same minute twice: the first one stands
+            return
+        created = RunState(id=run_id, status="created", stage=1, created_at=self._cycle_stamp(), trigger=trigger)
+        write_run(self._layout, created)
+
+    def _start_stage(self, run_id: str, stage: int, restart: bool) -> None:
+        layout = self._layout
+        run = self._own_run(run_id)
+        before = (run.stage, run.status, run.heartbeat_at, run.restarts)
+        run.stage, run.status, run.heartbeat_at = stage, f"stage{stage}_running", self._cycle_stamp()
+        if restart:
+            run.restarts += 1
+        write_run(layout, run)  # said to run before it does: the next turn then finds a fresh heartbeat
+        argv = [str(layout.python("ops")), "-m", "ops.cycle", "--root", str(layout.root), "--camera", self.camera_id]
+        argv += ["--run", run_id, "--stage", str(stage)]
+        try:
+            self._launch(argv, layout.repo)
+        except Exception:
+            run.stage, run.status, run.heartbeat_at, run.restarts = before
+            write_run(layout, run)
+            raise
+
+    def _do_cycle_launch(self, run_id: str, stage: int) -> None:
+        self._start_stage(run_id, stage, restart=False)
+
+    def _do_cycle_restart(self, run_id: str, stage: int) -> None:
+        self._start_stage(run_id, stage, restart=True)
+
+    def _do_cycle_fail(self, run_id: str, reason: str) -> None:
+        run = self._own_run(run_id)
+        run.status, run.error, run.ended_at = "failed", reason, self._cycle_stamp()  # the error back-off counts from it
+        write_run(self._layout, run)
+
+    def _do_cycle_record(self, run_id: str) -> None:
+        """A run that made no release leaves one Stopped row on the Model page, named by the run (never a release id)."""
+        run = self._own_run(run_id)
+        live = run.base_release or self._state().get("live") or ""
+        self._put_new(run.id, stopped_row(run, live, self._now()))
+        run.recorded_at = self._cycle_stamp()
+        write_run(self._layout, run)
+
+    def _do_mark_fed_back(self, release_id: str) -> None:
+        """The corrections whose frames the live release learned from are marked as fed back; once per run."""
+        row = _plain(self.table.get_item(Key=self._key(release_id)).get("Item") or {})
+        run = self._own_run(row["training_run"])
+        run_dir = self._layout.runs / run.id
+        used = json.loads((run_dir / "labels" / "used_audits.json").read_text(encoding="utf-8"))
+        try:
+            result: dict = {"marked": self._mark_corrections(set(used), release_id)}
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "AccessDeniedException":
+                raise
+            result = {"error": "not permitted"}
+        path = run_dir / "fed_back.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(result), encoding="utf-8")
+        os.replace(tmp, path)
+        run.fed_back_at = self._cycle_stamp()  # in both cases: the step runs once
+        write_run(self._layout, run)
+
+    def _mark_corrections(self, audits: set[str], release_id: str) -> int:
+        if self.corrections_table is None:
+            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no corrections table"}}, "Scan")
+        kwargs = {"FilterExpression": Attr("label_audit_id").exists()}
+        found: list[dict] = []
+        while True:
+            page = self.corrections_table.scan(**kwargs)
+            found.extend(i for i in page.get("Items", []) if i.get("label_audit_id") in audits)
+            if not page.get("LastEvaluatedKey"):
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        marked = 0
+        for item in found:
+            try:
+                self.corrections_table.update_item(
+                    Key={"store_id": item["store_id"], "correction_id": item["correction_id"]},
+                    UpdateExpression="SET #t = :t, #v = :v",
+                    ExpressionAttributeNames={"#t": "fed_back_to_model", "#v": "fed_back_version"},
+                    ExpressionAttributeValues={":t": True, ":v": release_id},
+                    ConditionExpression="attribute_exists(correction_id)",  # one deleted meanwhile is not brought back
+                )
+                marked += 1
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+        return marked
+
+    def _do_sync_training(self, summary: dict) -> None:
+        self._set(STATE_ID, {"training": summary}, must_exist=True)
+
+
+def launch_detached(argv: list[str], cwd: Path) -> None:
+    """Starts a stage of the slow loop and returns at once: its own process group, no console, at idle priority, so it
+    outlives this turn and never slows the counting worker. Its output goes to runs/<id>/stage<N>.log."""
+    options = dict(zip(argv[2:], argv[3:], strict=False))
+    layout = Layout(Path(options["--root"]), options["--camera"])
+    log_path = layout.runs / options["--run"] / f"stage{options['--stage']}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    flags = sum(
+        getattr(subprocess, name, 0) for name in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "IDLE_PRIORITY_CLASS")
+    )
+    with open(log_path, "ab") as out:
+        subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, creationflags=flags)
+
 
 def restart_worker_task() -> None:
     """Stops and starts the scheduled task that keeps the counting worker running."""
@@ -390,7 +593,7 @@ def night_reader_for(captures_table, camera_id: str, store_code: str) -> NightRe
     return read
 
 
-def main(argv: list[str] | None = None) -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Carry out the Model page's requests on the counting machine.")
     parser.add_argument(
         "--root", required=True, type=Path, help="the counting machine's folder; releases are in <root>/releases"
@@ -398,22 +601,35 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--camera", required=True, help="camera id, e.g. CAM-S01-A")
     parser.add_argument("--store-code", required=True, help="store code in capture ids, e.g. S01")
     parser.add_argument("--env", default="development", help="backend environment in the table names")
+    parser.add_argument("--audits-table", help="default milk-backend-<env>-audits")
+    parser.add_argument("--corrections-table", help="default milk-backend-<env>-corrections")
     parser.add_argument("--region", default="ap-southeast-1")
     parser.add_argument("--interval", type=float, default=60.0, help="seconds between turns")
     parser.add_argument("--once", action="store_true", help="one turn, then exit")
     args = parser.parse_args(argv)
+    args.audits_table = args.audits_table or f"milk-backend-{args.env}-audits"
+    args.corrections_table = args.corrections_table or f"milk-backend-{args.env}-corrections"
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     import boto3
 
     dynamodb = boto3.resource("dynamodb", region_name=args.region)
     captures = dynamodb.Table(f"milk-backend-{args.env}-captures")
+    audits = dynamodb.Table(args.audits_table)
     runner = Runner(
         args.root / "releases",
         args.camera,
         dynamodb.Table(f"milk-backend-{args.env}-model-versions"),
         restart=restart_worker_task,
         night_reader=night_reader_for(captures, args.camera, args.store_code),
+        layout=Layout(args.root, args.camera),
+        audits_reader=lambda: scan_audits(audits, args.camera),
+        corrections_table=dynamodb.Table(args.corrections_table),
     )
     while True:
         try:
