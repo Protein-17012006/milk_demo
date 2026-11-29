@@ -6,12 +6,9 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
-  Download,
   Search,
-  Upload,
   X,
 } from "lucide-react";
-import { useSidebarSearch } from "@/components/layout/SidebarContext";
 import { useAuth } from "@/lib/auth";
 import {
   createApiClient,
@@ -25,21 +22,27 @@ import { productThumbnail } from "@/lib/product-thumbnail";
 import {
   ALL_STORES_LABEL,
   MILK_FLAG_THRESHOLD,
-  SORT_OPTIONS,
+  NO_BARCODE,
   STATUS_FILTER_OPTIONS,
+  categoryColumns,
+  emptyProductsText,
+  showStoreFilter,
+  sortOptions,
   type CategoryFilterOption,
   type PrimaryCategory,
   type SkuProduct,
   type SortOption,
   type StatusFilterOption,
 } from "@/lib/products-ui";
+import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductDetailsModal } from "./ProductDetailsModal";
 import { ProductRow } from "./ProductRow";
 import { ProductGroupRow } from "./ProductGroupRow";
 import { ReviewBanner, ReviewQueueDialog } from "./ReviewQueue";
 import { cardFromQueueItem, queueKeyForReading } from "@/lib/review-queue";
-import { groupProducts, groupSelection, type ProductGroup } from "@/lib/product-groups";
+import { groupProducts, type ProductGroup } from "@/lib/product-groups";
 import { displayBanner } from "@/lib/shelf-ui";
+import { splitByPlan } from "@/lib/shelf-now";
 
 interface ToolbarDropdownProps<T extends string> {
   label: string;
@@ -124,7 +127,7 @@ function ToolbarDropdown<T extends string>({
 }
 
 function statusOf(isFlagged: boolean, confidence: number): SkuProduct["status"] {
-  if (!isFlagged) return "Validated";
+  if (!isFlagged) return "Not flagged";
   return confidence < MILK_FLAG_THRESHOLD ? "Low Confidence" : "Needs Review";
 }
 
@@ -159,7 +162,7 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
     packType: p.pack_type || "Carton",
     packSize: p.pack_size || "—",
     skuCode: p.model_alias || p.sku_id,
-    barcode: p.barcode || "Pending SKU Master",
+    barcode: p.barcode || NO_BARCODE,
     brandManufacturer: p.manufacturer || p.brand || "Unassigned",
     categoryPath: [p.category || "Milk", p.subcategory]
       .filter(Boolean)
@@ -202,16 +205,19 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
       reviewedAt: null,
     },
     reliability: p.reliability,
+    inShelfPlan: p.in_shelf_plan === true,
   };
 }
 
 export function CategoryProductsView() {
-  const { searchQuery: sidebarSearch } = useSidebarSearch();
   const { isApproved, hasGroup, getIdToken } = useAuth();
+  // The review queue, corrections and the model's own numbers are the team's tools; a viewer sees stock only.
+  const canReview = hasGroup("field_team", "team_admin");
 
   // Rows exist only once the live API answers; signed out, the table stays empty (no sample rows).
   const [products, setProducts] = useState<SkuProduct[]>([]);
   const [liveMode, setLiveMode] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [unrecognizedCount, setUnrecognizedCount] = useState<number | null>(null);
   const [liveStores, setLiveStores] = useState<ApiStore[] | null>(null);
   const [liveQueue, setLiveQueue] = useState<ApiReviewQueueItem[] | null>(null);
@@ -225,17 +231,14 @@ export function CategoryProductsView() {
     "On-shelf stock (high → low)"
   );
 
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  // Product-line groups start collapsed; keys are stable, so the 15 s refresh keeps them as they are.
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
+  // Product-line groups start open; keys are stable, so the 15 s refresh keeps the closed ones closed.
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
+  // Products that are not on the store's shelf plan sit in a section of their own, closed until asked for.
+  const [offPlanOpen, setOffPlanOpen] = useState(false);
 
   const [viewingProduct, setViewingProduct] = useState<SkuProduct | null>(null);
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
-  const [importModalOpen, setImportModalOpen] = useState(false);
-  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  const rowMenuRef = useRef<HTMLDivElement>(null);
 
   // background = the periodic refresh: update the numbers but keep the user's filter and selection.
   const loadLiveData = React.useCallback(async (opts?: { background?: boolean }) => {
@@ -256,23 +259,24 @@ export function CategoryProductsView() {
       const [prodRes, storeRes, queueRes] = await Promise.all([
         api.getProducts(),
         api.getStores(),
-        api.getReviewQueue(),
+        canReview ? api.getReviewQueue() : Promise.resolve(null),
       ]);
       const mapped = prodRes.items.map(mapApiProductToSkuProduct);
       setProducts(mapped);
       setLiveStores(storeRes.items);
-      setLiveQueue(queueRes.items);
+      setLiveQueue(queueRes ? queueRes.items : null);
       setDisplays(prodRes.displays ?? []);
       setUnrecognizedCount(prodRes.unrecognized_units);
       if (!background) {
         setStoreFilter(`${ALL_STORES_LABEL} (${storeRes.total})`);
-        setSelectedIds(new Set());
       }
       setLiveMode(true);
+      setLoadFailed(false);
     } catch {
-      // keep preview state on error
+      // a failed background refresh keeps the rows on show; a failed first read says so
+      if (!background) setLoadFailed(true);
     }
-  }, [isApproved, getIdToken]);
+  }, [isApproved, getIdToken, canReview]);
 
   useEffect(() => {
     void loadLiveData();
@@ -304,26 +308,13 @@ export function CategoryProductsView() {
     return ["All", ...order.filter((c) => present.has(c))];
   }, [products]);
 
-  useEffect(() => {
-    function handleOutside(e: MouseEvent) {
-      if (
-        rowMenuRef.current &&
-        !rowMenuRef.current.contains(e.target as Node)
-      ) {
-        setOpenRowMenuId(null);
-      }
-    }
-    if (openRowMenuId) document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [openRowMenuId]);
-
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 2400);
   };
 
   const filteredProducts = useMemo(() => {
-    const q = (localSearch || sidebarSearch).trim().toLowerCase();
+    const q = localSearch.trim().toLowerCase();
 
     const list = products.filter((item) => {
       if (
@@ -370,27 +361,32 @@ export function CategoryProductsView() {
   }, [
     products,
     localSearch,
-    sidebarSearch,
     storeFilter,
     categoryFilter,
     statusFilter,
     sortBy,
   ]);
 
-  const searchText = (localSearch || sidebarSearch).trim();
-  const groups = useMemo(
-    () => groupProducts(filteredProducts, sortBy),
-    [filteredProducts, sortBy]
+  const searchText = localSearch.trim();
+  // With a shelf plan, its products come first; a store without one (no product is on a plan) lists all as before.
+  const hasPlan = useMemo(() => products.some((p) => p.inShelfPlan), [products]);
+  const { onPlan, offPlan } = useMemo(() => splitByPlan(filteredProducts), [filteredProducts]);
+  const mainGroups = useMemo(
+    () => groupProducts(hasPlan ? onPlan : filteredProducts, sortBy),
+    [hasPlan, onPlan, filteredProducts, sortBy]
   );
-  const isExpanded = (key: string) => searchText !== "" || expandedKeys.has(key);
-  const allGroupsExpanded = groups.length > 0 && groups.every((g) => expandedKeys.has(g.key));
+  const offPlanGroups = useMemo(() => (hasPlan ? groupProducts(offPlan, sortBy) : []), [hasPlan, offPlan, sortBy]);
+  const groups = useMemo(() => [...mainGroups, ...offPlanGroups], [mainGroups, offPlanGroups]);
+  const showOffPlan = offPlanOpen || searchText !== "";
+  const isExpanded = (key: string) => searchText !== "" || !collapsedKeys.has(key);
+  const allGroupsExpanded = groups.length > 0 && groups.every((g) => !collapsedKeys.has(g.key));
 
   const toggleAllGroups = () => {
-    setExpandedKeys(allGroupsExpanded ? new Set() : new Set(groups.map((g) => g.key)));
+    setCollapsedKeys(allGroupsExpanded ? new Set(groups.map((g) => g.key)) : new Set());
   };
 
   const toggleGroup = (key: string) => {
-    setExpandedKeys((prev) => {
+    setCollapsedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -398,125 +394,13 @@ export function CategoryProductsView() {
     });
   };
 
-  // Selects or clears the group's visible variants (a search narrows what the group holds).
-  const toggleGroupSelection = (group: ProductGroup) => {
-    const clear = groupSelection(group, selectedIds) === "all";
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const v of group.variants) {
-        if (clear) next.delete(v.id);
-        else next.add(v.id);
-      }
-      return next;
-    });
-  };
+  const emptyText = emptyProductsText({ approved: isApproved, loaded: liveMode, failed: loadFailed });
+  const storeCount = liveStores?.length ?? 0;
+  const columns = categoryColumns(canReview, storeCount);
+  // the product column (240) and the padding (32), plus every fixed column on show
+  const tableMinWidth =
+    240 + 32 + 126 + 82 + 140 + 64 + (columns.skuCode ? 152 : 0) + (columns.confidence ? 140 : 0) + (columns.stores ? 128 : 0);
 
-  const allVisibleSelected =
-    filteredProducts.length > 0 &&
-    filteredProducts.every((p) => selectedIds.has(p.id));
-
-  const toggleSelectAll = () => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allVisibleSelected) {
-        filteredProducts.forEach((p) => next.delete(p.id));
-      } else {
-        filteredProducts.forEach((p) => next.add(p.id));
-      }
-      return next;
-    });
-  };
-
-  const toggleSelectRow = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const handleExportCsv = async (rows?: SkuProduct[]) => {
-    // When authenticated in live mode and exporting full table, download directly from AWS API
-    if (liveMode && !rows) {
-      try {
-        const api = createApiClient(getIdToken);
-        const csvText = await api.exportCvOutputCsv();
-        const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "cv-output.csv";
-        link.click();
-        URL.revokeObjectURL(url);
-        showToast("Downloaded live CV Output CSV (16 cols, UTF-8 BOM) from AWS");
-        return;
-      } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : "Failed to export CSV from AWS"
-        );
-        return;
-      }
-    }
-    const targetRows = rows ?? filteredProducts;
-    // Exact 16-column Datagent CV Output format with UTF-8 BOM for Vietnamese Excel support
-    const header = [
-      "reading_id",
-      "capture_id",
-      "store_id",
-      "camera_id",
-      "capture_timestamp",
-      "capture_source",
-      "image_filename",
-      "sku_id",
-      "sku_name",
-      "unit_count",
-      "confidence_score",
-      "detection_method",
-      "bounding_box",
-      "is_flagged",
-      "flag_reason",
-      "processing_time_ms",
-    ];
-    const body = targetRows.map((p) => {
-      const cv = p.cvOutput;
-      return [
-        cv.reading_id,
-        cv.capture_id,
-        cv.store_id,
-        cv.camera_id,
-        cv.capture_timestamp,
-        cv.capture_source,
-        cv.image_filename,
-        cv.sku_id ?? "",
-        cv.sku_name ?? "",
-        cv.unit_count,
-        cv.confidence_score.toFixed(2),
-        cv.detection_method,
-        JSON.stringify(cv.bounding_box),
-        cv.is_flagged ? "TRUE" : "FALSE",
-        cv.flag_reason,
-        cv.processing_time_ms,
-      ];
-    });
-    const csv =
-      "\uFEFF" +
-      [header, ...body]
-        .map((r) =>
-          r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")
-        )
-        .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "cv-output.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    showToast(
-      `Exported ${targetRows.length} CV Output rows (16 cols, UTF-8 BOM)`
-    );
-  };
 
   // Fetches GET /products/{sku} into the open card; returns the reading id it now shows (null on failure).
   const loadProductDetail = async (item: SkuProduct): Promise<string | null> => {
@@ -616,7 +500,7 @@ export function CategoryProductsView() {
   ) => {
     if (liveMode) {
       if (!hasGroup("field_team", "team_admin")) {
-        showToast("Only field_team or team_admin can submit corrections.");
+        showToast("Your account cannot save corrections.");
         return;
       }
       try {
@@ -640,7 +524,7 @@ export function CategoryProductsView() {
         showToast(
           queueKey
             ? "Saved the correction. The reading is checked off in the review queue."
-            : "Saved correction to AWS DynamoDB (corrections)"
+            : "Saved the correction."
         );
         void loadLiveData();
       } catch (err) {
@@ -652,7 +536,7 @@ export function CategoryProductsView() {
     }
     const reviewed = (item: SkuProduct): SkuProduct => ({
       ...item,
-      status: "Validated",
+      status: "Not flagged",
       audit: {
         ...item.audit,
         expectedLabel: payload.expectedLabel,
@@ -666,14 +550,14 @@ export function CategoryProductsView() {
       setProducts((prev) => prev.map((item) => (item.id === productId ? reviewed(item) : item)));
     }
     if (!liveMode) {
-      showToast("Saved correction to audit state");
+      showToast("Saved the correction.");
     }
   };
 
   // "Confirm AI" in the review queue: the reading was right, so its item becomes "Đã xác nhận".
   const confirmQueueItem = async (det: ApiReviewQueueItem) => {
     if (!hasGroup("field_team", "team_admin")) {
-      showToast("Only field_team or team_admin can confirm review items.");
+      showToast("Your account cannot confirm readings.");
       return;
     }
     try {
@@ -701,6 +585,27 @@ export function CategoryProductsView() {
     );
   };
 
+  const renderGroup = (group: ProductGroup) => (
+    <React.Fragment key={group.key}>
+      <ProductGroupRow
+        group={group}
+        expanded={isExpanded(group.key)}
+        columns={columns}
+        onToggleExpand={() => toggleGroup(group.key)}
+      />
+      {isExpanded(group.key) &&
+        group.variants.map((item) => (
+          <ProductRow
+            key={item.id}
+            item={item}
+            nested
+            columns={columns}
+            onOpenDetails={() => void handleOpenProductDetails(item)}
+          />
+        ))}
+    </React.Fragment>
+  );
+
   return (
     <div className="min-h-full w-full bg-[#F7F8FA]">
       <div className="mx-auto w-full max-w-[1640px] px-4 pt-[26px] pb-10 sm:px-6 lg:px-7">
@@ -712,35 +617,26 @@ export function CategoryProductsView() {
             </h1>
             <p className="mt-[4px] text-[12px] font-normal text-[#6B7280]">
               {liveMode
-                ? `Live AWS Singapore backend · ${products.length} SKUs synced (UTC+7)`
-                : "Sign in with an approved account to load live products (UTC+7)"}
+                ? `${products.length} ${products.length === 1 ? "product" : "products"} · times are in UTC+7`
+                : emptyText}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleExportCsv()}
-            className="flex h-[36px] items-center gap-[8px] rounded-[8px] border border-[#E5E7EB] bg-white pl-[14px] pr-[16px] text-[13px] font-medium text-[#111827] hover:bg-[#F9FAFB] hover:border-[#D1D5DB] transition-colors cursor-pointer"
-          >
-            <Download className="h-[15px] w-[15px]" strokeWidth={1.9} />
-            <span>Export CV Output</span>
-          </button>
+          {liveMode && (
+            <ExportCsvButton
+              kind="cv-output"
+              label="Export CV Output"
+              request={(kind, range) => createApiClient(getIdToken).exportCsvLink(kind, range)}
+              className="flex h-[36px] items-center gap-[8px] rounded-[8px] border border-[#E5E7EB] bg-white pl-[14px] pr-[16px] text-[13px] font-medium text-[#111827] hover:bg-[#F9FAFB] hover:border-[#D1D5DB] transition-colors cursor-pointer"
+            />
+          )}
         </header>
 
         {/* Toolbar */}
         <section
           aria-label="Product toolbar"
-          className="mt-[16px] flex flex-wrap items-center justify-between gap-2.5"
+          className="mt-[16px] flex flex-wrap items-center justify-end gap-2.5"
         >
-          <button
-            type="button"
-            onClick={() => setImportModalOpen(true)}
-            className="flex h-[36px] items-center gap-[8px] rounded-[8px] bg-[#EE730A] pl-[14px] pr-[16px] text-[13px] font-semibold text-white hover:bg-[#D96504] transition-colors cursor-pointer"
-          >
-            <Upload className="h-[15px] w-[15px]" strokeWidth={2.1} />
-            <span>Import SKU Master</span>
-          </button>
-
           <div className="flex flex-wrap items-center gap-[8px]">
             {/* Search input */}
             <div className="flex h-[36px] w-full items-center gap-[8px] rounded-[8px] border border-[#E5E7EB] bg-white px-[12px] focus-within:border-[#EE730A]/60 sm:w-[270px]">
@@ -752,7 +648,7 @@ export function CategoryProductsView() {
                 type="text"
                 value={localSearch}
                 onChange={(e) => setLocalSearch(e.target.value)}
-                placeholder="Search name, SKU code or barcode"
+                placeholder={canReview ? "Search name, SKU code or barcode" : "Search by name"}
                 className="min-w-0 flex-1 bg-transparent text-[12px] font-normal text-[#111827] placeholder:text-[#9CA3AF] outline-none"
               />
               {localSearch && (
@@ -767,28 +663,32 @@ export function CategoryProductsView() {
               )}
             </div>
 
-            <ToolbarDropdown
-              label="Store:"
-              value={storeFilter}
-              options={storeDropdownOptions}
-              onChange={setStoreFilter}
-            />
+            {showStoreFilter(storeCount) && (
+              <ToolbarDropdown
+                label="Store:"
+                value={storeFilter}
+                options={storeDropdownOptions}
+                onChange={setStoreFilter}
+              />
+            )}
             <ToolbarDropdown
               label="Category:"
               value={categoryFilter}
               options={categoryDropdownOptions}
               onChange={setCategoryFilter}
             />
-            <ToolbarDropdown
-              label="Status:"
-              value={statusFilter}
-              options={STATUS_FILTER_OPTIONS}
-              onChange={setStatusFilter}
-            />
+            {canReview && (
+              <ToolbarDropdown
+                label="Status:"
+                value={statusFilter}
+                options={STATUS_FILTER_OPTIONS}
+                onChange={setStatusFilter}
+              />
+            )}
             <ToolbarDropdown
               label="Sort:"
               value={sortBy}
-              options={SORT_OPTIONS}
+              options={sortOptions(canReview)}
               onChange={setSortBy}
             />
           </div>
@@ -805,8 +705,8 @@ export function CategoryProductsView() {
           </p>
         )}
 
-        {/* Review queue: doubtful readings waiting for a person (live only) */}
-        {liveQueue !== null && (
+        {/* Review queue: doubtful readings waiting for a person (the team only) */}
+        {canReview && liveQueue !== null && (
           <ReviewBanner
             items={liveQueue}
             unrecognizedUnits={unrecognizedCount}
@@ -816,27 +716,9 @@ export function CategoryProductsView() {
 
         {/* SKU Table (Horizontal scroll wrapper for narrow viewports) */}
         <section aria-label="SKU product list" className="mt-[16px] overflow-x-auto pb-2">
-          <div className="min-w-[1080px]">
+          <div style={{ minWidth: tableMinWidth }}>
             {/* Table Header */}
             <div className="flex h-[32px] items-center px-[16px] text-[11px] font-semibold tracking-[0.036em] text-[#6B7280] uppercase">
-              <div className="w-[32px] shrink-0 flex items-center">
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={allVisibleSelected}
-                  aria-label="Select all products"
-                  onClick={toggleSelectAll}
-                  className={`flex h-[16px] w-[16px] items-center justify-center rounded-[4px] transition-colors cursor-pointer ${
-                    allVisibleSelected
-                      ? "bg-[#515151] text-white"
-                      : "border-[1.5px] border-[#D1D5DB] bg-white hover:border-[#9CA3AF]"
-                  }`}
-                >
-                  {allVisibleSelected && (
-                    <Check className="h-[11px] w-[11px]" strokeWidth={3} />
-                  )}
-                </button>
-              </div>
               <div className="flex flex-[2.4] min-w-[240px] items-center gap-[10px] pr-[12px]">
                 <span>PRODUCT</span>
                 {groups.length > 0 && (
@@ -851,7 +733,7 @@ export function CategoryProductsView() {
               </div>
               <div className="w-[126px] shrink-0 pr-[12px]">CATEGORY</div>
               <div className="w-[82px] shrink-0 pr-[12px]">PACK</div>
-              <div className="w-[152px] shrink-0 pr-[12px]">SKU CODE</div>
+              {columns.skuCode && <div className="w-[152px] shrink-0 pr-[12px]">SKU CODE</div>}
               <div className="w-[140px] shrink-0 pr-[12px]">
                 <button
                   type="button"
@@ -866,62 +748,49 @@ export function CategoryProductsView() {
                   )}
                 </button>
               </div>
-              <div className="w-[140px] shrink-0 pr-[12px]">
-                <button
-                  type="button"
-                  onClick={() => setSortBy("Confidence (high → low)")}
-                  className="uppercase hover:text-[#111827] transition-colors cursor-pointer"
-                >
-                  CONFIDENCE
-                </button>
-              </div>
-              <div className="w-[128px] shrink-0 pr-[12px]">
-                AVAIL IN STORES
-              </div>
-              <div className="w-[90px] shrink-0 text-right">ACTIONS</div>
+              {columns.confidence && (
+                <div className="w-[140px] shrink-0 pr-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setSortBy("Confidence (high → low)")}
+                    className="uppercase hover:text-[#111827] transition-colors cursor-pointer"
+                  >
+                    CONFIDENCE
+                  </button>
+                </div>
+              )}
+              {columns.stores && <div className="w-[128px] shrink-0 pr-[12px]">AVAIL IN STORES</div>}
+              <div className="w-[64px] shrink-0 text-right">ACTIONS</div>
             </div>
 
             {/* Table Rows */}
             <div className="mt-[8px] flex flex-col gap-[8px]">
               {filteredProducts.length === 0 ? (
                 <div className="flex h-[140px] items-center justify-center rounded-[10px] border border-[#EFF0F6] bg-white text-[13px] text-[#6B7280]">
-                  {liveMode
-                    ? "No products match the current search and filter criteria."
-                    : "Sign in with an approved account to load live products."}
+                  {emptyText}
                 </div>
               ) : (
-                groups.map((group) => (
-                  <React.Fragment key={group.key}>
-                    <ProductGroupRow
-                      group={group}
-                      expanded={isExpanded(group.key)}
-                      selection={groupSelection(group, selectedIds)}
-                      onToggleExpand={() => toggleGroup(group.key)}
-                      onToggleSelect={() => toggleGroupSelection(group)}
-                    />
-                    {isExpanded(group.key) &&
-                      group.variants.map((item) => (
-                        <ProductRow
-                          key={item.id}
-                          item={item}
-                          nested
-                          selected={selectedIds.has(item.id)}
-                          menuOpen={openRowMenuId === item.id}
-                          menuRef={rowMenuRef}
-                          onToggleSelect={() => toggleSelectRow(item.id)}
-                          onOpenDetails={() => void handleOpenProductDetails(item)}
-                          onToggleMenu={() =>
-                            setOpenRowMenuId((prev) => (prev === item.id ? null : item.id))
-                          }
-                          onCopyCode={() => {
-                            navigator.clipboard?.writeText(item.skuCode);
-                            showToast(`Copied ${item.skuCode}`);
-                          }}
-                          onExportRow={() => handleExportCsv([item])}
-                        />
-                      ))}
-                  </React.Fragment>
-                ))
+                <>
+                  {mainGroups.map(renderGroup)}
+                  {offPlanGroups.length > 0 && (
+                    <button
+                      type="button"
+                      data-off-plan
+                      aria-expanded={showOffPlan}
+                      onClick={() => setOffPlanOpen((open) => !open)}
+                      className="flex h-[40px] items-center gap-[8px] rounded-[10px] border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-[16px] text-left text-[12.5px] font-medium text-[#374151] transition-colors hover:border-[#9CA3AF] cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`h-[14px] w-[14px] shrink-0 text-[#6B7280] transition-transform ${showOffPlan ? "" : "-rotate-90"}`}
+                        strokeWidth={2}
+                      />
+                      <span>
+                        Not on this store&apos;s shelf plan ({offPlan.length})
+                      </span>
+                    </button>
+                  )}
+                  {showOffPlan && offPlanGroups.map(renderGroup)}
+                </>
               )}
             </div>
           </div>
@@ -932,6 +801,7 @@ export function CategoryProductsView() {
       <ProductDetailsModal
         key={viewingProduct ? `${viewingProduct.id}|${viewingProduct.reviewQueueKey ?? ""}` : "closed"}
         product={viewingProduct}
+        canReview={canReview}
         onClose={closeCard}
         onSaveAudit={handleSaveAudit}
         onRefreshDetail={() =>
@@ -944,117 +814,13 @@ export function CategoryProductsView() {
       />
 
       {/* Review queue: readings the model was unsure about (opened from the banner, live only) */}
-      {reviewQueueOpen && liveQueue && (
+      {canReview && reviewQueueOpen && liveQueue && (
         <ReviewQueueDialog
           items={liveQueue}
           onClose={() => setReviewQueueOpen(false)}
           onConfirm={(det) => void confirmQueueItem(det)}
           onCorrect={openQueueCorrection}
         />
-      )}
-
-      {/* Import SKU Master Modal */}
-      {importModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
-          onClick={() => setImportModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-[480px] rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-[0_10px_28px_rgba(0,0,0,0.14)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-[16px] font-semibold text-[#111827]">
-                Import SKU Master
-              </h3>
-              <button
-                type="button"
-                onClick={() => setImportModalOpen(false)}
-                aria-label="Close import modal"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-1 text-[12.5px] text-[#6B7280]">
-              Upload a CSV or Excel master catalog containing SKU codes,
-              barcodes, pack sizes, and categories.
-            </p>
-            <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-6 py-8 text-center hover:border-[#EE730A]/60 transition-colors">
-              <Upload className="h-6 w-6 text-[#EE730A]" strokeWidth={1.8} />
-              <span className="mt-2 text-[13px] font-medium text-[#111827]">
-                Click to choose CSV file
-              </span>
-              <span className="mt-1 text-[11.5px] text-[#6B7280]">
-                Supports .csv, .xlsx up to 10MB
-              </span>
-              <input
-                type="file"
-                accept=".json,.csv"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  if (!liveMode) {
-                    setImportModalOpen(false);
-                    showToast("Sign in with a team_admin account to import the SKU Master.");
-                    return;
-                  }
-                  if (!hasGroup("team_admin")) {
-                    setImportModalOpen(false);
-                    showToast("Only team_admin can import SKU Master.");
-                    return;
-                  }
-                  try {
-                    const text = await file.text();
-                    let items: Record<string, unknown>[] = [];
-                    if (file.name.toLowerCase().endsWith(".json")) {
-                      const parsed = JSON.parse(text);
-                      items = Array.isArray(parsed)
-                        ? parsed
-                        : parsed.items || [];
-                    } else {
-                      const lines = text.trim().split(/\r?\n/);
-                      const headers = lines[0]
-                        .replace(/^\uFEFF/, "")
-                        .split(",")
-                        .map((h) => h.trim().replace(/^"|"$/g, ""));
-                      items = lines.slice(1).map((line) => {
-                        const vals = line
-                          .split(",")
-                          .map((v) => v.trim().replace(/^"|"$/g, ""));
-                        const obj: Record<string, unknown> = {};
-                        headers.forEach((h, idx) => {
-                          if (vals[idx] !== "") obj[h] = vals[idx];
-                        });
-                        return obj;
-                      });
-                    }
-                    const api = createApiClient(getIdToken);
-                    await api.importSkuMaster(items);
-                    setImportModalOpen(false);
-                    showToast(`Imported ${items.length} SKUs into AWS sku_master`);
-                    void loadLiveData();
-                  } catch (err) {
-                    setImportModalOpen(false);
-                    showToast(
-                      err instanceof Error ? err.message : "SKU import failed"
-                    );
-                  }
-                }}
-              />
-            </label>
-            <div className="mt-4 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setImportModalOpen(false)}
-                className="rounded-[8px] bg-[#F3F4F6] px-4 py-1.5 text-[13px] font-medium text-[#111827] hover:bg-[#E5E7EB] cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Subtle Toast Notification */}

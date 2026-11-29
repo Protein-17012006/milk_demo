@@ -1,21 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import {
   createApiClient,
   type ApiKpiResponse,
-  type ApiReportsSeriesPoint,
-  type ApiReportsSeriesResponse,
+  type ApiProductsResponse,
+  type ApiShelfEvent,
   type ApiStore,
   type ApiTrendPoint,
   type ApiTrendsResponse,
   type TrendMetric,
 } from "@/lib/api";
+import { ExportCsvButton } from "@/components/common/ExportCsvButton";
+import { ShelfFrameViewer } from "@/components/common/ShelfFrameViewer";
 import { FilterBar } from "./FilterBar";
 import { KpiGrid } from "./KpiGrid";
-import { MonthlyStockChart } from "./MonthlyStockChart";
+import { ShelfNowTable } from "./ShelfNowTable";
 import { TrendsInsightsChart } from "./TrendsInsightsChart";
 import { RecentActivitiesCard, type ActivityKind } from "./RecentActivitiesCard";
 import {
@@ -23,18 +25,36 @@ import {
   DEFAULT_TIMEFRAME,
   categoryParam,
   daysOf,
-  kpisFromApi,
   storeParam,
   type CategoryOption,
   type TimeframeOption,
 } from "@/lib/reports-ui";
 import { alertAccuracyByTypeText, alertAccuracyText, blockedText, displayBanner } from "@/lib/shelf-ui";
+import { showStoreFilter } from "@/lib/products-ui";
+import { shelfNowRows, shelfNowSummary, updatedText } from "@/lib/shelf-now";
+import { reviewSummary } from "@/lib/review-queue";
+import { unconfirmedEvents, waitingWork } from "@/lib/waiting-work";
 
-const TREND_METRICS: TrendMetric[] = ["total_stock", "oos", "accuracy", "restock_volume", "osa"];
-type Trends = Record<TrendMetric, ApiTrendPoint[] | null>;
-const NO_TRENDS: Trends = { total_stock: null, oos: null, accuracy: null, restock_volume: null, osa: null };
+// osa feeds the availability card's sparkline; the model's accuracy by day is on the Model page, not asked for here.
+const TREND_METRICS = ["total_stock", "oos", "restock_volume", "osa"] as const satisfies readonly TrendMetric[];
+type Trends = Record<(typeof TREND_METRICS)[number], ApiTrendPoint[] | null>;
+const NO_TRENDS: Trends = { total_stock: null, oos: null, restock_volume: null, osa: null };
+// A signed photo link lives 15 minutes: a product list older than this is read again before the photo opens.
+const PHOTO_LINK_FRESH_MS = 600_000;
 
-/** The Dashboard: every card and chart follows the Timeframe, Store and Category filters (spec 2026-11-24). */
+/** The product list as the Dashboard holds it: the answer, when it was read, and the line that says how fresh the
+ * numbers are (worked out when the answer arrives, so drawing the page never reads the clock). */
+interface LoadedProducts {
+  data: ApiProductsResponse;
+  loadedAt: number;
+  updated: string | null;
+}
+
+/**
+ * The Dashboard. On top, what a viewer opens it for: each product of the shelf plan with its units now, and what
+ * ran out. Below, how the shelf did over the chosen Timeframe (spec 2026-11-24). The table shows the latest
+ * reading, the same numbers as the Category page; the cards and charts under it follow all the filters.
+ */
 export function ReportsDashboard() {
   const { isApproved, getIdToken, user } = useAuth();
   const [timeframe, setTimeframe] = useState<TimeframeOption>(DEFAULT_TIMEFRAME);
@@ -42,8 +62,16 @@ export function ReportsDashboard() {
   const [category, setCategory] = useState<CategoryOption>("All Categories");
   const [liveKpi, setLiveKpi] = useState<ApiKpiResponse | null>(null);
   const [liveStores, setLiveStores] = useState<ApiStore[] | null>(null);
-  const [liveSeries, setLiveSeries] = useState<ApiReportsSeriesPoint[] | null>(null);
+  const [liveProducts, setLiveProducts] = useState<LoadedProducts | null>(null);
+  const [productsFailed, setProductsFailed] = useState(false);
   const [liveTrends, setLiveTrends] = useState<Trends>(NO_TRENDS);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  // The team's waiting work: readings to review, frames to label, events to confirm. null = not loaded.
+  const [waitingReadings, setWaitingReadings] = useState<number | null>(null);
+  const [waitingFrames, setWaitingFrames] = useState<number | null>(null);
+  const [waitingEvents, setWaitingEvents] = useState<{ count: number; more: boolean } | null>(null);
 
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const days = daysOf(timeframe);
@@ -72,12 +100,20 @@ export function ReportsDashboard() {
     // numbers under the new filter labels.
     Promise.allSettled([
       api.getKpi(query),
-      api.getReportsSeries({ storeId: query.storeId, category: query.category }),
+      api.getProducts({ category: query.category }),
       ...TREND_METRICS.map((metric) => api.getTrends(metric, query)),
-    ]).then(([kpiRes, seriesRes, ...trendRes]) => {
+    ]).then(([kpiRes, productsRes, ...trendRes]) => {
       if (cancelled) return;
       setLiveKpi(kpiRes.status === "fulfilled" ? (kpiRes.value as ApiKpiResponse) : null);
-      setLiveSeries(seriesRes.status === "fulfilled" ? (seriesRes.value as ApiReportsSeriesResponse).series : null);
+      if (productsRes.status === "fulfilled") {
+        const data = productsRes.value as ApiProductsResponse;
+        const now = new Date();
+        setLiveProducts({ data, loadedAt: now.getTime(), updated: updatedText(data.as_of, now) });
+        setProductsFailed(false);
+      } else {
+        setLiveProducts(null);
+        setProductsFailed(true);
+      }
       setLiveTrends(
         Object.fromEntries(
           TREND_METRICS.map((m, i) => {
@@ -95,7 +131,7 @@ export function ReportsDashboard() {
   // Signed out, nothing from the API is shown.
   const kpi = isApproved ? liveKpi : null;
   const stores = isApproved ? liveStores : null;
-  const series = isApproved ? liveSeries : null;
+  const products = isApproved ? liveProducts : null;
   const trends = isApproved ? liveTrends : NO_TRENDS;
 
   const storeOptions = useMemo(() => {
@@ -103,76 +139,114 @@ export function ReportsDashboard() {
     return [`${ALL_STORES_LABEL} (${stores.length})`, ...stores.map((s) => `${s.store_id} — ${s.store_name}`)];
   }, [stores]);
   const storeName = storeId ?? (stores && stores.length === 1 ? stores[0].store_id : undefined);
-  const kpis = useMemo(() => kpisFromApi(kpi), [kpi]);
   const shelfBlocked = kpi?.osa?.blocked_reason === "no_hours" ? blockedText("no_hours", storeName) : null;
 
+  // What is on the shelf now: the plan's products at the latest reading, and their totals for the first two cards.
+  const rows = useMemo(() => (products ? shelfNowRows(products.data.items) : null), [products]);
+  const summary = useMemo(() => (rows ? shelfNowSummary(rows) : null), [rows]);
+  const outNames = useMemo(() => (rows ?? []).filter((r) => r.status === "OOS").map((r) => r.name), [rows]);
+
   const canVerify = (user?.groups ?? []).some((g) => g === "team_admin" || g === "field_team");
+
+  // Two more reads, for the team only, once the page's own numbers are in and one after the other: the account
+  // runs at most 10 Lambda calls at once and the page has just used 8.
+  const mainLoaded = liveKpi !== null || liveProducts !== null || productsFailed;
+  useEffect(() => {
+    if (!isApproved || !canVerify || !mainLoaded) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const queue = await api.getReviewQueue();
+        if (cancelled) return;
+        setWaitingReadings(reviewSummary(queue.items).waiting);
+        const pending = await api.listAudits("pending", 0);
+        if (!cancelled) setWaitingFrames(pending.items.length);
+      } catch {
+        // the line simply lists what could be counted
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isApproved, canVerify, mainLoaded, api]);
+  const noteEvents = useCallback(
+    (items: ApiShelfEvent[], hasMore: boolean) => setWaitingEvents({ count: unconfirmedEvents(items), more: hasMore }),
+    []
+  );
+  const waiting = canVerify
+    ? waitingWork({
+        readings: waitingReadings,
+        frames: waitingFrames,
+        events: waitingEvents?.count ?? null,
+        // "20+" only when the whole latest page waits and older events exist
+        moreEvents: Boolean(waitingEvents?.more && waitingEvents.count >= 20),
+      })
+    : [];
   const loadEvents = useCallback(
     (kind: ActivityKind, cursor?: string) => api.getShelfEvents({ ...query, kind, limit: 20, cursor }),
     [api, query]
   );
 
-  const handleDownloadCsv = async () => {
-    if (isApproved) {
-      try {
-        const csvText = await api.exportCaptureLogCsv();
-        const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "capture-log.csv";
-        link.click();
-        URL.revokeObjectURL(url);
-        return;
-      } catch {
-        // fall through to the summary export
-      }
-    }
-    const show = (v: number | string | null, suffix = "") => (v === null ? "—" : `${v}${suffix}`);
-    const rows = [
-      ["Metric", "Value"],
-      ["Timeframe", timeframe],
-      ["Store", store],
-      ["Category", category],
-      ["Active Stores Monitored", kpis.activeStores === null ? "—" : `${kpis.activeStores}/${kpis.totalStores ?? "—"}`],
-      ["Total On-Shelf Units (now)", show(kpis.totalOnShelfUnits)],
-      ["Avg. Inference Time", show(kpis.avgInferenceTime)],
-      ["On-Shelf Availability (OSA)", show(kpis.osaPercent, "%")],
-      ["Top 50 SKU Accuracy", show(kpis.top50SkuAccuracy, "%")],
-      ["Restock Rate (vs Last Cycle)", show(kpis.restockRateDelta)],
-    ];
-    const csv = rows.map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `reports-${days}-days.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
   const displayLine = displayBanner(kpi?.displays ?? []);
+
+  // The shelf photo: the newest capture's frame, which came with the product list (one store, one camera today).
+  const frame = products?.data.frames?.find((f) => f.frame_presigned_url) ?? null;
+  const photoReason = !products
+    ? null
+    : !frame
+      ? "No photo was stored for the latest reading."
+      : photoFailed
+        ? "The photo could not be loaded."
+        : null;
+  const openPhoto = async () => {
+    if (!products || !frame) return;
+    setPhotoFailed(false);
+    if (Date.now() - products.loadedAt > PHOTO_LINK_FRESH_MS) {
+      setPhotoBusy(true);
+      try {
+        const data = await api.getProducts({ category: query.category });
+        const now = new Date();
+        setLiveProducts({ data, loadedAt: now.getTime(), updated: updatedText(data.as_of, now) });
+      } catch {
+        setPhotoBusy(false);
+        setPhotoFailed(true);
+        return;
+      }
+      setPhotoBusy(false);
+    }
+    setPhotoOpen(true);
+  };
 
   return (
     <div className="mx-auto w-full px-4 pt-6 pb-8 sm:px-6 lg:px-7">
-      <header className="flex items-center justify-between border-b border-black/10 pb-[18px]">
+      {/* On a phone the button sits under the title, at the right, so its panel opens inside the screen. */}
+      <header className="flex flex-col gap-[6px] border-b border-black/10 pb-[18px] sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-[22px] font-normal leading-tight text-black">Dashboard</h1>
-          {kpi && (
+          {isApproved && (
             <p className="mt-1 text-[12px] text-[#6B7280]">
-              Live AWS data, {kpi.captures_count} captures synced. Shelf numbers are worked out every 5 minutes from
-              the store&apos;s checks in opening hours.
+              {products?.updated && (
+                <>
+                  <span data-updated className="font-semibold text-[#374151]">
+                    {products.updated}
+                  </span>
+                  {" · "}
+                </>
+              )}
+              Shelf numbers are worked out every 5 minutes in opening hours.
             </p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={handleDownloadCsv}
-          className="inline-flex items-center gap-[6px] rounded-[8px] px-2.5 py-1.5 text-[13px] font-semibold text-[#4D4D4D] hover:bg-black/[0.04] hover:text-black transition-colors cursor-pointer"
-        >
-          <Download className="h-[16px] w-[16px]" strokeWidth={2} />
-          <span>Download</span>
-        </button>
+        {isApproved && (
+          <div className="self-end sm:self-auto">
+            <ExportCsvButton
+              kind="capture-log"
+              label="Download capture log"
+              request={api.exportCsvLink}
+              className="inline-flex items-center gap-[6px] whitespace-nowrap rounded-[8px] px-2.5 py-1.5 text-[13px] font-semibold text-[#4D4D4D] hover:bg-black/[0.04] hover:text-black transition-colors cursor-pointer"
+            />
+          </div>
+        )}
       </header>
 
       <section aria-label="Report filters" className="mt-[16px]">
@@ -181,11 +255,33 @@ export function ReportsDashboard() {
           store={store}
           category={category}
           storeOptions={storeOptions}
+          showStore={showStoreFilter(stores?.length ?? 0)}
           onTimeframeChange={setTimeframe}
           onStoreChange={setStore}
           onCategoryChange={setCategory}
         />
       </section>
+
+      {/* The team's waiting work in one line; viewers have none and see nothing here */}
+      {waiting.length > 0 && (
+        <p
+          data-waiting-work
+          className="mt-[12px] flex flex-wrap items-center gap-x-[14px] gap-y-[4px] rounded-[10px] border border-[#E5E7EB] bg-[#F9FAFB] px-[14px] py-[9px] text-[12.5px] text-[#374151]"
+        >
+          <span className="font-semibold text-[#111827]">Waiting for the team:</span>
+          {waiting.map((item) =>
+            item.href.startsWith("#") ? (
+              <a key={item.key} data-waiting={item.key} href={item.href} className="font-medium text-[#0051C3] hover:underline">
+                {item.text}
+              </a>
+            ) : (
+              <Link key={item.key} data-waiting={item.key} href={item.href} className="font-medium text-[#0051C3] hover:underline">
+                {item.text}
+              </Link>
+            )
+          )}
+        </p>
+      )}
 
       {/* Cameras that cannot see the display: "now" on this page is the last check that did */}
       {displayLine && (
@@ -198,18 +294,27 @@ export function ReportsDashboard() {
         </p>
       )}
 
-      <section aria-label="Key metrics and stock count" className="mt-[28px] grid grid-cols-1 gap-[22px] xl:grid-cols-12">
-        <div className="xl:col-span-6">
+      {/* The table comes first on a narrow screen: it is what a viewer came for. */}
+      <section aria-label="What is on the shelf now" className="mt-[28px] grid grid-cols-1 gap-[22px] xl:grid-cols-12">
+        <div className="order-2 xl:order-1 xl:col-span-5">
           <KpiGrid
-            metrics={kpis}
+            summary={summary}
+            outNames={outNames}
             kpi={kpi}
             sparklines={{ osa: trends.osa, restock: trends.restock_volume }}
             days={days}
             storeName={storeName}
           />
         </div>
-        <div className="xl:col-span-6">
-          <MonthlyStockChart series={series} />
+        <div className="order-1 xl:order-2 xl:col-span-7">
+          <ShelfNowTable
+            rows={rows}
+            failed={isApproved && productsFailed}
+            notice={isApproved ? null : "Shelf numbers appear once your account is approved."}
+            onOpenPhoto={products ? () => void openPhoto() : undefined}
+            photoReason={photoReason}
+            photoBusy={photoBusy}
+          />
         </div>
       </section>
 
@@ -219,7 +324,6 @@ export function ReportsDashboard() {
             trends={{
               total_stock: trends.total_stock,
               oos: trends.oos,
-              accuracy: trends.accuracy,
               restock_volume: trends.restock_volume,
             }}
             blockedText={shelfBlocked}
@@ -235,9 +339,21 @@ export function ReportsDashboard() {
             canVerify={canVerify}
             loadPhotos={isApproved ? api.getShelfEventPhotos : null}
             saveVerdict={isApproved ? api.saveShelfEventVerdict : null}
+            onFirstPage={canVerify ? noteEvents : undefined}
           />
         </div>
       </section>
+
+      {photoOpen && frame && (
+        <ShelfFrameViewer
+          frame={frame}
+          onClose={() => setPhotoOpen(false)}
+          onImageError={() => {
+            setPhotoOpen(false);
+            setPhotoFailed(true);
+          }}
+        />
+      )}
     </div>
   );
 }

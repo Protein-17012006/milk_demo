@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import boto3
+import compare
+import model_versions
 import shelf
 from audit_scoring import (
     SKIP_REASONS,
@@ -31,7 +33,7 @@ from audit_scoring import (
     summarize,
     validate_labels,
 )
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 from common import (
     CAPTURE_LOG_COLUMNS,
@@ -40,6 +42,7 @@ from common import (
     MILK_FLAG_THRESHOLD,
     UNRECOGNIZED,
     compute_validation_result,
+    csv_rows,
     from_dynamodb,
     to_csv,
     to_dynamodb_safe,
@@ -59,6 +62,7 @@ ANALYTICS_BUCKET = os.environ.get("ANALYTICS_BUCKET", "")
 HUB_BUCKET = os.environ.get("HUB_BUCKET", "")
 AUDITS_TABLE = os.environ.get("AUDITS_TABLE", "")
 MODEL_HEALTH_TABLE = os.environ.get("MODEL_HEALTH_TABLE", "")
+MODEL_VERSIONS_TABLE = os.environ.get("MODEL_VERSIONS_TABLE", "")
 SHELF_TABLE = os.environ.get("SHELF_TABLE", "")
 SHELF_EVENTS_TABLE = os.environ.get("SHELF_EVENTS_TABLE", "")
 ALLOWED_ORIGINS = {
@@ -194,11 +198,78 @@ def _now() -> datetime:
     return datetime.now(ICT)
 
 
-def _load_products_catalog(ddb) -> tuple[list[dict[str, Any]], int, int]:
-    """Aggregate latest_stock across stores, enriched with sku_master & store_list."""
-    stock_items = _scan_all(ddb.Table(LATEST_STOCK_TABLE))
-    sku_items = _scan_all(ddb.Table(SKU_MASTER_TABLE))
-    store_items = _scan_all(ddb.Table(STORE_LIST_TABLE))
+CatalogTables = tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]
+
+
+def _catalog_tables(ddb) -> CatalogTables:
+    """The three tables a product list is made of: latest_stock, sku_master, store_list."""
+    return (
+        _scan_all(ddb.Table(LATEST_STOCK_TABLE)),
+        _scan_all(ddb.Table(SKU_MASTER_TABLE)),
+        _scan_all(ddb.Table(STORE_LIST_TABLE)),
+    )
+
+
+def _plan_skus(ddb, stores: list[dict[str, Any]]) -> set[str]:
+    """SKUs on the shelf plan of any of these stores: the saved list, else the suggested one. A saved plan costs no
+    read; a plan that cannot be read counts as none, so the product list still answers."""
+    plan: set[str] = set()
+    for store in stores:
+        saved = store.get("expected_skus") or []
+        if saved:
+            plan.update(saved)
+            continue
+        if not SHELF_TABLE:
+            continue  # no shelf numbers at all: nothing can be suggested
+        try:
+            plan.update(s["sku_id"] for s in _suggested_skus(ddb, store["store_id"]))
+        except ClientError as exc:
+            print(json.dumps({"plan_skus_failed": store.get("store_id"), "error": repr(exc)}))
+    return plan
+
+
+def _latest_frames(s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per camera, the newest capture among its stock rows: a signed link to its frame (None when none was stored)
+    and, for each product counted in that very capture, its boxes. The numbers a viewer reads come from this frame."""
+    by_camera: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in stock_items:
+        if row.get("camera_id") and row.get("capture_id"):
+            by_camera[str(row["camera_id"])].append(row)
+    frames = []
+    for camera_id in sorted(by_camera):
+        rows = by_camera[camera_id]
+        newest = max(rows, key=lambda r: str(r.get("capture_timestamp", "")))
+        products = []
+        for row in rows:
+            if row["capture_id"] != newest["capture_id"] or row["sku_id"] == UNRECOGNIZED:
+                continue
+            boxes = json.loads(row["bounding_box_json"]) if row.get("bounding_box_json") else []
+            if boxes:
+                name = (sku_map.get(row["sku_id"]) or {}).get("sku_name_vi") or row.get("sku_name") or row["sku_id"]
+                products.append({"sku_id": row["sku_id"], "sku_name": name, "boxes": boxes})
+        products.sort(key=lambda p: str(p["sku_name"]).lower())
+        frames.append(
+            {
+                "store_id": newest.get("store_id"),
+                "camera_id": camera_id,
+                "capture_id": newest["capture_id"],
+                "capture_timestamp": newest.get("capture_timestamp"),
+                "frame_presigned_url": _presign_frame(s3, newest.get("image_key", ""), newest.get("source_bucket", "")),
+                "faces_blurred": int(newest.get("faces_blurred") or 0),
+                "products": products,
+            }
+        )
+    return frames
+
+
+def _load_products_catalog(
+    ddb, tables: CatalogTables | None = None, plan: set[str] | None = None
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Aggregate latest_stock across stores, enriched with sku_master & store_list.
+
+    plan: the SKUs on the shelf plan (_plan_skus). When given, each product says whether it is on the plan and, if
+    so, how its stock stands by the shelf rule; a plan SKU that was never seen is listed at 0 units."""
+    stock_items, sku_items, store_items = tables or _catalog_tables(ddb)
 
     sku_map = {s["sku_id"]: s for s in sku_items}
     total_stores = max(len(store_items), len({x["store_id"] for x in stock_items}) or 1)
@@ -211,7 +282,7 @@ def _load_products_catalog(ddb) -> tuple[list[dict[str, Any]], int, int]:
             continue
         grouped[item["sku_id"]].append(item)
 
-    all_sku_ids = sorted(set(sku_map.keys()) | set(grouped.keys()))
+    all_sku_ids = sorted(set(sku_map.keys()) | set(grouped.keys()) | (plan or set()))
     products: list[dict[str, Any]] = []
 
     for sku_id in all_sku_ids:
@@ -262,18 +333,24 @@ def _load_products_catalog(ddb) -> tuple[list[dict[str, Any]], int, int]:
                 "processing_time_ms": (latest_row or {}).get("processing_time_ms", 0),
             }
         )
+        if plan is not None:
+            on_plan = sku_id in plan
+            products[-1]["in_shelf_plan"] = on_plan
+            products[-1]["stock_status"] = shelf.status_of(total_units) if on_plan else None
 
     return products, unrecognized_max, total_stores
 
 
-def _handle_get_products(event: dict[str, Any], ddb) -> dict[str, Any]:
+def _handle_get_products(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
     params = event.get("queryStringParameters") or {}
     q = (params.get("q") or "").strip().lower()
     category = params.get("category") or ""
     status_filter = params.get("status") or ""
     sort_by = params.get("sort") or "stock_desc"
 
-    products, unrecognized_units, total_stores = _load_products_catalog(ddb)
+    tables = _catalog_tables(ddb)
+    stock_items, sku_items, store_items = tables
+    products, unrecognized_units, total_stores = _load_products_catalog(ddb, tables, _plan_skus(ddb, store_items))
 
     filtered = []
     for p in products:
@@ -313,6 +390,9 @@ def _handle_get_products(event: dict[str, Any], ddb) -> dict[str, Any]:
             "stores_total": total_stores,
             "flag_threshold": MILK_FLAG_THRESHOLD,
             "displays": _display_statuses(ddb, _stores_for(ddb, params)),
+            # when the numbers were read, and the frame they were read from (with each product's boxes)
+            "as_of": max((str(r.get("capture_timestamp") or "") for r in stock_items), default="") or None,
+            "frames": _latest_frames(s3, stock_items, {s["sku_id"]: s for s in sku_items}),
         },
         event,
     )
@@ -661,40 +741,108 @@ def _handle_presigned_upload(event: dict[str, Any], user: dict[str, Any], s3) ->
     )
 
 
-def _handle_export_csv(kind: str, event: dict[str, Any], ddb) -> dict[str, Any]:
+EXPORT_MAX_DAYS = 7  # the ingest keeps a capture for 7 days (CAPTURE_TTL_DAYS), so a longer range has nothing more
+EXPORT_LINK_SECONDS = 600
+# kind -> (the capture attribute that holds its lines, the CSV columns)
+EXPORT_SOURCES = {"cv-output": ("rows_json", CV_OUTPUT_COLUMNS), "capture-log": ("log_json", CAPTURE_LOG_COLUMNS)}
+
+
+def _export_day(value: str) -> datetime | None:
+    """A real day written exactly as YYYY-MM-DD, or None."""
+    try:
+        day = datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return day if day.strftime("%Y-%m-%d") == value else None
+
+
+def _handle_export_csv(kind: str, event: dict[str, Any], s3, ddb) -> dict[str, Any]:
+    """The CV Output or the capture log as CSV, for the ICT days `from`..`to` (both included; `date` is one day).
+
+    With `link=1` the file goes to S3 and the answer is a download link: an API answer over 6 MB is refused by
+    Lambda, and a week of CV Output is larger than that. Without dates every capture is read, as before.
+    """
     params = event.get("queryStringParameters") or {}
     camera = params.get("camera") or ""
-    date_prefix = params.get("date") or ""  # YYYY-MM-DD
+    first = params.get("from") or params.get("to") or params.get("date") or ""
+    last = params.get("to") or params.get("from") or params.get("date") or ""
+    field, columns = EXPORT_SOURCES[kind]
 
-    captures = _scan_all(ddb.Table(CAPTURES_TABLE))
+    # only the attributes the file needs: whole items (boxes, detections) are several times larger and slower to read
+    scan: dict[str, Any] = {"ProjectionExpression": f"camera_id, capture_timestamp, {field}"}
+    if first:
+        first_day, last_day = _export_day(first), _export_day(last)
+        if first_day is None or last_day is None:
+            return _json_response(400, {"error": "INVALID_DATE", "message": "Days are written YYYY-MM-DD."}, event)
+        if first_day > last_day:
+            return _json_response(400, {"error": "INVALID_RANGE", "message": "from is after to."}, event)
+        if (last_day - first_day).days + 1 > EXPORT_MAX_DAYS:
+            return _json_response(
+                400,
+                {
+                    "error": "RANGE_TOO_LONG",
+                    "max_days": EXPORT_MAX_DAYS,
+                    "message": f"At most {EXPORT_MAX_DAYS} days per file.",
+                },
+                event,
+            )
+        # capture_timestamp is ISO in UTC+7, so the days compare as text
+        day_after = (last_day + timedelta(days=1)).strftime("%Y-%m-%d")
+        scan["FilterExpression"] = Attr("capture_timestamp").gte(first) & Attr("capture_timestamp").lt(day_after)
+
+    captures = _scan_all(ddb.Table(CAPTURES_TABLE), **scan)
     if camera:
         captures = [c for c in captures if c.get("camera_id") == camera]
-    if date_prefix:
-        captures = [c for c in captures if str(c.get("capture_timestamp", "")).startswith(date_prefix)]
     captures.sort(key=lambda c: str(c.get("capture_timestamp", "")))
 
-    if kind == "capture-log":
-        logs = [json.loads(c["log_json"]) for c in captures if c.get("log_json")]
-        csv_text = to_csv(logs, CAPTURE_LOG_COLUMNS, bom=True)
+    # one capture at a time: a list of every row of a week would not fit in the Lambda's memory
+    parts = [to_csv([], columns, bom=True)]
+    rows = 0
+    for capture in captures:
+        if not capture.get(field):
+            continue
+        loaded = json.loads(capture[field])
+        records = loaded if isinstance(loaded, list) else [loaded]
+        rows += len(records)
+        parts.append(csv_rows(records, columns))
+    csv_text = "".join(parts)
+
+    span = "all" if not first else first if first == last else f"{first}_{last}"
+    filename = f"{kind}_{span}.csv"
+    if (params.get("link") or "") != "1":
         return _json_response(
             200,
             csv_text,
             event,
             content_type="text/csv; charset=utf-8",
-            extra_headers={"Content-Disposition": 'attachment; filename="capture-log.csv"'},
+            extra_headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
-    all_rows: list[dict[str, Any]] = []
-    for c in captures:
-        if c.get("rows_json"):
-            all_rows.extend(json.loads(c["rows_json"]))
-    csv_text = to_csv(all_rows, CV_OUTPUT_COLUMNS, bom=True)
+    body = csv_text.encode("utf-8")
+    key = f"exports/{kind}/{uuid.uuid4().hex}/{filename}"
+    s3.put_object(Bucket=ANALYTICS_BUCKET, Key=key, Body=body, ContentType="text/csv; charset=utf-8")
+    url = s3.generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": ANALYTICS_BUCKET,
+            "Key": key,
+            "ResponseContentDisposition": f'attachment; filename="{filename}"',
+            "ResponseContentType": "text/csv; charset=utf-8",
+        },
+        ExpiresIn=EXPORT_LINK_SECONDS,
+    )
     return _json_response(
         200,
-        csv_text,
+        {
+            "url": url,
+            "filename": filename,
+            "rows": rows,
+            "bytes": len(body),
+            "from": first or None,
+            "to": last or None,
+            "expires_in": EXPORT_LINK_SECONDS,
+        },
         event,
-        content_type="text/csv; charset=utf-8",
-        extra_headers={"Content-Disposition": 'attachment; filename="cv-output.csv"'},
     )
 
 
@@ -825,6 +973,8 @@ def _is_scoring(audit: dict[str, Any]) -> bool:
 
 def _purpose(audit: dict[str, Any]) -> str:
     """The audit's purpose; an old audit without one is judged by its id."""
+    if str(audit.get("audit_id", "")).startswith("CMP-"):
+        return "compare"
     return audit.get("purpose") or ("scoring" if _is_scoring(audit) else "training")
 
 
@@ -861,7 +1011,7 @@ def _done_audits(ddb, stores: list[dict[str, Any]], days: int) -> list[dict[str,
     for store in stores:
         for a in _scoring_audits_of(ddb, store["store_id"], first_day, last_day):
             if a.get("status") == "done" and _is_scoring(a) and str(a.get("capture_timestamp", "")) >= since:
-                out.append(_audit_view(a))
+                out.append(_scored_view(a))
     return out
 
 
@@ -1135,7 +1285,9 @@ def _find_event(ddb, store_id: str, event_key: str) -> dict[str, Any] | None:
 
 
 def _handle_shelf_event_photos(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
-    """Short-lived links to an event's two photos; null for a photo that was never kept or has expired."""
+    """Short-lived links to an event's two photos; null for a photo that was never kept or has expired. With
+    them the boxes of the event's product in each photo ([x, y, width, height]); [] when it was not in view, and
+    for events written before boxes were kept."""
     params = event.get("queryStringParameters") or {}
     found = _find_event(ddb, params.get("store_id") or "", params.get("event_key") or "")
     if not found:
@@ -1146,6 +1298,7 @@ def _handle_shelf_event_photos(event: dict[str, Any], s3, ddb) -> dict[str, Any]
         urls[f"{name}_url"] = None
         if key and _object_exists(s3, key):
             urls[f"{name}_url"] = _presign_frame(s3, key, ANALYTICS_BUCKET)
+        urls[f"{name}_boxes"] = found.get(f"boxes_{name}") or []
     return _json_response(200, urls, event)
 
 
@@ -1387,13 +1540,29 @@ def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
 # --- Model page (spec docs/superpowers/specs/2026-11-23-model-quality-page-design.md) -------------------------
 
 
-def _audit_view(item: dict[str, Any]) -> dict[str, Any]:
+def _whole_audit(item: dict[str, Any]) -> dict[str, Any]:
+    """The audit as stored, its JSON fields read. On a frame that shows two releases, each box still says which
+    release drew it: this never leaves the backend (see _audit_view and _scored_view)."""
     out = {k: v for k, v in item.items() if not k.endswith("_json")}
     out["purpose"] = _purpose(item)
     out["ai_boxes"] = json.loads(item.get("ai_boxes_json") or "[]")
     out["verdicts"] = json.loads(item.get("verdicts_json") or "[]")
     out["missed"] = json.loads(item.get("missed_json") or "[]")
     return out
+
+
+def _audit_view(item: dict[str, Any]) -> dict[str, Any]:
+    """The audit as the browser gets it: no box says which release drew it."""
+    out = _whole_audit(item)
+    out["ai_boxes"] = compare.public_boxes(out["ai_boxes"])
+    return out
+
+
+def _scored_view(item: dict[str, Any]) -> dict[str, Any]:
+    """The audit as the live release is scored on it. A frame that shows two releases is split first, so the
+    live release is held to its own boxes and names, and a real unit only the candidate found is one the live
+    release missed."""
+    return compare.split_audit(_whole_audit(item))[0]
 
 
 def _find_audit(ddb, audit_id: str) -> dict[str, Any] | None:
@@ -1663,7 +1832,7 @@ def _handle_model_summary(event: dict[str, Any], ddb) -> dict[str, Any]:
         v = a.get("model_version") or "unknown"
         latest[v] = max(latest.get(v, ""), str(a.get("capture_timestamp", "")))
     in_version = [a for a in scoring if version == "all" or (a.get("model_version") or "unknown") == version]
-    chosen = [_audit_view(a) for a in in_version if a.get("status") == "done"]
+    chosen = [_scored_view(a) for a in in_version if a.get("status") == "done"]
     health = [h for h in _scan_all(ddb.Table(MODEL_HEALTH_TABLE)) if _hour_within_days(str(h.get("hour", "")), days)]
     processing = [
         float(h["processing_ms_median"])
@@ -1682,6 +1851,8 @@ def _handle_model_summary(event: dict[str, Any], ddb) -> dict[str, Any]:
             "old_rule_frames": old_rule_frames,
             "model_versions": sorted(latest, key=lambda v: latest[v], reverse=True),
             "range": {"days": days, "model_version": version},
+            # model label -> product name, also for labels whose own row no longer shows in the product list
+            "sku_names": _sku_choices(ddb),
         },
         event,
     )
@@ -1697,11 +1868,136 @@ def _handle_model_health(event: dict[str, Any], ddb) -> dict[str, Any]:
     return _json_response(200, {"items": items}, event)
 
 
+def _run_audits(ddb, camera_id: str, version: dict[str, Any]) -> list[dict[str, Any]]:
+    """The scoring and comparison frames of one camera from the day a release's parallel run started, read by
+    key (ids are AUD-/CMP-<camera>-<YYYYMMDD>-…). The audits table keeps every frame for good and this is asked
+    for by every open Model page, so it is never scanned here."""
+    newest = (
+        ddb.Table(CAPTURES_TABLE)
+        .query(KeyConditionExpression=Key("camera_id").eq(camera_id), ScanIndexForward=False, Limit=1)
+        .get("Items", [])
+    )
+    if not newest:
+        return []
+    store = Key("store_id").eq(newest[0]["store_id"])
+    since = str(version.get("parallel_started_at") or version.get("created_at") or "")[:10].replace("-", "")
+    table = ddb.Table(AUDITS_TABLE)
+    items: list[dict[str, Any]] = []
+    for kind in ("AUD", "CMP"):
+        low, high = f"{kind}-{camera_id}-{since}", f"{kind}-{camera_id}-~"
+        items.extend(_query_all(table, KeyConditionExpression=store & Key("audit_id").between(low, high)))
+    return items
+
+
+def _candidate_report(ddb, camera_id: str, version: dict[str, Any]) -> dict[str, Any]:
+    """How a candidate stands against the live release, from the frames people have labelled that show both."""
+    version_id = version["version_id"]
+    audits = [
+        _whole_audit(a)
+        for a in _run_audits(ddb, camera_id, version)
+        if a.get("candidate_version") == version_id and a.get("camera_id") == camera_id
+    ]
+    counted = compare.tally(audits, version_id)
+    criteria = version.get("criteria")
+    return {
+        "version": version_id,
+        "status": version.get("status"),
+        "tally": counted,
+        "verdict": compare.verdict(counted, criteria),
+        "criteria": criteria,
+    }
+
+
+def _handle_model_versions(event: dict[str, Any], ddb) -> dict[str, Any]:
+    """Per camera: the live release, the one before it, the candidate and how its parallel run stands, the request
+    in hand, and every release there has been (newest first). No box and no frame is in this answer."""
+    wanted = (event.get("queryStringParameters") or {}).get("camera_id")
+    by_camera: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    for row in _scan_all(ddb.Table(MODEL_VERSIONS_TABLE)):
+        by_camera[row["camera_id"]][row["version_id"]] = row
+    cameras = []
+    for camera_id in sorted(by_camera):
+        if wanted and camera_id != wanted:
+            continue
+        rows = by_camera[camera_id]
+        state = {k: v for k, v in rows.get(model_versions.STATE_ID, {}).items() if k not in ("camera_id", "version_id")}
+        versions = sorted(
+            (r for version_id, r in rows.items() if version_id != model_versions.STATE_ID),
+            key=lambda r: (str(r.get("created_at", "")), r["version_id"]),
+            reverse=True,
+        )
+        candidate = rows.get(state.get("candidate") or "")
+        cameras.append(
+            {
+                "camera_id": camera_id,
+                "state": state,
+                "versions": versions,
+                "candidate": _candidate_report(ddb, camera_id, candidate) if candidate else None,
+            }
+        )
+    return _json_response(200, {"cameras": cameras}, event)
+
+
+def _handle_model_version_request(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """A team admin asks for a candidate to be put live or discarded, or for a roll-back. The request is written on
+    the camera's state row; the job runner on the counting machine carries it out and writes last_result. Whether
+    it may be asked is model_versions.can's call, and one request is in hand at a time."""
+    denied = _require_groups(user, ADMIN_GROUPS, event)
+    if denied:
+        return denied
+    body = _parse_body(event)
+    camera_id, action, version_id = body.get("camera_id"), body.get("action"), body.get("version_id")
+    if action not in model_versions.ACTIONS:
+        return _json_response(400, {"error": "UNKNOWN_ACTION", "message": f"Unknown action: {action}."}, event)
+    table = ddb.Table(MODEL_VERSIONS_TABLE)
+    key = {"camera_id": str(camera_id or ""), "version_id": model_versions.STATE_ID}
+    state = from_dynamodb(table.get_item(Key=key).get("Item")) if camera_id else None
+    if not state:
+        return _json_response(404, {"error": "NOT_FOUND", "message": "No model versions for this camera."}, event)
+    version, verdict_state = None, None
+    if action != "rollback":
+        found = table.get_item(Key={"camera_id": camera_id, "version_id": str(version_id or "")}) if version_id else {}
+        version = from_dynamodb(found.get("Item"))
+        if not version:
+            return _json_response(404, {"error": "NOT_FOUND", "message": "No such version on this camera."}, event)
+        if action == "put_live":
+            verdict_state = _candidate_report(ddb, camera_id, version)["verdict"]["state"]
+    reason = model_versions.can(action, state, version, verdict_state)
+    if reason:
+        return _json_response(409, {"error": "NOT_ALLOWED", "message": reason}, event)
+    now = datetime.now(ICT)
+    request = {
+        "id": f"REQ-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}",
+        "action": action,
+        **({"version_id": version_id} if action != "rollback" else {}),
+        "by": user["email"],
+        "at": now.isoformat(timespec="seconds"),
+    }
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression="SET #r = :r",
+            # no request yet, or the runner has answered the one that is there
+            ConditionExpression="attribute_not_exists(#r) OR attribute_type(#r, :null) OR #l.#rid = #r.#id",
+            ExpressionAttributeNames={"#r": "request", "#l": "last_result", "#rid": "request_id", "#id": "id"},
+            ExpressionAttributeValues={":r": request, ":null": "NULL"},
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        return _json_response(409, {"error": "NOT_ALLOWED", "message": "Another request is still running."}, event)
+    return _json_response(202, {"request": request}, event)
+
+
 def _route_model(method: str, route_path: str, event: dict[str, Any], user: dict[str, Any], s3, ddb):
     if method == "GET" and route_path == "/model/summary":
         return _handle_model_summary(event, ddb)
     if method == "GET" and route_path == "/model/health":
         return _handle_model_health(event, ddb)
+    if method == "GET" and route_path == "/model/versions":
+        return _handle_model_versions(event, ddb)
+    if method == "POST" and route_path == "/model/versions/request":
+        return _handle_model_version_request(event, user, ddb)
     parts = route_path.strip("/").split("/")  # model, audits, <id>, skip
     if parts[:2] == ["model", "audits"]:
         if len(parts) == 2 and method == "GET":
@@ -1772,7 +2068,7 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             return _route_model(method, route_path, event, user, s3, ddb)
 
         if method == "GET" and route_path == "/products":
-            return _handle_get_products(event, ddb)
+            return _handle_get_products(event, s3, ddb)
 
         if method == "GET" and route_path.startswith("/products/"):
             sku_param = route_path[len("/products/") :]
@@ -1828,10 +2124,10 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             return _handle_seed_initial_data(event, ddb)
 
         if method == "GET" and route_path == "/exports/cv-output.csv":
-            return _handle_export_csv("cv-output", event, ddb)
+            return _handle_export_csv("cv-output", event, s3, ddb)
 
         if method == "GET" and route_path == "/exports/capture-log.csv":
-            return _handle_export_csv("capture-log", event, ddb)
+            return _handle_export_csv("capture-log", event, s3, ddb)
 
         if method == "GET" and route_path == "/kpi":
             return _handle_kpi(event, ddb)

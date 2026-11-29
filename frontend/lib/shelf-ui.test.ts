@@ -134,12 +134,12 @@ test("alert accuracy says how many were right, and the unsure ones apart", () =>
 
 test("alert accuracy below 10 says not enough samples, and asks only those who can confirm", () => {
   const blocked = { value: null, blocked_reason: "few_verified" as const, n: 3, unsure: 0 };
-  assert.equal(alertAccuracyText(blocked, true), "Not enough samples (n = 3) · confirm 7 more alerts to see how often they are right");
-  assert.equal(alertAccuracyText(blocked, false), "Not enough samples (n = 3)");
-  assert.equal(alertAccuracyText(blocked), "Not enough samples (n = 3)");
+  assert.equal(alertAccuracyText(blocked, true), "Too few confirmed alerts to rate them (3 so far) · confirm 7 more alerts to see how often they are right");
+  assert.equal(alertAccuracyText(blocked, false), "Too few confirmed alerts to rate them (3 so far)");
+  assert.equal(alertAccuracyText(blocked), "Too few confirmed alerts to rate them (3 so far)");
   assert.equal(
     alertAccuracyText({ value: null, blocked_reason: "few_verified", n: 9, unsure: 2 }, true),
-    "Not enough samples (n = 9) · confirm 1 more alert to see how often they are right (2 unsure)"
+    "Too few confirmed alerts to rate them (9 so far) · confirm 1 more alert to see how often they are right (2 unsure)"
   );
   assert.equal(alertAccuracyText(undefined), null);
 });
@@ -164,4 +164,33 @@ test("the restock card says over how many days with checks its rate is", () => {
   );
   assert.equal(restockDefinition(1, 1), "Units restocked today, against yesterday.");
   assert.equal(restockDefinition(14, undefined), "Units restocked per day, against the 14 days before.");
+});
+
+// --- folding repeated events (plan 2026-11-27-website-optimization-batch2, Task 6) ---
+import { earlierText, foldEvents } from "./shelf-ui.ts";
+
+test("repeated events of one product fold into the newest; another type in between keeps them apart", () => {
+  const e = (sku_id: string, type: string, at: string) => ({ store_id: "S1", sku_id, type, at });
+  const items = [
+    e("Cheese", "LOW_STOCK", "5"),
+    e("Original", "LOW_STOCK", "4"),
+    e("Cheese", "LOW_STOCK", "3"),
+    e("Cheese", "RESTOCKED", "2"),
+    e("Cheese", "LOW_STOCK", "1"),
+  ];
+  const folds = foldEvents(items);
+  assert.deepEqual(
+    folds.map((f) => [f.head.sku_id, f.head.at, f.earlier.map((x) => x.at)]),
+    [
+      ["Cheese", "5", ["3"]],
+      ["Original", "4", []],
+      ["Cheese", "2", []],
+      ["Cheese", "1", []],
+    ]
+  );
+  assert.deepEqual(foldEvents([]), []);
+  // the same product and type in another store is another row
+  assert.equal(foldEvents([e("A", "OOS", "2"), { ...e("A", "OOS", "1"), store_id: "S2" }]).length, 2);
+  assert.equal(earlierText(0), null);
+  assert.equal(earlierText(3), "+3 earlier");
 });

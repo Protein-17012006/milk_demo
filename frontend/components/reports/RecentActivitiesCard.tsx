@@ -3,8 +3,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { ApiEventPhotos, ApiShelfEvent, ApiShelfEventsResponse, ShelfEventType, ShelfVerdict } from "@/lib/api";
+import { focusRegion, type Box } from "@/lib/frame-geometry";
 import { BADGE_COLORS, badgePillText } from "@/lib/reliability-ui";
-import { eventLabel, eventText, gapText, oosDurationText, timeAgo } from "@/lib/shelf-ui";
+import { earlierText, eventLabel, eventText, foldEvents, gapText, oosDurationText, timeAgo, type EventFold } from "@/lib/shelf-ui";
 
 export type ActivityKind = "all" | "alerts" | "restocked";
 
@@ -23,6 +24,9 @@ interface RecentActivitiesCardProps {
   canVerify: boolean;
   loadPhotos: ((storeId: string, eventKey: string) => Promise<ApiEventPhotos>) | null;
   saveVerdict: ((storeId: string, eventKey: string, verdict: ShelfVerdict) => Promise<unknown>) | null;
+  /** Told the first page of the "All" filter when it arrives (and whether older events exist), for the team's
+   * count of events still to confirm. */
+  onFirstPage?: (items: ApiShelfEvent[], hasMore: boolean) => void;
 }
 
 const VERDICTS: { id: ShelfVerdict; label: string; active: string }[] = [
@@ -74,11 +78,6 @@ function EventRow({ item, now, actions }: { item: ApiShelfEvent; now: Date; acti
             {badgePillText(item.badge)}
           </span>
         )}
-        {item.uncertain && (
-          <span data-uncertain className="shrink-0 text-[11px] font-medium italic text-[#DC2626]">
-            uncertain
-          </span>
-        )}
       </div>
       <span className="text-[12px] leading-[16px] text-[#6B7280]">{item.store_name}</span>
       <span className="text-[12px] font-medium leading-[16px] text-[#374151]">
@@ -118,17 +117,107 @@ function EventRow({ item, now, actions }: { item: ApiShelfEvent; now: Date; acti
   );
 }
 
-function PhotoSlot({ title, url }: { title: string; url: string | null | undefined }) {
+/** One row for a run of repeats: the newest event, and on request the earlier ones it stands for. */
+function EventFoldRow({ fold, now, actions }: { fold: EventFold<ApiShelfEvent>; now: Date; actions: RowActions }) {
+  const [open, setOpen] = useState(false);
+  const more = earlierText(fold.earlier.length);
+  return (
+    <div data-event-fold>
+      <EventRow item={fold.head} now={now} actions={actions} />
+      {more && (
+        <button
+          type="button"
+          data-event-earlier
+          aria-expanded={open}
+          title="The same change of this product, earlier on"
+          onClick={() => setOpen((o) => !o)}
+          className="mb-[8px] rounded-full bg-[#F3F4F6] px-[10px] py-[2px] text-[11px] font-medium text-[#374151] hover:bg-[#E5E7EB] cursor-pointer"
+        >
+          {open ? "Hide earlier" : more}
+        </button>
+      )}
+      {open && (
+        <div className="mb-[8px] ml-[10px] divide-y divide-[#EFF0F6] border-l-2 border-[#EFF0F6] pl-[10px]">
+          {fold.earlier.map((item) => (
+            <EventRow key={`${item.store_id}|${item.event_key}`} item={item} now={now} actions={actions} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface PhotoSlotProps {
+  title: string;
+  url: string | null | undefined;
+  /** The event's product in this photo. */
+  boxes: Box[];
+  /** The product's boxes in both photos: where the two photos zoom, so they show the same part of the shelf. */
+  focus: Box[];
+  onOpen: (url: string) => void;
+}
+
+function PhotoSlot({ title, url, boxes, focus, onOpen }: PhotoSlotProps) {
+  // the frame's real size, learnt from the image: the zoom needs it
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const region = size && focus.length > 0 ? focusRegion(focus, size.w, size.h) : null;
   return (
     <figure className="flex flex-1 flex-col gap-[6px]">
       <figcaption className="text-[12px] font-semibold text-[#374151]">{title}</figcaption>
       {url ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed link, not a static asset
-        <img src={url} alt={title} className="w-full rounded-[10px] border border-[#EFF0F6] object-contain" />
+        <button
+          type="button"
+          data-photo-open
+          title="Open the whole photo large"
+          onClick={() => onOpen(url)}
+          className="cursor-zoom-in overflow-hidden rounded-[10px] border border-[#EFF0F6] hover:border-[#D1D5DB]"
+        >
+          {region && size ? (
+            <svg
+              data-photo-zoomed
+              viewBox={`${region.x} ${region.y} ${region.w} ${region.h}`}
+              preserveAspectRatio="xMidYMid meet"
+              className="block w-full"
+              role="img"
+              aria-label={`${title}: the product's part of the shelf`}
+            >
+              <image href={url} x={0} y={0} width={size.w} height={size.h} />
+              {boxes.map(([x, y, w, h], i) => (
+                <rect
+                  key={`${i}-${x}-${y}`}
+                  data-box
+                  x={x}
+                  y={y}
+                  width={w}
+                  height={h}
+                  fill="none"
+                  stroke="#FF4000"
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+            </svg>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed link, not a static asset
+            <img
+              src={url}
+              alt={title}
+              className="w-full object-contain"
+              onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+            />
+          )}
+        </button>
       ) : (
         <div className="flex aspect-video items-center justify-center rounded-[10px] border border-dashed border-[#E5E7EB] px-2 text-center text-[12px] text-[#9CA3AF]">
           {url === undefined ? "Loading..." : "Photo no longer kept"}
         </div>
+      )}
+      {url && focus.length > 0 && (
+        <p data-photo-boxes className="text-[11.5px] leading-[1.4] text-[#6B7280]">
+          {boxes.length === 0
+            ? "None of this product in view"
+            : `${boxes.length} ${boxes.length === 1 ? "box" : "boxes"} of this product`}
+        </p>
       )}
     </figure>
   );
@@ -136,6 +225,20 @@ function PhotoSlot({ title, url }: { title: string; url: string | null | undefin
 
 function PhotosDialog({ item, photos, onClose }: { item: ApiShelfEvent; photos: ApiEventPhotos | null | undefined; onClose: () => void }) {
   // photos === null: the links could not be loaded, shown as not kept
+  const [large, setLarge] = useState<string | null>(null); // the photo opened large, over the dialog
+  // Events written since boxes are kept: both photos zoom on the product's part of the shelf. Older ones show whole.
+  const before = photos?.before_boxes ?? [];
+  const after = photos?.after_boxes ?? [];
+  const focus = [...before, ...after];
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (large) setLarge(null);
+      else onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [large, onClose]);
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
       <div
@@ -159,16 +262,32 @@ function PhotosDialog({ item, photos, onClose }: { item: ApiShelfEvent; photos: 
           </button>
         </div>
         <div className="flex flex-col gap-4 sm:flex-row">
-          <PhotoSlot title="Before" url={photos === null ? null : photos?.before_url} />
-          <PhotoSlot title="At the event" url={photos === null ? null : photos?.after_url} />
+          <PhotoSlot title="Before" url={photos === null ? null : photos?.before_url} boxes={before} focus={focus} onOpen={setLarge} />
+          <PhotoSlot title="At the event" url={photos === null ? null : photos?.after_url} boxes={after} focus={focus} onOpen={setLarge} />
         </div>
       </div>
+      {large && (
+        <div
+          data-photo-large
+          role="dialog"
+          aria-modal="true"
+          aria-label="Photo"
+          className="fixed inset-0 z-[70] flex cursor-zoom-out items-center justify-center bg-black/85 p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLarge(null);
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived signed link, not a static asset */}
+          <img src={large} alt="" className="max-h-full max-w-full object-contain" />
+        </div>
+      )}
     </div>
   );
 }
 
 /** Shelf events of the Dashboard filters, newest first: out of stock, low stock, depleted, restocked. */
-export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLine, accuracyByType, canVerify, loadPhotos, saveVerdict }: RecentActivitiesCardProps) {
+export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLine, accuracyByType, canVerify, loadPhotos, saveVerdict, onFirstPage }: RecentActivitiesCardProps) {
   const [kind, setKind] = useState<ActivityKind>("all");
   const [items, setItems] = useState<ApiShelfEvent[] | null>(null);
   const [allOpen, setAllOpen] = useState(false);
@@ -216,7 +335,9 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
     let cancelled = false;
     load(kind)
       .then((res) => {
-        if (!cancelled) setItems(res.items);
+        if (cancelled) return;
+        setItems(res.items);
+        if (kind === "all") onFirstPage?.(res.items, res.next_cursor !== null);
       })
       .catch(() => {
         if (!cancelled) setItems(null);
@@ -224,7 +345,7 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
     return () => {
       cancelled = true;
     };
-  }, [load, kind, reloadKey]);
+  }, [load, kind, reloadKey, onFirstPage]);
 
   const loadMore = async (from?: string) => {
     if (!load) return;
@@ -236,7 +357,7 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
   const empty = blockedText ?? (kind === "all" ? "No shelf activity in this period." : "No matching shelf activity in this period.");
 
   return (
-    <div className="flex h-[440px] flex-col overflow-hidden rounded-[18px] border border-[#EFF0F6] bg-white">
+    <div id="recent-shelf-activities" className="flex h-[440px] scroll-mt-4 flex-col overflow-hidden rounded-[18px] border border-[#EFF0F6] bg-white">
       <div className="shrink-0 border-b border-[#EFF0F6] px-[20px] pt-[14px] pb-[12px]">
         <h2 className="text-[18px] font-semibold leading-[1.3] text-[#111827]">Recent Shelf Activities</h2>
         <p className="mt-[2px] text-[11.5px] leading-[1.4] text-[#9CA3AF]">
@@ -274,12 +395,12 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
       <div data-shelf-events className="flex-1 overflow-y-auto px-[20px] py-[6px]">
         {!items || items.length === 0 ? (
           <div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-[#9CA3AF]">
-            {items === null && !blockedText ? "Sign in with an approved account to see shelf activity." : empty}
+            {items === null && !blockedText ? "Shelf activity appears once your account is approved." : empty}
           </div>
         ) : (
           <div className="divide-y divide-[#EFF0F6]">
-            {items.map((item) => (
-              <EventRow key={idOf(item)} item={item} now={now} actions={actions} />
+            {foldEvents(items).map((fold) => (
+              <EventFoldRow key={idOf(fold.head)} fold={fold} now={now} actions={actions} />
             ))}
           </div>
         )}
@@ -333,7 +454,7 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
               {all.length === 0 ? (
                 <p className="py-6 text-center text-[13px] text-[#6B7280]">{empty}</p>
               ) : (
-                all.map((item) => <EventRow key={idOf(item)} item={item} now={now} actions={actions} />)
+                foldEvents(all).map((fold) => <EventFoldRow key={idOf(fold.head)} fold={fold} now={now} actions={actions} />)
               )}
             </div>
             {cursor && (

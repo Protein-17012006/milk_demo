@@ -293,3 +293,39 @@ def test_the_pipeline_drops_th_duplicates_before_the_database():
 def test_the_pipeline_keeps_every_box_with_the_rule_off():
     pipe, _ = _pipeline_with_fakes(ACROSS, "detector")
     assert len(pipe.detect(FRAME)) == 3
+
+
+def test_th_settings_read_the_mapping_not_the_process(monkeypatch):
+    monkeypatch.setenv("MILK_LONG_TH_CONFIRM", "database")
+    monkeypatch.setenv("MILK_LONG_TH_OVERLAP", "0")
+    env = {"MILK_LONG_TH_CONFIRM": "detector", "MILK_LONG_TH_OVERLAP": "0.5", "MILK_LONG_TILE": "1280"}
+    assert _th_confirm(env) == "detector"
+    assert _th_overlap(env) == 0.5
+    assert _settings(env) == (1280, False)
+
+
+def test_adapters_read_the_process_environment_in_one_place_only():
+    # A candidate release is loaded beside the live one: an adapter that still read os.environ somewhere would
+    # quietly give the candidate the live release's setting.
+    import milk
+
+    for name in ("long_adapter.py", "slide_adapter.py"):
+        source = (Path(milk.__file__).parent / name).read_text(encoding="utf-8")
+        assert source.count("os.environ") == 1, name
+
+
+def test_a_release_cannot_borrow_the_recognition_code_another_release_loaded(tmp_path):
+    # Python keeps one cv_output module per process: a candidate whose MILK_LONG_DIR is another folder would run the
+    # live release's code and read exactly like it. It must stop with a reason instead.
+    import types
+
+    from milk.long_adapter import require_own_code
+
+    live_dir, candidate_dir = tmp_path / "carton_recognition", tmp_path / "carton_recognition_v2"
+    live_dir.mkdir()
+    candidate_dir.mkdir()
+    loaded = types.ModuleType("cv_output")
+    loaded.__file__ = str(live_dir / "cv_output.py")
+    require_own_code(loaded, live_dir)
+    with pytest.raises(RuntimeError, match="carton_recognition_v2"):
+        require_own_code(loaded, candidate_dir)

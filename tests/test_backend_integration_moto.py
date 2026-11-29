@@ -63,6 +63,7 @@ def _create_mock_infra(region: str = "ap-southeast-1"):
         ("test-model-health", "camera_id", "hour"),
         ("test-shelf", "store_id", "key"),
         ("test-shelf-events", "store_id", "event_key"),
+        ("test-model-versions", "camera_id", "version_id"),
     ]
     for name, pk, sk in tables:
         key_schema = [{"AttributeName": pk, "KeyType": "HASH"}]
@@ -103,6 +104,7 @@ def _backend(monkeypatch: pytest.MonkeyPatch):
         "MODEL_HEALTH_TABLE": "test-model-health",
         "SHELF_TABLE": "test-shelf",
         "SHELF_EVENTS_TABLE": "test-shelf-events",
+        "MODEL_VERSIONS_TABLE": "test-model-versions",
         "ANALYTICS_BUCKET": "test-analytics-bucket",
         "HUB_BUCKET": "test-hub-bucket",
     }
@@ -2081,7 +2083,7 @@ def test_photos_route_gives_null_for_a_missing_photo(monkeypatch: pytest.MonkeyP
     _put_event(no_photo)
     query = {"store_id": "DEMO-S01", "event_key": no_photo}
     body = _call(api, "GET", "/v1/shelf-events/photos", groups="datagent", query=query)[1]
-    assert body == {"before_url": None, "after_url": None}
+    assert body == {"before_url": None, "after_url": None, "before_boxes": [], "after_boxes": []}
     query = {"store_id": "DEMO-S01", "event_key": "20261121-1500#nothing#OOS"}
     assert _call(api, "GET", "/v1/shelf-events/photos", groups="datagent", query=query)[0] == 404
 
@@ -2367,3 +2369,702 @@ def test_a_review_frame_is_labelled_but_never_scored(monkeypatch: pytest.MonkeyP
     status, saved = _call(api, "PUT", f"/v1/model/audits/{review_id}", body=chosen)
     assert status == 200 and saved["status"] == "done" and saved["ai_boxes"][0]["needs_flavour"] is True
     assert _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1]["n_audits"] == 0
+
+
+# --- Export by date range, answered with a download link (plan 2026-11-26-website-optimization-batch1, Task 1) ---
+
+
+def _put_capture(day: str, hhmmss: str, units: int, camera_id: str = "CAM-S01-A") -> str:
+    """One capture straight into the table, so the test picks its day."""
+    capture_id = f"CAP-S01-{day.replace('-', '')}-{hhmmss.replace(':', '')}"
+    ts = f"{day}T{hhmmss}+07:00"
+    row = {col: "" for col in common.CV_OUTPUT_COLUMNS} | {
+        "reading_id": f"RD-{capture_id}",
+        "capture_id": capture_id,
+        "store_id": "DEMO-S01",
+        "camera_id": camera_id,
+        "capture_timestamp": ts,
+        "sku_id": CHEESE,
+        "sku_name": "Sữa, có dấu phẩy",
+        "unit_count": units,
+    }
+    log = {col: "" for col in common.CAPTURE_LOG_COLUMNS} | {"capture_id": capture_id, "capture_timestamp": ts}
+    _table("test-captures").put_item(
+        Item={
+            "camera_id": camera_id,
+            "capture_id": capture_id,
+            "capture_timestamp": ts,
+            "rows_json": json.dumps([row], ensure_ascii=False),
+            "log_json": json.dumps(log, ensure_ascii=False),
+            "detections_json": "x" * 1000,
+        }
+    )
+    return capture_id
+
+
+def _export(api, kind="cv-output", **query):
+    return api.lambda_handler(_auth_event("GET", f"/v1/exports/{kind}.csv", groups="datagent", query=query))
+
+
+def test_csv_rows_matches_to_csv():
+    cols = ["a", "b"]
+    recs = [{"a": "Sữa, tươi", "b": None}, {"a": 1, "b": True}]
+    assert "\ufeff" + "a,b\n" + common.csv_rows(recs, cols) == common.to_csv(recs, cols)
+    assert common.csv_rows([], cols) == ""
+
+
+@mock_aws
+def test_export_date_range_keeps_only_those_days(monkeypatch):
+    api, _ = _backend(monkeypatch)
+    for day in ("2026-11-23", "2026-11-24", "2026-11-25"):
+        _put_capture(day, "10:00:00", 2)
+    body = _export(api, **{"from": "2026-11-24", "to": "2026-11-25"})["body"]
+    lines = body.lstrip("\ufeff").splitlines()
+    assert lines[0].split(",") == common.CV_OUTPUT_COLUMNS
+    assert len(lines) == 3 and "20261123" not in body
+    assert len(_export(api)["body"].splitlines()) == 4  # no dates: everything, as before
+    assert len(_export(api, date="2026-11-23")["body"].splitlines()) == 2  # the old single-day parameter
+    assert len(_export(api, to="2026-11-25")["body"].splitlines()) == 2  # one end given: that day only
+
+
+@mock_aws
+def test_export_link_writes_file_and_returns_link(monkeypatch):
+    api, _ = _backend(monkeypatch)
+    _put_capture("2026-11-24", "10:00:00", 2)
+    _put_capture("2026-11-25", "10:00:00", 3)
+    query = {"from": "2026-11-24", "to": "2026-11-25"}
+    resp = _export(api, link="1", **query)
+    assert resp["statusCode"] == 200
+    out = json.loads(resp["body"])
+    assert out["filename"] == "cv-output_2026-11-24_2026-11-25.csv"
+    assert (out["rows"], out["from"], out["to"], out["expires_in"]) == (2, "2026-11-24", "2026-11-25", 600)
+    assert "exports/cv-output/" in out["url"] and "response-content-disposition" in out["url"].lower()
+    s3 = boto3.client("s3", region_name="ap-southeast-1")
+    listed = s3.list_objects_v2(Bucket="test-analytics-bucket", Prefix="exports/cv-output/")["Contents"]
+    keys = [o["Key"] for o in listed]
+    assert len(keys) == 1 and keys[0].endswith("/" + out["filename"])
+    stored = s3.get_object(Bucket="test-analytics-bucket", Key=keys[0])["Body"].read()
+    assert stored.decode("utf-8") == _export(api, **query)["body"]
+    assert out["bytes"] == len(stored)
+
+
+@mock_aws
+def test_export_empty_day_gives_header_only(monkeypatch):
+    api, _ = _backend(monkeypatch)
+    _put_capture("2026-11-24", "10:00:00", 2)
+    out = json.loads(_export(api, link="1", date="2026-11-20")["body"])
+    assert out["rows"] == 0 and out["filename"] == "cv-output_2026-11-20.csv"
+    assert _export(api, date="2026-11-20")["body"] == "\ufeff" + ",".join(common.CV_OUTPUT_COLUMNS) + "\n"
+
+
+@mock_aws
+def test_export_rejects_bad_ranges(monkeypatch):
+    api, _ = _backend(monkeypatch)
+
+    def error(**query):
+        resp = _export(api, **query)
+        return resp["statusCode"], json.loads(resp["body"])["error"]
+
+    assert error(**{"from": "2026-11-25", "to": "2026-11-24"}) == (400, "INVALID_RANGE")
+    assert error(**{"from": "2026-11-01", "to": "2026-11-26"}) == (400, "RANGE_TOO_LONG")
+    assert error(**{"from": "26/11/2026"}) == (400, "INVALID_DATE")
+    assert error(date="2026-02-30") == (400, "INVALID_DATE")
+    assert _export(api, **{"from": "2026-11-20", "to": "2026-11-26"})["statusCode"] == 200  # exactly 7 days
+
+
+@mock_aws
+def test_export_capture_log_link(monkeypatch):
+    api, _ = _backend(monkeypatch)
+    _put_capture("2026-11-24", "10:00:00", 2)
+    out = json.loads(_export(api, kind="capture-log", link="1", date="2026-11-24")["body"])
+    assert (out["filename"], out["rows"]) == ("capture-log_2026-11-24.csv", 1)
+    header = _export(api, kind="capture-log", date="2026-11-24")["body"].lstrip("\ufeff").splitlines()[0]
+    assert header.split(",") == common.CAPTURE_LOG_COLUMNS
+
+
+@mock_aws
+def test_export_scan_is_filtered_and_projected(monkeypatch):
+    api, _ = _backend(monkeypatch)
+    seen = {}
+    real = api._scan_all
+    monkeypatch.setattr(api, "_scan_all", lambda table, **kw: seen.update(kw) or real(table, **kw))
+    _export(api, date="2026-11-24")
+    assert seen["ProjectionExpression"] == "camera_id, capture_timestamp, rows_json" and "FilterExpression" in seen
+    seen.clear()
+    _export(api, kind="capture-log")
+    assert seen["ProjectionExpression"] == "camera_id, capture_timestamp, log_json" and "FilterExpression" not in seen
+
+
+# --- Products for the Dashboard's per-product table (plan 2026-11-27-website-optimization-batch2, Task 1) ---
+
+
+@mock_aws
+def test_products_mark_the_shelf_plan_and_stock_status(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE, HOT, TH_MERGED))
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 5), ("hot160", 2), ("original145", 4)])
+    items = {p["sku_id"]: p for p in _call(api, "GET", "/v1/products", groups="datagent")[1]["items"]}
+    assert (items[CHEESE]["in_shelf_plan"], items[CHEESE]["stock_status"]) == (True, "IN_STOCK")
+    assert (items[HOT]["in_shelf_plan"], items[HOT]["stock_status"]) == (True, "LOW")
+    assert (items[TH_MERGED]["in_shelf_plan"], items[TH_MERGED]["stock_status"]) == (True, "OOS")  # never seen
+    original = items["Slide Original 145g"]
+    assert (original["in_shelf_plan"], original["stock_status"]) == (False, None)
+
+
+@mock_aws
+def test_products_carry_the_newest_frame_with_each_products_boxes(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("original145", 1)], with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "140510", [("cheese145", 2), ("hot160", 1)], with_frame=True)
+    body = _call(api, "GET", "/v1/products", groups="datagent")[1]
+    assert body["as_of"] == "2026-11-21T14:05:10+07:00"
+    (frame,) = body["frames"]
+    assert (frame["camera_id"], frame["capture_id"]) == ("CAM-S01-A", "CAP-S01-20261121-140510")
+    assert (frame["store_id"], frame["capture_timestamp"]) == ("DEMO-S01", "2026-11-21T14:05:10+07:00")
+    assert "CAM-S01-A_20261121_140510.jpg" in frame["frame_presigned_url"]
+    assert [(p["sku_id"], p["boxes"]) for p in frame["products"]] == [
+        (CHEESE, [[10, 20, 50, 80], [70, 20, 50, 80]]),
+        (HOT, [[10, 20, 50, 80]]),
+    ]
+    assert frame["products"][0]["sku_name"]
+
+
+@mock_aws
+def test_products_frame_without_a_stored_image_has_no_link(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    empty = _call(api, "GET", "/v1/products", groups="datagent")[1]
+    assert (empty["frames"], empty["as_of"]) == ([], None)
+    _ingest(ingest, "CAM-S01-A", "140510", [("cheese145", 2)])
+    (frame,) = _call(api, "GET", "/v1/products", groups="datagent")[1]["frames"]
+    assert frame["frame_presigned_url"] is None and len(frame["products"]) == 1
+
+
+@mock_aws
+def test_products_read_nothing_extra_for_a_saved_plan(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE,))
+    monkeypatch.setattr(api, "_suggested_skus", lambda *a, **k: pytest.fail("a saved plan needs no suggestion"))
+    assert _call(api, "GET", "/v1/products", groups="datagent")[0] == 200
+
+
+# --- The product's boxes in an event's two photos (plan 2026-11-27-website-optimization-batch2, Task 8) ---
+
+
+@mock_aws
+def test_an_event_keeps_the_products_boxes_in_its_two_photos(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _at(api, monkeypatch, "2026-11-21T14:30:00+07:00")
+    _shelf_plan()
+    _framed_cheese_then_empty(ingest)
+    _tick(ingest)
+    event = from_plain(_oos_event())
+    five = [[10 + 60 * k, 20, 50, 80] for k in range(5)]
+    assert (event["boxes_before"], event["boxes_after"]) == (five, [])  # the cheese was there, then it was not
+    query = {"store_id": "DEMO-S01", "event_key": OOS_KEY}
+    body = _call(api, "GET", "/v1/shelf-events/photos", groups="datagent", query=query)[1]
+    assert (body["before_boxes"], body["after_boxes"]) == (five, [])
+    assert body["before_url"] and body["after_url"]
+    # a recompute keeps them with the photo keys, without asking S3 again
+    _shelf_plan(expected=(CHEESE, HOT), shelf_recompute_requested_at="2026-11-21T14:22:30+07:00")
+    s3_calls = _s3_calls(monkeypatch, ingest)
+    _tick(ingest)
+    assert s3_calls == []
+    again = from_plain(_oos_event())
+    assert (again["boxes_before"], again["boxes_after"]) == (five, [])
+
+
+def from_plain(item: dict) -> dict:
+    """A DynamoDB item with its Decimals as ints, so lists of boxes compare with plain lists."""
+    return json.loads(json.dumps(item, default=lambda d: int(d) if d == int(d) else float(d)))
+
+
+# --- Names for the Model page (plan 2026-11-27-website-optimization-batch3, Task 1) ---
+
+
+@mock_aws
+def test_model_summary_names_every_model_label(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    names = _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1]["sku_names"]
+    assert names["TMP-MLK-TH-01"] == TH_OLD  # a label whose own row no longer shows in /products
+    assert names["cheese145"] == CHEESE
+
+
+# --- a candidate release's results (operations-loop design 5.2) -------------------------------------------------
+
+OTHER_TABLES = (
+    "test-latest-stock",
+    "test-review-queue",
+    "test-audits",
+    "test-model-health",
+    "test-shelf",
+    "test-shelf-events",
+    "test-corrections",
+    "test-model-versions",
+)
+
+
+def _candidate(hhmmss: str, version: str = "v2", boxes: int = 3, camera_id: str = "CAM-S01-A") -> dict:
+    return {
+        "camera_id": camera_id,
+        "capture_id": f"CAP-S01-20261121-{hhmmss}",
+        "capture_timestamp": f"2026-11-21T{hhmmss[:2]}:{hhmmss[2:4]}:{hhmmss[4:6]}+07:00",
+        "candidate_version": version,
+        "processing_time_ms": 300,
+        "detections": [{"sku_id": "hot160", "conf": 0.9, "box": [10 + 60 * k, 20, 50, 80]} for k in range(boxes)],
+    }
+
+
+def _snapshot(names=OTHER_TABLES) -> dict[str, list[str]]:
+    return {n: sorted(json.dumps(i, default=str, sort_keys=True) for i in _table(n).scan()["Items"]) for n in names}
+
+
+def _capture_row(hhmmss: str, camera_id: str = "CAM-S01-A") -> dict | None:
+    key = {"camera_id": camera_id, "capture_id": f"CAP-S01-20261121-{hhmmss}"}
+    return _table("test-captures").get_item(Key=key).get("Item")
+
+
+def test_a_candidate_result_updates_only_its_capture(monkeypatch: pytest.MonkeyPatch):
+    with mock_aws():
+        _api, ingest = _backend(monkeypatch)
+        _ingest(ingest, "CAM-S01-A", "101500", [("hot160", 5)])
+        before = _snapshot()
+        ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+        out = ingest.ingest_candidate(_candidate("101500"), ddb)
+        row = _capture_row("101500")
+        assert out["status"] == "stored"
+        assert row["candidate_version"] == "v2" and len(json.loads(row["candidate_detections_json"])) == 3
+        assert row["units_found"] == 5  # the live reading stays as it was
+        assert _snapshot() == before
+
+
+def test_a_candidate_result_without_its_capture_is_skipped(monkeypatch: pytest.MonkeyPatch):
+    with mock_aws():
+        _api, ingest = _backend(monkeypatch)
+        ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+        assert ingest.ingest_candidate(_candidate("999999"), ddb)["status"] == "skipped"
+        assert _capture_row("999999") is None
+
+
+def test_a_candidate_result_with_a_field_missing_is_skipped_not_raised(monkeypatch: pytest.MonkeyPatch):
+    with mock_aws():
+        _api, ingest = _backend(monkeypatch)
+        _ingest(ingest, "CAM-S01-A", "101500", [("hot160", 5)])
+        ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+        broken = {k: v for k, v in _candidate("101500").items() if k != "candidate_version"}
+        assert ingest.ingest_candidate(broken, ddb)["status"] == "skipped"
+        assert "candidate_version" not in _capture_row("101500")
+
+
+def test_the_queue_sends_a_candidate_file_to_its_own_path(monkeypatch: pytest.MonkeyPatch):
+    with mock_aws():
+        api, ingest = _backend(monkeypatch)
+        _ingest(ingest, "CAM-S01-A", "101500", [("hot160", 5)])
+        units_before = _units(api)
+        key = "results/CAM-S01-A/2026-11-21/CAP-S01-20261121-101500.candidate.json"
+        boto3.client("s3", region_name="ap-southeast-1").put_object(
+            Bucket="test-hub-bucket", Key=key, Body=json.dumps(_candidate("101500", boxes=9)).encode()
+        )
+        s3_event = {"Records": [{"s3": {"bucket": {"name": "test-hub-bucket"}, "object": {"key": key}}}]}
+        out = ingest.lambda_handler({"Records": [{"body": json.dumps(s3_event)}]})
+        assert out["results"] == [{"status": "stored", "capture_id": "CAP-S01-20261121-101500"}]
+        assert _capture_row("101500")["candidate_version"] == "v2"
+        assert _units(api) == units_before
+
+
+# --- frames that show the boxes of both versions, and comparison frames ------------------------------------------
+
+PRIVATE = {"src", "live_sku", "cand_sku"}
+
+
+def _parallel_candidate(version: str = "v2", status: str = "parallel", camera_id: str = "CAM-S01-A") -> None:
+    table = _table("test-model-versions")
+    table.put_item(Item={"camera_id": camera_id, "version_id": "#state", "live": "v1", "candidate": version})
+    table.put_item(Item={"camera_id": camera_id, "version_id": version, "status": status, "kind": "rules"})
+
+
+def _both_read(ingest, hhmmss: str, live_units: int = 2, candidate_boxes: int = 3, version: str = "v2") -> None:
+    """One stored capture of 21/11 that the live release and the candidate have both read: the live release found
+    live_units Hot cans side by side, the candidate found candidate_boxes of them in the same places."""
+    _ingest(ingest, "CAM-S01-A", hhmmss, [("hot160", live_units)], with_frame=True)
+    ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+    assert (
+        ingest.ingest_candidate(_candidate(hhmmss, version=version, boxes=candidate_boxes), ddb)["status"] == "stored"
+    )
+
+
+@mock_aws
+def test_a_scoring_frame_shows_the_boxes_of_both_versions_while_a_candidate_runs(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    audit = _audits()[AUDIT_14]
+    boxes = json.loads(audit["ai_boxes_json"])
+    assert audit["candidate_version"] == "v2"
+    assert [(b["src"], b["sku_id"], b["needs_flavour"]) for b in boxes] == [
+        ("both", "hot160", False),
+        ("both", "hot160", False),
+        ("cand", None, True),
+    ]
+
+
+@mock_aws
+def test_a_training_frame_keeps_the_live_boxes_only(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")
+    _both_read(ingest, "141200")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    training = _audits()[TRN_14]
+    assert "candidate_version" not in training
+    assert all(not PRIVATE & set(b) for b in json.loads(training["ai_boxes_json"]))
+    assert len(json.loads(training["ai_boxes_json"])) == 2
+
+
+@pytest.mark.parametrize("seed", ["none", "waiting", "another"])
+def test_without_that_candidate_in_parallel_a_scoring_frame_is_as_before(monkeypatch: pytest.MonkeyPatch, seed):
+    with mock_aws():
+        _, ingest = _backend(monkeypatch)
+        if seed == "waiting":
+            _parallel_candidate(status="candidate")
+        if seed == "another":
+            _parallel_candidate(version="v3")
+        _both_read(ingest, "140700")
+        ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+        audit = _audits()[AUDIT_14]
+        assert "candidate_version" not in audit
+        assert json.loads(audit["ai_boxes_json"]) == [
+            {"box_id": 1, "sku_id": "hot160", "conf": 0.9, "box": [10, 20, 50, 80]},
+            {"box_id": 2, "sku_id": "hot160", "conf": 0.9, "box": [70, 20, 50, 80]},
+        ]
+
+
+@mock_aws
+def test_the_browser_never_learns_which_version_drew_a_box(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    status, detail = _call(api, "GET", f"/v1/model/audits/{AUDIT_14}")
+    assert status == 200
+    assert [(b["sku_id"], b["needs_flavour"]) for b in detail["ai_boxes"]] == [
+        ("hot160", False),
+        ("hot160", False),
+        (None, True),
+    ]
+    assert all(not PRIVATE & set(b) for b in detail["ai_boxes"])
+    body = {
+        "verdicts": [
+            {"box_id": 1, "verdict": "correct"},
+            {"box_id": 2, "verdict": "correct"},
+            {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+        ],
+        "missed": [],
+        "misses_checked": True,
+    }
+    status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)
+    assert status == 200 and all(not PRIVATE & set(b) for b in saved["ai_boxes"])
+
+
+@mock_aws
+def test_a_disputed_box_cannot_be_called_right(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    body = {
+        "verdicts": [{"box_id": n, "verdict": "correct"} for n in (1, 2, 3)],
+        "missed": [],
+        "misses_checked": True,
+    }
+    status, answer = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)
+    assert status == 400 and "box 3 needs a flavour" in answer["message"]
+
+
+@mock_aws
+def test_sampling_an_hour_again_adds_no_second_compare_frame(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    for minute in ("05", "10", "15", "20"):
+        _both_read(ingest, f"14{minute}00")
+    for _ in range(3):
+        ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert sorted(i for i in _audits() if i.startswith("CMP-")) == ["CMP-CAM-S01-A-20261121-1"]
+
+
+@mock_aws
+def test_the_summary_scores_the_live_release_on_a_frame_with_both(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    body = {
+        "verdicts": [
+            {"box_id": 1, "verdict": "correct"},
+            {"box_id": 2, "verdict": "correct"},
+            {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "hot160"},  # a real Hot can only the candidate found
+        ],
+        "missed": [],
+        "misses_checked": True,
+    }
+    assert _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body=body)[0] == 200
+    _, summary = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
+    assert summary["n_audits"] == 1
+    hot = next(row for row in summary["per_sku"] if row["sku_id"] == "hot160")
+    assert (hot["model_units"], hot["true_units"], hot["missed_units"]) == (2, 3, 1)
+
+
+def _day_of_differing_captures(ingest, candidate_boxes: int = 3) -> None:
+    for hour in range(6, 22):
+        for minute in ("05", "10", "15"):
+            _both_read(ingest, f"{hour:02d}{minute}00", candidate_boxes=candidate_boxes)
+        ingest.lambda_handler({"action": "sample_audits", "hour": f"20261121-{hour:02d}"})
+
+
+@mock_aws
+def test_compare_frames_stop_at_eight_a_day(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _day_of_differing_captures(ingest)
+    audits = _audits()
+    compare_ids = sorted(i for i in audits if i.startswith("CMP-"))
+    assert compare_ids == [f"CMP-CAM-S01-A-20261121-{n}" for n in range(1, 9)]
+    assert {audits[i]["purpose"] for i in compare_ids} == {"compare"}
+    assert {audits[i]["candidate_version"] for i in compare_ids} == {"v2"}
+    for hour in range(6, 14):  # eight frames, one from each of the first eight hours
+        taken = [a["capture_id"] for a in audits.values() if a["capture_id"].startswith(f"CAP-S01-20261121-{hour:02d}")]
+        assert len(taken) == len(set(taken)) == 3
+    _, listed = _call(api, "GET", "/v1/model/audits", query={"days": "0"})
+    assert {i["purpose"] for i in listed["items"] if i["audit_id"].startswith("CMP-")} == {"compare"}
+    _, summary = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
+    assert summary["n_audits"] == 0  # nothing labelled yet, and a comparison frame never counts
+
+
+@mock_aws
+def test_no_compare_frame_when_the_two_versions_agree(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _day_of_differing_captures(ingest, candidate_boxes=2)
+    assert not [i for i in _audits() if i.startswith("CMP-")]
+
+
+@mock_aws
+def test_no_compare_frame_without_a_candidate_in_parallel(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _day_of_differing_captures(ingest)
+    assert not [i for i in _audits() if i.startswith("CMP-")]
+
+
+# --- model versions on the Model page: the verdict of a parallel run and the requests a team admin may make --------
+
+DETECTOR_CRITERIA = {"min_days": 3, "min_frames": 30, "min_diff_boxes": 0, "alpha": 0.05, "max_sku_drop": 0.05}
+EASY_CRITERIA = {**DETECTOR_CRITERIA, "min_days": 1, "min_frames": 1}
+REQUEST = "/v1/model/versions/request"
+
+
+def _versions_seed(criteria: dict = DETECTOR_CRITERIA, previous: str | None = None) -> None:
+    """Camera CAM-S01-A: v1 live, v2 running in parallel since 21/11 05:00 with these criteria."""
+    table = _table("test-model-versions")
+    state = {"camera_id": "CAM-S01-A", "version_id": "#state", "live": "v1", "candidate": "v2"}
+    table.put_item(Item={**state, **({"previous": previous} if previous else {})})
+    rows = [
+        {"version_id": "v1", "status": "live", "kind": "baseline", "created_at": "2026-11-20T09:00:00+07:00"},
+        {
+            "version_id": "v2",
+            "status": "parallel",
+            "kind": "rules",
+            "parent": "v1",
+            "created_at": "2026-11-21T04:50:00+07:00",
+            "parallel_started_at": "2026-11-21T05:00:00+07:00",
+            "criteria": criteria,
+        },
+    ]
+    for row in rows:
+        table.put_item(Item=common.to_dynamodb_safe({"camera_id": "CAM-S01-A", **row}))
+
+
+def _judge_hour(api, ingest, hour: int, third: str | None = "hot160") -> None:
+    """One hour whose scoring frame both releases read, labelled by a person: the two cans both drew are right; the
+    third box, which only the candidate drew, is a real can of `third` (the candidate was right alone) or, with
+    third=None, not a product (the live release was right not to draw it)."""
+    _both_read(ingest, f"{hour:02d}0700")
+    ingest.lambda_handler({"action": "sample_audits", "hour": f"20261121-{hour:02d}"})
+    last = (
+        {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": third}
+        if third
+        else {"box_id": 3, "verdict": "not_product"}
+    )
+    body = {
+        "verdicts": [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "correct"}, last],
+        "missed": [],
+        "misses_checked": True,
+    }
+    assert _call(api, "PUT", f"/v1/model/audits/AUD-CAM-S01-A-20261121-{hour:02d}", body=body)[0] == 200
+
+
+def _state_row() -> dict:
+    return _table("test-model-versions").get_item(Key={"camera_id": "CAM-S01-A", "version_id": "#state"})["Item"]
+
+
+@mock_aws
+def test_the_versions_route_shows_the_parallel_run_and_its_verdict(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _versions_seed(EASY_CRITERIA)
+    for hour in range(8, 14):
+        _judge_hour(api, ingest, hour)
+    status, body = _call(api, "GET", "/v1/model/versions")
+    assert status == 200 and [c["camera_id"] for c in body["cameras"]] == ["CAM-S01-A"]
+    camera = body["cameras"][0]
+    assert (camera["state"]["live"], camera["state"]["candidate"]) == ("v1", "v2")
+    assert [(v["version_id"], v["status"]) for v in camera["versions"]] == [("v2", "parallel"), ("v1", "live")]
+    report = camera["candidate"]
+    assert report["version"] == "v2" and report["criteria"] == EASY_CRITERIA
+    assert (report["tally"]["frames"], report["tally"]["days"]) == (6, 1)
+    assert (report["tally"]["cand_wins"], report["tally"]["live_wins"]) == (6, 0)
+    assert report["tally"]["per_sku"]["hot160"] == {"units": 18, "live_right": 12, "cand_right": 18}
+    assert report["verdict"]["state"] == "better" and report["verdict"]["p"] == pytest.approx(0.03125)
+    assert not PRIVATE & set(json.dumps(body).replace('"', " ").split())
+
+
+@mock_aws
+def test_the_versions_route_waits_with_what_is_missing(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _versions_seed()
+    _judge_hour(api, ingest, 8)
+    _, body = _call(api, "GET", "/v1/model/versions", query={"camera_id": "CAM-S01-A"})
+    verdict = body["cameras"][0]["candidate"]["verdict"]
+    assert verdict["state"] == "waiting" and verdict["missing"] == ["2 more days", "29 more judged frames"]
+    assert _call(api, "GET", "/v1/model/versions", query={"camera_id": "CAM-S99-Z"})[1] == {"cameras": []}
+
+
+@mock_aws
+def test_a_camera_without_a_candidate_reports_none(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    table = _table("test-model-versions")
+    table.put_item(Item={"camera_id": "CAM-S01-A", "version_id": "#state", "live": "v1"})
+    table.put_item(Item={"camera_id": "CAM-S01-A", "version_id": "v1", "status": "live", "kind": "baseline"})
+    _, body = _call(api, "GET", "/v1/model/versions")
+    assert body["cameras"][0]["candidate"] is None
+    assert _call(api, "GET", "/v1/model/versions", groups="datagent")[0] == 403
+
+
+@mock_aws
+def test_only_a_team_admin_may_request_and_only_what_is_allowed(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _versions_seed(EASY_CRITERIA)
+    put_live = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v2"}
+    assert _call(api, "POST", REQUEST, groups="field_team", body=put_live)[0] == 403
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=put_live)
+    assert status == 409 and "not reached a result" in answer["message"]  # no frame judged yet: waiting
+    assert "request" not in _state_row()
+    for hour in range(8, 14):
+        _judge_hour(api, ingest, hour)
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=put_live)
+    assert status == 202
+    request = _state_row()["request"]
+    assert (request["action"], request["version_id"], request["by"]) == ("put_live", "v2", "tester@datagent.io")
+    assert request["id"] == answer["request"]["id"] and request["at"]
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=put_live)
+    assert (status, answer["message"]) == (409, "Another request is still running.")
+    assert _state_row()["request"]["id"] == request["id"]
+
+
+@mock_aws
+def test_a_worse_candidate_cannot_be_put_live_but_can_be_discarded(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _versions_seed(EASY_CRITERIA)
+    for hour in range(8, 14):
+        _judge_hour(api, ingest, hour, third=None)
+    _, body = _call(api, "GET", "/v1/model/versions")
+    assert body["cameras"][0]["candidate"]["verdict"]["state"] == "worse"
+    put_live = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v2"}
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=put_live)[0] == 409
+    discard = {"camera_id": "CAM-S01-A", "action": "discard", "version_id": "v2"}
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=discard)[0] == 202
+    assert _state_row()["request"]["action"] == "discard"
+
+
+@mock_aws
+def test_roll_back_needs_an_earlier_version(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed()
+    rollback = {"camera_id": "CAM-S01-A", "action": "rollback"}
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=rollback)
+    assert (status, answer["message"]) == (409, "There is no earlier version to roll back to.")
+    _versions_seed(previous="v0")
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=rollback)[0] == 202
+    request = _state_row()["request"]
+    assert request["action"] == "rollback" and "version_id" not in request
+
+
+@mock_aws
+def test_a_new_request_is_taken_once_the_runner_has_answered_the_last(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(previous="v0")
+    rollback = {"camera_id": "CAM-S01-A", "action": "rollback"}
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=rollback)[0] == 202
+    first = _state_row()["request"]["id"]
+    _table("test-model-versions").update_item(
+        Key={"camera_id": "CAM-S01-A", "version_id": "#state"},
+        UpdateExpression="SET last_result = :r",
+        ExpressionAttributeValues={
+            ":r": {"request_id": first, "ok": True, "message": "", "at": "2026-11-21T09:00:00+07:00"}
+        },
+    )
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=rollback)[0] == 202
+    assert _state_row()["request"]["id"] != first
+
+
+@mock_aws
+def test_a_request_about_something_unknown_is_refused(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed()
+    admin = {"groups": "team_admin"}
+    assert _call(api, "POST", REQUEST, body={"camera_id": "CAM-S01-A", "action": "retrain"}, **admin)[0] == 400
+    assert _call(api, "POST", REQUEST, body={"camera_id": "CAM-S99-Z", "action": "rollback"}, **admin)[0] == 404
+    unknown = {"camera_id": "CAM-S01-A", "action": "discard", "version_id": "v9"}
+    assert _call(api, "POST", REQUEST, body=unknown, **admin)[0] == 404
+    assert "request" not in _state_row()
+
+
+@mock_aws
+def test_the_versions_route_reads_the_frames_of_the_run_by_key_and_only_those(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _versions_seed(EASY_CRITERIA)
+    for hour in range(8, 14):
+        _judge_hour(api, ingest, hour)
+    # a labelled frame of the day before the parallel run started that carries the candidate's id by mistake,
+    # and one of another camera: neither belongs to this run
+    judged = _audits()["AUD-CAM-S01-A-20261121-08"]
+    before = {**judged, "audit_id": "AUD-CAM-S01-A-20261120-08", "capture_timestamp": "2026-11-20T08:07:00+07:00"}
+    other = {**judged, "audit_id": "AUD-CAM-S01-B-20261121-08", "camera_id": "CAM-S01-B"}
+    for item in (before, other):
+        _table("test-audits").put_item(Item=item)
+    real_scan = api._scan_all
+
+    def never_the_audits(table, **kwargs):
+        assert table.name != "test-audits", "the audits table grows for good: it is read by key, not scanned"
+        return real_scan(table, **kwargs)
+
+    monkeypatch.setattr(api, "_scan_all", never_the_audits)
+    status, body = _call(api, "GET", "/v1/model/versions")
+    assert status == 200
+    tally = body["cameras"][0]["candidate"]["tally"]
+    assert (tally["frames"], tally["cand_wins"]) == (6, 6)
+
+
+@mock_aws
+def test_a_request_to_put_live_a_row_left_behind_is_refused(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(EASY_CRITERIA)
+    left = {
+        "camera_id": "CAM-S01-A",
+        "version_id": "v3",
+        "status": "parallel",
+        "kind": "rules",
+        "criteria": EASY_CRITERIA,
+    }
+    _table("test-model-versions").put_item(Item=common.to_dynamodb_safe(left))
+    body = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v3"}
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=body)
+    assert (status, answer["message"]) == (409, "Only the candidate that is running now can be put live.")

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from pathlib import PurePath
+from pathlib import Path, PurePath
+
+from . import release
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -12,15 +14,23 @@ def _env(name: str, default: str | None = None) -> str | None:
     return value if value not in (None, "") else default
 
 
-def load_env_file(path: str) -> None:
-    """Reads KEY=VALUE lines into the environment; variables already set take precedence."""
+def read_env_file(path: str) -> dict[str, str]:
+    """The KEY=VALUE lines of a settings file; comments and lines without "=" are passed over."""
+    pairs: dict[str, str] = {}
     with open(path, encoding="utf-8") as handle:
         for raw in handle:
             line = raw.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+            pairs[key.strip()] = value.strip().strip('"').strip("'")
+    return pairs
+
+
+def load_env_file(path: str) -> None:
+    """Reads KEY=VALUE lines into the environment; variables already set take precedence."""
+    for key, value in read_env_file(path).items():
+        os.environ.setdefault(key, value)
 
 
 def _roi(raw: str | None, name: str = "MILK_ROI") -> tuple[float, float, float, float] | None:
@@ -105,10 +115,23 @@ def _flag(name: str, default: bool) -> bool:
     return default if value is None else value.strip().lower() not in ("0", "false", "no", "off")
 
 
+def use_live_release(root: Path) -> None:
+    """Puts the live release's model settings into the environment in place of any that are there: the adapters and
+    Settings read them from it. A live.json or release that cannot be read raises, which stops the worker."""
+    live = release.load_release(root, release.read_pointer(root).live)
+    env = release.model_env(os.environ, live)
+    for key in [k for k in os.environ if release.is_model_key(k)]:
+        del os.environ[key]
+    os.environ.update({k: v for k, v in env.items() if release.is_model_key(k)})
+
+
 def load(env_file: str | None = None) -> Settings:
     env_file = env_file or _env("MILK_ENV_FILE")
     if env_file:
         load_env_file(env_file)
+    releases_dir = _env("MILK_RELEASES_DIR")
+    if releases_dir:
+        use_live_release(Path(releases_dir))
     camera_path = _env("MILK_CAMERA_PATH", "cam-s01-a")
     sample_every_s, sample_for_s = _sampling()
     return Settings(
