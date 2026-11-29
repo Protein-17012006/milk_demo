@@ -85,7 +85,11 @@ def read_boxes(table: Any, camera: str, first: date, last: date) -> list[tuple[f
             if item.get("display_visible", True) is False:
                 continue
             for det in json.loads(item.get("detections_json") or "[]"):
-                if str(det.get("sku_id", "")).startswith(MILK_PREFIX) or float(det.get("conf", 0)) < SURE:
+                if (
+                    not det.get("sku_id")
+                    or str(det["sku_id"]).startswith(MILK_PREFIX)
+                    or float(det.get("conf", 0)) < SURE
+                ):
                     continue
                 x, y, w, h = det["box"]
                 boxes.append((float(x), float(y), float(w), float(h)))
