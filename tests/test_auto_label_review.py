@@ -281,7 +281,9 @@ def hub_frames(tmp_path, s3, frame_ids):
         s3.put_object(Bucket="hub-data", Key=key, Body=b"jpg")
         stamp = "2026-11-24T10:00:00+07:00"
         path = f"2026-11-24/{cid}.jpg"  # where harvest kept it
-        rows.append({"capture_id": cid, "capture_timestamp": stamp, "bucket": "hub-data", "image_key": key, "path": path})
+        rows.append(
+            {"capture_id": cid, "capture_timestamp": stamp, "bucket": "hub-data", "image_key": key, "path": path}
+        )
     (frames / "manifest.jsonl").write_text("".join(json.dumps({**r, "audit_ids": []}) + "\n" for r in rows))
     (tmp_path / "truth.json").write_text("{}")
     (tmp_path / "segments.json").write_text("[]")
