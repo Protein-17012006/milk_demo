@@ -72,6 +72,7 @@ STAGE2_STEPS = [
     "s2_check",
     "dataset",
     "train",
+    "negatives2",  # R63: the nights since stage 1, so S3 holds the newest held-out night
     "gate",
     "result",
 ]
@@ -207,6 +208,7 @@ def test_a_gpu_step_waits_for_the_night(tmp_path):
         "propose_holdout",
         "negatives",
         "train",
+        "negatives2",
         "gate",
     }
 
@@ -223,12 +225,16 @@ def test_a_gpu_step_does_not_start_after_its_start_limit(tmp_path):
     steps2 = Steps(layout2)
     paused = run(layout2, 2, steps2, clock="2026-12-01T05:35:00+07:00")
     assert (paused.status, paused.step, steps2.names) == ("stage2_paused", "train", [])
-    paused = run(layout2, 2, steps2, clock="2026-12-02T05:20:00+07:00")  # train starts, the gate may not
-    assert (paused.status, paused.step, steps2.names) == ("stage2_paused", "gate", ["train"])
+    paused = run(layout2, 2, steps2, clock="2026-12-02T05:20:00+07:00")  # train and negatives2 start, the gate not
+    assert (paused.status, paused.step, steps2.names) == ("stage2_paused", "gate", ["train", "negatives2"])
     done = run(layout2, 2, steps2, clock="2026-12-03T05:10:00+07:00")
-    assert steps2.names == ["train", "gate", "result"] and done.status == "done"
+    assert steps2.names == ["train", "negatives2", "gate", "result"] and done.status == "done"
+    layout4 = make_layout(tmp_path / "d", status="stage2_paused", done=STAGE1_STEPS + STAGE2_STEPS[:9])
+    steps4 = Steps(layout4)
+    paused = run(layout4, 2, steps4, clock="2026-12-01T05:50:00+07:00")  # negatives2 starts by 05:45 (R63)
+    assert (paused.status, paused.step, steps4.names) == ("stage2_paused", "negatives2", [])
 
-    layout3 = make_layout(tmp_path / "c", status="stage2_paused", done=STAGE1_STEPS + STAGE2_STEPS[:9])
+    layout3 = make_layout(tmp_path / "c", status="stage2_paused", done=STAGE1_STEPS + STAGE2_STEPS[:10])
     steps3 = Steps(layout3)
     settings = {**SETTINGS, "gate_latest_start": "04:00"}
     paused = cycle.run_stage(layout3, RUN_ID, 2, settings, call=steps3, now=at("2026-12-01T04:30:00+07:00"))
@@ -532,6 +538,10 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
         "--vram-gb": "16",
         "--min-free-gb": "18",
     }
+    negatives = flags(steps.argv("negatives2"))  # stage 1's command again, for the nights since (R63)
+    assert steps.argv("negatives2")[:2] == ["training.store_view.slide_dataset", "negatives"]
+    assert negatives["--until"] == "05:45" and negatives["--per-night"] == "20"
+    assert negatives["--out-dir"] == str(layout.negatives_dir) and negatives["--frames"] == str(layout.frames)
     gate = flags(steps.argv("gate"))
     assert gate["--live-release"] == str(layout.releases / LIVE / "release.json")
     assert gate["--new-weights"] == str(r / "train" / "slide.pt") and gate["--truth-region"] == "880,120,1520,720"
@@ -765,7 +775,7 @@ def test_each_step_is_killed_at_its_own_time(tmp_path, clock, proposers, train, 
     run(layout, 1, steps, clock=f"2026-11-30T{clock}:00+07:00")
     run(layout, 2, steps, clock=f"2026-12-01T{clock}:00+07:00")
     hour = 3600
-    for name in ("propose_train", "propose_holdout", "negatives"):
+    for name in ("propose_train", "propose_holdout", "negatives", "negatives2"):
         assert steps.timeouts[name] == proposers * hour, name
     assert steps.timeouts["train"] == train * hour and steps.timeouts["gate"] == gate * hour
     for name in ("harvest", "gate1", "push", "labels", "dataset", "result"):

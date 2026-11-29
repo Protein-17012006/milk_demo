@@ -392,6 +392,8 @@ STAGE2: list[Step] = [
     Step("s2_check", False, "label", _s2_check),
     Step("dataset", False, "label", _dataset, detail="dataset/check.json"),
     Step("train", True, "worker", _train, start_by=_train_deadline, stops_at=_train_deadline),
+    # R63: the nights since stage 1 (the newest held-out night among them), so the gate's S3 holds them
+    Step("negatives2", True, "label", _negatives, start_by=night_until, stops_at=night_until),
     Step("gate", True, "worker", _gate, detail="gate.json", start_by=_gate_latest_start, killed_by=_after_the_night),
     Step("result", False, "ops", _result),
 ]
