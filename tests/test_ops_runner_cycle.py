@@ -10,13 +10,14 @@ from types import SimpleNamespace
 
 import boto3
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ReadTimeoutError
 from moto import mock_aws
 from test_ops_runner import CAMERA, ICT, STATE, Worker, ask, running_in_parallel
 from test_release import write_release
 
 import ops.runner as runner_module
 from milk import release
+from ops.audit_facts import Facts
 from ops.cycle_state import Layout, RunState, read_run, write_run
 from ops.runner import Runner
 
@@ -393,7 +394,7 @@ def test_a_failed_facts_read_keeps_the_last_facts_and_is_logged(world, caplog):
     w.runner._audits_reader = broken
     w.clock.advance(minutes=31)
     w.runner.tick()
-    assert w.runner._facts is first and "throttled" in caplog.text
+    assert w.runner._facts == first and "throttled" in caplog.text
 
 
 def test_a_corrupt_run_state_does_not_stop_the_door_steps(world, tables, caplog):
@@ -583,3 +584,84 @@ def test_any_other_launch_error_is_raised(monkeypatch, tmp_path):
     with pytest.raises(FileNotFoundError):
         launch_with(monkeypatch, tmp_path, popen)
     assert len(popen.tries) == 1
+
+
+def test_stage_2_waits_for_the_review_frames_pushed_after_the_last_read(world):
+    """R53 (a): the audit rows were read while stage 1 ran; the review frames it then pushed are not in them, so they
+    count as pending and stage 2 does not launch before the cutoff."""
+    w = world
+    w.clock.now = datetime(2026, 12, 20, 22, 50, tzinfo=ICT)
+    settle(w)
+    a_run(
+        w,
+        id="train-20261209-2200",
+        status="done",
+        stage=2,
+        created_at="2026-12-09T22:00:00+07:00",
+        stage2_started_at="2026-12-09T22:30:00+07:00",
+        ended_at="2026-12-10T04:00:00+07:00",
+        outcome=PASSED,
+    )
+    run = a_run(
+        w,
+        id="train-20261220-1000",
+        status="stage1_running",
+        created_at="2026-12-20T10:00:00+07:00",
+        heartbeat_at=stamp(w),
+    )
+    w.runner.tick()  # the audit rows are read now, while stage 1 has pushed nothing
+    run.status = "stage1_done"
+    run.review_audits = [f"AUD-R{i}" for i in range(20)]
+    run.pushed_at, run.cutoff = "2026-12-20T23:00:00+07:00", "2026-12-21T21:00:00+07:00"
+    write_run(w.layout, run)
+    w.clock.advance(minutes=12)
+    assert "cycle_launch" not in [s[0] for s in w.runner.tick()]
+    assert read_run(w.layout, run.id).status == "stage1_done"
+    assert len(w.reads) == 1  # and the audits table was not read again for it
+
+
+def test_no_run_starts_right_after_a_gate_1_stop_from_labels_counted_before_it(world, monkeypatch):
+    """R53 (b): the cached rows still hold 400 clean labels made before the stopped run; they are counted from the
+    run's created_at now, so the labels trigger does not start another run."""
+    w = world
+    w.clock.now = datetime(2026, 12, 20, 12, 0, tzinfo=ICT)
+
+    def fake(audits, look_alikes, after, *args, **kwargs):  # 400 labels before 2026-12-20, none after
+        return Facts(400 if after is None or after < "2026-12-20" else 0, {}, frozenset())
+
+    monkeypatch.setattr(runner_module, "read_facts", fake)
+    settle(w)
+    run = a_run(
+        w,
+        id="train-20261220-1000",
+        status="stage1_running",
+        trigger="labels",
+        created_at="2026-12-20T10:00:00+07:00",
+        heartbeat_at=stamp(w),
+    )
+    w.runner.tick()
+    run.status, run.ended_at = "done", "2026-12-20T12:01:00+07:00"
+    run.outcome = {"result": "gate_failed", "step": "gate1", "detail": {}}
+    write_run(w.layout, run)
+    seen = []
+    for _ in range(3):
+        w.clock.advance(minutes=1)
+        seen += w.runner.tick()
+    assert [s[0] for s in seen if s[0] != "sync_training"] == ["cycle_record"]
+
+
+def test_a_read_timeout_while_marking_is_tried_again_next_turn(world):
+    """I2: a transient AWS error is not recorded as unreadable used_audits.json; the step stays due."""
+    w = world
+    make_fed_back_case(w)
+
+    class TimingOut:
+        def scan(self, **kwargs):
+            raise ReadTimeoutError(endpoint_url="https://dynamodb.ap-southeast-1.amazonaws.com/")
+
+    w.runner.corrections_table = TimingOut()
+    assert w.runner.tick() == []  # failed and logged
+    assert not (w.layout.runs / RUN / "fed_back.json").exists() and not read_run(w.layout, RUN).fed_back_at
+    w.runner.corrections_table = w.tables.corrections
+    assert w.runner.tick() == [("mark_fed_back", "v2")]
+    assert json.loads((w.layout.runs / RUN / "fed_back.json").read_text(encoding="utf-8")) == {"marked": 2}

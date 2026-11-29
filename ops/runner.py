@@ -105,6 +105,7 @@ class Runner:
         self._cycle_now: Callable[[], datetime] = now or (lambda: datetime.now(ICT))
         self._facts: Facts | None = None
         self._facts_at: float | None = None
+        self._audit_rows: list[dict] | None = None
 
     # --- reading ------------------------------------------------------------------------------------------------
 
@@ -416,20 +417,27 @@ class Runner:
         return done
 
     def _facts_for(self, settings: dict, runs: list[RunState]) -> Facts | None:
-        """The audits' facts, read again only every check_every_minutes; a read that fails keeps the last ones."""
+        """The facts of the audits, worked out on every turn from the runs and the held-out days as they are now (R53).
+        Only the audit rows are kept between turns: they are read again every check_every_minutes, and a read that
+        fails keeps the last rows. No rows yet means no facts."""
         if self._audits_reader is None:
             return None
         every_s = settings.get("check_every_minutes", 30) * 60
-        if self._facts_at is not None and self._clock() - self._facts_at < every_s:
-            return self._facts
-        self._facts_at = self._clock()
+        if self._facts_at is None or self._clock() - self._facts_at >= every_s:
+            self._facts_at = self._clock()
+            try:
+                self._audit_rows = self._audits_reader()
+            except Exception:  # noqa: BLE001 - AWS may be away; the last rows stand until the next check
+                log.exception("audits not read")
+        if self._audit_rows is None:
+            return None
         try:
             layout = self._layout
             config = json.loads(layout.camera_config.read_text(encoding="utf-8"))
             group = settings["group"]
             unfinished = sorted((r for r in runs if r.status not in FINISHED), key=lambda r: r.created_at)
             self._facts = read_facts(
-                self._audits_reader(),
+                self._audit_rows,
                 look_alikes_of(config, group),
                 labels_after(runs),
                 read_days(layout.holdout_file),
@@ -437,8 +445,9 @@ class Runner:
                 held=frozenset(),
                 classes=group_classes(config, group),
             )
-        except Exception:  # noqa: BLE001 - AWS may be away; the last facts stand until the next check
-            log.exception("audits not read")
+        except Exception:  # noqa: BLE001 - without facts no labels trigger and no stage 2 (R40)
+            log.exception("facts not worked out")
+            self._facts = None
         return self._facts
 
     def _own_run(self, run_id: str) -> RunState:
@@ -505,15 +514,18 @@ class Runner:
         row = _plain(self.table.get_item(Key=self._key(release_id)).get("Item") or {})
         run = self._own_run(row["training_run"])
         run_dir = self._layout.runs / run.id
+        result: dict
         try:
             used = json.loads((run_dir / "labels" / "used_audits.json").read_text(encoding="utf-8"))
-            result: dict = {"marked": self._mark_corrections(set(used), release_id)}
         except (OSError, ValueError) as exc:  # no list of the frames it used: nothing to mark, said once (R51)
             result = {"error": f"used_audits.json not readable: {exc}"[:300]}
-        except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") != "AccessDeniedException":
-                raise
-            result = {"error": "not permitted"}
+        else:
+            try:  # an AWS error other than a refusal (a timeout, say) propagates: the step runs again next turn
+                result = {"marked": self._mark_corrections(set(used), release_id)}
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "AccessDeniedException":
+                    raise
+                result = {"error": "not permitted"}
         path = run_dir / "fed_back.json"
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(result), encoding="utf-8")
