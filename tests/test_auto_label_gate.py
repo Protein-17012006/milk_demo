@@ -168,3 +168,20 @@ def test_no_label_against_no_label_is_not_wrong():
     ignore = [{**ROW, "sku": "unknown", "kind": "ignore"}]
     s = simulate([tracked("s1", "K1", YELLOW), tracked("s2", "K2", YELLOW)], {"K1": [], "K2": ignore}, [], 0.95)
     assert s["reuse_right"] == 1.0 and s["counts"]["reuse_kinds"] == {"out_of_scope_vs_not_product": 1}
+
+
+def test_score_region_leaves_out_tracks_and_truth_rows_outside_it():
+    near, far = (10, 10, 20, 40), (300, 300, 20, 40)
+    tracks = [can("t0", near), can("t1", far)]
+    decisions = {"t0": Decision("accept", "cheese145", "agree"), "t1": Decision("accept", "cheese145", "agree")}
+    rows = [{"box": list(near), "sku": "cheese145"}, {"box": list(far), "sku": "hot160"}]
+    seg = {"s1": (tracks, decisions)}
+    s = score(seg, {KEY: rows}, {"s1": KEY}, score_region=(0, 0, 100, 100))
+    assert (s["flavour"], s["coverage"], s["counts"]["rows"], s["counts"]["accepted"]) == (1.0, 1.0, 1, 1)
+    s = score(seg, {KEY: rows}, {"s1": KEY})
+    assert (s["flavour"], s["coverage"], s["counts"]["rows"]) == (0.5, 1.0, 2)
+
+
+def test_simulate_takes_a_score_region():
+    s = simulate([tracked("s1", "K1", YELLOW)], {"K1": [ROW]}, [], 0.95, score_region=(900, 900, 950, 950))
+    assert s["counts"]["rows"] == 0 and s["coverage"] is None

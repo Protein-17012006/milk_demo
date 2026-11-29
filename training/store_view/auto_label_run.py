@@ -10,6 +10,8 @@ labels           the training segments' proposals, people's decisions reused -> 
                  and comparison frames masked over their segment, the boxes people judged as cans on those frames
                  masked over their segment too where no track labels or masks them, and <out>/used_audits.json
                  {audit_id: labeled_by}
+redecide         the decisions of a proposals folder again with another gallery (CPU only): same cans, colours and
+                 votes read again -> one file per segment in --out
 gate1            the held-out proposals against the hand-drawn truth, people simulated by the truth (design 5.7)
 reuse-pairs      how alike the colours of the train-side truth's same-place cans are: the reuse threshold
 draft-keyframes  YOLOE alone on some frames, to draw a new keyframe faster (any product group); with
@@ -22,22 +24,26 @@ another product's flavour is never reused nor taught. --class-order names each c
 python -m training.store_view.auto_label_run propose --config cameras\\CAM-S01-A.json --group slide ^
     --segments S --frames F --prompts-from truth.json --gallery G.npz --slide-weights W --yoloe Y ^
     --split holdout --out DIR
+    [--until 05:30] [--keyframes-in truth.json]     (a segment with a file in DIR is not proposed again; exit 3 at --until)
+python -m training.store_view.auto_label_run redecide --proposals DIR --frames F --gallery G.npz --out DIR2
 python -m training.store_view.auto_label_run queue --proposals DIR --truth truth.json --segments S --frames F ^
     --config C [--group slide] [--rows rows.json] [--review review.json] [--cap 20] [--existing-review audits.json]
 python -m training.store_view.auto_label_run labels --proposals DIR --frames F --config C --segments S ^
     --truth truth.json --out DIR --class-order original145,sourcream150,cheese145,hot160 [--group slide] ^
     [--rows rows.json] [--missed missed.json] [--review review.json]
 python -m training.store_view.auto_label_run gate1 --proposals DIR --truth truth.json --segments S --frames F ^
-    --config C [--group slide] [--rows rows.json]
+    --config C [--group slide] [--rows rows.json] [--score-region x0,y0,x1,y1] [--json-out F]   (exit 4 when it fails)
 python -m training.store_view.auto_label_run reuse-pairs --truth truth.json --segments S --frames F
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime, time
 from pathlib import Path
 
 import numpy as np
@@ -75,6 +81,8 @@ from training.store_view.slide_gallery import (
 )
 
 FRAME_SIZE = (2560, 1440)
+UNTIL_EXIT = 3  # propose stopped at --until before every segment was done
+GATE1_FAILED_EXIT = 4  # gate1 failed
 
 
 def load_group(path: Path, name: str) -> dict:
@@ -133,6 +141,17 @@ def _track_json(t: Track) -> dict:
     }
 
 
+def _segment_json(seg_id: str, keyframe, split: str, frames: list[str], tracks: list[Track], decisions) -> dict:
+    return {
+        "segment": seg_id,
+        "keyframe": keyframe,
+        "split": split,
+        "frames": frames,
+        "tracks": [_track_json(t) for t in tracks],
+        "decisions": {k: [d.status, d.sku, d.reason] for k, d in decisions.items()},
+    }
+
+
 def _track_from(d: dict) -> Track:
     t = Track(d["id"], tuple(d["box"]))
     t.seen = {
@@ -166,7 +185,13 @@ def propose(
     split: str,
     per_segment: int,
     out: Path,
+    until: time | None = None,
+    keyframes: set[str] | None = None,
+    now: Callable[[], time] = lambda: datetime.now().time(),
 ) -> Counter:
+    """Each day segment of the split once: one that already has <out>/<segment>.json is left alone; with keyframes,
+    only segments whose keyframe is among them; with until (local wall-clock time), no segment is started at or after
+    it (the summary then has "stopped": 1), and one already started finishes and is written."""
     import cv2
 
     from training.store_view.dataset import read_scoring_frames, spread
@@ -178,25 +203,47 @@ def propose(
     for seg in segments:
         if seg.get("kind") != "day" or seg.get("split") != split:
             continue
+        if keyframes is not None and seg.get("keyframe") not in keyframes:
+            continue
+        if (out / f"{seg['id']}.json").is_file():
+            continue
+        if until is not None and now() >= until:
+            summary["stopped"] = 1
+            break
         frame_ids = spread([c for c in seg["members"] if c not in scoring and c in paths], per_segment)
         tracks, decisions, used = run_segment(
             seg["id"], frame_ids, lambda c: cv2.imread(str(paths[c])), sources, gallery
         )
-        (out / f"{seg['id']}.json").write_text(
-            json.dumps(
-                {
-                    "segment": seg["id"],
-                    "keyframe": seg.get("keyframe"),
-                    "split": seg["split"],
-                    "frames": used,
-                    "tracks": [_track_json(t) for t in tracks],
-                    "decisions": {k: [d.status, d.sku, d.reason] for k, d in decisions.items()},
-                }
-            ),
-            encoding="utf-8",
-        )
+        body = _segment_json(seg["id"], seg.get("keyframe"), seg["split"], used, tracks, decisions)
+        (out / f"{seg['id']}.json").write_text(json.dumps(body), encoding="utf-8")
         summary.update(d.status for d in decisions.values())
     return summary
+
+
+def redecide(proposals: list[dict], load: Callable[[str], np.ndarray | None], gallery: Gallery) -> list[dict]:
+    """The proposals' decisions again with another gallery, on the CPU. The cans, their ids, boxes and sightings stay;
+    each sighting's colour is read from its crop (the detector's box, else YOLOE's) for the votes and the can's colour,
+    then decide() runs as propose ran it. A frame that cannot be read gives no vote."""
+    counts = gallery.counts()
+    out = []
+    for p in proposals:
+        votes: dict[str, dict[str, GalleryVote]] = {t.id: {} for t in p["tracks"]}
+        own: dict[str, list[np.ndarray]] = {t.id: [] for t in p["tracks"]}
+        for cid in sorted({c for t in p["tracks"] for c in t.seen}):  # one frame in memory at a time
+            image = load(cid)
+            if image is None:
+                continue
+            for t in p["tracks"]:
+                if cid not in t.seen:
+                    continue
+                crop = crop_of(image, (t.seen[cid].get("A") or t.seen[cid]["B"]).box)
+                if crop is not None:
+                    feat = colour(crop)
+                    votes[t.id][cid] = read(gallery, feat)
+                    own[t.id].append(feat)
+        tracks = [dataclasses.replace(t, votes=votes[t.id], colour=mean_colour(own[t.id])) for t in p["tracks"]]
+        out.append({**p, "tracks": tracks, "decisions": {t.id: decide(t, p["frames"], counts) for t in tracks}})
+    return out
 
 
 def _loader(frames_dir: Path) -> Callable[[str], np.ndarray | None]:
@@ -392,6 +439,21 @@ def _labels(args) -> None:
     print(json.dumps({**dict(total), "used_audits": len(used)}))
 
 
+def _clock(text: str) -> time:
+    try:
+        return time.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not HH:MM") from None
+
+
+def _region(text: str) -> tuple[int, int, int, int]:
+    try:
+        x0, y0, x1, y1 = (int(v) for v in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not x0,y0,x1,y1") from None
+    return x0, y0, x1, y1
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -410,6 +472,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--group", default="slide")
     p.add_argument("--split", choices=["train", "holdout"], required=True)
     p.add_argument("--per-segment", type=int, default=30)
+    p.add_argument("--until", type=_clock, help="HH:MM local time: no segment is started from then on (exit 3)")
+    p.add_argument("--keyframes-in", type=Path, help="a truth.json: only segments whose keyframe is a key of it")
+    rd = sub.add_parser("redecide")
+    for name in ("--proposals", "--frames", "--gallery", "--out"):
+        rd.add_argument(name, type=Path, required=True)
     q = sub.add_parser("queue")
     for name in ("--proposals", "--truth", "--segments", "--frames", "--config"):
         q.add_argument(name, type=Path, required=True)
@@ -431,6 +498,8 @@ def main(argv: list[str] | None = None) -> None:
         g.add_argument(name, type=Path, required=True)
     g.add_argument("--group", default="slide")
     g.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
+    g.add_argument("--score-region", type=_region, help="x0,y0,x1,y1: only cans centred in it are scored")
+    g.add_argument("--json-out", type=Path, help="the summary and its failures, as JSON")
     rp = sub.add_parser("reuse-pairs")
     for name in ("--truth", "--segments", "--frames"):
         rp.add_argument(name, type=Path, required=True)
@@ -464,7 +533,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "gate1":
         props = load_proposals(args.proposals)
         truth = json.loads(args.truth.read_text(encoding="utf-8"))
-        summary = simulate(props, truth, _people(args, props)[2], REUSE_MIN_SIM)
+        summary = simulate(props, truth, _people(args, props)[2], REUSE_MIN_SIM, args.score_region)
         print(
             "  ".join(
                 f"{k} {summary[k]:.3f}" if summary[k] is not None else f"{k} -"
@@ -474,6 +543,10 @@ def main(argv: list[str] | None = None) -> None:
         )
         fails = failures(summary)
         print("gate 1 passed" if not fails else "gate 1 FAILED: " + "; ".join(fails))
+        if args.json_out:
+            args.json_out.write_text(json.dumps({**summary, "failures": fails}, indent=1), encoding="utf-8")
+        if fails:
+            raise SystemExit(GATE1_FAILED_EXIT)
         return
     if args.command == "queue":
         props = load_proposals(args.proposals)
@@ -500,6 +573,16 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "labels":
         _labels(args)
         return
+    if args.command == "redecide":
+        args.out.mkdir(parents=True, exist_ok=True)
+        gallery = Gallery.load(args.gallery)
+        done: Counter = Counter()
+        for p in redecide(load_proposals(args.proposals), _loader(args.frames), gallery):
+            body = _segment_json(p["segment"], p["keyframe"], p["split"], p["frames"], p["tracks"], p["decisions"])
+            (args.out / f"{p['segment']}.json").write_text(json.dumps(body), encoding="utf-8")
+            done.update(d.status for d in p["decisions"].values())
+        print(json.dumps(dict(done)), "->", args.out)
+        return
 
     import cv2  # noqa: F401  (frames are read inside propose)
 
@@ -511,8 +594,15 @@ def main(argv: list[str] | None = None) -> None:
     sources = Sources(str(args.slide_weights), str(args.yoloe), images, boxes, group["region"])
     gallery = Gallery.load(args.gallery)
     segments = json.loads(args.segments.read_text(encoding="utf-8"))
-    summary = propose(segments, args.frames, sources, gallery, args.split, args.per_segment, args.out)
+    keyframes = set(json.loads(args.keyframes_in.read_text(encoding="utf-8"))) if args.keyframes_in else None
+    summary = propose(
+        segments, args.frames, sources, gallery, args.split, args.per_segment, args.out, args.until, keyframes
+    )
+    stopped = summary.pop("stopped", 0)
     print(json.dumps(dict(summary)), "->", args.out)
+    if stopped:
+        print(f"stopped at --until {args.until:%H:%M}: the rest waits for the next run")
+        raise SystemExit(UNTIL_EXIT)
 
 
 if __name__ == "__main__":

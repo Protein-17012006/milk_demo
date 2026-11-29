@@ -43,11 +43,20 @@ def _ratio(a: int, b: int) -> float | None:
     return a / b if b else None
 
 
+def _in_region(box, region: tuple[int, int, int, int] | None) -> bool:
+    """Whether a box (x, y, w, h) has its centre inside the region (x0, y0, x1, y1); no region holds everything."""
+    if region is None:
+        return True
+    cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
+    return region[0] <= cx <= region[2] and region[1] <= cy <= region[3]
+
+
 def score(
     segments: dict[str, tuple[list[Track], dict[str, Decision]]],
     truth: dict[str, list[dict]],
     keyframe_of: dict[str, str],
     new_frames: set[str] | None = None,
+    score_region: tuple[int, int, int, int] | None = None,
 ) -> dict:
     n = {
         "accepted": 0,
@@ -73,7 +82,13 @@ def score(
         rows = truth[key]
         taken = [False] * len(rows)
         order = sorted(
-            (t for t in tracks if decisions.get(t.id) and decisions[t.id].status in COVERED),
+            (
+                t
+                for t in tracks
+                if decisions.get(t.id)
+                and decisions[t.id].status in COVERED
+                and _in_region(t.box_in(key) or t.box, score_region)
+            ),
             key=lambda t: decisions[t.id].reason != "agree",
         )
         for t in order:
@@ -103,7 +118,7 @@ def score(
                 n["flavour_rows"] += 1
                 n["flavour_right"] += d.sku == row["sku"]
         for i, r in enumerate(rows):
-            if r.get("kind") != "ignore":
+            if r.get("kind") != "ignore" and _in_region(r["box"], score_region):
                 n["rows"] += 1
                 n["covered"] += taken[i]
     return {
@@ -144,9 +159,14 @@ def reuse_kind(got: str, want: str) -> str:
 
 
 def simulate(
-    proposals: list[dict], truth: dict[str, list[dict]], precedents: Sequence[Precedent], min_sim: float
+    proposals: list[dict],
+    truth: dict[str, list[dict]],
+    precedents: Sequence[Precedent],
+    min_sim: float,
+    score_region: tuple[int, int, int, int] | None = None,
 ) -> dict:
-    """Gate 1 with decisions reused (see the module text)."""
+    """Gate 1 with decisions reused (see the module text). With score_region (x0, y0, x1, y1), a can whose box at the
+    keyframe has its centre outside is neither scored nor counted for coverage, nor are truth rows outside."""
 
     def box_at(p: dict, t: Track):
         key = p.get("keyframe")
@@ -162,6 +182,7 @@ def simulate(
         truth,
         {p["segment"]: p["keyframe"] for p in proposals},
         set(r.new_frames),
+        score_region,
     )
     by_seg = {p["segment"]: p for p in proposals}
     kinds: Counter = Counter()

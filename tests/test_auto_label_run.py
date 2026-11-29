@@ -1,6 +1,7 @@
 """The auto-labeller's commands and camera config (training/store_view/auto_label_run.py)."""
 
 import json
+from datetime import time
 
 import cv2
 import numpy as np
@@ -8,20 +9,23 @@ import pytest
 
 from training.store_view import clean_labels
 from training.store_view.auto_label import Track
+from training.store_view.auto_label_labels import apply_review
 from training.store_view.auto_label_review import review_file
 from training.store_view.auto_label_run import (
+    _segment_json,
     _track_from,
     _track_json,
     human_precedents,
     load_group,
     main,
     propose,
+    redecide,
     run_segment,
 )
 from training.store_view.clean_labels import LabelRow, MissedPoint, save_points, save_rows
 from training.store_view.holdout_days import HOLDOUT_DAYS_ENV, reload_holdout_days
 from training.store_view.proposers import Proposal
-from training.store_view.slide_gallery import Gallery, colour
+from training.store_view.slide_gallery import Gallery, GalleryVote, colour
 
 YELLOW, GREEN, BLUE = (40, 200, 230), (60, 190, 60), (200, 90, 40)  # BGR
 CAN1, CAN2 = (10, 10, 20, 40), (40, 10, 20, 40)
@@ -549,3 +553,179 @@ def test_used_audits_name_a_judged_box_painted_on_another_frame(tmp_path):
     out = run_labels(tmp_path, frames, props, segments, "--rows", str(tmp_path / "rows.json"))
     assert abs(int(cv2.imread(str(out / "images" / "A1.jpg"))[60, 140, 0]) - 127) <= 4  # ann's can, painted
     assert json.loads((out / "used_audits.json").read_text()) == {"TRN-CAM-S01-A-20261124-10": "ann@x"}
+
+
+def propose_setup(tmp_path, n=3):
+    frames = tmp_path / "frames" / "2026-11-24"
+    frames.mkdir(parents=True)
+    segments = []
+    for k in range(1, n + 1):
+        members = [f"S{k}F{i}" for i in range(6)]
+        for cid in members:
+            cv2.imwrite(str(frames / f"{cid}.jpg"), scene())
+        segments.append({"id": f"seg-{k}", "kind": "day", "split": "train", "keyframe": members[0], "members": members})
+    (tmp_path / "frames" / "manifest.jsonl").write_text("")
+    return segments, tmp_path / "frames", tmp_path / "out"
+
+
+class CountingSources(FakeSources):
+    def __init__(self):
+        self.calls = 0
+
+    def frame(self, image):
+        self.calls += 1
+        return super().frame(image)
+
+
+def test_a_segment_already_proposed_is_left_alone(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 2)
+    out.mkdir()
+    (out / "seg-1.json").write_text('{"kept": true}')
+    sources = CountingSources()
+    propose(segments, frames, sources, gallery(), "train", 30, out)
+    assert json.loads((out / "seg-1.json").read_text()) == {"kept": True}
+    assert (out / "seg-2.json").is_file() and sources.calls == 6  # only seg-2's six frames reached the models
+
+
+def test_propose_stops_before_the_next_segment_at_until(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 3)
+    clock = iter([time(5, 0), time(5, 30), time(6, 0)])  # one reading before each segment
+    summary = propose(
+        segments, frames, FakeSources(), gallery(), "train", 30, out, until=time(5, 30), now=lambda: next(clock)
+    )
+    assert sorted(p.name for p in out.glob("seg-*.json")) == ["seg-1.json"]
+    assert summary["stopped"] == 1
+
+
+def test_propose_keeps_only_the_segments_of_the_keyframes_given(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 3)
+    propose(segments, frames, FakeSources(), gallery(), "train", 30, out, keyframes={"S2F0"})
+    assert [p.name for p in out.glob("seg-*.json")] == ["seg-2.json"]
+
+
+def thin_gallery():
+    """Ten cheese crops: fewer than the 20 a flavour needs before the labeller trusts it."""
+    feats = [patch(YELLOW)] * 10 + [patch(GREEN)] * 25
+    labels = np.array(["cheese145"] * 10 + ["original145"] * 25)
+    return Gallery(np.stack(feats), labels, np.array(["S"] * 35), "x", None)
+
+
+def proposal_of(frames, gal):
+    tracks, decisions, used = run_segment("seg-1", frames, lambda cid: scene(), FakeSources(), gal)
+    return {
+        "segment": "seg-1",
+        "keyframe": frames[0],
+        "split": "train",
+        "frames": used,
+        "tracks": tracks,
+        "decisions": decisions,
+    }
+
+
+def test_redecide_keeps_track_ids_and_reads_the_new_gallery():
+    frames = [f"F{i}" for i in range(6)]
+    before = proposal_of(frames, thin_gallery())
+    can1 = next(t for t in before["tracks"] if t.box == CAN1)
+    assert before["decisions"][can1.id].reason == "thin_gallery"
+    after = redecide([before], lambda cid: scene(), gallery())[0]
+    assert [(t.id, t.box, t.seen) for t in after["tracks"]] == [(t.id, t.box, t.seen) for t in before["tracks"]]
+    assert after["decisions"][can1.id].status == "accept" and after["decisions"][can1.id].sku == "cheese145"
+    assert before["decisions"][can1.id].reason == "thin_gallery"  # the input is not changed
+
+
+def test_a_late_review_answer_applies_in_the_next_run():
+    frames = [f"F{i}" for i in range(6)]
+    first = proposal_of(frames, gallery())
+    can2 = next(t for t in first["tracks"] if t.box == CAN2)
+    assert first["decisions"][can2.id].status == "review"
+    review = {"tracks": {can2.id: {"verdict": "sku", "sku": "original145"}}}  # answered after run 1, by its track id
+    second = redecide([first], lambda cid: scene(), gallery())[0]
+    assert second["decisions"][can2.id].status == "review"
+    decided = apply_review(second["decisions"], review)[can2.id]
+    assert (decided.status, decided.sku, decided.reason) == ("accept", "original145", "human")
+
+
+def test_redecide_command_writes_one_file_per_segment(tmp_path):
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    ids = [f"F{i}" for i in range(6)]
+    write_frames(frames, ids, image=scene())
+    props.mkdir()
+    p = proposal_of(ids, thin_gallery())
+    (props / "seg-1.json").write_text(
+        json.dumps(_segment_json(p["segment"], p["keyframe"], p["split"], p["frames"], p["tracks"], p["decisions"]))
+    )
+    g = gallery()
+    g.sources = np.array([f"S{i}" for i in range(len(g.labels))])  # saved, each crop is its own can
+    g.save(tmp_path / "g.npz")
+    args = ["--proposals", str(props), "--frames", str(frames), "--gallery", str(tmp_path / "g.npz")]
+    main(["redecide", *args, "--out", str(tmp_path / "out")])
+    got = json.loads((tmp_path / "out" / "seg-1.json").read_text())
+    assert got["keyframe"] == "F0" and sorted(v[0] for v in got["decisions"].values()) == ["accept", "review"]
+    assert [t["id"] for t in got["tracks"]] == [t.id for t in p["tracks"]]
+
+
+FAR = (150, 150, 20, 40)  # a can outside the truth region (0, 0, 100, 100)
+
+
+def gate1_args(tmp_path, truth_rows, cans):
+    """A holdout segment, keyframe K, whose cans are each (box, accepted sku); six frames, both sources agree."""
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["K"])
+    props.mkdir()
+    tracks, decisions = [], {}
+    for i, (box, sku) in enumerate(cans):
+        t = Track(f"seg-1-t{i}", tuple(float(v) for v in box))
+        ids = ["K"] + [f"F{n}" for n in range(5)]
+        t.seen = {c: {"A": Proposal("A", box, 0.9, sku), "B": Proposal("B", box, 0.8, None)} for c in ids}
+        t.votes = {c: GalleryVote(sku, 1.0, 10, False) for c in ids}
+        tracks.append(_track_json(t))
+        decisions[t.id] = ["accept", sku, "agree"]
+    body = {"segment": "seg-1", "keyframe": "K", "split": "holdout", "frames": ["K"] + [f"F{n}" for n in range(5)]}
+    (props / "seg-1.json").write_text(json.dumps({**body, "tracks": tracks, "decisions": decisions}))
+    (tmp_path / "truth.json").write_text(json.dumps({"K": truth_rows}))
+    (tmp_path / "segments.json").write_text("[]")
+    args = ["gate1", "--proposals", str(props), "--truth", str(tmp_path / "truth.json")]
+    return args + [
+        "--segments",
+        str(tmp_path / "segments.json"),
+        "--frames",
+        str(frames),
+        "--config",
+        str(slide_config(tmp_path)),
+    ]
+
+
+def test_gate1_ignores_tracks_outside_the_truth_region(tmp_path):
+    rows = [
+        {"box": list(CAN1), "sku": "cheese145", "kind": "face"},
+        {"box": list(FAR), "sku": "hot160", "kind": "face"},
+    ]
+    args = gate1_args(tmp_path, rows, [(CAN1, "cheese145"), (FAR, "original145")])  # the far can is wrong
+    everything, region = tmp_path / "all.json", tmp_path / "region.json"
+    with pytest.raises(SystemExit):
+        main([*args, "--json-out", str(everything)])
+    with pytest.raises(SystemExit):
+        main([*args, "--score-region", "0,0,100,100", "--json-out", str(region)])
+    assert json.loads(everything.read_text())["flavour"] == 0.5
+    got = json.loads(region.read_text())
+    assert (got["flavour"], got["real"], got["coverage"], got["counts"]["rows"]) == (1.0, 1.0, 1.0, 1)
+
+
+def test_gate1_exits_4_when_it_fails(tmp_path):
+    # a can where the truth has none: real 0; and nothing was reused, so reuse_right is not measured
+    args = gate1_args(tmp_path, [], [(CAN1, "cheese145")])
+    out = tmp_path / "s.json"
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--json-out", str(out)])
+    assert exc.value.code == 4
+    assert any(f.startswith("real") for f in json.loads(out.read_text())["failures"])
+
+
+def test_gate1_exits_0_when_it_passes(tmp_path, monkeypatch):
+    from training.store_view import auto_label_run
+
+    args = gate1_args(tmp_path, [{"box": list(CAN1), "sku": "cheese145", "kind": "face"}], [(CAN1, "cheese145")])
+    monkeypatch.setattr(auto_label_run, "failures", lambda summary: [])  # reuse_right needs reused cans to be measured
+    out = tmp_path / "s.json"
+    main([*args, "--json-out", str(out)])  # returns, no SystemExit
+    assert json.loads(out.read_text())["failures"] == []
