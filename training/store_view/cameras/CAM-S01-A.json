@@ -15,6 +15,7 @@
     720
    ],
    "classes": [
+    "bbq150",
     "cheese145",
     "hot160",
     "original145",
@@ -74,6 +75,15 @@
   "stall_minutes": 10,
   "max_restarts": 2,
   "error_backoff_hours": 24,
-  "min_agreement": null
+  "min_agreement": null,
+ "new_class_base": "slide_synth/base_bbq150/slide.pt",
+ "synthetic": [
+  "slide_synth/dataset_v2",
+  "slide_synth/dataset_v3",
+  "slide_synth/dataset_bbq"
+ ],
+ "min_gallery_cans": {
+  "bbq150": 20
+ }
  }
 }

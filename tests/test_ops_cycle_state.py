@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,7 @@ from ops.cycle_state import (
     load_settings,
     new_run_id,
     read_run,
+    stop_run,
     write_run,
 )
 from training.store_view.holdout_days import ICT
@@ -117,3 +118,45 @@ def test_in_night_same_day_window():
 
 def test_python_path_is_a_path():
     assert isinstance(Layout(Path("C:/x"), CAMERA).python("ops"), Path)
+
+
+def _run(status, run_id="train-20261130-2200"):
+    return RunState(id=run_id, status=status, stage=1, created_at="2026-11-30T21:00:00+07:00", trigger="schedule")
+
+
+def test_stop_run_ends_a_waiting_run_as_failed_with_the_reason(tmp_path):
+    layout = Layout(tmp_path, CAMERA)
+    write_run(layout, _run("stage1_paused"))
+    now = datetime(2026, 11, 30, 10, 0, 5, 999, tzinfo=UTC)
+    out = stop_run(layout, "train-20261130-2200", "stopped by hand: base model not ready", now)
+    assert out.status == "failed"
+    assert out.error == "stopped by hand: base model not ready"
+    assert out.ended_at == "2026-11-30T17:00:05+07:00"
+    assert read_run(layout, out.id) == out
+
+
+def test_stop_run_refuses_a_running_or_ended_run(tmp_path):
+    layout = Layout(tmp_path, CAMERA)
+    now = datetime(2026, 11, 30, 10, 0, tzinfo=ICT)
+    for status in ("stage1_running", "stage2_running", "done", "failed"):
+        write_run(layout, _run(status))
+        with pytest.raises(ValueError):
+            stop_run(layout, "train-20261130-2200", "x", now)
+        assert read_run(layout, "train-20261130-2200").status == status
+
+
+def test_camera_config_has_barbecue_and_its_training_settings():
+    config = json.loads(
+        (Path(__file__).resolve().parent.parent / "training/store_view/cameras/CAM-S01-A.json").read_text("utf-8")
+    )
+    assert config["groups"]["slide"]["classes"] == ["bbq150", "cheese145", "hot160", "original145", "sourcream150"]
+    training = config["training"]
+    assert training["new_class_base"] == "slide_synth/base_bbq150/slide.pt"
+    assert training["synthetic"] == ["slide_synth/dataset_v2", "slide_synth/dataset_v3", "slide_synth/dataset_bbq"]
+    assert training["min_gallery_cans"] == {"bbq150": 20}
+    skus = [
+        json.loads(line.strip().rstrip(","))
+        for line in (Path(__file__).resolve().parent.parent / "server/milk/skus.json").read_text("utf-8").splitlines()
+        if line.strip().startswith('{"id"')
+    ]
+    assert any(row["id"] == "bbq150" and row["name"] == "Slide Thịt nướng 150g" for row in skus)

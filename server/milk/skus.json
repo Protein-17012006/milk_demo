@@ -16,5 +16,6 @@
   {"id": "sourcream150", "short": "Slide Kem chua hành", "name": "Slide Kem chua hành 150g", "note": "tên tạm 2026-11-22, chờ kiểm với chữ in trên bao bì", "color": "#31a354"},
   {"id": "cheese145", "short": "Slide Phô mai", "name": "Slide Phô mai 145g", "note": "tên tạm 2026-11-22, chờ kiểm với chữ in trên bao bì", "color": "#e7ba52"},
   {"id": "hot160", "short": "Slide Hot & Spicy", "name": "Slide Hot & Spicy 160g", "note": "tên tạm 2026-11-22, chờ kiểm với chữ in trên bao bì", "color": "#d62728"},
+  {"id": "bbq150", "short": "Slide Thịt nướng", "name": "Slide Thịt nướng 150g", "note": "tên tạm 2026-11-30, chờ kiểm với chữ in trên bao bì", "color": "#7f2704"},
   {"id": "UNRECOGNIZED", "short": "Không nhận ra", "name": "Thấy hộp nhưng không khớp SKU nào", "color": "#8a8f98"}
 ]

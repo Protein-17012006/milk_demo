@@ -12,6 +12,8 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 
+from training.store_view.holdout_days import ICT
+
 STATUSES = (
     "created",
     "stage1_running",
@@ -180,3 +182,14 @@ def list_runs(layout: Layout) -> list[RunState]:
     if not layout.runs.is_dir():
         return []
     return [read_run(layout, d.name) for d in sorted(layout.runs.iterdir()) if (d / "state.json").is_file()]
+
+
+def stop_run(layout: Layout, run_id: str, reason: str, now: datetime) -> RunState:
+    """Ends a waiting run (created, paused, stage 1 done) as failed with `reason`; a running or ended run is refused."""
+    run = read_run(layout, run_id)
+    if run.status in ("stage1_running", "stage2_running", "done", "failed"):
+        raise ValueError(f"run {run_id} is {run.status}; only a waiting run can be stopped")
+    run.status, run.error = "failed", reason
+    run.ended_at = now.astimezone(ICT).isoformat(timespec="seconds")
+    write_run(layout, run)
+    return run
