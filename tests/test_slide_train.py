@@ -216,3 +216,48 @@ def test_torch_without_cuda_exits_1(tmp_path, monkeypatch):
     assert e.value.code == 1
     assert calls["train"] == []
     assert "cannot read GPU memory" in json.loads((tmp_path / "out" / "train.json").read_text())["reason"]
+
+
+N5 = [*NAMES, "bbq150"]
+
+
+def test_names_match():
+    assert st.names_match(N5, NAMES, True) and st.names_match(NAMES, NAMES, False)
+    assert not st.names_match(N5, NAMES, False) and not st.names_match(["x", *NAMES], NAMES, True)
+    assert st.names_match(NAMES, NAMES[:3], True) and not st.names_match(NAMES, NAMES[:3], False)
+    assert st.names_match(NAMES, NAMES, True)
+
+
+def test_train_exits_2_on_appended_names_without_the_flag_and_trains_with_it(tmp_path, monkeypatch):
+    trained = []
+    monkeypatch.setattr(st, "base_names", lambda base: NAMES)
+    monkeypatch.setattr(
+        st, "train_run", lambda *args, **kw: (trained.append(args), (tmp_path / "out" / "slide.pt", None))[1]
+    )
+    argv = ["--data", str(make_data(tmp_path, N5)), "--base", str(tmp_path / "v3.pt"), "--out", str(tmp_path / "out")]
+    now = datetime(2026, 11, 29, 22, 30)
+    with pytest.raises(SystemExit) as e:
+        st.main(argv, now=now, smi=lambda: SMI_OK)
+    assert e.value.code == 2 and trained == []
+    assert st.main([*argv, "--allow-appended-classes"], now=now, smi=lambda: SMI_OK) == 0
+    assert len(trained) == 1
+
+
+def test_val_subcommand_writes_the_map_per_class(tmp_path, monkeypatch):
+    seen = {}
+
+    class FakeYOLO:
+        def __init__(self, path):
+            seen["weights"] = str(path)
+            self.names = dict(enumerate(N5))
+
+        def val(self, **kw):
+            seen["kw"] = kw
+            return types.SimpleNamespace(box=types.SimpleNamespace(ap50=[0.9, 0.8, 0.7, 0.6, 0.5]))
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
+    out = tmp_path / "val.json"
+    assert st.main(["val", "--weights", "w.pt", "--data", "d.yaml", "--out", str(out)]) == 0
+    assert json.loads(out.read_text()) == dict(zip(N5, [0.9, 0.8, 0.7, 0.6, 0.5], strict=True))
+    assert seen["weights"] == "w.pt" and seen["kw"] == {"data": "d.yaml", "imgsz": 1280, "plots": False}

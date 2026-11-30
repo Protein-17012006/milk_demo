@@ -334,3 +334,73 @@ def test_a_night_with_an_unreadable_frame_is_written_on_a_later_run(tmp_path, ca
     (frames / "2026-11-26" / "N6.jpg").write_bytes(good)
     sd.night_negatives(frames, out, _count, now=lambda: now)
     assert json.loads((out / "20261126.json").read_text()) == ["N1", "N6"]
+
+
+N4 = NAMES
+N5 = N4 + ["bbq150"]
+
+
+def test_names_prefix_ok():
+    assert sd.names_prefix_ok(N4, N5) and sd.names_prefix_ok(N5, N5)
+    assert not sd.names_prefix_ok(list(reversed(N4)), N5)
+    assert not sd.names_prefix_ok(None, N5) and not sd.names_prefix_ok([], N5)
+    assert not sd.names_prefix_ok(N5, N4)
+
+
+def test_build_keeps_a_four_flavour_synthetic_set_for_five_flavours(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1", "CAP-2"])
+    v3 = tmp_path / "v3"
+    _synth(v3, 10, N4)
+    out = tmp_path / "out"
+    summary = sd.build(
+        labels, [_seg("seg-1", ["CAP-1", "CAP-2"])], frames, REGION, [], [v3], N5, out, synthetic_ratio=1.5
+    )
+    assert len(list((out / "images" / "train").glob("synth_*.jpg"))) == 3
+    assert list(summary["synthetic_boxes_per_class"]) == N5
+    assert summary["synthetic_boxes_per_class"]["sourcream150"] == 3
+    assert summary["synthetic_boxes_per_class"]["bbq150"] == 0
+
+
+def test_a_class_new_to_this_set_is_not_compared_with_the_previous_set():
+    assert (
+        sd.check(
+            {"boxes_per_class": dict.fromkeys(N5, 50), "synthetic_boxes_per_class": {}},
+            {"boxes_per_class": dict.fromkeys(N4, 60)},
+            set(),
+            lambda ts: False,
+            {},
+            N5,
+        )
+        == []
+    )
+
+
+def test_synth_mix_lists_every_set_and_the_five_names(tmp_path):
+    sets = [tmp_path / "a", tmp_path / "b", tmp_path / "c"]
+    _synth(sets[0], 1, N4)
+    _synth(sets[1], 1, N5)
+    _synth(sets[2], 1, N5)
+    out = sd.synth_mix(sets, sets[1:], N5, tmp_path / "mix")
+    assert out == tmp_path / "mix" / "data.yaml"
+    text = out.read_text()
+    assert text.count("images/train") == 3 and text.count("images/val") == 2
+    for s in sets:
+        assert f"- {(s / 'images' / 'train').resolve().as_posix()}" in text
+    assert [sd.read_names(out)] == [N5]
+    assert "  4: bbq150" in text
+
+
+def test_synth_mix_refuses_a_set_in_another_order(tmp_path):
+    good, bad = tmp_path / "good", tmp_path / "bad"
+    _synth(good, 1, N5)
+    _synth(bad, 1, list(reversed(N4)))
+    with pytest.raises(ValueError, match="bad"):
+        sd.synth_mix([good, bad], [good], N5, tmp_path / "mix")
+
+
+def test_synth_mix_cli(tmp_path):
+    a = tmp_path / "a"
+    _synth(a, 1, N5)
+    out = tmp_path / "mix"
+    sd.main(["synth-mix", "--train", str(a), "--val", str(a), "--names", ",".join(N5), "--out", str(out)])
+    assert sd.read_names(out / "data.yaml") == N5

@@ -3,11 +3,12 @@
     python -m training.store_view.slide_train --data D/data.yaml --base live.pt --out OUT
         [--hours 4] [--min-hours 4] [--deadline 05:30] [--vram-gb 16] [--min-free-gb 18] [--batch 8]
     python -m training.store_view.slide_train names --base live.pt --out names.json
+    python -m training.store_view.slide_train val --weights W --data D --out val.json   (mAP50 per class)
 
 The counting worker shares the GPU, so this process caps its own VRAM and does not start when less than
 `--min-free-gb` is free, or when fewer than `--min-hours` (default: `--hours`) are left before `--deadline` (the next
 time that clock reads, less a margin): a run trains its full hours or waits for another night. Exit codes: 0 trained;
-2 the data.yaml names differ from the base weights' names; 3 GPU busy or not enough time left (train.json says why).
+2 the data.yaml names differ from the base weights' names (--allow-appended-classes lets it add classes after them); 3 GPU busy or not enough time left (train.json says why).
 Hue and saturation are never jittered: the Slide flavours differ by colour.
 """
 
@@ -113,6 +114,28 @@ def base_names(base: Path) -> list[str]:
     return [names[i] for i in sorted(names)] if isinstance(names, dict) else list(names)
 
 
+def names_match(data_names: list[str], base_names: list[str], appended: bool) -> bool:
+    """Equal names, or (appended) the base names are the shorter, first part of the data names."""
+    if data_names == base_names:
+        return True
+    return appended and len(base_names) < len(data_names) and data_names[: len(base_names)] == base_names
+
+
+def per_class_map(weights: Path, data: Path, out: Path) -> dict[str, float]:
+    """Validate `weights` on `data` at 1280 and write {class name: mAP50} to `out`."""
+    import torch  # noqa: F401  (first: see server/milk/torch_first.py)
+    from ultralytics import YOLO
+
+    model = YOLO(str(weights))
+    results = model.val(data=str(data), imgsz=1280, plots=False)
+    names = model.names
+    names = [names[i] for i in sorted(names)] if isinstance(names, dict) else list(names)
+    scores = {n: float(v) for n, v in zip(names, results.box.ap50, strict=False)}
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(json.dumps(scores, indent=1), encoding="utf-8")
+    return scores
+
+
 def _nvidia_smi() -> str:
     try:
         return subprocess.run(SMI_QUERY, capture_output=True, text=True, check=True).stdout
@@ -139,6 +162,15 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
         a.out.write_text(json.dumps(base_names(a.base)), encoding="utf-8")
         return 0
 
+    if argv[:1] == ["val"]:
+        p = argparse.ArgumentParser(prog="slide_train val")
+        p.add_argument("--weights", type=Path, required=True)
+        p.add_argument("--data", type=Path, required=True)
+        p.add_argument("--out", type=Path, required=True)
+        a = p.parse_args(argv[1:])
+        per_class_map(a.weights, a.data, a.out)
+        return 0
+
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", type=Path, required=True)
     p.add_argument("--base", type=Path, required=True)
@@ -149,11 +181,15 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
     p.add_argument("--vram-gb", type=float, default=16)
     p.add_argument("--min-free-gb", type=float, default=18)
     p.add_argument("--batch", type=int, default=8)
+    p.add_argument(
+        "--allow-appended-classes", action="store_true", help="data.yaml may add classes after the base weights' own"
+    )
     a = p.parse_args(argv)
 
     names = base_names(a.base)
-    if read_names(a.data) != names:
-        print(f"data.yaml names {read_names(a.data)} differ from the base weights' names {names}", file=sys.stderr)
+    data_names = read_names(a.data)
+    if not names_match(data_names, names, a.allow_appended_classes):
+        print(f"data.yaml names {data_names} differ from the base weights' names {names}", file=sys.stderr)
         raise SystemExit(NAMES_DIFFER_EXIT)
 
     a.out.mkdir(parents=True, exist_ok=True)

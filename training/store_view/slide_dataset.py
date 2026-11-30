@@ -2,8 +2,8 @@
 
 build        one 1280 window per labelled frame (window_around the region), the outside of the region grey, plus
              verified-empty night frames as negatives and a capped sample of the synthetic sets. Class numbers follow
-             --names (the model.names of the weights trained on); a synthetic set whose data.yaml names differ is not
-             used. Scoring frames (AUD-) and held-out time never enter; `check` fails when one is there anyway (exit 5,
+             --names (the model.names of the weights trained on); a synthetic set whose data.yaml names are not the first ones of
+             --names is not used. synth-mix writes a data.yaml of synthetic sets only (--train A,B --val B --names ... --out DIR). Scoring frames (AUD-) and held-out time never enter; `check` fails when one is there anyway (exit 5,
              check.json). Writes data.yaml and README.json (counts, boxes_per_class = real boxes only,
              synthetic_boxes_per_class, frames = every real frame used, warnings: each class with 0 real boxes,
              printed too).
@@ -94,11 +94,17 @@ def read_names(data_yaml: Path) -> list[str] | None:
     return [v for _, v in sorted(pairs)]
 
 
+def names_prefix_ok(set_names: list[str] | None, names: list[str]) -> bool:
+    """Whether a set's class names are non-empty and the first ones of `names` (equal also passes): its class ids
+    mean the same in the longer order."""
+    return bool(set_names) and list(names[: len(set_names)]) == list(set_names)
+
+
 def _usable_synthetic(synthetic: list[Path], names: list[str]) -> list[Path]:
     usable = []
     for d in synthetic:
         yaml = Path(d) / "data.yaml"
-        if yaml.is_file() and read_names(yaml) != names:
+        if yaml.is_file() and not names_prefix_ok(read_names(yaml), names):
             print(f"synthetic {d}: data.yaml names {read_names(yaml)} differ from {names}; not used")
             continue
         usable.append(Path(d))
@@ -383,6 +389,31 @@ def night_negatives(
     return {"nights": done, "stopped": stopped}
 
 
+def synth_mix(train_sets: list[Path], val_sets: list[Path], names: list[str], out: Path) -> Path:
+    """Write <out>/data.yaml training on the synthetic sets alone: their train images, their val images, `names`.
+    A set whose names are not the first ones of `names` raises ValueError."""
+    for d in [*train_sets, *val_sets]:
+        yaml = Path(d) / "data.yaml"
+        set_names = read_names(yaml) if yaml.is_file() else None
+        if not names_prefix_ok(set_names, names):
+            raise ValueError(f"synthetic set {d}: names {set_names} are not the first ones of {names}")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def lines(key: str, sets: list[Path], part: str) -> str:
+        return f"{key}:\n" + "".join(f"  - {(Path(d) / 'images' / part).resolve().as_posix()}\n" for d in sets)
+
+    rows = "".join(f"  {i}: {n}\n" for i, n in enumerate(names))
+    target = out / "data.yaml"
+    target.write_text(f"{lines('train', train_sets, 'train')}{lines('val', val_sets, 'val')}names:\n{rows}")
+    return target
+
+
+def _synth_mix(args) -> None:
+    paths = lambda text: [Path(p) for p in text.split(",") if p]  # noqa: E731
+    print(synth_mix(paths(args.train), paths(args.val), args.names.split(","), args.out))
+
+
 def _region(text: str) -> tuple[int, int, int, int]:
     x0, y0, x1, y1 = (int(v) for v in text.split(","))
     return x0, y0, x1, y1
@@ -457,8 +488,13 @@ def main(argv: list[str] | None = None) -> None:
     n.add_argument("--group", default="slide")
     n.add_argument("--per-night", type=int, default=20)
     n.add_argument("--until", help="HH:MM: no night is started from then on (exit 3)")
+    m = sub.add_parser("synth-mix", help="a data.yaml of synthetic sets only")
+    m.add_argument("--train", required=True, help="DIR[,DIR]")
+    m.add_argument("--val", required=True, help="DIR[,DIR]")
+    m.add_argument("--names", required=True, help="a,b,c,d,e")
+    m.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
-    (_build if args.command == "build" else _negatives)(args)
+    {"build": _build, "negatives": _negatives, "synth-mix": _synth_mix}[args.command](args)
 
 
 if __name__ == "__main__":
