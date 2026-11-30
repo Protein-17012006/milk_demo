@@ -367,6 +367,8 @@ def _dataset(layout, state, settings):
         argv += ["--synthetic-ratio", str(settings["synthetic_ratio"])]
     if settings.get("min_gallery_cans"):  # a new flavour: 0 real boxes stops the run, synthetic boxes or not (R16)
         argv += ["--need-real", ",".join(settings["min_gallery_cans"])]
+    if "synthetic" in settings:  # the config names the sets: one missing or unusable is a data error (R22)
+        argv += ["--strict-synthetic"]
     return argv + ["--out", _r(layout, state, "dataset")]
 
 

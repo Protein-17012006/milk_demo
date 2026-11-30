@@ -8,6 +8,8 @@ build        one 1280 window per labelled frame (window_around the region), the 
              synthetic_boxes_per_class, frames = every real frame used, warnings: each class with 0 real boxes,
              printed too). A class of --need-real (a new flavour) with 0 real boxes fails the check even when
              synthetic boxes are there (spec 5.6.6); the other classes pass on synthetic boxes, with the warning.
+             A --synthetic set missing on disk or with unusable names is skipped and printed; README.json lists
+             synthetic_used and synthetic_skipped (with the reason); with --strict-synthetic each skip fails the check.
 negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
              hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
              proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
@@ -17,7 +19,7 @@ python -m training.store_view.slide_dataset negatives --frames F --config camera
     --prompts-from truth.json --yoloe Y --out-dir D [--per-night 20] [--until 05:30]
 python -m training.store_view.slide_dataset build --labels L --segments-dir S --frames F --region 818,113,1520,720 ^
     --negatives-dir D --synthetic dataset_v2,dataset_v3 --names original145,sourcream150,cheese145,hot160 ^
-    [--previous PREV\\README.json] [--need-real bbq150] --out OUT
+    [--previous PREV\\README.json] [--need-real bbq150] [--strict-synthetic] --out OUT
 """
 
 from __future__ import annotations
@@ -101,15 +103,24 @@ def names_prefix_ok(set_names: list[str] | None, names: list[str]) -> bool:
     return bool(set_names) and list(names[: len(set_names)]) == list(set_names)
 
 
-def _usable_synthetic(synthetic: list[Path], names: list[str]) -> list[Path]:
-    usable = []
-    for d in synthetic:
-        yaml = Path(d) / "data.yaml"
-        if yaml.is_file() and not names_prefix_ok(read_names(yaml), names):
-            print(f"synthetic {d}: data.yaml names {read_names(yaml)} differ from {names}; not used")
+def _usable_synthetic(synthetic: list[Path], names: list[str]) -> tuple[list[Path], list[dict]]:
+    """The synthetic sets to use, and the ones skipped as {"path", "reason"}: missing on disk, or with data.yaml names
+    that are not the first ones of `names` (their class ids would mean other classes). Each skip is printed. A set
+    without a data.yaml is used, as before."""
+    usable: list[Path] = []
+    skipped: list[dict] = []
+    for d in map(Path, synthetic):
+        yaml = d / "data.yaml"
+        if not d.is_dir():
+            reason = "is missing"
+        elif yaml.is_file() and not names_prefix_ok(read_names(yaml), names):
+            reason = f"names {read_names(yaml)} are unusable: not the first ones of {names}"
+        else:
+            usable.append(d)
             continue
-        usable.append(Path(d))
-    return usable
+        print(f"synthetic set {d} {reason}; not used")
+        skipped.append({"path": str(d), "reason": reason})
+    return usable, skipped
 
 
 def _class_ok(line: str, n_classes: int) -> bool:
@@ -257,7 +268,8 @@ def build(
         frames.append(cid)
 
     synth_boxes: Counter = Counter()
-    pool, bad = _synthetic_pool(_usable_synthetic(synthetic, names), len(names))
+    synthetic_used, synthetic_skipped = _usable_synthetic(synthetic, names)
+    pool, bad = _synthetic_pool(synthetic_used, len(names))
     counts["synthetic_skipped_class"] = bad
     take = min(len(pool), round(synthetic_ratio * (counts["real_train_labelled"] + counts["real_train_negative"])))
     for image, label in (pool[i] for i in sorted(rng.sample(range(len(pool)), take))):
@@ -276,6 +288,8 @@ def build(
         "counts": dict(sorted(counts.items())),
         "boxes_per_class": {n: real_boxes[n] for n in names},
         "synthetic_boxes_per_class": {n: synth_boxes[n] for n in names},
+        "synthetic_used": [str(d) for d in synthetic_used],
+        "synthetic_skipped": synthetic_skipped,
         "frames": frames,
         "bad_classes": bad_classes,
         # the check passes on synthetic boxes alone, but such a class learns nothing of the store (R65)
@@ -293,10 +307,12 @@ def check(
     frame_ts: dict[str, str],
     names: list[str],
     need_real: frozenset[str] = frozenset(),
+    strict_synthetic: bool = False,
 ) -> list[str]:
     """What is wrong with a built set: a scoring or held-out frame in it, a class without a box (real and synthetic
     boxes count, except for a class of `need_real`, a new flavour, which needs a real one: spec 5.6.6), a class with
-    under half the real boxes of the previous set."""
+    under half the real boxes of the previous set; with `strict_synthetic` (the camera config names the sets), a
+    synthetic set the build skipped as missing or unusable."""
     errors = list(summary.get("bad_classes", []))
     for cid in summary.get("frames", []):
         if cid in scoring:
@@ -315,6 +331,8 @@ def check(
         elif before.get(name, 0) > 0 and real.get(name, 0) < before[name] / 2:
             errors.append(f"class {name} has {real.get(name, 0)} real boxes, under half of {before[name]} before")
     errors += [f"class {name} has no real box" for name in sorted(need_real - set(names))]
+    if strict_synthetic:
+        errors += [f"synthetic set {s['path']} {s['reason']}" for s in summary.get("synthetic_skipped", [])]
     return errors
 
 
@@ -465,9 +483,8 @@ def _build(args) -> None:
     )
     previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
     need_real = frozenset(s for s in args.need_real.split(",") if s)
-    errors = check(
-        summary, previous, read_scoring_frames(args.frames), holdout, read_frame_times(args.frames), names, need_real
-    )
+    scoring, frame_ts = read_scoring_frames(args.frames), read_frame_times(args.frames)
+    errors = check(summary, previous, scoring, holdout, frame_ts, names, need_real, args.strict_synthetic)
     print(json.dumps({k: summary[k] for k in ("counts", "boxes_per_class", "synthetic_boxes_per_class")}, indent=1))
     for warning in summary["warnings"]:
         print(f"warning: {warning}")
@@ -491,6 +508,11 @@ def main(argv: list[str] | None = None) -> None:
         "--need-real",
         default="",
         help="LABEL[,LABEL]: classes the check fails without a real box (synthetic ones do not count)",
+    )
+    b.add_argument(
+        "--strict-synthetic",
+        action="store_true",
+        help="a --synthetic set that is missing or whose names are unusable fails the check (else it is only printed)",
     )
     b.add_argument("--share", type=float, default=0.1)
     b.add_argument("--seed", type=int, default=0)

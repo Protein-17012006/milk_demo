@@ -427,6 +427,50 @@ def test_build_needs_a_real_box_of_each_class_given_to_need_real(tmp_path):
     assert _build_cli(tmp_path, *extra)[1] is None
 
 
+def test_build_records_the_synthetic_sets_used_and_skipped(tmp_path):
+    """R22: README.json says which synthetic sets were used and which were skipped, and why."""
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    good, bad, missing = tmp_path / "good", tmp_path / "bad", tmp_path / "missing"
+    _synth(good, 2, NAMES)
+    _synth(bad, 2, list(reversed(NAMES)))
+    out = tmp_path / "out"
+    summary = sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [good, bad, missing], NAMES, out)
+    skipped = [
+        {"path": str(bad), "reason": f"names {list(reversed(NAMES))} are unusable: not the first ones of {NAMES}"},
+        {"path": str(missing), "reason": "is missing"},
+    ]
+    assert summary["synthetic_used"] == [str(good)] and summary["synthetic_skipped"] == skipped
+    readme = json.loads((out / "README.json").read_text())
+    assert readme["synthetic_used"] == [str(good)] and readme["synthetic_skipped"] == skipped
+
+
+def test_check_fails_on_a_skipped_synthetic_set_only_when_strict():
+    unusable = "names ['a', 'b'] are unusable: not the first ones of ['original145']"
+    summary = {
+        "frames": [],
+        "boxes_per_class": dict.fromkeys(NAMES, 5),
+        "synthetic_boxes_per_class": {},
+        "synthetic_skipped": [
+            {"path": "D:/s/dataset_bbq", "reason": "is missing"},
+            {"path": "D:/s/x", "reason": unusable},
+        ],
+    }
+    assert sd.check(summary, None, set(), lambda ts: False, {}, NAMES) == []
+    assert sd.check(summary, None, set(), lambda ts: False, {}, NAMES, strict_synthetic=True) == [
+        "synthetic set D:/s/dataset_bbq is missing",
+        f"synthetic set D:/s/x {unusable}",
+    ]
+
+
+def test_build_cli_fails_on_a_missing_synthetic_set_only_with_strict_synthetic(tmp_path):
+    missing = tmp_path / "dataset_bbq"
+    extra = ["--synthetic", str(missing), "--names", ",".join(NAMES)]
+    readme, check = _build_cli(tmp_path, *extra)
+    assert check is None and readme["synthetic_skipped"] == [{"path": str(missing), "reason": "is missing"}]
+    readme, check = _build_cli(tmp_path, *extra, "--strict-synthetic")
+    assert check == [f"synthetic set {missing} is missing"] and readme["synthetic_used"] == []
+
+
 def test_synth_mix_lists_every_set_and_the_five_names(tmp_path):
     sets = [tmp_path / "a", tmp_path / "b", tmp_path / "c"]
     _synth(sets[0], 1, N4)

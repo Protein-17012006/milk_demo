@@ -223,6 +223,16 @@ def test_dataset_asks_for_real_boxes_of_the_classes_the_gallery_must_hold(tmp_pa
         assert "--need-real" not in cycle._dataset(layout, state, settings)
 
 
+def test_dataset_is_strict_about_the_synthetic_sets_the_config_names(tmp_path):
+    """R22: when the config names the synthetic sets, one missing or unusable is a data error, not a print."""
+    layout = make_layout(tmp_path)
+    writes("names.json", NAMES)(layout.runs / RUN_ID)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    settings = {**SETTINGS, "synthetic": ["slide_synth/dataset_v3", "slide_synth/dataset_bbq"]}
+    assert flags(cycle._dataset(layout, state, settings))["--strict-synthetic"] is True
+    assert "--strict-synthetic" not in cycle._dataset(layout, state, SETTINGS)
+
+
 def at(text):
     moment = datetime.fromisoformat(text)
     return lambda: moment
