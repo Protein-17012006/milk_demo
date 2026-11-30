@@ -284,6 +284,68 @@ def test_merge_refuses_an_audit_whose_earlier_agent_record_cannot_be_read(table,
     assert "refused" in capsys.readouterr().out
 
 
+REOPENED = "2026-11-30T09:00:00+07:00"
+
+
+def test_merge_prints_each_status_and_the_barbecue_totals(table, capsys):
+    """R17 (a): the gallery reads done frames only, so the merge says on which frames its Barbecue answers land."""
+    put(table, "TRN-1", status="done", verdicts=[{"box_id": 1, "verdict": "not_product"}])
+    put(table, "TRN-2", verdicts=[])
+    rmap = rmap_for(1, audit_id="TRN-1") + rmap_for(1, 3, audit_id="TRN-2")
+    answers = answers_for(rmap, "bbq150", "bbq150", "original145")
+    run_merge(table, answers, rmap, "bbq150", G, False, NOW)
+    out = capsys.readouterr().out
+    assert "TRN-1 (done): 1 answers change" in out and "TRN-2 (pending): 2 answers change" in out
+    assert "bbq150 answers to write: 1 on done frames, 1 on pending frames" in out
+    run_merge(table, answers, rmap, "bbq150", G, True, NOW)
+    assert "bbq150 answers written: 1 on done frames, 1 on pending frames" in capsys.readouterr().out
+
+
+def test_merge_finishes_a_reopened_rejudge_frame_answered_on_every_box(table, capsys):
+    """R17 (c): a re-judge frame the merge leaves with an answer on every box is done the 30/11 way (R76)."""
+    kept = [{"box_id": 1, "verdict": "correct", "blind": True}]
+    put(table, verdicts=kept, labeled_by="ann@x", rejudge_requested_at=REOPENED, agent_answers_json='{"3":"unsure"}')
+    rmap = rmap_for(3)
+    run_merge(table, answers_for(rmap, "bbq150"), rmap, "bbq150", G, False, NOW)
+    out = capsys.readouterr().out
+    assert "TRN-1 (pending): 1 answers change; every box answered: done under the agent's name" in out
+    assert get(table)["status"] == "pending"
+    run_merge(table, answers_for(rmap, "bbq150"), rmap, "bbq150", G, True, NOW)
+    row = get(table)
+    assert row["status"] == "done" and row["labeled_by"] == AGENT and row["labeled_by_before_blind"] == "ann@x"
+    assert row["label_rule"] == "B" and row["labeled_at"] == NOW
+    assert json.loads(row["verdicts_json"]) == [*kept, {**BBQ, "box_id": 3}]
+    assert "bbq150 answers written: 1 on done frames, 0 on pending frames" in capsys.readouterr().out
+
+
+def test_finishing_keeps_a_labeller_before_blind_already_recorded(table):
+    put(table, verdicts=[], labeled_by="ann@x", labeled_by_before_blind="bob@x", rejudge_requested_at=REOPENED)
+    rmap = rmap_for(1, 3)
+    run_merge(table, answers_for(rmap, "bbq150", "hot160"), rmap, "bbq150", G, True, NOW)
+    row = get(table)
+    assert row["status"] == "done" and row["labeled_by_before_blind"] == "bob@x"
+
+
+def test_merge_leaves_a_rejudge_frame_with_an_unanswered_box_pending(table):
+    put(table, verdicts=[], labeled_by="ann@x", rejudge_requested_at=REOPENED)
+    rmap = rmap_for(1)
+    run_merge(table, answers_for(rmap, "bbq150"), rmap, "bbq150", G, True, NOW)
+    row = get(table)
+    assert row["status"] == "pending" and row["labeled_by"] == "ann@x"
+    assert "label_rule" not in row and "labeled_by_before_blind" not in row
+    assert json.loads(row["verdicts_json"]) == [BBQ]
+
+
+def test_merge_leaves_a_review_frame_pending_with_every_box_answered(table):
+    """R78: the missed-can check of a review frame stays with a person."""
+    put(table, "REV-1", verdicts=[{"box_id": 1, "verdict": "correct"}], rejudge_requested_at=REOPENED)
+    rmap = rmap_for(3, audit_id="REV-1")
+    run_merge(table, answers_for(rmap, "bbq150"), rmap, "bbq150", G, True, NOW)
+    row = get(table, "REV-1")
+    assert row["status"] == "pending" and "labeled_by" not in row and "label_rule" not in row
+    assert json.loads(row["verdicts_json"]) == [{"box_id": 1, "verdict": "correct"}, {**BBQ, "box_id": 3}]
+
+
 def test_write_merge_keeps_the_first_saved_answers(table):
     first = [{"box_id": 1, "verdict": "not_product"}]
     put(table, verdicts=first)

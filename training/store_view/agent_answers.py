@@ -10,7 +10,11 @@ run unless --apply, both one conditional write per audit:
             flavour that is no person's claim is replaced too: a Right given while the name was shown on a look-alike
             box (a mask), or the 30/11 agent's own pick for the box in agent_answers_json. Other picks only fill
             boxes with no answer. The answers before the first merge are kept in verdicts_before_bbq_json, the picks
-            in bbq_agent_answers_json (agent_answers_json keeps the 30/11 agent pass).
+            in bbq_agent_answers_json (agent_answers_json keeps the 30/11 agent pass). A reopened re-judge frame
+            (pending, rejudge_requested_at) left with an answer on every box is done under the agent's name in the
+            same write, as on 30/11; a review frame (REV-) stays pending for the people's missed-can check. Each
+            audit's line names its status, and the last line says how many answers of the label land on done frames
+            (the colour gallery reads those) and on pending ones.
   complete  a pending frame whose every box has a pick is finished under the agent's name (hidden = the flavours whose
             name the agent must not have been shown; their answers are stored blind).
 
@@ -24,9 +28,10 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
@@ -38,6 +43,7 @@ DEFAULT_TABLE = "milk-backend-development-audits"
 AGENT = "claude-agent@milk-ops"
 LABEL_RULE = "B"  # the backend's rule now: a done scoring frame without it is offered for relabelling (handler.py)
 NOT_A_FLAVOUR = frozenset({"not_product", "out_of_scope"})
+REVIEW_PREFIX = "REV-"
 
 
 def picks_by_audit(answers: dict[str, str], rmap: list[dict]) -> dict[str, dict[int, str | None]]:
@@ -206,17 +212,36 @@ def _update(table, audit: dict, expression: str, condition: tuple[str, dict, dic
     return True
 
 
-def write_merge(table, audit: dict, verdicts: list[dict], picks: dict, now: str) -> bool:
+def write_merge(table, audit: dict, verdicts: list[dict], picks: dict, now: str, finish: bool = False) -> bool:
     """Store the merged answers; the first answers stay in verdicts_before_bbq_json and the picks go to
-    bbq_agent_answers_json (agent_answers_json, the record of the 30/11 agent pass, is never written). False if the
-    audit changed."""
-    return _update(
-        table,
-        audit,
+    bbq_agent_answers_json (agent_answers_json, the record of the 30/11 agent pass, is never written). With `finish`
+    (a reopened re-judge frame answered on every box, finishes()) the same write marks the frame done the 30/11 way
+    (R76): labeled_by the agent, the labeller before it kept in labeled_by_before_blind unless that is already set,
+    label_rule B, labeled_at now. False if the audit changed."""
+    expression = (
         "SET verdicts_json = :new, bbq_agent_answers_json = :rec, bbq_answered_at = :now, "
-        "verdicts_before_bbq_json = if_not_exists(verdicts_before_bbq_json, :old)",
-        _conditional(audit, require_pending=False),
-        {":new": _dump(verdicts), ":rec": _record(picks), ":now": now, ":old": audit.get("verdicts_json", "[]")},
+        "verdicts_before_bbq_json = if_not_exists(verdicts_before_bbq_json, :old)"
+    )
+    values = {":new": _dump(verdicts), ":rec": _record(picks), ":now": now, ":old": audit.get("verdicts_json", "[]")}
+    cond, names, cond_values = _conditional(audit, require_pending=False)
+    if finish:
+        expression += ", #s = :done, labeled_by = :by, labeled_at = :now, label_rule = :rule"
+        values.update({":done": "done", ":by": AGENT, ":rule": LABEL_RULE})
+        if "labeled_by" in audit:
+            expression += ", labeled_by_before_blind = if_not_exists(labeled_by_before_blind, :before)"
+            values[":before"] = audit["labeled_by"]
+        cond += " AND attribute_exists(rejudge_requested_at)"
+    return _update(table, audit, expression, (cond, names, cond_values), values)
+
+
+def finishes(audit: dict, boxes: list[dict], verdicts: list[dict]) -> bool:
+    """Whether merged answers finish the frame (R76): a re-judge frame still pending (rejudge_requested_at) with an
+    answer on every box. A review frame (REV-) never does: its missed-can check stays with a person (R78)."""
+    return (
+        audit.get("status") == "pending"
+        and bool(audit.get("rejudge_requested_at"))
+        and not str(audit.get("audit_id", "")).startswith(REVIEW_PREFIX)
+        and {b["box_id"] for b in boxes} <= {v.get("box_id") for v in verdicts}
     )
 
 
@@ -251,44 +276,49 @@ def _read(table, store: str, audit_id: str) -> dict | None:
     return table.get_item(Key={"store_id": store, "audit_id": audit_id}, ConsistentRead=True).get("Item")
 
 
-def _run(table, answers, rmap, do_apply, decide, write) -> int:
-    """Shared loop: decide(audit, boxes, picks) -> (new answers, note) or a reason string; print; write when --apply."""
-    written = skipped = 0
+def _run(table, answers, rmap, do_apply, decide, write) -> tuple[dict[str, str], list[tuple[dict, list[dict], Any]]]:
+    """Shared loop: decide(audit, boxes, picks) -> (new answers, note, extra), (None, note, extra) when nothing
+    changes, or a reason string; prints a line per audit with its status; write(table, audit, answers, picks, extra)
+    when --apply. Returns (audit id -> why it was skipped, [(audit, answers, extra)] of the audits written or, in a
+    dry run, to be written)."""
+    skipped: dict[str, str] = {}
+    written: list[tuple[dict, list[dict], Any]] = []
+
+    def skip(audit_id: str, reason: str, audit: dict | None = None) -> None:
+        skipped[audit_id] = reason
+        print(f"skipped {audit_id}" + (f" ({audit.get('status')})" if audit else "") + f": {reason}")
+
     for audit_id, store, picks in _audits(answers, rmap):
         audit = _read(table, store, audit_id)
         if audit is None:
-            print(f"skipped {audit_id}: not in the table")
-            skipped += 1
+            skip(audit_id, "not in the table")
             continue
         boxes = json.loads(audit.get("ai_boxes_json") or "[]")
         gone = sorted(str(b) for b in set(picks) - {b["box_id"] for b in boxes})
         if gone:
-            print(f"skipped {audit_id}: box {', '.join(gone)} is not on the audit any more")
-            skipped += 1
+            skip(audit_id, f"box {', '.join(gone)} is not on the audit any more", audit)
             continue
         try:
             result = decide(audit, boxes, picks)
         except ValueError as e:
-            print(f"skipped {audit_id}: refused, {e}")
-            skipped += 1
+            skip(audit_id, f"refused, {e}", audit)
             continue
         if isinstance(result, str):
-            print(f"skipped {audit_id}: {result}")
-            skipped += 1
+            skip(audit_id, result, audit)
             continue
-        verdicts, note = result
-        print(f"{audit_id}: {note}")
-        if do_apply and verdicts is not None:
-            if write(table, audit, verdicts, picks):
-                written += 1
-            else:
-                print(f"skipped {audit_id}: changed meanwhile (condition failed)")
-                skipped += 1
+        verdicts, note, extra = result
+        print(f"{audit_id} ({audit.get('status')}): {note}")
+        if verdicts is None:
+            continue
+        if not do_apply or write(table, audit, verdicts, picks, extra):
+            written.append((audit, verdicts, extra))
+        else:
+            skip(audit_id, "changed meanwhile (condition failed)", audit)
     if not do_apply:
         print("dry run: nothing written (use --apply)")
     else:
-        print(f"written {written}, skipped {skipped}")
-    return 0
+        print(f"written {len(written)}, skipped {len(skipped)}")
+    return skipped, written
 
 
 def run_merge(
@@ -299,15 +329,31 @@ def run_merge(
             return "already merged"
         old = json.loads(audit.get("verdicts_json") or "[]")
         new, conflicts = merge_new_flavour(boxes, old, picks, label, group, earlier_agent_picks(audit))
-        changed = sum(1 for v in new if v not in old)
+        changed = [v for v in new if v not in old]
         if not changed:
-            return None, "no answer changes"
-        note = f"{changed} answers change"
+            return None, "no answer changes", None
+        finish = finishes(audit, boxes, new)
+        by_id = {b["box_id"]: b for b in boxes}
+        named = sum(1 for v in changed if _called(v, by_id.get(v["box_id"], {})) == label)
+        note = f"{len(changed)} answers change"
         if conflicts:
             note += f"; conflict on box {', '.join(str(b) for b in conflicts)} (set to Out of scope)"
-        return new, note
+        if finish:
+            note += "; every box answered: done under the agent's name"
+        return new, note, (finish, named)
 
-    return _run(table, answers, rmap, do_apply, decide, lambda t, a, v, p: write_merge(t, a, v, p, now))
+    _, written = _run(
+        table, answers, rmap, do_apply, decide, lambda t, a, v, p, extra: write_merge(t, a, v, p, now, extra[0])
+    )
+    totals: Counter = Counter()
+    for audit, _, (finish, named) in written:
+        totals["done" if finish else str(audit.get("status"))] += named
+    others = "".join(f", {n} on {s} frames" for s, n in sorted(totals.items()) if s not in ("done", "pending"))
+    print(
+        f"{label} answers {'written' if do_apply else 'to write'}: {totals['done']} on done frames, "
+        f"{totals['pending']} on pending frames{others}"
+    )
+    return 0
 
 
 def run_complete(table, answers: dict, rmap: list[dict], hidden: frozenset[str], do_apply: bool, now: str) -> int:
@@ -317,9 +363,10 @@ def run_complete(table, answers: dict, rmap: list[dict], hidden: frozenset[str],
         done = complete_frame(boxes, picks, hidden)
         if done is None:
             return "a box has no sure answer; the frame stays pending"
-        return done, f"completed with {len(done)} answers"
+        return done, f"completed with {len(done)} answers", None
 
-    return _run(table, answers, rmap, do_apply, decide, lambda t, a, v, p: write_complete(t, a, v, p, now))
+    _run(table, answers, rmap, do_apply, decide, lambda t, a, v, p, _: write_complete(t, a, v, p, now))
+    return 0
 
 
 def _set(text: str) -> frozenset[str]:
