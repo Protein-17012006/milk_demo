@@ -375,6 +375,58 @@ def test_a_class_new_to_this_set_is_not_compared_with_the_previous_set():
     )
 
 
+def test_a_class_that_needs_real_boxes_fails_the_check_on_synthetic_boxes_alone():
+    """R16 (spec 5.6.6): a new class with no real box stops the run, synthetic boxes or not. The old flavours keep the
+    rule that synthetic boxes count."""
+    summary = {
+        "frames": [],
+        "boxes_per_class": {**dict.fromkeys(N4, 20), "hot160": 0, "bbq150": 0},
+        "synthetic_boxes_per_class": {"hot160": 40, "bbq150": 40},
+    }
+    need = frozenset({"bbq150"})
+    assert sd.check(summary, None, set(), lambda ts: False, {}, N5, need_real=need) == ["class bbq150 has no real box"]
+    assert sd.check(summary, None, set(), lambda ts: False, {}, N5) == []
+    none_at_all = {**summary, "synthetic_boxes_per_class": {"hot160": 40}}
+    assert sd.check(none_at_all, None, set(), lambda ts: False, {}, N5, need_real=need) == [
+        "class bbq150 has no real box"
+    ]
+    assert sd.check(summary, None, set(), lambda ts: False, {}, N4, need_real=need) == [
+        "class bbq150 has no real box"
+    ]  # a listed class the names lack has no real box either
+
+
+FIVE = _yolo(0, 900, 200, 60, 60) + _yolo(1, 1000, 200, 60, 60) + _yolo(2, 1100, 200, 60, 60)
+FIVE += _yolo(3, 1200, 200, 60, 60)  # one real box of each old flavour
+
+
+def _build_cli(tmp_path, *extra):
+    """The build command on one frame with a real box of each old flavour; README.json, check.json or None."""
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"], {"CAP-1": FIVE})
+    segments = tmp_path / "segments"
+    segments.mkdir(exist_ok=True)
+    (segments / "20261121.json").write_text(json.dumps([_seg("seg-1", ["CAP-1"])]))
+    out = tmp_path / "out"
+    args = ["build", "--labels", str(labels), "--segments-dir", str(segments), "--frames", str(frames)]
+    args += ["--region", ",".join(map(str, REGION)), "--negatives-dir", str(tmp_path / "none"), "--out", str(out)]
+    try:
+        sd.main([*args, *extra])
+    except SystemExit as exc:
+        assert exc.code == sd.DATA_CHECK_FAILED_EXIT
+    readme = json.loads((out / "README.json").read_text())
+    check = json.loads((out / "check.json").read_text()) if (out / "check.json").exists() else None
+    return readme, check
+
+
+def test_build_needs_a_real_box_of_each_class_given_to_need_real(tmp_path):
+    bbq = tmp_path / "bbq"
+    _synth(bbq, 3, N5, cls=4)  # Barbecue on synthetic images only
+    extra = ["--synthetic", str(bbq), "--names", ",".join(N5)]
+    readme, check = _build_cli(tmp_path, *extra, "--need-real", "bbq150")
+    assert readme["boxes_per_class"]["bbq150"] == 0 and readme["synthetic_boxes_per_class"]["bbq150"] == 1
+    assert check == ["class bbq150 has no real box"]
+    assert _build_cli(tmp_path, *extra)[1] is None
+
+
 def test_synth_mix_lists_every_set_and_the_five_names(tmp_path):
     sets = [tmp_path / "a", tmp_path / "b", tmp_path / "c"]
     _synth(sets[0], 1, N4)

@@ -6,7 +6,8 @@ build        one 1280 window per labelled frame (window_around the region), the 
              --names is not used. synth-mix writes a data.yaml of synthetic sets only (--train A,B --val B --names ... --out DIR). Scoring frames (AUD-) and held-out time never enter; `check` fails when one is there anyway (exit 5,
              check.json). Writes data.yaml and README.json (counts, boxes_per_class = real boxes only,
              synthetic_boxes_per_class, frames = every real frame used, warnings: each class with 0 real boxes,
-             printed too).
+             printed too). A class of --need-real (a new flavour) with 0 real boxes fails the check even when
+             synthetic boxes are there (spec 5.6.6); the other classes pass on synthetic boxes, with the warning.
 negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
              hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
              proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
@@ -16,7 +17,7 @@ python -m training.store_view.slide_dataset negatives --frames F --config camera
     --prompts-from truth.json --yoloe Y --out-dir D [--per-night 20] [--until 05:30]
 python -m training.store_view.slide_dataset build --labels L --segments-dir S --frames F --region 818,113,1520,720 ^
     --negatives-dir D --synthetic dataset_v2,dataset_v3 --names original145,sourcream150,cheese145,hot160 ^
-    [--previous PREV\\README.json] --out OUT
+    [--previous PREV\\README.json] [--need-real bbq150] --out OUT
 """
 
 from __future__ import annotations
@@ -291,9 +292,11 @@ def check(
     is_holdout: Callable[[str], bool],
     frame_ts: dict[str, str],
     names: list[str],
+    need_real: frozenset[str] = frozenset(),
 ) -> list[str]:
     """What is wrong with a built set: a scoring or held-out frame in it, a class without a box (real and synthetic
-    boxes count), a class with under half the real boxes of the previous set."""
+    boxes count, except for a class of `need_real`, a new flavour, which needs a real one: spec 5.6.6), a class with
+    under half the real boxes of the previous set."""
     errors = list(summary.get("bad_classes", []))
     for cid in summary.get("frames", []):
         if cid in scoring:
@@ -305,10 +308,13 @@ def check(
     real, synth = summary.get("boxes_per_class", {}), summary.get("synthetic_boxes_per_class", {})
     before = (previous or {}).get("boxes_per_class", {})
     for name in names:
-        if real.get(name, 0) + synth.get(name, 0) == 0:
+        if name in need_real and real.get(name, 0) == 0:
+            errors.append(f"class {name} has no real box")
+        elif real.get(name, 0) + synth.get(name, 0) == 0:
             errors.append(f"class {name} has no box")
         elif before.get(name, 0) > 0 and real.get(name, 0) < before[name] / 2:
             errors.append(f"class {name} has {real.get(name, 0)} real boxes, under half of {before[name]} before")
+    errors += [f"class {name} has no real box" for name in sorted(need_real - set(names))]
     return errors
 
 
@@ -458,7 +464,10 @@ def _build(args) -> None:
         args.margin,
     )
     previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
-    errors = check(summary, previous, read_scoring_frames(args.frames), holdout, read_frame_times(args.frames), names)
+    need_real = frozenset(s for s in args.need_real.split(",") if s)
+    errors = check(
+        summary, previous, read_scoring_frames(args.frames), holdout, read_frame_times(args.frames), names, need_real
+    )
     print(json.dumps({k: summary[k] for k in ("counts", "boxes_per_class", "synthetic_boxes_per_class")}, indent=1))
     for warning in summary["warnings"]:
         print(f"warning: {warning}")
@@ -478,6 +487,11 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--synthetic", default="", help="DIR[,DIR]")
     b.add_argument("--names", required=True, help="a,b,c,d: the model.names of the weights trained on")
     b.add_argument("--previous", type=Path, help="the README.json of the previous set")
+    b.add_argument(
+        "--need-real",
+        default="",
+        help="LABEL[,LABEL]: classes the check fails without a real box (synthetic ones do not count)",
+    )
     b.add_argument("--share", type=float, default=0.1)
     b.add_argument("--seed", type=int, default=0)
     b.add_argument("--synthetic-ratio", type=float, default=1.0)

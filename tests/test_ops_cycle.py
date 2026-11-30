@@ -210,6 +210,19 @@ def test_dataset_keeps_the_two_default_sets_without_config(tmp_path):
     assert cycle.synthetic_sets(layout, SETTINGS) == layout.synthetic
 
 
+def test_dataset_asks_for_real_boxes_of_the_classes_the_gallery_must_hold(tmp_path):
+    """R16: the classes of min_gallery_cans (a new flavour) need a real box; synthetic boxes alone fail the check."""
+    layout = make_layout(tmp_path)
+    writes("names.json", NAMES)(layout.runs / RUN_ID)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    assert flags(cycle._dataset(layout, state, SETTINGS))["--need-real"] == "bbq150"
+    two = {**SETTINGS, "min_gallery_cans": {"bbq150": 20, "chili150": 5}}
+    assert flags(cycle._dataset(layout, state, two))["--need-real"] == "bbq150,chili150"
+    without = {k: v for k, v in SETTINGS.items() if k != "min_gallery_cans"}
+    for settings in (without, {**SETTINGS, "min_gallery_cans": {}}):
+        assert "--need-real" not in cycle._dataset(layout, state, settings)
+
+
 def at(text):
     moment = datetime.fromisoformat(text)
     return lambda: moment
