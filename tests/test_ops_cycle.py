@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -160,6 +161,30 @@ class Steps:
     def argv(self, step):
         """What followed `python -m` for the step's last run."""
         return [argv for name, argv, *_ in self.runs if name == step][-1][2:]
+
+
+def test_the_names_step_passes_the_classes_in_config_order_and_the_new_class_base(tmp_path):
+    layout = make_layout(tmp_path)
+    order = ["bbq150", "cheese145", "hot160", "original145", "sourcream150"]
+    config = json.loads(layout.camera_config.read_text(encoding="utf-8"))
+    config["groups"]["slide"]["classes"] = order
+    layout.camera_config.write_text(json.dumps(config), encoding="utf-8")
+    settings = {**SETTINGS, "new_class_base": "slide_synth/base_bbq150/slide.pt"}
+    argv = cycle._base_names(layout, replace(read_run(layout, RUN_ID), base_release=LIVE), settings)[2:]
+    assert flags(argv)["--classes"] == ",".join(order)  # the config's list order, not a set's
+    assert flags(argv)["--new-class-base"] == str(layout.root / "slide_synth/base_bbq150/slide.pt")
+    assert flags(argv)["--out-base"] == str(layout.runs / RUN_ID / "base.json")
+
+
+def test_the_train_step_uses_base_json_and_falls_back_to_the_base_release(tmp_path):
+    layout = make_layout(tmp_path)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    assert cycle.train_base(layout, state) == LIVE_WEIGHTS == flags(cycle._train(layout, state, SETTINGS))["--base"]
+    writes("base.json", {"weights": "D:/base/slide.pt", "reason": "classes not in the live weights: bbq150"})(
+        layout.runs / RUN_ID
+    )
+    assert cycle.train_base(layout, state) == "D:/base/slide.pt"
+    assert flags(cycle._train(layout, state, SETTINGS))["--base"] == "D:/base/slide.pt"
 
 
 def at(text):
@@ -526,7 +551,12 @@ def test_stage2_trains_from_the_live_weights_in_their_class_order(tmp_path):
     ]
     assert flags(steps.argv("audits2"))["--out"] == str(r / "audits2.json")
     assert flags(steps.argv("rows2"))["--out-missed"] == str(r / "missed2.json")
-    assert flags(steps.argv("names")) == {"--base": LIVE_WEIGHTS, "--out": str(r / "names.json")}
+    assert flags(steps.argv("names")) == {
+        "--base": LIVE_WEIGHTS,
+        "--out": str(r / "names.json"),
+        "--classes": ",".join(sorted(NAMES)),
+        "--out-base": str(r / "base.json"),
+    }  # no new_class_base in the settings: no --new-class-base
     assert flags(steps.argv("review_export"))["--out"] == str(r / "review.json")
     labels = flags(steps.argv("labels"))
     assert labels["--class-order"] == order and labels["--rows"] == str(r / "rows2.json")
@@ -715,6 +745,11 @@ def test_the_run_record_gathers_inputs_and_numbers(tmp_path):
     assert record["segments"]["days"]["20261130"] == {"inside_share": 0.97, "usable": True, "segments": 3}
     assert record["review"]["answered"] == ["REV-a"] and record["review"]["cutoff"] == state.cutoff
     assert record["region"] == [818, 113, 1520, 720] and record["outcome"] == state.outcome
+    assert "base_weights" not in record  # no base.json: the run trained from the base release
+    writes("base.json", {"weights": "D:/base/slide.pt", "reason": "classes not in the live weights: bbq150"})(r)
+    record = json.loads(cycle.write_run_record(layout, state, "abc123").read_text(encoding="utf-8"))
+    assert record["base_weights"] == "D:/base/slide.pt"
+    assert record["base_reason"] == "classes not in the live weights: bbq150"
     assert "train" not in record and "gate1" not in record  # files not there yet are left out
 
 

@@ -152,6 +152,73 @@ def test_names_subcommand_writes_the_base_class_order(tmp_path, monkeypatch):
     assert json.loads(out.read_text()) == NAMES
 
 
+CONFIG_ORDER = ["bbq150", "cheese145", "hot160", "original145", "sourcream150"]
+N5_MSG = "classes not in the live weights: bbq150"
+
+
+def test_choose_base_keeps_the_live_weights_when_they_have_every_class():
+    assert st.choose_base(Path("live.pt"), N5, CONFIG_ORDER, None, None) == (Path("live.pt"), N5, None)
+
+
+def test_choose_base_takes_the_new_class_base_when_a_class_is_missing():
+    assert st.choose_base(Path("live.pt"), NAMES, CONFIG_ORDER, Path("base.pt"), N5) == (Path("base.pt"), N5, N5_MSG)
+
+
+def test_choose_base_compares_classes_as_a_set():
+    assert st.choose_base(Path("live.pt"), list(reversed(N5)), CONFIG_ORDER, None, None)[0] == Path("live.pt")
+
+
+def test_choose_base_refuses_when_no_base_has_the_class():
+    with pytest.raises(st.MissingClasses):
+        st.choose_base(Path("live.pt"), NAMES, CONFIG_ORDER, Path("base.pt"), NAMES)
+    with pytest.raises(st.MissingClasses):
+        st.choose_base(Path("live.pt"), NAMES, CONFIG_ORDER, None, None)
+
+
+def names_args(tmp_path, base):
+    return [
+        *("names", "--base", str(tmp_path / "v3.pt"), "--out", str(tmp_path / "names.json")),
+        *("--classes", ",".join(CONFIG_ORDER), "--new-class-base", str(base)),
+        *("--out-base", str(tmp_path / "base.json")),
+    ]
+
+
+def test_names_exits_5_when_the_configured_base_file_is_missing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(st, "base_names", lambda path: NAMES)
+    missing = tmp_path / "base_bbq150" / "slide.pt"
+    with pytest.raises(SystemExit) as e:
+        st.main(names_args(tmp_path, missing))
+    assert e.value.code == st.DATA_EXIT == 5
+    err = capsys.readouterr().err
+    assert "bbq150" in err and str(missing) in err and "Traceback" not in err
+    assert not (tmp_path / "names.json").exists() and not (tmp_path / "base.json").exists()
+
+
+def test_names_exits_5_when_no_base_has_the_class(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(st, "base_names", lambda path: NAMES)
+    base = tmp_path / "slide.pt"
+    base.write_bytes(b"b")
+    with pytest.raises(SystemExit) as e:
+        st.main(names_args(tmp_path, base))
+    assert e.value.code == 5 and "bbq150" in capsys.readouterr().err
+    assert not (tmp_path / "names.json").exists()
+
+
+def test_names_writes_the_chosen_names_and_base(tmp_path, monkeypatch):
+    base = tmp_path / "slide.pt"
+    base.write_bytes(b"b")
+    monkeypatch.setattr(st, "base_names", lambda path: N5 if Path(path) == base else NAMES)
+    assert st.main(names_args(tmp_path, base)) == 0
+    assert json.loads((tmp_path / "names.json").read_text()) == N5
+    assert json.loads((tmp_path / "base.json").read_text()) == {"weights": str(base), "reason": N5_MSG}
+
+
+def test_names_keeps_the_live_weights_when_they_have_every_class(tmp_path, monkeypatch):
+    monkeypatch.setattr(st, "base_names", lambda path: N5)
+    assert st.main(names_args(tmp_path, tmp_path / "unused.pt")[:-2] + ["--out-base", str(tmp_path / "b.json")]) == 0
+    assert json.loads((tmp_path / "b.json").read_text()) == {"weights": str(tmp_path / "v3.pt"), "reason": None}
+
+
 def test_a_run_that_raises_keeps_the_checkpoint_it_wrote(tmp_path, monkeypatch):
     fake_modules(monkeypatch)
     yolo = sys.modules["ultralytics"].YOLO

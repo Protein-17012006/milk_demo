@@ -132,6 +132,15 @@ def base_weights(state: RunState, layout: Layout) -> str:
     return release_weights(layout, base_release(state))
 
 
+def train_base(layout: Layout, state: RunState) -> str:
+    """The weights a run trains from: the names step's choice (base.json) when it wrote one, else the base release's
+    Slide weights."""
+    path = layout.runs / state.id / "base.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))["weights"]
+    return base_weights(state, layout)
+
+
 def _r(layout: Layout, state: RunState, name: str) -> str:
     """A file of the run's folder."""
     return str(layout.runs / state.id / name)
@@ -300,8 +309,16 @@ def _push(layout, state, settings):
 
 
 def _base_names(layout, state, settings):
-    out = _r(layout, state, "names.json")
-    return ["training.store_view.slide_train", "names", "--base", base_weights(state, layout), "--out", out]
+    # the config's own list order, so the command line is the same every night (R5); the step compares them as sets
+    config = json.loads(layout.camera_config.read_text(encoding="utf-8"))["groups"][settings["group"]]
+    argv = [
+        *("training.store_view.slide_train", "names", "--base", base_weights(state, layout)),
+        *("--out", _r(layout, state, "names.json"), "--classes", ",".join(config["classes"])),
+        *("--out-base", _r(layout, state, "base.json")),
+    ]
+    if "new_class_base" in settings:
+        argv += ["--new-class-base", str(layout.root / settings["new_class_base"])]
+    return argv
 
 
 def _labels(layout, state, settings):
@@ -342,7 +359,7 @@ def _train(layout, state, settings):
     hours = settings["train_hours"]
     return [
         *("training.store_view.slide_train", "--data", _r(layout, state, "dataset/data.yaml")),
-        *("--base", base_weights(state, layout), "--out", _r(layout, state, "train")),
+        *("--base", train_base(layout, state), "--out", _r(layout, state, "train")),
         *("--hours", str(hours), "--min-hours", str(settings.get("min_train_hours", hours))),
         *("--deadline", settings["train_deadline"]),
         *("--vram-gb", str(settings["vram_gb"]), "--min-free-gb", str(settings["min_free_gb"])),
@@ -883,6 +900,11 @@ def write_run_record(layout: Layout, state: RunState, commit: str) -> Path:
     names = load(run_dir / "names.json")
     if names is not None:
         record["names"] = names
+    base = load(run_dir / "base.json")
+    if isinstance(base, dict) and base.get("weights"):
+        record["base_weights"] = base["weights"]
+        if base.get("reason"):
+            record["base_reason"] = base["reason"]
     rows_name = "rows2.json" if (run_dir / "rows2.json").is_file() else "rows.json"
     rows = load(run_dir / rows_name)
     if rows is not None:

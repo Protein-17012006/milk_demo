@@ -27,6 +27,7 @@ from training.store_view.slide_dataset import read_names
 
 GPU_BUSY_EXIT = 3
 NAMES_DIFFER_EXIT = 2
+DATA_EXIT = 5  # the data cannot make the run (R: a run ends data_failed, ops/cycle.OUTCOME_EXITS)
 SMI_QUERY = ["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"]
 
 
@@ -114,6 +115,23 @@ def base_names(base: Path) -> list[str]:
     return [names[i] for i in sorted(names)] if isinstance(names, dict) else list(names)
 
 
+class MissingClasses(Exception):
+    """Neither the live weights nor the configured base know every class of the group."""
+
+
+def choose_base(
+    base: Path, base_names: list[str], classes: list[str], new_base: Path | None, new_names: list[str] | None
+) -> tuple[Path, list[str], str | None]:
+    """The weights a run trains from, their class names (in the weights' own index order) and why they are not the
+    live ones. Classes are compared as sets: the config lists them alphabetically, the weights in training order."""
+    if set(classes) <= set(base_names):
+        return base, base_names, None
+    missing = ", ".join(c for c in classes if c not in base_names)
+    if new_base is not None and new_names is not None and set(classes) <= set(new_names):
+        return new_base, new_names, f"classes not in the live weights: {missing}"
+    raise MissingClasses(f"classes not in the live weights: {missing}, and no configured base has them")
+
+
 def names_match(data_names: list[str], base_names: list[str], appended: bool) -> bool:
     """Equal names, or (appended) the base names are the shorter, first part of the data names."""
     if data_names == base_names:
@@ -160,9 +178,33 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
         p = argparse.ArgumentParser(prog="slide_train names")
         p.add_argument("--base", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
+        p.add_argument("--classes", help="comma-separated classes the run needs; the live weights must have them")
+        p.add_argument("--new-class-base", type=Path, help="weights to train from when the live ones lack a class")
+        p.add_argument("--out-base", type=Path, help="where to write {weights, reason}: the weights chosen")
         a = p.parse_args(argv[1:])
+        chosen, names, reason = a.base, base_names(a.base), None
+        if a.classes:
+            classes = [c for c in a.classes.split(",") if c]
+            new_names = None
+            if a.new_class_base is not None and not set(classes) <= set(names):  # needed only then
+                if not a.new_class_base.is_file():
+                    missing = ", ".join(c for c in classes if c not in names)
+                    print(
+                        f"the configured base weights {a.new_class_base} do not exist (live weights lack: {missing})",
+                        file=sys.stderr,
+                    )
+                    raise SystemExit(DATA_EXIT)
+                new_names = base_names(a.new_class_base)
+            try:
+                chosen, names, reason = choose_base(a.base, names, classes, a.new_class_base, new_names)
+            except MissingClasses as err:
+                print(err, file=sys.stderr)
+                raise SystemExit(DATA_EXIT) from None
         a.out.parent.mkdir(parents=True, exist_ok=True)
-        a.out.write_text(json.dumps(base_names(a.base)), encoding="utf-8")
+        a.out.write_text(json.dumps(names), encoding="utf-8")
+        if a.out_base is not None:
+            a.out_base.parent.mkdir(parents=True, exist_ok=True)
+            a.out_base.write_text(json.dumps({"weights": str(chosen), "reason": reason}), encoding="utf-8")
         return 0
 
     if argv[:1] == ["val"]:
