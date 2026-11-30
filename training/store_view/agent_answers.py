@@ -6,7 +6,9 @@ run unless --apply, both one conditional write per audit:
 
   merge     the new flavour (--label) has appeared in a group (--group) of look-alikes. A sure pick of the new flavour
             replaces Not our SKU / Out of scope and fills a missing answer; against a person's answer naming another
-            flavour of the group it masks the box (Out of scope) and lists it as a conflict. Other picks only fill
+            flavour of the group it masks the box (Out of scope) and lists it as a conflict. An answer naming another
+            flavour that is no person's claim is replaced too: a Right given while the name was shown on a look-alike
+            box (a mask), or the 30/11 agent's own pick for the box in agent_answers_json. Other picks only fill
             boxes with no answer. The answers before the first merge are kept in verdicts_before_bbq_json, the picks
             in bbq_agent_answers_json (agent_answers_json keeps the 30/11 agent pass).
   complete  a pending frame whose every box has a pick is finished under the agent's name (hidden = the flavours whose
@@ -29,6 +31,8 @@ from pathlib import Path
 import boto3
 from botocore.exceptions import ClientError
 
+from training.store_view.clean_labels import answer_kind
+
 REGION = "ap-southeast-1"
 DEFAULT_TABLE = "milk-backend-development-audits"
 AGENT = "claude-agent@milk-ops"
@@ -45,6 +49,26 @@ def picks_by_audit(answers: dict[str, str], rmap: list[dict]) -> dict[str, dict[
             raise ValueError(f"crop {crop!r} is not in the map")
         out[where[crop]["audit_id"]][where[crop]["box_id"]] = None if pick == "unsure" else pick
     return dict(out)
+
+
+def _box_key(key: str) -> int | str:
+    """A box id from a JSON object key: the number when it is one, as box ids are stored."""
+    try:
+        return int(key)
+    except ValueError:
+        return key
+
+
+def earlier_agent_picks(audit: dict) -> dict[int | str, str | None]:
+    """The 30/11 agent's own picks on an audit (its agent_answers_json: box id -> pick, "unsure" or null), by box id;
+    "unsure" and null become None. ValueError when the record cannot be read."""
+    text = audit.get("agent_answers_json")
+    if not text:
+        return {}
+    record = json.loads(text)
+    if not isinstance(record, dict):
+        raise ValueError("agent_answers_json is not an object of box id -> pick")
+    return {_box_key(k): None if v in (None, "unsure") else v for k, v in record.items()}
 
 
 def _called(verdict: dict | None, box: dict) -> str | None:
@@ -64,10 +88,27 @@ def _blind_answer(box: dict, pick: str) -> dict:
     return {"box_id": box["box_id"], "verdict": "wrong_sku", "true_sku_id": pick, "blind": True}
 
 
+def _no_claim(old: dict, box: dict, group: frozenset[str], earlier: dict) -> bool:
+    """Whether a saved answer naming a flavour is no person's flavour claim (R18): a mask (a Right given while the name
+    was shown, on a look-alike box: clean_labels.answer_kind), or the 30/11 agent's own pick for the box."""
+    if answer_kind(old, box, group)[0] == "mask":
+        return True
+    pick = earlier.get(box["box_id"])
+    return pick is not None and _called(old, box) == pick
+
+
 def merge_new_flavour(
-    boxes: list[dict], verdicts: list[dict], picks: dict[int, str | None], label: str, group: frozenset[str]
+    boxes: list[dict],
+    verdicts: list[dict],
+    picks: dict[int, str | None],
+    label: str,
+    group: frozenset[str],
+    earlier_agent: dict[int | str, str | None] | None = None,
 ) -> tuple[list[dict], list[int]]:
-    """The answers after merging the agent's picks, and the boxes turned into Out of scope by a conflict."""
+    """The answers after merging the agent's picks, and the boxes turned into Out of scope by a conflict.
+    `earlier_agent` is the 30/11 agent's picks on the audit (earlier_agent_picks): an answer equal to its pick for a
+    box, like a mask, is no person's claim, so a sure pick of `label` replaces it instead of conflicting."""
+    earlier = earlier_agent or {}
     for box_id, pick in picks.items():
         if pick is not None and pick not in group and pick not in NOT_A_FLAVOUR:
             raise ValueError(f"box {box_id}: pick {pick!r} is outside the group")
@@ -83,10 +124,11 @@ def merge_new_flavour(
         old = saved.get(box_id)
         if pick == label:
             called = _called(old, box)
-            if called in group and called != label:
+            other_flavour = called in group and called != label
+            if other_flavour and not _no_claim(old, box, group, earlier):
                 out[out.index(old)] = {"box_id": box_id, "verdict": "out_of_scope"}
                 conflicts.append(box_id)
-            elif old is None or old.get("verdict") in NOT_A_FLAVOUR:
+            elif old is None or old.get("verdict") in NOT_A_FLAVOUR or other_flavour:
                 new = {"box_id": box_id, "verdict": "wrong_sku", "true_sku_id": label, "blind": True}
                 if old is None:
                     added.append(new)
@@ -256,7 +298,7 @@ def run_merge(
         if audit.get("bbq_answered_at"):
             return "already merged"
         old = json.loads(audit.get("verdicts_json") or "[]")
-        new, conflicts = merge_new_flavour(boxes, old, picks, label, group)
+        new, conflicts = merge_new_flavour(boxes, old, picks, label, group, earlier_agent_picks(audit))
         changed = sum(1 for v in new if v not in old)
         if not changed:
             return None, "no answer changes"

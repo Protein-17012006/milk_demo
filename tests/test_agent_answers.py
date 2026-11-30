@@ -11,6 +11,7 @@ from moto import mock_aws
 from training.store_view.agent_answers import (
     AGENT,
     complete_frame,
+    earlier_agent_picks,
     merge_new_flavour,
     picks_by_audit,
     run_complete,
@@ -60,6 +61,44 @@ def test_sure_barbecue_keeps_an_answer_that_already_says_barbecue_or_names_a_pro
     assert merge_new_flavour([HIDDEN_BOX], saved, {1: "bbq150"}, "bbq150", G) == (saved, [])
     other = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "TMP-MLK-TH-00"}]
     assert merge_new_flavour([HIDDEN_BOX], other, {1: "bbq150"}, "bbq150", G) == (other, [])
+
+
+BBQ = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True}
+
+
+def test_sure_barbecue_replaces_a_right_given_while_the_name_was_shown():
+    """R18 (a): a non-blind Right on a look-alike box only marks a can (clean_labels.answer_kind "mask"), like the
+    Right that push pre-fills on a review frame for a machine-accepted can. It is no person's flavour claim."""
+    assert merge_new_flavour([HIDDEN_BOX], [{"box_id": 1, "verdict": "correct"}], {1: "bbq150"}, "bbq150", G) == (
+        [BBQ],
+        [],
+    )
+
+
+def test_sure_barbecue_replaces_the_earlier_agents_own_pick():
+    """R18 (b): an answer that equals the 30/11 agent's own pick for the box (agent_answers_json) is no person's
+    flavour claim."""
+    right = [{"box_id": 1, "verdict": "correct", "blind": True}]
+    assert merge_new_flavour([HIDDEN_BOX], right, {1: "bbq150"}, "bbq150", G, {1: "hot160"}) == ([BBQ], [])
+    other = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True}]
+    assert merge_new_flavour([HIDDEN_BOX], other, {1: "bbq150"}, "bbq150", G, {1: "original145"}) == ([BBQ], [])
+
+
+def test_a_persons_blind_flavour_still_conflicts():
+    right = [{"box_id": 1, "verdict": "correct", "blind": True}]
+    masked = ([{"box_id": 1, "verdict": "out_of_scope"}], [1])
+    for earlier in (None, {}, {1: None}, {1: "original145"}, {2: "hot160"}):
+        assert merge_new_flavour([HIDDEN_BOX], right, {1: "bbq150"}, "bbq150", G, earlier) == masked
+
+
+def test_earlier_agent_picks_reads_the_30_11_record():
+    audit = {"agent_answers_json": '{"1":"hot160","2":"unsure","3":null}'}
+    assert earlier_agent_picks(audit) == {1: "hot160", 2: None, 3: None}
+    assert earlier_agent_picks({}) == {}
+    with pytest.raises(ValueError):
+        earlier_agent_picks({"agent_answers_json": "[1]"})
+    with pytest.raises(ValueError):
+        earlier_agent_picks({"agent_answers_json": "not json"})
 
 
 def test_another_flavour_pick_fills_a_missing_answer_blind():
@@ -224,6 +263,25 @@ def test_merge_keeps_the_earlier_agent_record_and_stores_its_picks_apart(table):
         {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True},
         {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
     ]
+
+
+def test_merge_on_a_review_frame_replaces_the_prefilled_right_and_the_earlier_agents_pick(table, capsys):
+    """R18 on a REV frame as 30/11 left it: box 1 keeps push's pre-filled Right (the agent was unsure), box 3 holds
+    the agent's blind Cheese. A sure Barbecue replaces both, with no conflict."""
+    verdicts = [{"box_id": 1, "verdict": "correct"}, {"box_id": 3, "verdict": "correct", "blind": True}]
+    put(table, "REV-1", verdicts=verdicts, agent_answers_json='{"1":"unsure","3":"cheese145"}')
+    rmap = rmap_for(1, 3, audit_id="REV-1")
+    run_merge(table, answers_for(rmap, "bbq150", "bbq150"), rmap, "bbq150", G, True, NOW)
+    assert json.loads(get(table, "REV-1")["verdicts_json"]) == [BBQ, {**BBQ, "box_id": 3}]
+    assert "conflict" not in capsys.readouterr().out
+
+
+def test_merge_refuses_an_audit_whose_earlier_agent_record_cannot_be_read(table, capsys):
+    row = put(table, verdicts=[{"box_id": 1, "verdict": "correct", "blind": True}], agent_answers_json="not json")
+    rmap = rmap_for(1)
+    run_merge(table, answers_for(rmap, "bbq150"), rmap, "bbq150", G, True, NOW)
+    assert get(table) == row
+    assert "refused" in capsys.readouterr().out
 
 
 def test_write_merge_keeps_the_first_saved_answers(table):
