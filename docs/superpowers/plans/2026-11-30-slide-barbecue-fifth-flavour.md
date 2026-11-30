@@ -688,6 +688,9 @@ def test_result_records_the_base_weights(): ...
   - Chạy test của `decide`, `cycle*` và `slide_*` trên máy đó.
   - Khởi động lại milk-ops; đọc log lượt đầu tiên của nó.
   - Đạt khi: `started_at` của worker và `live.json` không đổi.
+- [ ] **Step 4b: Kiểm trước khi tạo lượt.**
+  - `slide_synth\dataset_bbq\data.yaml` có và liệt kê 5 tên theo đúng thứ tự lớp.
+  - Đếm kho ảnh ngoại tuyến (export → `clean_labels` → `slide_gallery build` → `check --min bbq150=20`) phải đạt (R17b). Không đạt thì người chấm cho xong các frame REV có lon Barbecue trước đã.
 - [ ] **Step 5: Tạo lượt mới bằng tay**, như `h13_start_run.py`.
   - Đạt khi: milk-ops khởi động chặng 1; `gallery_check` qua (bbq150 ≥ 20); gate 1 qua; push không quá 20 frame review, mỗi box "?" có 5 lựa chọn.
 - [ ] **Step 6: Cách quay lại.** `git checkout -q deploy/part4-20261130` rồi khởi động lại milk-ops. Nếu cần thì dừng lượt mới bằng `stop_run`. Ghi vào sổ.
@@ -698,7 +701,9 @@ def test_result_records_the_base_weights(): ...
   - Crop mọi box, cả Slide lẫn không phải Slide.
   - Ảnh mẫu TH lấy từ box TH đã chấm. Box nào agent không chắc thì trả lời `out_of_scope`.
 - [ ] **Step 2:** Các agent chấm → `answers_0312.json`. Box nào cũng phải có câu trả lời.
-- [ ] **Step 3: Chạy thử.** `& $PY -m training.store_view.agent_answers complete --answers … --map … --hidden bbq150,cheese145,hot160,original145,sourcream150`
+- [ ] **Step 3: Chạy thử.** `& $PY -m training.store_view.agent_answers complete --answers … --map … --hidden bbq150,cheese145,hot160,original145,sourcream150 --day 2026-12-03 --camera CAM-S01-A`
+  - Phải có `--day` (R15). Thiếu nó thì các frame AUD rỗng của ngày 03/12 vẫn ở trạng thái chờ, và chặng 2 phải chờ thêm 48 giờ.
+  - Xem thêm `holdout_pending` của ngày 03/12 trong một bản export mới. Một frame người bấm "skipped" cũng giữ chặng 2 lại.
   - Gửi hoang số frame sẽ được đánh dấu xong và số lon biết vị. Chờ OK, rồi chạy với `--apply`.
 - [ ] **Step 4:** `slide_gate s2-check --audits <bản export mới> --holdout-days … --min 100` → đạt.
   - Nếu Task 14 bước 2 không đạt: người chấm ngày 03/12 như thường, và bỏ qua task này.
@@ -707,7 +712,7 @@ def test_result_records_the_base_weights(): ...
 
 - [ ] **Step 1:** Trong đêm chặng 2 chạy, kiểm:
   - `base.json` trỏ tới `slide_synth\base_bbq150\slide.pt`;
-  - `README.json` của dataset có box thật của bbq150 lớn hơn 0 và dùng đủ ba tập synthetic;
+  - `README.json` của dataset có box thật của bbq150 lớn hơn 0, dùng đủ ba tập synthetic, và `synthetic_boxes_per_class.bbq150` lớn hơn 0;
   - `train.json` có số epoch;
   - `gate.json` có tìm thấy và đúng vị gộp so với live, số từng vị, và `confusion`.
 - [ ] **Step 2:** Báo hoang bằng tiếng Việt:
