@@ -1,7 +1,8 @@
 """Add a flavour to the Slide look-alike group on stored audits, and put its SKU Master row in once.
 
 Slide cans gain a fifth flavour, so a "flavour not visible" missed mark (any status) and a pending frame's "?" box must
-list five look-alikes, not four. Only a group that is exactly the old one is widened. Without --apply each command only
+list five look-alikes, not four. Only a group that is exactly the old one is widened, and --old must be a strict subset
+of --new (else exit 2, nothing read or written); the run prints both groups first. Without --apply each command only
 prints what it would change.
 
     python -m training.store_view.new_flavour widen --camera CAM-S01-A \
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import boto3
@@ -24,6 +26,7 @@ from ops.audit_facts import scan_audits
 REGION = "ap-southeast-1"
 AUDITS_TABLE = "milk-backend-development-audits"
 SKU_TABLE = "milk-backend-development-sku-master"
+BAD_INPUT_EXIT = 2
 
 
 def widen(labels: list[str] | None, old: frozenset[str], new: list[str]) -> list[str] | None:
@@ -102,7 +105,25 @@ def put_sku(table, row: dict) -> bool:
     return True
 
 
+def group_error(old: frozenset[str], new: list[str]) -> str | None:
+    """Why --old and --new do not widen a group, or None: the old group must be a strict subset of the new one."""
+    if old < set(new):
+        return None
+    return f"--old {','.join(sorted(old))} is not a strict subset of --new {','.join(new)}; nothing read or written"
+
+
+def _refused(old: frozenset[str], new: list[str]) -> bool:
+    error = group_error(old, new)
+    if error is not None:
+        print(f"error: {error}", file=sys.stderr)
+    return error is not None
+
+
 def run_widen(table, camera: str, old: frozenset[str], new: list[str], do_apply: bool) -> int:
+    if _refused(old, new):
+        return BAD_INPUT_EXIT
+    print(f"old group: {', '.join(sorted(old))}")
+    print(f"new group: {', '.join(new)}")
     audits = scan_audits(table, camera)
     todo = [(a, widen_audit(a, old, new)) for a in audits]
     todo = [(a, c) for a, c in todo if c]
@@ -148,11 +169,17 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--row", required=True)
             p.add_argument("--table", default=SKU_TABLE)
     args = ap.parse_args(argv)
-    table = boto3.Session(profile_name=args.profile, region_name=args.region).resource("dynamodb").Table(args.table)
     if args.command == "widen":
-        return run_widen(table, args.camera, frozenset(args.old.split(",")), args.new.split(","), args.apply)
+        old, new = frozenset(args.old.split(",")), args.new.split(",")
+        if _refused(old, new):  # before AWS is opened
+            return BAD_INPUT_EXIT
+        return run_widen(_table(args), args.camera, old, new, args.apply)
     row = json.loads(Path(args.row).read_text(encoding="utf-8"))
-    return run_put_sku(table, row, args.apply)
+    return run_put_sku(_table(args), row, args.apply)
+
+
+def _table(args):
+    return boto3.Session(profile_name=args.profile, region_name=args.region).resource("dynamodb").Table(args.table)
 
 
 if __name__ == "__main__":

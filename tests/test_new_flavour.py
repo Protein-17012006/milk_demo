@@ -8,6 +8,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from training.store_view import new_flavour
 from training.store_view.new_flavour import apply_widen, put_sku, run_put_sku, run_widen, widen, widen_audit
 
 REGION = "ap-southeast-1"
@@ -160,6 +161,38 @@ def test_run_widen_apply_writes(table, capsys):
     assert run_widen(table, CAMERA, OLD, NEW, do_apply=True) == 0
     assert json.loads(get(table)["missed_json"])[0]["look_alikes"] == NEW
     assert "widened 1, skipped 0" in capsys.readouterr().out
+
+
+def test_widen_refuses_groups_that_do_not_widen(table, capsys):
+    """R24: --old must be a strict subset of --new; else exit 2, with nothing written."""
+    table.put_item(Item=audit("TRN-1"))
+    before = get(table)
+    missing_one = ["bbq150", "cheese145", "hot160", "original145"]  # sourcream150 left out
+    for old, new in ((OLD, sorted(OLD)), (OLD | {"x"}, NEW), (OLD, missing_one), (OLD, ["bbq150"])):
+        assert run_widen(table, CAMERA, old, new, do_apply=True) == 2
+    assert get(table) == before
+    captured = capsys.readouterr()
+    assert captured.err.count("is not a strict subset of --new") == 4 and captured.out == ""
+
+
+def test_widen_main_refuses_before_opening_aws(monkeypatch):
+    def no_aws(*args, **kwargs):
+        raise AssertionError("AWS was opened")
+
+    monkeypatch.setattr(new_flavour.boto3, "Session", no_aws)
+    group = ",".join(sorted(OLD))
+    assert new_flavour.main(["widen", "--camera", CAMERA, "--old", group, "--new", group, "--apply"]) == 2
+
+
+def test_widen_dry_run_prints_the_old_and_the_new_group_once_at_the_top(table, capsys):
+    table.put_item(Item=audit("TRN-1"))
+    run_widen(table, CAMERA, OLD, NEW, do_apply=False)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [
+        "old group: cheese145, hot160, original145, sourcream150",
+        "new group: bbq150, cheese145, hot160, original145, sourcream150",
+    ]
+    assert sum(line.startswith(("old group", "new group")) for line in lines) == 2
 
 
 def test_put_sku_dry_run_writes_nothing_and_apply_writes_once(sku_table, capsys):
