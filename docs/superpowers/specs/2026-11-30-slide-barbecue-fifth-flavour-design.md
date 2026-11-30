@@ -153,7 +153,11 @@ E. Dừng lượt 0227, tạo lượt mới (5.9) ──► chặng 1 ──► 
    - Lý do: backend chỉ nhận một nhóm đúng bằng một nhóm hiện có (`audit_scoring.py` dòng 110–120). Frame nào đang có điểm cũ sẽ không lưu lại được khi nhóm đã thành 5.
    - Đổi nhóm như vậy là đúng nghĩa: một lon không thấy vị lúc trước cũng có thể là Barbecue.
    - Liệt kê trước (dry run). Mỗi lần ghi có điều kiện.
-3. **Box "?" trên 20 frame review của lượt 0227** giữ 4 lựa chọn của lúc đẩy. Ở đó người không chọn được Barbecue, nên bấm "Out of scope". Agent sẽ ghi câu trả lời Barbecue cho các box ấy (5.7).
+3. **Box "?" trên các frame review còn chờ của lượt 0227** đang giữ 4 lựa chọn của lúc đẩy: Cheese, Hot, Original, Sour Cream, nên q = Cheese.
+   - Trên cùng frame đó, box có tên bị ẩn lại lấy 5 lựa chọn từ SKU Master, nên q = Barbecue. Một frame sẽ có hai cách đánh phím.
+   - Vì vậy, trong cùng đợt ghi với dòng SKU Master, ghi lại danh sách lựa chọn của các box "?" còn chờ đó thành 5 vị theo thứ tự tên. Liệt kê trước (dry run); mỗi lần ghi có điều kiện. Từ lúc đó người chọn thẳng được Barbecue.
+   - Lượt 0227 sẽ dừng (5.9), nên hạn 21:00 của nó không còn quan trọng. Câu trả lời đến sau sẽ vào lượt mới.
+   - Trước đợt ghi này, lon Barbecue bấm "Out of scope" (5.10). Agent chấm lại những box ấy (5.7).
 4. **Camera config:** thêm `bbq150` vào `groups.slide.classes`. Thay đổi này đi cùng bản deploy code (5.11).
    - Trước khi có dòng này, câu trả lời Barbecue thành "out of scope" và bị che xám (`auto_label_review.group_review`). Đó là cách an toàn.
    - Sau khi có, câu trả lời Barbecue dạy đúng vị Barbecue, và frame review mới có 5 lựa chọn.
@@ -166,7 +170,11 @@ E. Dừng lượt 0227, tạo lượt mới (5.9) ──► chặng 1 ──► 
 - mọi sửa đổi nằm ở các commit sau.
 
 **Các bước** (HUYHOANG, trừ bước 5):
-1. **Trải nhãn.** Chạy `unwrap_label.py OUT bbq150 <mặt trước> <mặt bên> <mặt sau>` với 3 ảnh dmartvn, mặt trước đặt đầu. Kết quả là `bbq150_label.png`, `bbq150_label.json` và `bbq150_lid.png`, đặt cạnh nhãn của 4 vị cũ.
+1. **Trải nhãn.** Chạy `unwrap_label.py OUT bbq150 <mặt trước> <mặt bên> <mặt sau>`, mặt trước đặt đầu. Kết quả là `bbq150_label.png`, `bbq150_label.json` và `bbq150_lid.png`, đặt cạnh nhãn của 4 vị cũ.
+   - Mặt trước: ảnh 160 g của webtaphoa, nền trắng. Ảnh mặt trước 150 g của dmartvn có tay cầm che.
+   - Mặt bên và mặt sau: ảnh 150 g của dmartvn.
+   - Hai bản chỉ khác dòng trọng lượng.
+   - Ảnh và nguồn ở `C:\Users\huyho\milk_store_labels\slide_bbq_photos_20261130\` (SOURCES.md).
 2. **Nắp.** `lid_texture` tô nắp bằng màu chính của nhãn (đỏ sẫm), nhưng nắp thật màu xanh đậm. Bằng chứng: đáp án 20/11 ghi "dark navy ring"; agent 30/11 ghi "dark slate lid".
    - Màu nắp Barbecue phải đo trên ảnh tiệm, từ các lon Barbecue mà hoang hoặc agent đã xác nhận, theo cách `lid_colours.py` đo 4 vị cũ.
    - Logo Slide trắng nằm giữa nắp, như các vị khác.
@@ -238,11 +246,33 @@ Làm như đêm 30/11 (ruling R75, R76, R78 trong sổ phần 4): agent opus nh�
 - Phạm vi: mọi box Slide trên các frame dạy, frame so sánh và frame review đã xong hoặc đang chờ. Gồm cả 47 frame chấm lại mù và 20 frame review của lượt 0227.
 - Ghi như R76/R78: `labeled_by` / `agent_answers_json`, mỗi lần ghi có điều kiện, chạy thử trước, và hoang OK.
 
-**Khi người và agent khác nhau trên một lon**
-- Agent nói chắc là Barbecue mà người chọn Hot hoặc Original: che xám, không dạy. Lon đó vào danh sách gửi hoang.
-- Các trường hợp khác: giữ câu trả lời của người.
+**Khi câu trả lời đã lưu khác với agent, và agent nói chắc lon đó là Barbecue**
+- Người đã chọn "Not our SKU" hoặc "Out of scope": ghi Barbecue, mù. Trước giờ không có lựa chọn Barbecue. Giữ "Not our SKU" thì lon thành nền, đúng điều mục 2 cấm.
+- Người đã chọn một vị (Hot, Original, Cheese hay Sour Cream): ghi "Out of scope" (che xám, không dạy). Lon đó vào danh sách gửi hoang.
+- Agent không chắc: giữ câu trả lời của người.
 
-**Frame giữ riêng** (03/12 và các cửa sổ cũ): agent có thể trả lời. Những câu đó là đơn vị của S2, không dùng để train, và nhận ra được qua `labeled_by`.
+**Cách lưu**
+- Câu mới ghi vào `verdicts_json`.
+- Câu cũ của người chép sang trường riêng `verdicts_before_bbq_json`, như `verdicts_before_blind_json` khi chấm lại mù. `agent_answers_json` cũng được ghi.
+- `clean_labels`, review export và S2 của `slide_gate` chỉ đọc `verdicts_json`, nên không phải sửa.
+
+**Ngày giữ riêng 03/12** (hoang 30/11: "Agent chấm xong luôn")
+
+*Việc agent làm*
+- Sáng 04/12, khi ngày 03/12 đã qua, agent chấm mù với 5 vị mọi box Slide trên các frame chấm điểm (AUD) và frame dạy (TRN) của ngày 03/12.
+- Xong thì đánh dấu frame là xong (`labeled_by` claude-agent@milk-ops). Không cần người.
+- Một frame chỉ được đánh dấu xong khi mọi box của nó đã có câu trả lời.
+- Box không phải Slide trên các frame đó (TH, Vinamilk…): agent trả lời theo cùng cách, dùng ảnh mẫu của sản phẩm ấy. Không chắc thì bấm "Out of scope".
+- Lượt ghi lên live này vẫn chạy thử trước, rồi mới ghi khi hoang OK.
+
+*Hệ quả hoang đã biết khi chọn*
+- Những câu trả lời này là đơn vị của S2, tức thước đo của cổng; chúng không dùng để train.
+- Số độ chính xác của ngày 03/12 trên trang Model cũng do AI chấm; nhận ra được qua `labeled_by`.
+- Agent chỉ phân loại các box đã có, không đánh dấu lon model bỏ sót. Vì vậy tỉ lệ "tìm thấy" trên S2 bị đo cao hơn thật, ở cả bản live lẫn bản mới.
+
+*Dự phòng:* nếu agent không đạt ngưỡng đo ở trên với Barbecue, người chấm ngày 03/12 như thường.
+
+**Các cửa sổ giữ riêng cũ:** agent có thể trả lời như đêm 30/11 (R75). Đó cũng là đơn vị của S2.
 
 ### 5.8 Đo và cổng
 
@@ -260,7 +290,9 @@ Làm như đêm 30/11 (ruling R75, R76, R78 trong sổ phần 4): agent opus nh�
 
 **S1** (`truth.json`) giữ nguyên. Lon Barbecue ở đó là `unknown`: được tính là lon nhưng không biết vị.
 
-**S2** vẫn cần ít nhất 100 lon biết vị. Ngày 03/12 được chấm mù với 5 lựa chọn, nên dòng SKU Master phải lên live trước khi team chấm ngày đó.
+**S2** vẫn cần ít nhất 100 lon biết vị.
+- Ngày 03/12 do agent chấm mù với 5 vị vào sáng 04/12 (5.7).
+- Dòng SKU Master và `bbq150` trong camera config phải có trước lúc đó, để câu trả lời Barbecue được tính là một vị trong S2.
 
 **Kết luận "tốt hơn"** vẫn thuộc về cửa của phần 1: chạy song song và người chấm.
 
@@ -285,7 +317,8 @@ Làm như đêm 30/11 (ruling R75, R76, R78 trong sổ phần 4): agent opus nh�
 | 30/11 | duyệt thiết kế và kế hoạch; dòng SKU Master và chuyển nhóm lon sót, sau khi hoang OK |
 | 01/12 | trải nhãn, lon 3D, render, ghép; đêm 01/12 train model nền |
 | 02/12 | hoang OK số của model nền; code phần D và review; nhãn của agent; deploy; đêm 02/12 chặng 1 |
-| 03/12 | người chấm frame review (tới 21:00) và chấm các frame của ngày 03/12 |
+| 03/12 | người chấm frame review của lượt mới (tới 21:00); ngày giữ riêng diễn ra |
+| sáng 04/12 | agent chấm các frame AUD và TRN của ngày 03/12, sau khi hoang OK lượt ghi (5.7) |
 | đêm 04/12 | chặng 2: train từ model nền, đo, áp cổng |
 
 Trễ thì chặng 2 chạy vào đêm sau. Không bao giờ thay bằng một lượt train 4 vị.
@@ -315,6 +348,7 @@ Trễ thì chặng 2 chạy vào đêm sau. Không bao giờ thay bằng một l
 - Lý do ưu tiên: lon thịt xuất hiện nhiều, nắp gần màu Hot/Original nên nhãn sai; thêm vị để tách tốt hơn.
 - Train trên ảnh synthetic trước để model có cái nhìn tổng quát.
 - Dùng ảnh shop online như 4 vị cũ và tra kỹ.
+- Ngày giữ riêng 03/12 do agent chấm xong luôn, không cần người. hoang đã biết trước rằng khi đó thước đo của cổng và số trên trang Model của ngày đó là AI chấm, và tỉ lệ "tìm thấy" bị đo cao hơn thật (5.7).
 
 **Claude tự quyết** (hoang sửa khi đọc):
 1. Nhãn `bbq150`, tên "Slide Barbecue 150g", tạm lấy 150 g (5.2).
@@ -325,7 +359,8 @@ Trễ thì chặng 2 chạy vào đêm sau. Không bao giờ thay bằng một l
 6. Model nền đi từ v3 với synthetic v2 + v3 + bbq. hoang OK số trước khi vòng dùng (5.5).
 7. Weights nền khai trong cấu hình khi bản live thiếu lớp. Tập synthetic theo cấu hình. Tập 4 vị dùng như đoạn đầu của thứ tự lớp (5.6).
 8. Kho ảnh màu phải có đủ Barbecue trước một lượt 5 vị (5.6).
-9. Agent chấm Barbecue. Khi người và agent khác nhau giữa Barbecue và Hot/Original thì che xám (5.7).
+9. Agent chấm Barbecue. Agent nói chắc Barbecue mà người đã chọn "Not our SKU" hoặc "Out of scope" thì ghi Barbecue. Agent nói chắc Barbecue mà người đã chọn một vị thì che xám. Câu cũ của người giữ ở trường riêng (5.7).
+9b. Ghi lại danh sách lựa chọn của các box "?" còn chờ (lượt 0227) thành 5 vị, trong cùng đợt ghi với dòng SKU Master, để một frame không có hai cách đánh phím (5.3).
 10. Cổng C giữ nguyên. Barbecue không có ngưỡng riêng; sổ ghi các số nhầm lẫn (5.8).
 11. Dừng lượt 0227, tạo lượt mới bằng tay, giữ ngày giữ riêng 03/12 (5.9).
 12. Không đụng shelf plan, không deploy backend. Ảnh sản phẩm đi theo lần deploy website sau.
@@ -345,4 +380,5 @@ Trễ thì chặng 2 chạy vào đêm sau. Không bao giờ thay bằng một l
 - Đổi `unknown` thành `bbq150` trong đáp án S1, nếu cần đo Barbecue trên S1.
 - Ảnh nắp thật hoặc ảnh đủ 360°, nếu model nền yếu ở Barbecue.
 - Cho phím chọn vị đi theo thứ tự lớp thay vì tên sản phẩm. Việc này cần deploy.
+- Có cho agent chấm ngày giữ riêng ở mọi chu kỳ sau hay không, và có để agent đánh dấu cả lon bị bỏ sót hay không.
 - Những vị Slide khác trên thị trường (gà nướng Hàn Quốc, tảo biển, pizza…) khi xuất hiện ở tiệm: làm theo cùng quy trình.
