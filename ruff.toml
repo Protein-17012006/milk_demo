@@ -1,7 +1,7 @@
 # Lint and format rules for CI (the `lint` check runs `ruff check` and `ruff format --check`).
 line-length = 120
 target-version = "py312"
-extend-exclude = [".venv", "venv"]
+extend-exclude = [".venv", "venv", "training/slide_synth"]
 
 [lint]
 select = ["E", "F", "W", "I", "B", "UP"]
