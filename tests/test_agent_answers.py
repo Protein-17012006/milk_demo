@@ -547,6 +547,42 @@ def write_inputs(tmp_path, answers, rmap):
     return ["--answers", str(tmp_path / "answers.json"), "--map", str(tmp_path / "map.json")]
 
 
+def test_complete_takes_only_scoring_and_teaching_frames(table, capsys):
+    ids = ("REV-1", "CMP-2", "CHK-3")
+    rows = [put(table, audit_id) for audit_id in ids]
+    rmap = [r for audit_id in ids for r in rmap_for(1, 3, audit_id=audit_id)]
+    run_complete(table, answers_for(rmap, *["hot160", "cheese145"] * len(ids)), rmap, G, True, NOW)
+    assert [get(table, audit_id) for audit_id in ids] == rows
+    out = capsys.readouterr().out
+    assert all(f"skipped {audit_id}: refused, " in out for audit_id in ids)
+
+
+def test_merge_refuses_scoring_and_check_frames(table, capsys):
+    ids = ("AUD-1", "CHK-2")
+    rows = [put(table, audit_id, verdicts=[{"box_id": 1, "verdict": "not_product"}]) for audit_id in ids]
+    rmap = [r for audit_id in ids for r in rmap_for(1, audit_id=audit_id)]
+    run_merge(table, answers_for(rmap, "bbq150", "bbq150"), rmap, "bbq150", G, True, NOW)
+    assert [get(table, audit_id) for audit_id in ids] == rows
+    out = capsys.readouterr().out
+    assert all(f"skipped {audit_id}: refused, " in out for audit_id in ids)
+
+
+def test_a_crop_missing_from_the_map_stops_with_one_line_and_exit_2(table, tmp_path, capsys, monkeypatch):
+    row = put(table)
+    rmap = rmap_for(1)
+    answers = {**answers_for(rmap, "bbq150"), "v0001.jpg": "bbq150"}
+    assert run_merge(table, answers, rmap, "bbq150", G, True, NOW) == 2
+    assert run_complete(table, answers, rmap, G, True, NOW, day=DAY, camera=CAMERA) == 2
+    assert get(table) == row
+    line = "error: crop 'v0001.jpg' is not in the map; nothing read or written"
+    assert capsys.readouterr().err.splitlines() == [line, line]
+    monkeypatch.setattr(agent_answers.boto3, "Session", no_aws)
+    files = write_inputs(tmp_path, answers, rmap)
+    assert agent_answers.main(["merge", *files, "--label", "bbq150", "--group", ",".join(sorted(G))]) == 2
+    assert agent_answers.main(["complete", *files, "--hidden", ",".join(sorted(G))]) == 2
+    assert capsys.readouterr().err.splitlines() == [line, line]
+
+
 def test_complete_frame_refuses_a_pick_it_cannot_place():
     th = {"box_id": 9, "sku_id": "TMP-MLK-TH-00"}
     with pytest.raises(ValueError):

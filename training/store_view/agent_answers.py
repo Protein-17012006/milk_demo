@@ -21,6 +21,9 @@ run unless --apply, both one conditional write per audit:
             a box are finished too, with no answer, and each pending AUD-/TRN- frame of the day that stays pending is
             listed with the reason.
 
+merge refuses scoring (AUD-) and check (CHK-) frames; complete takes scoring (AUD-) and teaching (TRN-) frames only.
+A crop missing from the map stops either mode with a one-line error (exit 2) before anything is read.
+
     python -m training.store_view.agent_answers merge --answers A.json --map M.json --label bbq150 \
         --group bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
     python -m training.store_view.agent_answers complete --answers A.json --map M.json \
@@ -52,6 +55,7 @@ LABEL_RULE = "B"  # the backend's rule now: a done scoring frame without it is o
 NOT_A_FLAVOUR = frozenset({"not_product", "out_of_scope"})
 REVIEW_PREFIX = "REV-"
 COMPLETE_PREFIXES = ("AUD-", "TRN-")  # the frames complete finishes: scoring and teaching
+MERGE_REFUSED_PREFIXES = ("AUD-", "CHK-")  # merge never touches scoring frames or people's check sheets
 BAD_INPUT_EXIT = 2
 
 
@@ -274,10 +278,16 @@ def write_complete(table, audit: dict, verdicts: list[dict], picks: dict, now: s
     )
 
 
-def _audits(answers: dict, rmap: list[dict]) -> list[tuple[str, str, dict]]:
-    """(audit_id, store_id, picks) for each audit in the answers, in audit order."""
+def _audits(answers: dict, rmap: list[dict]) -> list[tuple[str, str, dict]] | None:
+    """(audit_id, store_id, picks) for each audit in the answers, in audit order; None, after printing a one-line
+    error, when a crop is not in the map (then nothing is read or written)."""
+    try:
+        grouped = picks_by_audit(answers, rmap)
+    except ValueError as e:
+        print(f"error: {e}; nothing read or written", file=sys.stderr)
+        return None
     stores = {r["audit_id"]: r["store_id"] for r in rmap}
-    return [(audit_id, stores[audit_id], picks) for audit_id, picks in sorted(picks_by_audit(answers, rmap).items())]
+    return [(audit_id, stores[audit_id], picks) for audit_id, picks in sorted(grouped.items())]
 
 
 def pending_frames_of_day(audits: list[dict], day: str) -> list[dict]:
@@ -308,11 +318,12 @@ def _read(table, store: str, audit_id: str) -> dict | None:
     return table.get_item(Key={"store_id": store, "audit_id": audit_id}, ConsistentRead=True).get("Item")
 
 
-def _run(table, jobs, do_apply, decide, write) -> tuple[dict[str, str], list[tuple[dict, list[dict], Any]]]:
-    """Shared loop over the jobs (audit_id, store_id, picks): decide(audit, boxes, picks) -> (new answers, note,
-    extra), (None, note, extra) when nothing changes, or a reason string; prints a line per audit with its status;
-    write(table, audit, answers, picks, extra) when --apply. Returns (audit id -> why it was skipped, [(audit, answers,
-    extra)] of the audits written or, in a dry run, to be written)."""
+def _run(table, jobs, do_apply, refuse, decide, write) -> tuple[dict[str, str], list[tuple[dict, list[dict], Any]]]:
+    """Shared loop over the jobs (audit_id, store_id, picks): refuse(audit_id) -> why the mode never takes such an
+    audit, or None (asked before it is read); decide(audit, boxes, picks) -> (new answers, note, extra), (None, note,
+    extra) when nothing changes, or a reason string; prints a line per audit with its status; write(table, audit,
+    answers, picks, extra) when --apply. Returns (audit id -> why it was skipped, [(audit, answers, extra)] of the
+    audits written or, in a dry run, to be written)."""
     skipped: dict[str, str] = {}
     written: list[tuple[dict, list[dict], Any]] = []
 
@@ -321,6 +332,10 @@ def _run(table, jobs, do_apply, decide, write) -> tuple[dict[str, str], list[tup
         print(f"skipped {audit_id}" + (f" ({audit.get('status')})" if audit else "") + f": {reason}")
 
     for audit_id, store, picks in jobs:
+        refused = refuse(audit_id)
+        if refused:
+            skip(audit_id, f"refused, {refused}")
+            continue
         audit = _read(table, store, audit_id)
         if audit is None:
             skip(audit_id, "not in the table")
@@ -356,6 +371,15 @@ def _run(table, jobs, do_apply, decide, write) -> tuple[dict[str, str], list[tup
 def run_merge(
     table, answers: dict, rmap: list[dict], label: str, group: frozenset[str], do_apply: bool, now: str
 ) -> int:
+    jobs = _audits(answers, rmap)
+    if jobs is None:
+        return BAD_INPUT_EXIT
+
+    def refuse(audit_id):
+        if audit_id.startswith(MERGE_REFUSED_PREFIXES):
+            return "merge takes no scoring (AUD-) or check (CHK-) frame"
+        return None
+
     def decide(audit, boxes, picks):
         if audit.get("bbq_answered_at"):
             return "already merged"
@@ -377,7 +401,7 @@ def run_merge(
     def write(table, audit, verdicts, picks, extra):
         return write_merge(table, audit, verdicts, picks, now, finish=extra[0])
 
-    _, written = _run(table, _audits(answers, rmap), do_apply, decide, write)
+    _, written = _run(table, jobs, do_apply, refuse, decide, write)
     totals: Counter = Counter()
     for audit, _, (finish, named) in written:
         totals["done" if finish else str(audit.get("status"))] += named
@@ -402,6 +426,8 @@ def run_complete(
     """Finish the frames the answers cover. With `day` (and `camera`, whose audits are scanned) the day's pending
     AUD-/TRN- frames without a box are finished too, and each one of the day that stays pending is listed."""
     jobs = _audits(answers, rmap)
+    if jobs is None:
+        return BAD_INPUT_EXIT
     frames: list[dict] = []
     if day is not None:
         if not camera:
@@ -412,6 +438,11 @@ def run_complete(
         jobs += [(a["audit_id"], a["store_id"], {}) for a in frames if a["audit_id"] not in answered and _no_boxes(a)]
         jobs.sort(key=lambda job: job[0])
 
+    def refuse(audit_id):
+        if not audit_id.startswith(COMPLETE_PREFIXES):
+            return "complete takes scoring (AUD-) and teaching (TRN-) frames only"
+        return None
+
     def decide(audit, boxes, picks):
         if audit.get("status") != "pending":
             return f"status is {audit.get('status')}, not pending"
@@ -420,7 +451,10 @@ def run_complete(
             return "a box has no sure answer; the frame stays pending"
         return done, f"completed with {len(done)} answers", None
 
-    skipped, written = _run(table, jobs, do_apply, decide, lambda t, a, v, p, _: write_complete(t, a, v, p, now))
+    def write(table, audit, verdicts, picks, _):
+        return write_complete(table, audit, verdicts, picks, now)
+
+    skipped, written = _run(table, jobs, do_apply, refuse, decide, write)
     if day is not None:
         completed = {a["audit_id"] for a, _, _ in written}
         stay = [a["audit_id"] for a in frames if a["audit_id"] not in completed]
@@ -473,6 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         parsers["complete"].error("--day needs --camera")
     answers = json.loads(Path(args.answers).read_text(encoding="utf-8"))
     rmap = json.loads(Path(args.map).read_text(encoding="utf-8"))
+    if _audits(answers, rmap) is None:  # before AWS is opened
+        return BAD_INPUT_EXIT
     table = boto3.Session(profile_name=args.profile, region_name=REGION).resource("dynamodb").Table(args.table)
     now = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
     if args.command == "merge":
