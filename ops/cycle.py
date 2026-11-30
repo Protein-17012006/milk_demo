@@ -230,6 +230,13 @@ def _gallery(layout, state, settings):
     ]
 
 
+def _gallery_check(layout, state, settings):
+    argv = ["training.store_view.slide_gallery", "check", "--gallery", _r(layout, state, "gallery.npz")]
+    for label, need in settings.get("min_gallery_cans", {}).items():
+        argv += ["--min", f"{label}={need}"]
+    return argv
+
+
 def _propose(split: str):
     def args(layout, state, settings):
         folder = settings["group"] if split == "train" else f"{settings['group']}_holdout"
@@ -398,6 +405,7 @@ STAGE1: list[Step] = [
     Step("audits", False, "ops", _audit_export("audits.json")),
     Step("rows", False, "ops", _clean_rows("audits.json", "rows.json", "missed.json")),
     Step("gallery", False, "label", _gallery),
+    Step("gallery_check", False, "label", _gallery_check),
     Step("propose_train", True, "label", _propose("train"), start_by=night_until, stops_at=night_until),
     Step("propose_holdout", True, "label", _propose("holdout"), start_by=night_until, stops_at=night_until),
     Step("negatives", True, "label", _negatives, start_by=night_until, stops_at=night_until),

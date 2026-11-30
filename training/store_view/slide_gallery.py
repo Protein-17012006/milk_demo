@@ -240,6 +240,18 @@ def _export_trn(out: Path) -> int:
     return len(items)
 
 
+def short_of(counts: dict[str, int], minimum: dict[str, int]) -> dict[str, tuple[int, int]]:
+    """Label -> (cans it has, cans it needs), for the labels that have fewer cans than their minimum."""
+    return {label: (counts.get(label, 0), need) for label, need in minimum.items() if counts.get(label, 0) < need}
+
+
+def _minimum(text: str) -> tuple[str, int]:
+    label, sep, number = text.partition("=")
+    if not sep or not label or not number.isdigit():
+        raise argparse.ArgumentTypeError(f"expected LABEL=N, got {text!r}")
+    return label, int(number)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -252,7 +264,17 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--rows", type=Path, required=True, help="clean labels (clean_labels --out-rows)")
     b.add_argument("--exclude-holdout", action="store_true")
     b.add_argument("--out", type=Path, required=True)
+    c = sub.add_parser("check", help="exit 5 when the gallery holds too few cans of a label")
+    c.add_argument("--gallery", type=Path, required=True)
+    c.add_argument("--min", type=_minimum, action="append", default=[], metavar="LABEL=N")
     args = ap.parse_args(argv)
+    if args.command == "check":
+        short = short_of(Gallery.load(args.gallery).counts(), dict(args.min))
+        for label, (have, need) in short.items():
+            print(f"gallery has {have} {label} cans, needs {need}")
+        if short:
+            raise SystemExit(5)
+        return
     if args.command == "export-trn":
         print(f"{_export_trn(args.out)} done TRN and REV audits -> {args.out}")
         return

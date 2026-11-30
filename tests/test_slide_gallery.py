@@ -4,9 +4,20 @@ import json
 
 import cv2
 import numpy as np
+import pytest
 
 from training.store_view.clean_labels import LabelRow, gallery_rows, label_rows, save_rows
-from training.store_view.slide_gallery import MIN_IMAGES, Gallery, build, colour, main, mean_colour, read, trn_rows
+from training.store_view.slide_gallery import (
+    MIN_IMAGES,
+    Gallery,
+    build,
+    colour,
+    main,
+    mean_colour,
+    read,
+    short_of,
+    trn_rows,
+)
 
 RNG = np.random.default_rng(7)
 SLIDE = frozenset({"original145", "sourcream150", "cheese145", "hot160"})
@@ -250,3 +261,31 @@ def test_mean_colour_is_a_unit_vector_and_none_for_nothing():
     assert abs(float(np.linalg.norm(m)) - 1.0) < 1e-6
     assert float(m @ axis(0)) > float(m @ axis(1)) > 0
     assert mean_colour([]) is None
+
+
+def test_short_of_lists_only_labels_below_their_minimum():
+    counts = {"cheese145": 30, "bbq150": 7}
+    assert short_of(counts, {"bbq150": 20, "cheese145": 20, "hot160": 5}) == {"bbq150": (7, 20), "hot160": (0, 5)}
+    assert short_of(counts, {}) == {}
+
+
+def _saved_bbq_gallery(tmp_path, cans):
+    feats = near(axis(0), cans)
+    objects = np.array([f"truth:K{i}#1" for i in range(cans)])
+    path = tmp_path / "g.npz"
+    Gallery(feats, np.array(["bbq150"] * cans), np.array(["K"] * cans), "x", None, objects).save(path)
+    return path
+
+
+def test_check_exits_5_and_says_how_many_are_missing(tmp_path, capsys):
+    path = _saved_bbq_gallery(tmp_path, 7)
+    with pytest.raises(SystemExit) as stop:
+        main(["check", "--gallery", str(path), "--min", "bbq150=20"])
+    assert stop.value.code == 5
+    assert "gallery has 7 bbq150 cans, needs 20" in capsys.readouterr().out
+
+
+def test_check_passes_without_a_minimum(tmp_path):
+    path = _saved_bbq_gallery(tmp_path, 7)
+    main(["check", "--gallery", str(path)])  # returns, no exit
+    main(["check", "--gallery", str(path), "--min", "bbq150=7"])

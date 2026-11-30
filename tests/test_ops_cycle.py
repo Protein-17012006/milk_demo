@@ -46,6 +46,7 @@ SETTINGS = {
     "vram_gb": 16,
     "min_free_gb": 18,
     "synthetic_ratio": 1.0,
+    "min_gallery_cans": {"bbq150": 20},
 }
 STAGE1_STEPS = [
     "harvest",
@@ -53,6 +54,7 @@ STAGE1_STEPS = [
     "audits",
     "rows",
     "gallery",
+    "gallery_check",
     "propose_train",
     "propose_holdout",
     "negatives",
@@ -244,8 +246,8 @@ def test_a_gpu_step_waits_for_the_night(tmp_path):
     layout = make_layout(tmp_path)
     steps = Steps(layout)
     state = run(layout, 1, steps, clock="2026-11-30T14:00:00+07:00")
-    assert steps.names == STAGE1_STEPS[:5]  # harvest, segments, audits, rows and gallery run by day
-    assert (state.status, state.step, state.done) == ("stage1_paused", "propose_train", STAGE1_STEPS[:5])
+    assert steps.names == STAGE1_STEPS[:6]  # harvest, segments, audits, rows, gallery and its check run by day
+    assert (state.status, state.step, state.done) == ("stage1_paused", "propose_train", STAGE1_STEPS[:6])
     assert state.heartbeat_at == "2026-11-30T14:00:00+07:00" and state.error is None
     later = run(layout, 1, steps, clock=NIGHT1)
     assert steps.names == STAGE1_STEPS and later.status == "stage1_done"
@@ -262,7 +264,7 @@ def test_a_gpu_step_waits_for_the_night(tmp_path):
 def test_a_gpu_step_does_not_start_after_its_start_limit(tmp_path):
     """A stop time that has passed reads as the next day's (R19): a proposer started at 05:50 with --until 05:45, or a
     training started at 05:35 with --deadline 05:30, would run through the day. The gate starts by 05:15 (R43)."""
-    layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:5])
+    layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:6])
     steps = Steps(layout)
     paused = run(layout, 1, steps, clock="2026-12-01T05:50:00+07:00")
     assert (paused.status, paused.step, steps.names) == ("stage1_paused", "propose_train", [])
@@ -295,7 +297,7 @@ def test_exit_3_pauses_the_stage(tmp_path):
     assert "propose_train" not in state.done and state.error is None and state.outcome is None
     steps.script = {}
     again = run(layout, 1, steps, clock=NIGHT2)
-    assert steps.names == STAGE1_STEPS[:6] + STAGE1_STEPS[5:]  # the next night goes on from propose_train
+    assert steps.names == STAGE1_STEPS[:7] + STAGE1_STEPS[6:]  # the next night goes on from propose_train
     assert again.status == "stage1_done"
 
     busy_gpu = make_layout(tmp_path / "b", status="stage1_done", done=STAGE1_STEPS)
@@ -322,7 +324,7 @@ def test_exit_4_ends_the_run_with_its_numbers(tmp_path):
         effects={"gate1": writes("gate1.json", numbers)},
     )
     state = run(layout, 1, steps)
-    assert steps.names == STAGE1_STEPS[:11]  # no review frame is pushed after a failed gate 1
+    assert steps.names == STAGE1_STEPS[:12]  # no review frame is pushed after a failed gate 1
     assert (state.status, state.ended_at) == ("done", NIGHT1)
     assert state.outcome == {"result": "gate_failed", "step": "gate1", "detail": numbers}
     row = cycle_result.stopped_row(state, LIVE, NIGHT1)
@@ -382,7 +384,7 @@ def test_a_crash_fails_the_run_with_the_step_and_its_output(tmp_path):
 
 def test_stage2_does_not_start_before_stage1_is_done(tmp_path):
     """It would train on labels nobody proposed."""
-    layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:5])
+    layout = make_layout(tmp_path, status="stage1_paused", done=STAGE1_STEPS[:6])
     before = read_run(layout, RUN_ID)
     steps = Steps(layout)
     with pytest.raises(ValueError, match="stage 1 is not done"):
@@ -974,3 +976,17 @@ def test_the_cli_runs_one_stage_with_the_camera_settings(tmp_path, monkeypatch):
     argv = ["--root", str(layout.root), "--camera", CAMERA, "--run", RUN_ID, "--stage", "2"]
     assert cycle.main(argv) == 1
     assert seen == {"layout": layout, "run": RUN_ID, "stage": 2, "settings": load_settings(layout)}
+
+
+def test_gallery_check_runs_right_after_the_gallery(tmp_path):
+    names = [s.name for s in cycle.STAGE1]
+    assert names[names.index("gallery") + 1] == "gallery_check"
+    layout = make_layout(tmp_path)
+    argv = cycle._gallery_check(layout, read_run(layout, RUN_ID), SETTINGS)
+    assert argv[:2] == ["training.store_view.slide_gallery", "check"]
+    assert flags(argv)["--gallery"] == str(layout.runs / RUN_ID / "gallery.npz")
+    assert argv[argv.index("--min") + 1] == "bbq150=20"
+    plain = cycle._gallery_check(
+        layout, read_run(layout, RUN_ID), {k: v for k, v in SETTINGS.items() if k != "min_gallery_cans"}
+    )
+    assert "--min" not in plain
