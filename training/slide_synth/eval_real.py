@@ -91,11 +91,18 @@ def main() -> None:
     p.add_argument("--imgsz", type=int, default=2560)
     p.add_argument("--conf", type=float, default=0.25)
     p.add_argument("--out", type=pathlib.Path, default=None)
+    p.add_argument("--unknown-as", metavar="LABEL", default=None,
+                   help="score answer-key cans of class unknown as cans of LABEL when the model has that class")
     args = p.parse_args()
     keys = {"old": json.loads(args.gt_old.read_text(encoding="utf-8"))["cans"],
             "new": json.loads(args.gt_new.read_text(encoding="utf-8"))["cans"]}
     model = YOLO(args.weights)
     names = model.names
+    if args.unknown_as and args.unknown_as in names.values():
+        for key in keys.values():
+            key[:] = [{**e, "cls": args.unknown_as} if e["cls"] == "unknown" else e for e in key]
+    elif args.unknown_as:
+        print(f"note: the model has no class {args.unknown_as}; unknown cans stay false-alarm areas")
     tally = collections.defaultdict(collections.Counter)  # (arrangement, group) -> outcome counts
     per_entry = collections.defaultdict(collections.Counter)
     strays = collections.Counter()

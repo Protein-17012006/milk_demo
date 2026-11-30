@@ -6,15 +6,16 @@ cylindrical projection (orthographic camera assumed). Several photos taken aroun
 can are aligned on their overlaps and blended; angles that no photo covers are filled
 with the label's main colour, row by row.
 
-usage: python unwrap_label.py OUT_DIR NAME PHOTO [PHOTO ...]
+usage: python unwrap_label.py OUT_DIR NAME PHOTO [PHOTO ...] [--lid-bgr B,G,R]
+(--lid-bgr: paint the lid with this colour instead of the label's main colour)
 writes OUT_DIR/NAME_label.png, OUT_DIR/NAME_lid.png and OUT_DIR/NAME_label.json
 (the first photo becomes the middle of the label: put the main face first)
 """
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
-import sys
 
 import cv2
 import numpy as np
@@ -203,8 +204,21 @@ def lid_texture(label: np.ndarray, main_colour: np.ndarray, size: int = 512, see
     return lid
 
 
-def main() -> None:
-    out_dir, name, photos = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+def parse_bgr(text: str) -> tuple[int, int, int]:
+    parts = [int(v) for v in text.split(",")]
+    if len(parts) != 3 or not all(0 <= v <= 255 for v in parts):
+        raise ValueError(f"expected B,G,R with three values 0-255, got {text!r}")
+    return parts[0], parts[1], parts[2]
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="unwrap_label")
+    ap.add_argument("out_dir")
+    ap.add_argument("name")
+    ap.add_argument("photos", nargs="+")
+    ap.add_argument("--lid-bgr", type=parse_bgr, default=None, help="lid colour B,G,R (default: the label's main colour)")
+    args = ap.parse_args(argv)
+    out_dir, name, photos = pathlib.Path(args.out_dir), args.name, args.photos
     out_dir.mkdir(parents=True, exist_ok=True)
     imgs = [cv2.imread(p) for p in photos]
     ms = [measure(im) for im in imgs]
@@ -262,7 +276,8 @@ def main() -> None:
     label = np.clip(label, 0, 255).astype(np.uint8)
 
     cv2.imwrite(str(out_dir / f"{name}_label.png"), label)
-    cv2.imwrite(str(out_dir / f"{name}_lid.png"), lid_texture(label, main_colour.astype(np.uint8)))
+    lid_colour = np.array(args.lid_bgr, np.uint8) if args.lid_bgr else main_colour.astype(np.uint8)
+    cv2.imwrite(str(out_dir / f"{name}_lid.png"), lid_texture(label, lid_colour))
     m0 = ms[0]
     info = {
         "name": name,
@@ -273,6 +288,7 @@ def main() -> None:
         "label_top_frac": round((m0["top"] - m0["can_top"]) / (m0["can_bottom"] - m0["can_top"] + 1), 3),
         "label_bottom_frac": round((m0["can_bottom"] - m0["bottom"]) / (m0["can_bottom"] - m0["can_top"] + 1), 3),
         "main_colour_bgr": [int(v) for v in main_colour],
+        "lid_bgr": list(args.lid_bgr) if args.lid_bgr else None,
         "filled": filled_note,
         "photos": report,
         "pairs": pairs,

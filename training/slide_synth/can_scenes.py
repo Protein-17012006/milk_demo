@@ -49,6 +49,9 @@ from mathutils import Quaternion, Vector
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import can_blender as cb  # noqa: E402
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+from training.store_view.synth_rules import STYLES, parse_weights, pick  # noqa: E402
+
 ID_STEP = 3  # can k is drawn red = ID_STEP * (1 + k % ID_PER_RED), green = ID_STEP * (k // ID_PER_RED)
 ID_PER_RED = 80
 RIM_POINTS = 32
@@ -267,6 +270,8 @@ class Kit:
     def __init__(self, args, rng):
         labels = pathlib.Path(args.labels)
         self.names = args.names
+        self.weights = parse_weights(getattr(args, "weights", None), self.names)
+        self.style = STYLES[getattr(args, "style", "v4")]
         self.protos = {}
         self.jitter = []
         self.caps = []
@@ -284,7 +289,7 @@ class Kit:
         self.d = max(spec["diameter"] for _, spec in self.protos.values())
         self.h = max(spec["height"] for _, spec in self.protos.values())
         self.lookalikes = []
-        if getattr(args, "hard", False):
+        if getattr(args, "hard", False) and self.style["lookalikes"]:
             for colour, hue, sat_f, val_f in LOOKALIKE_COLOURS:
                 for name in self.names:  # each flavour's own picture, recoloured
                     spec = self.protos[name][1]
@@ -316,7 +321,7 @@ class Kit:
             bsdf = mat.node_tree.nodes["Principled BSDF"]
             bsdf.inputs["Roughness"].default_value = rng.uniform(0.3, 0.55)
             bsdf.inputs["Coat Weight"].default_value = rng.uniform(0.0, 0.2)
-        if hard:
+        if hard and self.style["lid_range"]:
             # lids are not like the can sides: in the store frames of 2026-11-20 the flavour ring measured
             # saturation 43-81 and value 121-156 (OpenCV), against 77-113 and 78-105 in the v3 training
             # pictures. A lid faces the ceiling and the clear cap over it shines, so lids get their own,
@@ -401,19 +406,19 @@ def board(built, rng, kit, sx, sy, sz, x, y, z):
     return obj
 
 
-def pick_flavours(rng, names, rows, cols, mixed=False):
+def pick_flavours(rng, names, weights, rows, cols, mixed=False):
     # the store tray mixes flavours; with columns and blocks only, the flavour of a lid can be guessed from the
     # can in front of it, so --hard makes most trays random
     modes = ["random", "random", "random", "column", "row", "block"] if mixed else ["column", "column", "row", "block", "random"]
     mode = rng.choice(modes)
-    col_f = [rng.choice(names) for _ in range(cols)]
-    row_f = [rng.choice(names) for _ in range(rows)]
+    col_f = [pick(rng, names, weights) for _ in range(cols)]
+    row_f = [pick(rng, names, weights) for _ in range(rows)]
     split = rng.randint(1, max(1, cols - 1))
-    left, right = rng.choice(names), rng.choice(names)
+    left, right = pick(rng, names, weights), pick(rng, names, weights)
 
     def flavour(r, c):
         return {"column": col_f[c], "row": row_f[r], "block": left if c < split else right,
-                "random": rng.choice(names)}[mode]
+                "random": pick(rng, names, weights)}[mode]
     return flavour
 
 
@@ -449,7 +454,7 @@ def layout_tray(built, kit, rng, decoy_only=False, z0=0.0, hard=False):
         cx = (c0 + (bw - 1) / 2 - (cols - 1) / 2) * pitch
         decoy_box(built, kit, rng, cx, (r0 + (bd - 1) / 2) * dy, floor_z,
                   size=(bw * pitch * 0.95, bd * dy * 0.9, rng.uniform(0.08, 0.3)))
-    flavour = pick_flavours(rng, kit.names, rows, cols, mixed=hard)
+    flavour = pick_flavours(rng, kit.names, kit.weights, rows, cols, mixed=hard)
     hole = rng.choice([0.0, 0.0, 0.05, 0.12])
     cans = []
     for r in range(rows):
@@ -626,7 +631,7 @@ def layout_cabinet(built, kit, rng):
                 if rng.random() < 0.1:
                     other_flavour(built, kit, rng, x, y, z)
                     continue
-                name = rng.choice(names)
+                name = pick(rng, names, kit.weights)
                 cans.append((our_can(built, kit, name, x, y, z, rng.gauss(0, 40)), name))
     reflected_lights(built, kit, rng, -width / 2, width / 2, front, top)
     return cans, (-width / 2, width / 2, front, front + depth), top
@@ -641,7 +646,7 @@ def layout_row(built, kit, rng):
     board(built, rng, kit, width + 0.2, depth + 0.06, z, 0, (rows - 1) * pitch / 2, 0)
     if rng.random() < 0.4:
         board(built, rng, kit, width + 0.2, depth + 0.06, 0.02, 0, (rows - 1) * pitch / 2, z + kit.h + rng.uniform(0.02, 0.12))
-    flavour = pick_flavours(rng, kit.names, rows, cols)
+    flavour = pick_flavours(rng, kit.names, kit.weights, rows, cols)
     cans = []
     for r in range(rows):
         for c in range(cols):
@@ -667,7 +672,7 @@ def layout_loose(built, kit, rng):
                 break
         else:
             continue
-        name = rng.choice(kit.names)
+        name = pick(rng, kit.names, kit.weights)
         yaw = rng.uniform(0, 360)
         if lying:  # lying, the axis points along (sin yaw, -cos yaw): put the middle of the can at (x, y)
             a = math.radians(yaw)
@@ -840,6 +845,9 @@ def main() -> None:
     p.add_argument("--samples", type=int, default=16)
     p.add_argument("--diameter-cm", type=float, default=7.5)
     p.add_argument("--max-textures", type=int, default=160)
+    p.add_argument("--style", choices=sorted(STYLES), default="v4",
+                   help="v3: --hard without the v4 additions (look-alike cans, own lid/cap colour range); v4: as before")
+    p.add_argument("--weights", default=None, help="flavour weights, e.g. bbq150=3,hot160=2 (others 1)")
     p.add_argument("--hard", action="store_true",
                    help="the situations v2 failed on: glass cabinets, boxes in front, mixed flavours, other cans among ours")
     p.add_argument("--sky", type=float, default=0.0,
