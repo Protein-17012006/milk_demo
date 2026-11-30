@@ -7,7 +7,8 @@ run unless --apply, both one conditional write per audit:
   merge     the new flavour (--label) has appeared in a group (--group) of look-alikes. A sure pick of the new flavour
             replaces Not our SKU / Out of scope and fills a missing answer; against a person's answer naming another
             flavour of the group it masks the box (Out of scope) and lists it as a conflict. Other picks only fill
-            boxes with no answer. The answers before the first merge are kept in verdicts_before_bbq_json.
+            boxes with no answer. The answers before the first merge are kept in verdicts_before_bbq_json, the picks
+            in bbq_agent_answers_json (agent_answers_json keeps the 30/11 agent pass).
   complete  a pending frame whose every box has a pick is finished under the agent's name (hidden = the flavours whose
             name the agent must not have been shown; their answers are stored blind).
 
@@ -164,11 +165,13 @@ def _update(table, audit: dict, expression: str, condition: tuple[str, dict, dic
 
 
 def write_merge(table, audit: dict, verdicts: list[dict], picks: dict, now: str) -> bool:
-    """Store the merged answers; the first answers stay in verdicts_before_bbq_json. False if the audit changed."""
+    """Store the merged answers; the first answers stay in verdicts_before_bbq_json and the picks go to
+    bbq_agent_answers_json (agent_answers_json, the record of the 30/11 agent pass, is never written). False if the
+    audit changed."""
     return _update(
         table,
         audit,
-        "SET verdicts_json = :new, agent_answers_json = :rec, bbq_answered_at = :now, "
+        "SET verdicts_json = :new, bbq_agent_answers_json = :rec, bbq_answered_at = :now, "
         "verdicts_before_bbq_json = if_not_exists(verdicts_before_bbq_json, :old)",
         _conditional(audit, require_pending=False),
         {":new": _dump(verdicts), ":rec": _record(picks), ":now": now, ":old": audit.get("verdicts_json", "[]")},

@@ -206,8 +206,24 @@ def test_merge_with_apply_stores_the_answers_and_the_old_ones(table):
         {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True}
     ]
     assert json.loads(row["verdicts_before_bbq_json"]) == old
-    assert json.loads(row["agent_answers_json"]) == {"1": "bbq150", "3": None}
+    assert json.loads(row["bbq_agent_answers_json"]) == {"1": "bbq150", "3": None}
+    assert "agent_answers_json" not in row
     assert row["bbq_answered_at"] == NOW and row["status"] == "pending"
+
+
+def test_merge_keeps_the_earlier_agent_record_and_stores_its_picks_apart(table):
+    """R14: agent_answers_json holds the 30/11 agent pass record; the merge's picks go to bbq_agent_answers_json."""
+    earlier = '{"1":"hot160","3":"unsure"}'
+    put(table, verdicts=[{"box_id": 1, "verdict": "not_product"}], agent_answers_json=earlier)
+    rmap = rmap_for(1, 3)
+    run_merge(table, answers_for(rmap, "bbq150", "original145"), rmap, "bbq150", G, True, NOW)
+    row = get(table)
+    assert row["agent_answers_json"] == earlier
+    assert json.loads(row["bbq_agent_answers_json"]) == {"1": "bbq150", "3": "original145"}
+    assert json.loads(row["verdicts_json"]) == [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True},
+        {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
+    ]
 
 
 def test_write_merge_keeps_the_first_saved_answers(table):
