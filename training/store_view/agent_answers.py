@@ -1,0 +1,294 @@
+"""Turn an AI agent's blind flavour answers on box crops into stored audit answers.
+
+The agent answers on crops (answers JSON: crop name -> a model label, "unsure", "not_product" or "out_of_scope"); the
+map JSON (list of {crop, audit_id, store_id, box_id}) says which box of which audit each crop is. Two modes, both a dry
+run unless --apply, both one conditional write per audit:
+
+  merge     the new flavour (--label) has appeared in a group (--group) of look-alikes. A sure pick of the new flavour
+            replaces Not our SKU / Out of scope and fills a missing answer; against a person's answer naming another
+            flavour of the group it masks the box (Out of scope) and lists it as a conflict. Other picks only fill
+            boxes with no answer. The answers before the first merge are kept in verdicts_before_bbq_json.
+  complete  a pending frame whose every box has a pick is finished under the agent's name (hidden = the flavours whose
+            name the agent must not have been shown; their answers are stored blind).
+
+    python -m training.store_view.agent_answers merge --answers A.json --map M.json --label bbq150 \
+        --group bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
+    python -m training.store_view.agent_answers complete --answers A.json --map M.json \
+        --hidden bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import boto3
+from botocore.exceptions import ClientError
+
+REGION = "ap-southeast-1"
+DEFAULT_TABLE = "milk-backend-development-audits"
+AGENT = "claude-agent@milk-ops"
+NOT_A_FLAVOUR = frozenset({"not_product", "out_of_scope"})
+
+
+def picks_by_audit(answers: dict[str, str], rmap: list[dict]) -> dict[str, dict[int, str | None]]:
+    """Group the agent's answers by audit and box id; "unsure" becomes None. A crop not in the map is an error."""
+    where = {r["crop"]: r for r in rmap}
+    out: dict[str, dict[int, str | None]] = defaultdict(dict)
+    for crop, pick in answers.items():
+        if crop not in where:
+            raise ValueError(f"crop {crop!r} is not in the map")
+        out[where[crop]["audit_id"]][where[crop]["box_id"]] = None if pick == "unsure" else pick
+    return dict(out)
+
+
+def _called(verdict: dict | None, box: dict) -> str | None:
+    """The product a saved answer names for the box, or None when it names none (no answer, Not our SKU, ...)."""
+    if verdict is None:
+        return None
+    if verdict.get("verdict") == "correct":
+        return box.get("sku_id")
+    if verdict.get("verdict") == "wrong_sku":
+        return verdict.get("true_sku_id")
+    return None
+
+
+def _blind_answer(box: dict, pick: str) -> dict:
+    if pick == box.get("sku_id"):
+        return {"box_id": box["box_id"], "verdict": "correct", "blind": True}
+    return {"box_id": box["box_id"], "verdict": "wrong_sku", "true_sku_id": pick, "blind": True}
+
+
+def merge_new_flavour(
+    boxes: list[dict], verdicts: list[dict], picks: dict[int, str | None], label: str, group: frozenset[str]
+) -> tuple[list[dict], list[int]]:
+    """The answers after merging the agent's picks, and the boxes turned into Out of scope by a conflict."""
+    for box_id, pick in picks.items():
+        if pick is not None and pick not in group and pick not in NOT_A_FLAVOUR:
+            raise ValueError(f"box {box_id}: pick {pick!r} is outside the group")
+    saved = {v["box_id"]: v for v in verdicts}
+    out = list(verdicts)
+    added: list[dict] = []
+    conflicts: list[int] = []
+    for box in boxes:
+        box_id = box["box_id"]
+        pick = picks.get(box_id)
+        if pick is None or pick in NOT_A_FLAVOUR:
+            continue
+        old = saved.get(box_id)
+        if pick == label:
+            called = _called(old, box)
+            if called in group and called != label:
+                out[out.index(old)] = {"box_id": box_id, "verdict": "out_of_scope"}
+                conflicts.append(box_id)
+            elif old is None or old.get("verdict") in NOT_A_FLAVOUR:
+                new = {"box_id": box_id, "verdict": "wrong_sku", "true_sku_id": label, "blind": True}
+                if old is None:
+                    added.append(new)
+                else:
+                    out[out.index(old)] = new
+        elif old is None:
+            added.append(_blind_answer(box, pick))
+    return out + added, conflicts
+
+
+def complete_frame(boxes: list[dict], picks: dict[int, str | None], hidden: frozenset[str]) -> list[dict] | None:
+    """Every box answered from the agent's picks, or None when a box has no pick."""
+    out = []
+    for box in boxes:
+        pick = picks.get(box["box_id"])
+        if pick is None:
+            return None
+        if pick in NOT_A_FLAVOUR:
+            out.append({"box_id": box["box_id"], "verdict": pick})
+            continue
+        answer = _blind_answer(box, pick)
+        if not (box.get("sku_id") in hidden or box.get("needs_flavour")):
+            del answer["blind"]
+        out.append(answer)
+    return out
+
+
+def _dump(value) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _record(picks: dict[int, str | None]) -> str:
+    return _dump({str(b): p for b, p in sorted(picks.items(), key=lambda kv: str(kv[0]))})
+
+
+def _conditional(audit: dict, require_pending: bool) -> tuple[str, dict, dict]:
+    """Condition on the audit still holding the answers (and status) it was read with."""
+    names = {"#s": "status"}
+    values: dict = {}
+    parts = []
+    if require_pending:
+        parts.append("#s = :pending")
+        values[":pending"] = "pending"
+    elif "status" in audit:
+        parts.append("#s = :status")
+        values[":status"] = audit["status"]
+    else:
+        parts.append("attribute_not_exists(#s)")
+    if "verdicts_json" in audit:
+        parts.append("verdicts_json = :read")
+        values[":read"] = audit["verdicts_json"]
+    else:
+        parts.append("attribute_not_exists(verdicts_json)")
+    return " AND ".join(parts), names, values
+
+
+def _update(table, audit: dict, expression: str, condition: tuple[str, dict, dict], values: dict) -> bool:
+    cond, names, cond_values = condition
+    try:
+        table.update_item(
+            Key={"store_id": audit["store_id"], "audit_id": audit["audit_id"]},
+            UpdateExpression=expression,
+            ConditionExpression=cond,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues={**cond_values, **values},
+        )
+    except ClientError as e:
+        if e.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return False
+    return True
+
+
+def write_merge(table, audit: dict, verdicts: list[dict], picks: dict, now: str) -> bool:
+    """Store the merged answers; the first answers stay in verdicts_before_bbq_json. False if the audit changed."""
+    return _update(
+        table,
+        audit,
+        "SET verdicts_json = :new, agent_answers_json = :rec, bbq_answered_at = :now, "
+        "verdicts_before_bbq_json = if_not_exists(verdicts_before_bbq_json, :old)",
+        _conditional(audit, require_pending=False),
+        {":new": _dump(verdicts), ":rec": _record(picks), ":now": now, ":old": audit.get("verdicts_json", "[]")},
+    )
+
+
+def write_complete(table, audit: dict, verdicts: list[dict], picks: dict, now: str) -> bool:
+    """Finish a pending frame under the agent's name. False if it is not pending any more or changed."""
+    return _update(
+        table,
+        audit,
+        "SET #s = :done, verdicts_json = :new, labeled_by = :by, labeled_at = :now, agent_answers_json = :rec",
+        _conditional(audit, require_pending=True),
+        {":done": "done", ":new": _dump(verdicts), ":by": AGENT, ":now": now, ":rec": _record(picks)},
+    )
+
+
+def _audits(answers: dict, rmap: list[dict]):
+    """(audit_id, store_id, picks) for each audit in the answers, in audit order."""
+    stores = {r["audit_id"]: r["store_id"] for r in rmap}
+    for audit_id, picks in sorted(picks_by_audit(answers, rmap).items()):
+        yield audit_id, stores[audit_id], picks
+
+
+def _read(table, store: str, audit_id: str) -> dict | None:
+    return table.get_item(Key={"store_id": store, "audit_id": audit_id}, ConsistentRead=True).get("Item")
+
+
+def _run(table, answers, rmap, do_apply, decide, write) -> int:
+    """Shared loop: decide(audit, boxes, picks) -> (new answers, note) or a reason string; print; write when --apply."""
+    written = skipped = 0
+    for audit_id, store, picks in _audits(answers, rmap):
+        audit = _read(table, store, audit_id)
+        if audit is None:
+            print(f"skipped {audit_id}: not in the table")
+            skipped += 1
+            continue
+        boxes = json.loads(audit.get("ai_boxes_json") or "[]")
+        gone = sorted(str(b) for b in set(picks) - {b["box_id"] for b in boxes})
+        if gone:
+            print(f"skipped {audit_id}: box {', '.join(gone)} is not on the audit any more")
+            skipped += 1
+            continue
+        try:
+            result = decide(audit, boxes, picks)
+        except ValueError as e:
+            print(f"skipped {audit_id}: {e}")
+            skipped += 1
+            continue
+        if isinstance(result, str):
+            print(f"skipped {audit_id}: {result}")
+            skipped += 1
+            continue
+        verdicts, note = result
+        print(f"{audit_id}: {note}")
+        if do_apply and verdicts is not None:
+            if write(table, audit, verdicts, picks):
+                written += 1
+            else:
+                print(f"skipped {audit_id}: changed meanwhile (condition failed)")
+                skipped += 1
+    if not do_apply:
+        print("dry run: nothing written (use --apply)")
+    else:
+        print(f"written {written}, skipped {skipped}")
+    return 0
+
+
+def run_merge(
+    table, answers: dict, rmap: list[dict], label: str, group: frozenset[str], do_apply: bool, now: str
+) -> int:
+    def decide(audit, boxes, picks):
+        old = json.loads(audit.get("verdicts_json") or "[]")
+        new, conflicts = merge_new_flavour(boxes, old, picks, label, group)
+        changed = sum(1 for v in new if v not in old)
+        if not changed:
+            return None, "no answer changes"
+        note = f"{changed} answers change"
+        if conflicts:
+            note += f"; conflict on box {', '.join(str(b) for b in conflicts)} (set to Out of scope)"
+        return new, note
+
+    return _run(table, answers, rmap, do_apply, decide, lambda t, a, v, p: write_merge(t, a, v, p, now))
+
+
+def run_complete(table, answers: dict, rmap: list[dict], hidden: frozenset[str], do_apply: bool, now: str) -> int:
+    def decide(audit, boxes, picks):
+        if audit.get("status") != "pending":
+            return f"status is {audit.get('status')}, not pending"
+        done = complete_frame(boxes, picks, hidden)
+        if done is None:
+            return "a box has no sure answer; the frame stays pending"
+        return done, f"completed with {len(done)} answers"
+
+    return _run(table, answers, rmap, do_apply, decide, lambda t, a, v, p: write_complete(t, a, v, p, now))
+
+
+def _set(text: str) -> frozenset[str]:
+    return frozenset(s for s in text.split(",") if s)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="command", required=True)
+    for name in ("merge", "complete"):
+        p = sub.add_parser(name)
+        p.add_argument("--answers", required=True)
+        p.add_argument("--map", required=True)
+        p.add_argument("--profile", default="default")
+        p.add_argument("--table", default=DEFAULT_TABLE)
+        p.add_argument("--apply", action="store_true")
+        if name == "merge":
+            p.add_argument("--label", required=True)
+            p.add_argument("--group", required=True)
+        else:
+            p.add_argument("--hidden", required=True)
+    args = ap.parse_args(argv)
+    answers = json.loads(Path(args.answers).read_text(encoding="utf-8"))
+    rmap = json.loads(Path(args.map).read_text(encoding="utf-8"))
+    table = boto3.Session(profile_name=args.profile, region_name=REGION).resource("dynamodb").Table(args.table)
+    now = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
+    if args.command == "merge":
+        return run_merge(table, answers, rmap, args.label, _set(args.group), args.apply, now)
+    return run_complete(table, answers, rmap, _set(args.hidden), args.apply, now)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

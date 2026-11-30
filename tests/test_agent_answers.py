@@ -1,0 +1,283 @@
+"""Agent answers: Barbecue picks merged into stored audits with the conflict rule; a frame completed from them."""
+
+from __future__ import annotations
+
+import json
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from training.store_view.agent_answers import (
+    AGENT,
+    complete_frame,
+    merge_new_flavour,
+    picks_by_audit,
+    run_complete,
+    run_merge,
+    write_complete,
+    write_merge,
+)
+
+REGION = "ap-southeast-1"
+STORE = "S01"
+NOW = "2026-11-30T22:00:00+07:00"
+G = frozenset({"bbq150", "cheese145", "hot160", "original145", "sourcream150"})
+HIDDEN_BOX = {"box_id": 1, "sku_id": "hot160"}
+QUESTION_BOX = {"box_id": 2, "needs_flavour": True, "look_alikes": sorted(G)}
+
+
+def test_sure_barbecue_replaces_not_our_sku_and_out_of_scope_and_fills_a_missing_answer():
+    out, conflicts = merge_new_flavour(
+        [HIDDEN_BOX, QUESTION_BOX, {"box_id": 3, "sku_id": "cheese145"}],
+        [{"box_id": 1, "verdict": "not_product"}, {"box_id": 2, "verdict": "out_of_scope"}],
+        {1: "bbq150", 2: "bbq150", 3: "bbq150"},
+        "bbq150",
+        G,
+    )
+    assert sorted(v["box_id"] for v in out) == [1, 2, 3]
+    assert all(
+        v == {"box_id": v["box_id"], "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True} for v in out
+    )
+    assert conflicts == []
+
+
+def test_sure_barbecue_on_a_box_a_person_called_another_flavour_is_masked_and_listed():
+    out, conflicts = merge_new_flavour(
+        [HIDDEN_BOX], [{"box_id": 1, "verdict": "correct", "blind": True}], {1: "bbq150"}, "bbq150", G
+    )
+    assert out == [{"box_id": 1, "verdict": "out_of_scope"}] and conflicts == [1]
+
+
+def test_sure_barbecue_on_a_wrong_sku_answer_naming_another_flavour_is_masked_and_listed():
+    saved = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True}]
+    out, conflicts = merge_new_flavour([HIDDEN_BOX], saved, {1: "bbq150"}, "bbq150", G)
+    assert out == [{"box_id": 1, "verdict": "out_of_scope"}] and conflicts == [1]
+
+
+def test_sure_barbecue_keeps_an_answer_that_already_says_barbecue_or_names_a_product_outside_the_group():
+    saved = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True}]
+    assert merge_new_flavour([HIDDEN_BOX], saved, {1: "bbq150"}, "bbq150", G) == (saved, [])
+    other = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "TMP-MLK-TH-00"}]
+    assert merge_new_flavour([HIDDEN_BOX], other, {1: "bbq150"}, "bbq150", G) == (other, [])
+
+
+def test_another_flavour_pick_fills_a_missing_answer_blind():
+    out, conflicts = merge_new_flavour(
+        [HIDDEN_BOX, {"box_id": 3, "sku_id": "cheese145"}], [], {1: "hot160", 3: "original145"}, "bbq150", G
+    )
+    assert out == [
+        {"box_id": 1, "verdict": "correct", "blind": True},
+        {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
+    ]
+    assert conflicts == []
+
+
+def test_unsure_and_other_flavour_picks_keep_a_saved_answer():
+    saved = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True}]
+    assert merge_new_flavour([HIDDEN_BOX], saved, {1: None}, "bbq150", G) == (saved, [])
+    assert merge_new_flavour([HIDDEN_BOX], saved, {1: "hot160"}, "bbq150", G) == (saved, [])
+
+
+def test_a_pick_outside_the_group_is_refused():
+    with pytest.raises(ValueError):
+        merge_new_flavour([HIDDEN_BOX], [], {1: "bbq_150"}, "bbq150", G)
+
+
+def test_complete_frame_needs_an_answer_for_every_box():
+    assert complete_frame([HIDDEN_BOX, QUESTION_BOX], {1: "hot160"}, G) is None
+    assert complete_frame([HIDDEN_BOX, QUESTION_BOX], {1: "hot160", 2: None}, G) is None
+
+
+def test_complete_frame_marks_hidden_boxes_blind_and_keeps_a_th_right_plain():
+    th = {"box_id": 9, "sku_id": "TMP-MLK-TH-00"}
+    assert complete_frame([HIDDEN_BOX, th], {1: "hot160", 9: "TMP-MLK-TH-00"}, G) == [
+        {"box_id": 1, "verdict": "correct", "blind": True},
+        {"box_id": 9, "verdict": "correct"},
+    ]
+
+
+def test_complete_frame_handles_question_boxes_and_the_two_not_product_kinds():
+    boxes = [QUESTION_BOX, {"box_id": 3, "sku_id": "cheese145"}, {"box_id": 4, "sku_id": "hot160"}]
+    got = complete_frame(boxes, {2: "bbq150", 3: "not_product", 4: "out_of_scope"}, G)
+    assert got == [
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True},
+        {"box_id": 3, "verdict": "not_product"},
+        {"box_id": 4, "verdict": "out_of_scope"},
+    ]
+
+
+def test_picks_by_audit_groups_by_audit_and_turns_unsure_into_none():
+    rmap = [
+        {"crop": "a.jpg", "audit_id": "TRN-1", "store_id": STORE, "box_id": 1},
+        {"crop": "b.jpg", "audit_id": "TRN-1", "store_id": STORE, "box_id": 2},
+        {"crop": "c.jpg", "audit_id": "TRN-2", "store_id": STORE, "box_id": 1},
+    ]
+    got = picks_by_audit({"a.jpg": "bbq150", "b.jpg": "unsure", "c.jpg": "not_product"}, rmap)
+    assert got == {"TRN-1": {1: "bbq150", 2: None}, "TRN-2": {1: "not_product"}}
+
+
+def test_picks_by_audit_refuses_a_crop_missing_from_the_map():
+    with pytest.raises(ValueError):
+        picks_by_audit({"v0001.jpg": "bbq150"}, [])
+
+
+@pytest.fixture
+def table(monkeypatch):
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        monkeypatch.setenv(key, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    with mock_aws():
+        yield boto3.resource("dynamodb", region_name=REGION).create_table(
+            TableName="test-audits",
+            BillingMode="PAY_PER_REQUEST",
+            KeySchema=[
+                {"AttributeName": "store_id", "KeyType": "HASH"},
+                {"AttributeName": "audit_id", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "store_id", "AttributeType": "S"},
+                {"AttributeName": "audit_id", "AttributeType": "S"},
+            ],
+        )
+
+
+def put(table, audit_id="TRN-1", status="pending", verdicts=None, **extra):
+    row = {
+        "store_id": STORE,
+        "audit_id": audit_id,
+        "status": status,
+        "ai_boxes_json": json.dumps([HIDDEN_BOX, {"box_id": 3, "sku_id": "cheese145"}]),
+        "missed_json": "[]",
+        **extra,
+    }
+    if verdicts is not None:
+        row["verdicts_json"] = json.dumps(verdicts)
+    table.put_item(Item=row)
+    return row
+
+
+def get(table, audit_id="TRN-1"):
+    return table.get_item(Key={"store_id": STORE, "audit_id": audit_id})["Item"]
+
+
+def rmap_for(*box_ids, audit_id="TRN-1"):
+    return [{"crop": f"{audit_id}-{b}.jpg", "audit_id": audit_id, "store_id": STORE, "box_id": b} for b in box_ids]
+
+
+def answers_for(rmap, *picks):
+    return {r["crop"]: p for r, p in zip(rmap, picks, strict=True)}
+
+
+def test_an_audit_whose_box_is_gone_is_skipped(table, capsys):
+    row = put(table, verdicts=[{"box_id": 1, "verdict": "not_product"}])
+    rmap = rmap_for(1, 7)
+    code = run_merge(table, answers_for(rmap, "bbq150", "bbq150"), rmap, "bbq150", G, True, NOW)
+    assert code == 0
+    assert get(table) == row
+    assert "skipped" in capsys.readouterr().out
+
+
+def test_an_audit_with_a_refused_pick_is_skipped(table, capsys):
+    row = put(table)
+    rmap = rmap_for(1)
+    run_merge(table, answers_for(rmap, "bbq_150"), rmap, "bbq150", G, True, NOW)
+    assert get(table) == row
+    assert "skipped" in capsys.readouterr().out
+
+
+def test_a_dry_run_writes_nothing_and_says_what_would_change(table, capsys):
+    row = put(table, verdicts=[{"box_id": 1, "verdict": "correct", "blind": True}])
+    rmap = rmap_for(1)
+    assert run_merge(table, answers_for(rmap, "bbq150"), rmap, "bbq150", G, False, NOW) == 0
+    out = capsys.readouterr().out
+    assert get(table) == row
+    assert "TRN-1" in out and "conflict" in out and "dry run: nothing written (use --apply)" in out
+
+
+def test_merge_with_apply_stores_the_answers_and_the_old_ones(table):
+    old = [{"box_id": 1, "verdict": "not_product"}]
+    put(table, verdicts=old)
+    rmap = rmap_for(1, 3)
+    run_merge(table, answers_for(rmap, "bbq150", "unsure"), rmap, "bbq150", G, True, NOW)
+    row = get(table)
+    assert json.loads(row["verdicts_json"]) == [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True}
+    ]
+    assert json.loads(row["verdicts_before_bbq_json"]) == old
+    assert json.loads(row["agent_answers_json"]) == {"1": "bbq150", "3": None}
+    assert row["bbq_answered_at"] == NOW and row["status"] == "pending"
+
+
+def test_write_merge_keeps_the_first_saved_answers(table):
+    first = [{"box_id": 1, "verdict": "not_product"}]
+    put(table, verdicts=first)
+    assert write_merge(table, get(table), [{"box_id": 1, "verdict": "out_of_scope"}], {1: "bbq150"}, NOW)
+    assert write_merge(table, get(table), [{"box_id": 1, "verdict": "correct"}], {1: "hot160"}, NOW)
+    row = get(table)
+    assert json.loads(row["verdicts_before_bbq_json"]) == first
+    assert json.loads(row["verdicts_json"]) == [{"box_id": 1, "verdict": "correct"}]
+
+
+def test_write_merge_works_on_an_audit_with_no_answers_yet(table):
+    put(table)
+    assert write_merge(table, get(table), [{"box_id": 1, "verdict": "correct"}], {1: "hot160"}, NOW)
+    assert json.loads(get(table)["verdicts_before_bbq_json"]) == []
+
+
+def test_write_merge_skips_an_audit_changed_meanwhile(table):
+    put(table, verdicts=[{"box_id": 1, "verdict": "not_product"}])
+    stale = get(table)
+    table.update_item(
+        Key={"store_id": STORE, "audit_id": "TRN-1"},
+        UpdateExpression="SET verdicts_json = :v",
+        ExpressionAttributeValues={":v": "[]"},
+    )
+    changed = get(table)
+    assert not write_merge(table, stale, [{"box_id": 1, "verdict": "out_of_scope"}], {1: "bbq150"}, NOW)
+    assert get(table) == changed
+
+
+def test_write_complete_skips_a_frame_saved_meanwhile(table):
+    put(table)
+    stale = get(table)
+    table.update_item(
+        Key={"store_id": STORE, "audit_id": "TRN-1"},
+        UpdateExpression="SET #s = :d",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":d": "done"},
+    )
+    saved = get(table)
+    assert not write_complete(table, stale, [{"box_id": 1, "verdict": "correct"}], {1: "hot160"}, NOW)
+    assert get(table) == saved
+
+
+def test_complete_with_apply_marks_the_frame_done_under_the_agent(table):
+    put(table)
+    rmap = rmap_for(1, 3)
+    code = run_complete(table, answers_for(rmap, "hot160", "original145"), rmap, G, True, NOW)
+    assert code == 0
+    row = get(table)
+    assert row["status"] == "done" and row["labeled_by"] == AGENT and row["labeled_at"] == NOW
+    assert json.loads(row["verdicts_json"]) == [
+        {"box_id": 1, "verdict": "correct", "blind": True},
+        {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
+    ]
+    assert json.loads(row["agent_answers_json"]) == {"1": "hot160", "3": "original145"}
+
+
+def test_complete_leaves_a_frame_with_an_unanswered_box_pending(table, capsys):
+    row = put(table)
+    rmap = rmap_for(1, 3)
+    run_complete(table, answers_for(rmap, "hot160", "unsure"), rmap, G, True, NOW)
+    assert get(table) == row
+    assert "skipped" in capsys.readouterr().out
+
+
+def test_complete_dry_run_writes_nothing(table, capsys):
+    row = put(table)
+    rmap = rmap_for(1, 3)
+    run_complete(table, answers_for(rmap, "hot160", "hot160"), rmap, G, False, NOW)
+    assert get(table) == row
+    assert "dry run: nothing written (use --apply)" in capsys.readouterr().out
