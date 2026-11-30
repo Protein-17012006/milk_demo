@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from ops.cycle_result import stopped_row
 from ops.cycle_state import (
     STATUSES,
     Layout,
@@ -133,6 +135,18 @@ def test_stop_run_ends_a_waiting_run_as_failed_with_the_reason(tmp_path):
     assert out.error == "stopped by hand: base model not ready"
     assert out.ended_at == "2026-11-30T17:00:05+07:00"
     assert read_run(layout, out.id) == out
+
+
+def test_stop_run_names_the_step_so_the_stopped_row_reads_well(tmp_path):
+    """R19: the Model page's Stopped row says "stopped at <step>", and a waiting run has none (or the paused one)."""
+    layout = Layout(tmp_path, CAMERA)
+    now = datetime(2026, 11, 30, 10, 0, tzinfo=ICT)
+    for step in (None, "propose_train"):
+        write_run(layout, replace(_run("stage1_paused"), step=step))
+        out = stop_run(layout, "train-20261130-2200", "replaced by the 5-flavour run", now)
+        assert out.step == "stopped by hand" and read_run(layout, out.id).step == "stopped by hand"
+        reason = stopped_row(out, "live-1", "2026-11-30T10:00:00+07:00")["stopped_reason"]
+        assert reason == "Training train-20261130-2200 stopped at stopped by hand: replaced by the 5-flavour run"
 
 
 def test_stop_run_refuses_a_running_or_ended_run(tmp_path):

@@ -184,12 +184,16 @@ def list_runs(layout: Layout) -> list[RunState]:
     return [read_run(layout, d.name) for d in sorted(layout.runs.iterdir()) if (d / "state.json").is_file()]
 
 
+STOPPED_BY_HAND = "stopped by hand"
+
+
 def stop_run(layout: Layout, run_id: str, reason: str, now: datetime) -> RunState:
-    """Ends a waiting run (created, paused, stage 1 done) as failed with `reason`; a running or ended run is refused."""
+    """Ends a waiting run (created, paused, stage 1 done) as failed with `reason`; a running or ended run is refused.
+    Its step becomes "stopped by hand", so the Model page's Stopped row never reads "stopped at None" (R19)."""
     run = read_run(layout, run_id)
     if run.status in ("stage1_running", "stage2_running", "done", "failed"):
         raise ValueError(f"run {run_id} is {run.status}; only a waiting run can be stopped")
-    run.status, run.error = "failed", reason
+    run.status, run.error, run.step = "failed", reason, STOPPED_BY_HAND
     run.ended_at = now.astimezone(ICT).isoformat(timespec="seconds")
     write_run(layout, run)
     return run
