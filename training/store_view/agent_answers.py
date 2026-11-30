@@ -15,28 +15,35 @@ run unless --apply, both one conditional write per audit:
             same write, as on 30/11; a review frame (REV-) stays pending for the people's missed-can check. Each
             audit's line names its status, and the last line says how many answers of the label land on done frames
             (the colour gallery reads those) and on pending ones.
-  complete  a pending frame whose every box has a pick is finished under the agent's name (hidden = the flavours whose
-            name the agent must not have been shown; their answers are stored blind).
+  complete  a pending frame whose every box has a pick is finished under the agent's name and label rule B (hidden =
+            the flavours whose name the agent must not have been shown; their answers are stored blind). With --day
+            (a store day in ICT; needs --camera, whose audits are scanned) the day's pending AUD-/TRN- frames without
+            a box are finished too, with no answer, and each pending AUD-/TRN- frame of the day that stays pending is
+            listed with the reason.
 
     python -m training.store_view.agent_answers merge --answers A.json --map M.json --label bbq150 \
         --group bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
     python -m training.store_view.agent_answers complete --answers A.json --map M.json \
-        --hidden bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
+        --hidden bbq150,cheese145,hot160,original145,sourcream150 [--day 2026-12-03 --camera CAM-S01-A] \
+        [--profile default] [--apply]
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
 
+from ops.audit_facts import scan_audits
 from training.store_view.clean_labels import answer_kind
+from training.store_view.holdout_days import ICT
 
 REGION = "ap-southeast-1"
 DEFAULT_TABLE = "milk-backend-development-audits"
@@ -44,6 +51,8 @@ AGENT = "claude-agent@milk-ops"
 LABEL_RULE = "B"  # the backend's rule now: a done scoring frame without it is offered for relabelling (handler.py)
 NOT_A_FLAVOUR = frozenset({"not_product", "out_of_scope"})
 REVIEW_PREFIX = "REV-"
+COMPLETE_PREFIXES = ("AUD-", "TRN-")  # the frames complete finishes: scoring and teaching
+BAD_INPUT_EXIT = 2
 
 
 def picks_by_audit(answers: dict[str, str], rmap: list[dict]) -> dict[str, dict[int, str | None]]:
@@ -265,22 +274,45 @@ def write_complete(table, audit: dict, verdicts: list[dict], picks: dict, now: s
     )
 
 
-def _audits(answers: dict, rmap: list[dict]):
+def _audits(answers: dict, rmap: list[dict]) -> list[tuple[str, str, dict]]:
     """(audit_id, store_id, picks) for each audit in the answers, in audit order."""
     stores = {r["audit_id"]: r["store_id"] for r in rmap}
-    for audit_id, picks in sorted(picks_by_audit(answers, rmap).items()):
-        yield audit_id, stores[audit_id], picks
+    return [(audit_id, stores[audit_id], picks) for audit_id, picks in sorted(picks_by_audit(answers, rmap).items())]
+
+
+def pending_frames_of_day(audits: list[dict], day: str) -> list[dict]:
+    """The pending scoring and teaching frames (AUD-, TRN-) whose capture_timestamp falls on `day` (YYYY-MM-DD, the
+    store day in ICT), in audit order. A frame whose capture time cannot be read is on no day, as in ops.audit_facts."""
+    out = []
+    for a in audits:
+        if a.get("status") != "pending" or not str(a.get("audit_id", "")).startswith(COMPLETE_PREFIXES):
+            continue
+        try:
+            on = datetime.fromisoformat(a.get("capture_timestamp") or "").astimezone(ICT).date().isoformat()
+        except (TypeError, ValueError):
+            continue
+        if on == day:
+            out.append(a)
+    return sorted(out, key=lambda a: a["audit_id"])
+
+
+def _no_boxes(audit: dict) -> bool:
+    """Whether the frame has no box (ai_boxes_json "[]" or absent); boxes that cannot be read are not none."""
+    try:
+        return not json.loads(audit.get("ai_boxes_json") or "[]")
+    except ValueError:
+        return False
 
 
 def _read(table, store: str, audit_id: str) -> dict | None:
     return table.get_item(Key={"store_id": store, "audit_id": audit_id}, ConsistentRead=True).get("Item")
 
 
-def _run(table, answers, rmap, do_apply, decide, write) -> tuple[dict[str, str], list[tuple[dict, list[dict], Any]]]:
-    """Shared loop: decide(audit, boxes, picks) -> (new answers, note, extra), (None, note, extra) when nothing
-    changes, or a reason string; prints a line per audit with its status; write(table, audit, answers, picks, extra)
-    when --apply. Returns (audit id -> why it was skipped, [(audit, answers, extra)] of the audits written or, in a
-    dry run, to be written)."""
+def _run(table, jobs, do_apply, decide, write) -> tuple[dict[str, str], list[tuple[dict, list[dict], Any]]]:
+    """Shared loop over the jobs (audit_id, store_id, picks): decide(audit, boxes, picks) -> (new answers, note,
+    extra), (None, note, extra) when nothing changes, or a reason string; prints a line per audit with its status;
+    write(table, audit, answers, picks, extra) when --apply. Returns (audit id -> why it was skipped, [(audit, answers,
+    extra)] of the audits written or, in a dry run, to be written)."""
     skipped: dict[str, str] = {}
     written: list[tuple[dict, list[dict], Any]] = []
 
@@ -288,7 +320,7 @@ def _run(table, answers, rmap, do_apply, decide, write) -> tuple[dict[str, str],
         skipped[audit_id] = reason
         print(f"skipped {audit_id}" + (f" ({audit.get('status')})" if audit else "") + f": {reason}")
 
-    for audit_id, store, picks in _audits(answers, rmap):
+    for audit_id, store, picks in jobs:
         audit = _read(table, store, audit_id)
         if audit is None:
             skip(audit_id, "not in the table")
@@ -342,9 +374,10 @@ def run_merge(
             note += "; every box answered: done under the agent's name"
         return new, note, (finish, named)
 
-    _, written = _run(
-        table, answers, rmap, do_apply, decide, lambda t, a, v, p, extra: write_merge(t, a, v, p, now, extra[0])
-    )
+    def write(table, audit, verdicts, picks, extra):
+        return write_merge(table, audit, verdicts, picks, now, finish=extra[0])
+
+    _, written = _run(table, _audits(answers, rmap), do_apply, decide, write)
     totals: Counter = Counter()
     for audit, _, (finish, named) in written:
         totals["done" if finish else str(audit.get("status"))] += named
@@ -356,7 +389,29 @@ def run_merge(
     return 0
 
 
-def run_complete(table, answers: dict, rmap: list[dict], hidden: frozenset[str], do_apply: bool, now: str) -> int:
+def run_complete(
+    table,
+    answers: dict,
+    rmap: list[dict],
+    hidden: frozenset[str],
+    do_apply: bool,
+    now: str,
+    day: str | None = None,
+    camera: str | None = None,
+) -> int:
+    """Finish the frames the answers cover. With `day` (and `camera`, whose audits are scanned) the day's pending
+    AUD-/TRN- frames without a box are finished too, and each one of the day that stays pending is listed."""
+    jobs = _audits(answers, rmap)
+    frames: list[dict] = []
+    if day is not None:
+        if not camera:
+            print("error: --day needs --camera: the day's frames are read from the camera's audits", file=sys.stderr)
+            return BAD_INPUT_EXIT
+        frames = pending_frames_of_day(scan_audits(table, camera), day)
+        answered = {audit_id for audit_id, _, _ in jobs}
+        jobs += [(a["audit_id"], a["store_id"], {}) for a in frames if a["audit_id"] not in answered and _no_boxes(a)]
+        jobs.sort(key=lambda job: job[0])
+
     def decide(audit, boxes, picks):
         if audit.get("status") != "pending":
             return f"status is {audit.get('status')}, not pending"
@@ -365,7 +420,16 @@ def run_complete(table, answers: dict, rmap: list[dict], hidden: frozenset[str],
             return "a box has no sure answer; the frame stays pending"
         return done, f"completed with {len(done)} answers", None
 
-    _run(table, answers, rmap, do_apply, decide, lambda t, a, v, p, _: write_complete(t, a, v, p, now))
+    skipped, written = _run(table, jobs, do_apply, decide, lambda t, a, v, p, _: write_complete(t, a, v, p, now))
+    if day is not None:
+        completed = {a["audit_id"] for a, _, _ in written}
+        stay = [a["audit_id"] for a in frames if a["audit_id"] not in completed]
+        print(
+            f"{day}: {len(frames)} pending AUD-/TRN- frames; {len(frames) - len(stay)} "
+            f"{'completed' if do_apply else 'to complete'}, {len(stay)} stay pending"
+        )
+        for audit_id in stay:
+            print(f"  stays pending {audit_id}: {skipped.get(audit_id, 'no answers in the file')}")
     return 0
 
 
@@ -373,11 +437,20 @@ def _set(text: str) -> frozenset[str]:
     return frozenset(s for s in text.split(",") if s)
 
 
+def _day(text: str) -> str:
+    """A day YYYY-MM-DD, for argparse."""
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a day YYYY-MM-DD") from None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
+    parsers = {}
     for name in ("merge", "complete"):
-        p = sub.add_parser(name)
+        p = parsers[name] = sub.add_parser(name)
         p.add_argument("--answers", required=True)
         p.add_argument("--map", required=True)
         p.add_argument("--profile", default="default")
@@ -388,14 +461,23 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--group", required=True)
         else:
             p.add_argument("--hidden", required=True)
+            p.add_argument(
+                "--day",
+                type=_day,
+                help="YYYY-MM-DD (ICT): also finish the day's pending AUD-/TRN- frames without a box, and list the "
+                "day's frames that stay pending",
+            )
+            p.add_argument("--camera", help="with --day: the camera whose audits are scanned for the day's frames")
     args = ap.parse_args(argv)
+    if args.command == "complete" and args.day and not args.camera:
+        parsers["complete"].error("--day needs --camera")
     answers = json.loads(Path(args.answers).read_text(encoding="utf-8"))
     rmap = json.loads(Path(args.map).read_text(encoding="utf-8"))
     table = boto3.Session(profile_name=args.profile, region_name=REGION).resource("dynamodb").Table(args.table)
     now = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
     if args.command == "merge":
         return run_merge(table, answers, rmap, args.label, _set(args.group), args.apply, now)
-    return run_complete(table, answers, rmap, _set(args.hidden), args.apply, now)
+    return run_complete(table, answers, rmap, _set(args.hidden), args.apply, now, args.day, args.camera)
 
 
 if __name__ == "__main__":

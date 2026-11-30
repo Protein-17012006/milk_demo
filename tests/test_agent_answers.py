@@ -8,6 +8,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from training.store_view import agent_answers
 from training.store_view.agent_answers import (
     AGENT,
     complete_frame,
@@ -431,6 +432,119 @@ def test_complete_dry_run_writes_nothing(table, capsys):
     run_complete(table, answers_for(rmap, "hot160", "hot160"), rmap, G, False, NOW)
     assert get(table) == row
     assert "dry run: nothing written (use --apply)" in capsys.readouterr().out
+
+
+CAMERA = "CAM-S01-A"
+DAY = "2026-12-03"
+
+
+def frame(table, audit_id, ts, boxes=None, **extra):
+    """A pending frame of the camera captured at `ts`; boxes None leaves ai_boxes_json out."""
+    row = {
+        "store_id": STORE,
+        "audit_id": audit_id,
+        "camera_id": CAMERA,
+        "status": "pending",
+        "capture_timestamp": ts,
+        "missed_json": "[]",
+        "verdicts_json": "[]",
+        **extra,
+    }
+    if boxes is not None:
+        row["ai_boxes_json"] = json.dumps(boxes)
+    table.put_item(Item=row)
+    return row
+
+
+def test_complete_with_a_day_finishes_its_pending_frames_without_a_box(table, capsys):
+    """R15: stage 2 waits for every AUD frame of the held-out day, and a frame without a box has nothing to answer."""
+    frame(table, "AUD-1", "2026-12-03T10:00:00+07:00", [])
+    frame(table, "TRN-2", "2026-12-02T17:30:00+00:00")  # 00:30 on 03/12 in ICT; no ai_boxes_json
+    other_day = frame(table, "AUD-3", "2026-12-03T18:00:00+00:00", [])  # 01:00 on 04/12 in ICT
+    done = frame(table, "AUD-4", "2026-12-03T11:00:00+07:00", [], status="done")
+    review = frame(table, "REV-5", "2026-12-03T11:00:00+07:00", [])
+    assert run_complete(table, {}, [], G, False, NOW, day=DAY, camera=CAMERA) == 0
+    out = capsys.readouterr().out
+    assert "AUD-1 (pending): completed with 0 answers" in out and "TRN-2 (pending): completed with 0 answers" in out
+    assert "2026-12-03: 2 pending AUD-/TRN- frames; 2 to complete, 0 stay pending" in out
+    assert get(table, "AUD-1")["status"] == "pending"
+    assert run_complete(table, {}, [], G, True, NOW, day=DAY, camera=CAMERA) == 0
+    for audit_id in ("AUD-1", "TRN-2"):
+        row = get(table, audit_id)
+        assert row["status"] == "done" and row["labeled_by"] == AGENT and row["label_rule"] == "B"
+        assert row["labeled_at"] == NOW and row["verdicts_json"] == "[]" and row["agent_answers_json"] == "{}"
+    assert get(table, "AUD-3") == other_day and get(table, "AUD-4") == done and get(table, "REV-5") == review
+    assert "2026-12-03: 2 pending AUD-/TRN- frames; 2 completed, 0 stay pending" in capsys.readouterr().out
+
+
+def test_complete_with_a_day_lists_the_frames_that_stay_pending(table, capsys):
+    two = [HIDDEN_BOX, {"box_id": 3, "sku_id": "cheese145"}]
+    frame(table, "AUD-1", "2026-12-03T10:00:00+07:00", [HIDDEN_BOX])  # boxes, but no answers in the file
+    frame(table, "AUD-2", "2026-12-03T10:05:00+07:00", two)  # an unsure box
+    frame(table, "AUD-3", "2026-12-03T10:10:00+07:00", [HIDDEN_BOX])  # a pick it cannot place
+    frame(table, "TRN-4", "2026-12-03T10:15:00+07:00", [HIDDEN_BOX])  # answered
+    frame(table, "AUD-5", "2026-12-04T10:00:00+07:00", [HIDDEN_BOX])  # another day
+    rmap = rmap_for(1, 3, audit_id="AUD-2") + rmap_for(1, audit_id="AUD-3") + rmap_for(1, audit_id="TRN-4")
+    answers = answers_for(rmap, "hot160", "unsure", "bbq_150", "hot160")
+    for apply, word in ((False, "to complete"), (True, "completed")):
+        run_complete(table, answers, rmap, G, apply, NOW, day=DAY, camera=CAMERA)
+        listing = capsys.readouterr().out.split(f"{DAY}: ")[1].splitlines()
+        assert listing == [
+            f"4 pending AUD-/TRN- frames; 1 {word}, 3 stay pending",
+            "  stays pending AUD-1: no answers in the file",
+            "  stays pending AUD-2: a box has no sure answer; the frame stays pending",
+            "  stays pending AUD-3: refused, box 1: pick 'bbq_150' cannot be placed on this box",
+        ]
+    assert get(table, "TRN-4")["status"] == "done" and get(table, "AUD-1")["status"] == "pending"
+
+
+class SavedMeanwhile:
+    """The table, with each frame saved by a person right after the command read it."""
+
+    def __init__(self, table):
+        self.table = table
+
+    def get_item(self, **kwargs):
+        item = self.table.get_item(**kwargs)
+        self.table.update_item(
+            Key=kwargs["Key"],
+            UpdateExpression="SET #s = :d, labeled_by = :p",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":d": "done", ":p": "ann@x"},
+        )
+        return item
+
+    def __getattr__(self, name):
+        return getattr(self.table, name)
+
+
+def test_complete_with_a_day_lists_a_frame_changed_meanwhile(table, capsys):
+    frame(table, "AUD-1", "2026-12-03T10:00:00+07:00", [])
+    run_complete(SavedMeanwhile(table), {}, [], G, True, NOW, day=DAY, camera=CAMERA)
+    assert "  stays pending AUD-1: changed meanwhile (condition failed)" in capsys.readouterr().out
+    assert get(table, "AUD-1")["labeled_by"] == "ann@x"
+
+
+def test_complete_with_a_day_needs_the_camera(table, tmp_path, capsys, monkeypatch):
+    row = frame(table, "AUD-1", "2026-12-03T10:00:00+07:00", [])
+    assert run_complete(table, {}, [], G, True, NOW, day=DAY) == 2
+    assert get(table, "AUD-1") == row and "--camera" in capsys.readouterr().err
+    monkeypatch.setattr(agent_answers.boto3, "Session", no_aws)
+    files = write_inputs(tmp_path, {}, [])
+    for extra in (["--day", DAY], ["--day", "03/12", "--camera", CAMERA]):
+        with pytest.raises(SystemExit) as exit_:
+            agent_answers.main(["complete", *files, "--hidden", ",".join(sorted(G)), *extra])
+        assert exit_.value.code == 2
+
+
+def no_aws(*args, **kwargs):
+    raise AssertionError("AWS was opened")
+
+
+def write_inputs(tmp_path, answers, rmap):
+    (tmp_path / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
+    (tmp_path / "map.json").write_text(json.dumps(rmap), encoding="utf-8")
+    return ["--answers", str(tmp_path / "answers.json"), "--map", str(tmp_path / "map.json")]
 
 
 def test_complete_frame_refuses_a_pick_it_cannot_place():
