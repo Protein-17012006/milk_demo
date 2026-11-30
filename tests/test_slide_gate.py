@@ -112,6 +112,7 @@ def test_a_box_matches_the_can_its_centre_lies_in():
         "flavour_known": 1,
         "per_sku": {"cheese145": [1, 1]},
         "sku_units": {"cheese145": 1, "hot160": 1},  # the cans of each known flavour, found or not
+        "confusion": {"cheese145": {"cheese145": 1}},
         "extra": [(12, 2, 6, 6)],
     }
 
@@ -173,9 +174,27 @@ def test_extras_count_only_inside_the_truth_region():
         "cans": 0,
         "flavour_known": 0,
         "per_sku": {},
+        "confusion": {},
         "extra_per_frame": None,
         "frames": 0,
     }
+
+
+def test_match_counts_a_barbecue_can_named_hot():
+    units = units_from_truth([row((0, 0, 10, 10), "bbq150"), row((20, 0, 10, 10), "hot160")])
+    result = match([((2, 2, 6, 6), 0.9, "hot160"), ((22, 2, 6, 6), 0.8, None)], units)
+    assert result["confusion"] == {"bbq150": {"hot160": 1}, "hot160": {"none": 1}}  # a box with no name is "none"
+    assert match([], units)["confusion"] == {}  # a can nobody found is no confusion
+    unknown = units_from_truth([row((0, 0, 10, 10), "unknown", "lid")])
+    assert match([((2, 2, 6, 6), 0.9, "hot160")], unknown)["confusion"] == {}  # only known flavours
+
+
+def test_metrics_sums_confusions_over_frames():
+    units = units_from_truth([row((0, 0, 10, 10), "bbq150")])
+    named_hot = match([((2, 2, 6, 6), 0.9, "hot160")], units)
+    named_right = match([((2, 2, 6, 6), 0.9, "bbq150")], units)
+    m = metrics([named_hot, named_hot, named_right])
+    assert m["confusion"] == {"bbq150": {"hot160": 2, "bbq150": 1}}
 
 
 def test_s2_counts_known_cans_of_done_scoring_and_teaching_frames_of_held_out_days():
@@ -603,6 +622,7 @@ def test_run_scores_both_releases_on_the_same_frames(layout):
         "cans": 3,
         "flavour_known": 2,
         "per_sku": {"cheese145": cell(1, 1, 1), "hot160": cell(0, 1, 1)},
+        "confusion": live["S1"]["confusion"],
         "extra_per_frame": 1.0,
         "frames": 1,
     }
@@ -615,6 +635,7 @@ def test_run_scores_both_releases_on_the_same_frames(layout):
         "cans": 8,
         "flavour_known": 5,
         "per_sku": {"cheese145": cell(2, 3, 3), "hot160": cell(0, 2, 2)},
+        "confusion": live["pooled"]["confusion"],
         "extra_per_frame": None,
         "frames": 3,
     }
@@ -642,12 +663,38 @@ def test_gate_json_has_the_agreed_shape(layout):
     for r in (result["live"], result["new"]):
         assert set(r) == {"S1", "S2", "pooled", "S3", "TH"}
         for name in ("S1", "S2", "pooled"):
-            assert set(r[name]) == {"found", "flavour", "cans", "flavour_known", "per_sku", "extra_per_frame", "frames"}
+            assert set(r[name]) == {
+                "found",
+                "flavour",
+                "cans",
+                "flavour_known",
+                "per_sku",
+                "confusion",
+                "extra_per_frame",
+                "frames",
+            }
             assert all(set(c) == {"right", "known", "units"} for c in r[name]["per_sku"].values())
         assert set(r["S3"]) == {"night_per_100", "frames", "notes"}
         assert all(isinstance(note, str) for note in r["S3"]["notes"])
         assert set(r["TH"]) == {"failures", "summary"}
         assert set(r["TH"]["summary"]) == {"frames", "segments"}
+
+
+def test_gate_json_carries_both_confusions(layout):
+    main(layout.argv)
+    result = json.loads(layout.out.read_text(encoding="utf-8"))
+    for r in (result["live"], result["new"]):
+        pooled = r["pooled"]
+        table = pooled["confusion"]
+        # every can with a known flavour that was found appears once; the diagonal is the cans named right
+        assert sum(n for row_ in table.values() for n in row_.values()) == pooled["flavour_known"]
+        assert sum(row_.get(sku, 0) for sku, row_ in table.items()) == sum(
+            c["right"] for c in pooled["per_sku"].values()
+        )
+        assert {sku: sum(row_.values()) for sku, row_ in table.items()} == {
+            sku: c["known"] for sku, c in pooled["per_sku"].items() if c["known"]
+        }
+    assert result["live"]["pooled"]["confusion"]["hot160"] != {"hot160": 2}  # live named a Hot can wrong
 
 
 def test_each_release_is_loaded_with_its_own_settings(layout):

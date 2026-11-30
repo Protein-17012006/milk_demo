@@ -138,13 +138,15 @@ def _distance2(a, b) -> float:
 
 def match(boxes: list[tuple[tuple, float, str | None]], units: list[Unit]) -> dict:
     """One frame: model boxes (box x, y, w, h; confidence; sku) against the units. per_sku holds [named right, found]
-    for each flavour of the cans found, sku_units the cans of each known flavour, found or not. A box that takes no can
+    for each flavour of the cans found, sku_units the cans of each known flavour, found or not, confusion how often each
+    known flavour was called each name ("none" for a box with no name). A box that takes no can
     and does not lie on an ignore unit is an extra box."""
     cans = [u for u in units if u.can]
     ignored = [u.box for u in units if u.ignore and u.box is not None]
     taken = [False] * len(cans)
     found = right = known = 0
     per_sku: dict[str, list[int]] = {}
+    confusion: dict[str, dict[str, int]] = {}
     extra = []
     for box, _, sku in sorted(boxes, key=lambda b: -b[1]):
         centre = _centre(box)
@@ -163,6 +165,8 @@ def match(boxes: list[tuple[tuple, float, str | None]], units: list[Unit]) -> di
             cell[1] += 1
             right += ok
             known += 1
+            named = confusion.setdefault(cans[k].sku, {})
+            named[sku or "none"] = named.get(sku or "none", 0) + 1
     return {
         "found": found,
         "cans": len(cans),
@@ -170,6 +174,7 @@ def match(boxes: list[tuple[tuple, float, str | None]], units: list[Unit]) -> di
         "flavour_known": known,
         "per_sku": per_sku,
         "sku_units": dict(Counter(u.sku for u in cans if u.sku is not None)),
+        "confusion": confusion,
         "extra": extra,
     }
 
@@ -185,7 +190,12 @@ def metrics(frames: list[dict], extra_region: tuple | None = None) -> dict:
     measured (None)."""
     cans, found, right, known = (sum(f[k] for f in frames) for k in ("cans", "found", "flavour_right", "flavour_known"))
     per_sku: dict[str, dict[str, int]] = {}
+    confusion: dict[str, dict[str, int]] = {}
     for f in frames:
+        for sku, named in f["confusion"].items():
+            row = confusion.setdefault(sku, {})
+            for name, n in named.items():
+                row[name] = row.get(name, 0) + n
         for sku, n in f["sku_units"].items():
             per_sku.setdefault(sku, {"right": 0, "known": 0, "units": 0})["units"] += n
         for sku, (r, k) in f["per_sku"].items():
@@ -203,6 +213,7 @@ def metrics(frames: list[dict], extra_region: tuple | None = None) -> dict:
         "cans": cans,
         "flavour_known": known,
         "per_sku": dict(sorted(per_sku.items())),
+        "confusion": {sku: dict(sorted(named.items())) for sku, named in sorted(confusion.items())},
         "extra_per_frame": extras,
         "frames": len(frames),
     }
