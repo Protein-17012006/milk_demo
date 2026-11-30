@@ -339,12 +339,19 @@ def _s2_check(layout, state, settings):
     ]
 
 
+def synthetic_sets(layout: Layout, settings: dict) -> list[Path]:
+    """The synthetic training sets: the camera config's `synthetic` paths (relative to the root), else the two old ones."""
+    if "synthetic" in settings:
+        return [layout.root / p for p in settings["synthetic"]]
+    return layout.synthetic
+
+
 def _dataset(layout, state, settings):
     argv = [
         *("training.store_view.slide_dataset", "build", "--labels", _r(layout, state, "labels")),
         *("--segments-dir", str(_segments(layout, settings)), "--frames", str(layout.frames)),
         *("--region", _box(layout, settings, "region"), "--negatives-dir", str(layout.negatives_dir)),
-        *("--synthetic", ",".join(str(p) for p in layout.synthetic), "--names", _names(layout, state)),
+        *("--synthetic", ",".join(str(p) for p in synthetic_sets(layout, settings)), "--names", _names(layout, state)),
     ]
     previous = previous_set(layout, state.id)
     if previous is not None:

@@ -187,6 +187,27 @@ def test_the_train_step_uses_base_json_and_falls_back_to_the_base_release(tmp_pa
     assert flags(cycle._train(layout, state, SETTINGS))["--base"] == "D:/base/slide.pt"
 
 
+def test_dataset_takes_the_synthetic_sets_from_the_config(tmp_path):
+    layout = make_layout(tmp_path)
+    writes("names.json", NAMES)(layout.runs / RUN_ID)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    sets = ["slide_synth/dataset_v2", "slide_synth/dataset_v3", "slide_synth/dataset_bbq"]
+    settings = {**SETTINGS, "synthetic": sets}
+    argv = cycle._dataset(layout, state, settings)
+    assert flags(argv)["--synthetic"] == ",".join(str(layout.root / p) for p in sets)
+    assert cycle.synthetic_sets(layout, settings) == [layout.root / p for p in sets]
+
+
+def test_dataset_keeps_the_two_default_sets_without_config(tmp_path):
+    layout = make_layout(tmp_path)
+    writes("names.json", NAMES)(layout.runs / RUN_ID)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    assert "synthetic" not in SETTINGS
+    argv = cycle._dataset(layout, state, SETTINGS)
+    assert flags(argv)["--synthetic"] == ",".join(str(p) for p in layout.synthetic)
+    assert cycle.synthetic_sets(layout, SETTINGS) == layout.synthetic
+
+
 def at(text):
     moment = datetime.fromisoformat(text)
     return lambda: moment
