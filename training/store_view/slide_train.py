@@ -121,8 +121,9 @@ def names_match(data_names: list[str], base_names: list[str], appended: bool) ->
     return appended and len(base_names) < len(data_names) and data_names[: len(base_names)] == base_names
 
 
-def per_class_map(weights: Path, data: Path, out: Path) -> dict[str, float]:
-    """Validate `weights` on `data` at 1280 and write {class name: mAP50} to `out`."""
+def per_class_map(weights: Path, data: Path, out: Path) -> dict[str, float | None]:
+    """Validate `weights` on `data` at 1280 and write {class name: mAP50} to `out`; a class with no val
+    instances gets None (null)."""
     import torch  # noqa: F401  (first: see server/milk/torch_first.py)
     from ultralytics import YOLO
 
@@ -130,7 +131,9 @@ def per_class_map(weights: Path, data: Path, out: Path) -> dict[str, float]:
     results = model.val(data=str(data), imgsz=1280, plots=False)
     names = model.names
     names = [names[i] for i in sorted(names)] if isinstance(names, dict) else list(names)
-    scores = {n: float(v) for n, v in zip(names, results.box.ap50, strict=False)}
+    # ap50 has one entry per class present in the val labels, in ap_class_index order, not one per class id
+    found = {int(i): float(ap) for i, ap in zip(results.box.ap_class_index, results.box.ap50, strict=True)}
+    scores = {n: found.get(i) for i, n in enumerate(names)}
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(scores, indent=1), encoding="utf-8")
     return scores

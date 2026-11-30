@@ -253,7 +253,9 @@ def test_val_subcommand_writes_the_map_per_class(tmp_path, monkeypatch):
 
         def val(self, **kw):
             seen["kw"] = kw
-            return types.SimpleNamespace(box=types.SimpleNamespace(ap50=[0.9, 0.8, 0.7, 0.6, 0.5]))
+            return types.SimpleNamespace(
+                box=types.SimpleNamespace(ap50=[0.9, 0.8, 0.7, 0.6, 0.5], ap_class_index=[0, 1, 2, 3, 4])
+            )
 
     monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
     monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
@@ -261,3 +263,43 @@ def test_val_subcommand_writes_the_map_per_class(tmp_path, monkeypatch):
     assert st.main(["val", "--weights", "w.pt", "--data", "d.yaml", "--out", str(out)]) == 0
     assert json.loads(out.read_text()) == dict(zip(N5, [0.9, 0.8, 0.7, 0.6, 0.5], strict=True))
     assert seen["weights"] == "w.pt" and seen["kw"] == {"data": "d.yaml", "imgsz": 1280, "plots": False}
+
+
+def test_val_gives_none_to_a_class_with_no_val_instances(tmp_path, monkeypatch):
+    class FakeYOLO:
+        def __init__(self, path):
+            self.names = dict(enumerate(N5))
+
+        def val(self, **kw):
+            box = types.SimpleNamespace(ap50=[0.9, 0.8, 0.7, 0.6], ap_class_index=[0, 1, 2, 3])
+            return types.SimpleNamespace(box=box)
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
+    out = tmp_path / "val.json"
+    assert st.main(["val", "--weights", "w.pt", "--data", "d.yaml", "--out", str(out)]) == 0
+    scores = json.loads(out.read_text())
+    assert list(scores) == N5
+    assert scores == {**dict(zip(NAMES, [0.9, 0.8, 0.7, 0.6], strict=True)), "bbq150": None}
+
+
+def test_val_maps_scores_by_class_index_not_by_position(tmp_path, monkeypatch):
+    class FakeYOLO:
+        def __init__(self, path):
+            self.names = dict(enumerate(N5))
+
+        def val(self, **kw):
+            box = types.SimpleNamespace(ap50=[0.5, 0.9], ap_class_index=[4, 0])
+            return types.SimpleNamespace(box=box)
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeYOLO))
+    out = tmp_path / "val.json"
+    st.main(["val", "--weights", "w.pt", "--data", "d.yaml", "--out", str(out)])
+    assert json.loads(out.read_text()) == {
+        "original145": 0.9,
+        "sourcream150": None,
+        "cheese145": None,
+        "hot160": None,
+        "bbq150": 0.5,
+    }
