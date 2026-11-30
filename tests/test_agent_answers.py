@@ -267,6 +267,20 @@ def test_complete_with_apply_marks_the_frame_done_under_the_agent(table):
     assert json.loads(row["agent_answers_json"]) == {"1": "hot160", "3": "original145"}
 
 
+def test_complete_finishes_a_pending_scoring_frame_under_the_current_label_rule(table):
+    """R13: the backend counts a done AUD frame without label_rule "B" as labelled under an older rule, and the Model
+    page offers it for relabelling. A live pending frame holds verdicts_json "[]": the condition's `= :read` branch."""
+    put(table, "AUD-1", verdicts=[])
+    rmap = rmap_for(1, 3, audit_id="AUD-1")
+    assert run_complete(table, answers_for(rmap, "hot160", "cheese145"), rmap, G, True, NOW) == 0
+    row = get(table, "AUD-1")
+    assert row["status"] == "done" and row["labeled_by"] == AGENT and row["label_rule"] == "B"
+    assert json.loads(row["verdicts_json"]) == [
+        {"box_id": 1, "verdict": "correct", "blind": True},
+        {"box_id": 3, "verdict": "correct", "blind": True},
+    ]
+
+
 def test_complete_leaves_a_frame_with_an_unanswered_box_pending(table, capsys):
     row = put(table)
     rmap = rmap_for(1, 3)

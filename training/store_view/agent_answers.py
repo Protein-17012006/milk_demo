@@ -31,6 +31,7 @@ from botocore.exceptions import ClientError
 REGION = "ap-southeast-1"
 DEFAULT_TABLE = "milk-backend-development-audits"
 AGENT = "claude-agent@milk-ops"
+LABEL_RULE = "B"  # the backend's rule now: a done scoring frame without it is offered for relabelling (handler.py)
 NOT_A_FLAVOUR = frozenset({"not_product", "out_of_scope"})
 
 
@@ -175,13 +176,22 @@ def write_merge(table, audit: dict, verdicts: list[dict], picks: dict, now: str)
 
 
 def write_complete(table, audit: dict, verdicts: list[dict], picks: dict, now: str) -> bool:
-    """Finish a pending frame under the agent's name. False if it is not pending any more or changed."""
+    """Finish a pending frame under the agent's name and the current label rule. False if it is not pending any more
+    or changed."""
     return _update(
         table,
         audit,
-        "SET #s = :done, verdicts_json = :new, labeled_by = :by, labeled_at = :now, agent_answers_json = :rec",
+        "SET #s = :done, verdicts_json = :new, labeled_by = :by, labeled_at = :now, label_rule = :rule, "
+        "agent_answers_json = :rec",
         _conditional(audit, require_pending=True),
-        {":done": "done", ":new": _dump(verdicts), ":by": AGENT, ":now": now, ":rec": _record(picks)},
+        {
+            ":done": "done",
+            ":new": _dump(verdicts),
+            ":by": AGENT,
+            ":now": now,
+            ":rule": LABEL_RULE,
+            ":rec": _record(picks),
+        },
     )
 
 
