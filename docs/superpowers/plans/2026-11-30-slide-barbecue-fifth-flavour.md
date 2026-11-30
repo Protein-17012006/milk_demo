@@ -131,11 +131,13 @@ Có thể làm các task code 5–9 xen kẽ, miễn xong trước task 15.
 OLD = frozenset({"cheese145", "hot160", "original145", "sourcream150"})
 NEW = ["bbq150", "cheese145", "hot160", "original145", "sourcream150"]
 
+
 def test_widen_takes_only_the_exact_old_group():
     assert widen(["sourcream150", "cheese145", "hot160", "original145"], OLD, NEW) == NEW
     assert widen(["cheese145", "hot160"], OLD, NEW) is None
     assert widen([f"TMP-MLK-VNM-{i:02d}" for i in range(1, 11)], OLD, NEW) is None
     assert widen(None, OLD, NEW) is None
+
 
 def test_widen_audit_widens_missed_marks_on_any_frame_and_question_boxes_only_on_pending_frames():
     missed = [{"sku_id": None, "look_alikes": sorted(OLD), "x": 1, "y": 2}, {"sku_id": "hot160", "x": 3, "y": 4}]
@@ -146,18 +148,24 @@ def test_widen_audit_widens_missed_marks_on_any_frame_and_question_boxes_only_on
     assert json.loads(out["ai_boxes_json"])[0]["look_alikes"] == NEW
     assert set(widen_audit({**pending, "status": "done"}, OLD, NEW)) == {"missed_json"}
 
+
 def test_widen_audit_without_marks_or_boxes_changes_nothing():
     assert widen_audit({"status": "pending"}, OLD, NEW) == {}
 
-def test_apply_widen_skips_an_audit_changed_after_it_was_read(table): ...
+
+def test_apply_widen_skips_an_audit_changed_after_it_was_read(table):
+    ...
     # đọc audit; đổi missed_json trong bảng; apply → (updated == [], skipped == [audit_id]); dòng vẫn như sau lần đổi
+
 
 def test_put_sku_never_overwrites(sku_table):
     assert put_sku(sku_table, ROW) is True
     assert put_sku(sku_table, {**ROW, "brand": "X"}) is False
     assert sku_table.get_item(Key={"sku_id": ROW["sku_id"]})["Item"]["brand"] == "Slide"
 
-def test_widen_dry_run_writes_nothing(table, capsys): ...
+
+def test_widen_dry_run_writes_nothing(table, capsys):
+    ...
     # main([... "widen" không có --apply]) → dòng không đổi; "dry run" có trong output
 ```
 
@@ -215,48 +223,70 @@ G = frozenset({"bbq150", "cheese145", "hot160", "original145", "sourcream150"})
 HIDDEN_BOX = {"box_id": 1, "sku_id": "hot160"}
 QUESTION_BOX = {"box_id": 2, "needs_flavour": True, "look_alikes": sorted(G)}
 
+
 def test_sure_barbecue_replaces_not_our_sku_and_out_of_scope_and_fills_a_missing_answer():
-    out, conflicts = merge_new_flavour([HIDDEN_BOX, QUESTION_BOX, {"box_id": 3, "sku_id": "cheese145"}],
+    out, conflicts = merge_new_flavour(
+        [HIDDEN_BOX, QUESTION_BOX, {"box_id": 3, "sku_id": "cheese145"}],
         [{"box_id": 1, "verdict": "not_product"}, {"box_id": 2, "verdict": "out_of_scope"}],
-        {1: "bbq150", 2: "bbq150", 3: "bbq150"}, "bbq150", G)
+        {1: "bbq150", 2: "bbq150", 3: "bbq150"},
+        "bbq150",
+        G,
+    )
     assert sorted(v["box_id"] for v in out) == [1, 2, 3]
-    assert all(v == {"box_id": v["box_id"], "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True} for v in out)
+    assert all(
+        v == {"box_id": v["box_id"], "verdict": "wrong_sku", "true_sku_id": "bbq150", "blind": True} for v in out
+    )
     assert conflicts == []
 
+
 def test_sure_barbecue_on_a_box_a_person_called_another_flavour_is_masked_and_listed():
-    out, conflicts = merge_new_flavour([HIDDEN_BOX], [{"box_id": 1, "verdict": "correct", "blind": True}],
-                                       {1: "bbq150"}, "bbq150", G)
+    out, conflicts = merge_new_flavour(
+        [HIDDEN_BOX], [{"box_id": 1, "verdict": "correct", "blind": True}], {1: "bbq150"}, "bbq150", G
+    )
     assert out == [{"box_id": 1, "verdict": "out_of_scope"}] and conflicts == [1]
+
 
 def test_unsure_and_other_flavour_picks_keep_a_saved_answer():
     saved = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True}]
     assert merge_new_flavour([HIDDEN_BOX], saved, {1: None}, "bbq150", G) == (saved, [])
     assert merge_new_flavour([HIDDEN_BOX], saved, {1: "hot160"}, "bbq150", G) == (saved, [])
 
+
 def test_a_pick_outside_the_group_is_refused():
     with pytest.raises(ValueError):
         merge_new_flavour([HIDDEN_BOX], [], {1: "bbq_150"}, "bbq150", G)
+
 
 def test_complete_frame_needs_an_answer_for_every_box():
     assert complete_frame([HIDDEN_BOX, QUESTION_BOX], {1: "hot160"}, G) is None
     assert complete_frame([HIDDEN_BOX, QUESTION_BOX], {1: "hot160", 2: None}, G) is None
 
+
 def test_complete_frame_marks_hidden_boxes_blind_and_keeps_a_th_right_plain():
     th = {"box_id": 9, "sku_id": "TMP-MLK-TH-00"}
     assert complete_frame([HIDDEN_BOX, th], {1: "hot160", 9: "TMP-MLK-TH-00"}, G) == [
-        {"box_id": 1, "verdict": "correct", "blind": True}, {"box_id": 9, "verdict": "correct"}]
+        {"box_id": 1, "verdict": "correct", "blind": True},
+        {"box_id": 9, "verdict": "correct"},
+    ]
+
 
 def test_picks_by_audit_refuses_a_crop_missing_from_the_map():
     with pytest.raises(ValueError):
         picks_by_audit({"v0001.jpg": "bbq150"}, [])
 
-def test_an_audit_whose_box_is_gone_is_skipped(table, capsys): ...
+
+def test_an_audit_whose_box_is_gone_is_skipped(table, capsys):
+    ...
     # map nói box 7, audit không có box 7 → chạy merge với --apply: dòng không đổi; "skipped" có trong output
 
-def test_write_merge_keeps_the_first_saved_answers(table): ...
+
+def test_write_merge_keeps_the_first_saved_answers(table):
+    ...
     # hai lần merge liên tiếp: verdicts_before_bbq_json vẫn là câu của lần đọc đầu
 
-def test_write_complete_skips_a_frame_saved_meanwhile(table): ...
+
+def test_write_complete_skips_a_frame_saved_meanwhile(table):
+    ...
     # frame đã chuyển sang done giữa lúc đọc và lúc ghi → False, dòng không đổi
 ```
 
@@ -301,30 +331,37 @@ def test_write_complete_skips_a_frame_saved_meanwhile(table): ...
 ```python
 NAMES = ["original145", "sourcream150", "cheese145", "hot160", "bbq150"]
 
+
 def test_parse_weights_defaults_to_one_and_keeps_name_order():
     assert parse_weights("bbq150=3,hot160=2,original145=2", NAMES) == [2.0, 1.0, 1.0, 2.0, 3.0]
     assert parse_weights(None, NAMES) == [1.0] * 5
+
 
 @pytest.mark.parametrize("text", ["bbq=3", "bbq150=0", "bbq150=-1", "bbq150"])
 def test_parse_weights_refuses_unknown_names_and_bad_weights(text):
     with pytest.raises(ValueError):
         parse_weights(text, NAMES)
 
+
 def test_pick_follows_the_weights():
     rng, w = random.Random(7), parse_weights("bbq150=3,hot160=2,original145=2", NAMES)
     share = sum(pick(rng, NAMES, w) == "bbq150" for _ in range(9000)) / 9000
     assert abs(share - 3 / 9) < 0.02
 
+
 def test_v3_style_has_no_lookalikes_and_no_lid_range():
     assert STYLES["v3"] == {"lookalikes": False, "lid_range": False}
     assert STYLES["v4"] == {"lookalikes": True, "lid_range": True}
+
 
 def test_parse_bgr():
     assert parse_bgr("120,40,30") == (120, 40, 30)
     with pytest.raises(ValueError):
         parse_bgr("120,40")
 
-def test_lid_bgr_paints_the_lid(tmp_path): ...
+
+def test_lid_bgr_paints_the_lid(tmp_path):
+    ...
     # ảnh 800x800 nền trắng, một hình chữ nhật đỏ đứng giữa làm "lon"; chạy unwrap_label.main với --lid-bgr 120,40,30
     # → màu xuất hiện nhiều nhất của NAME_lid.png = (c*0.85 + c.mean()*0.15)*0.92 với c = (120,40,30), lệch tối đa 3
 ```
@@ -359,30 +396,50 @@ def test_lid_bgr_paints_the_lid(tmp_path): ...
 N4 = ["original145", "sourcream150", "cheese145", "hot160"]
 N5 = N4 + ["bbq150"]
 
+
 def test_names_prefix_ok():
     assert names_prefix_ok(N4, N5) and names_prefix_ok(N5, N5)
     assert not names_prefix_ok(list(reversed(N4)), N5)
     assert not names_prefix_ok(None, N5) and not names_prefix_ok([], N5)
 
-def test_build_keeps_a_four_flavour_synthetic_set_for_five_flavours(tmp_path): ...
+
+def test_build_keeps_a_four_flavour_synthetic_set_for_five_flavours(tmp_path):
+    ...
     # dùng helper sẵn có của test_slide_dataset; một tập synthetic data.yaml N4, --names N5
     # → README synthetic_boxes_per_class có số cho cả 4 vị cũ
 
-def test_a_class_new_to_this_set_is_not_compared_with_the_previous_set():
-    assert check({"boxes_per_class": dict.fromkeys(N5, 50), "synthetic_boxes_per_class": {}},
-                 {"boxes_per_class": dict.fromkeys(N4, 60)}, set(), lambda ts: False, {}, N5) == []
 
-def test_synth_mix_lists_every_set_and_the_five_names(tmp_path): ...
+def test_a_class_new_to_this_set_is_not_compared_with_the_previous_set():
+    assert (
+        check(
+            {"boxes_per_class": dict.fromkeys(N5, 50), "synthetic_boxes_per_class": {}},
+            {"boxes_per_class": dict.fromkeys(N4, 60)},
+            set(),
+            lambda ts: False,
+            {},
+            N5,
+        )
+        == []
+    )
+
+
+def test_synth_mix_lists_every_set_and_the_five_names(tmp_path):
+    ...
     # 3 tập train, 2 tập val → 3 dòng train, 2 dòng val, names 0..4 = N5
 
-def test_synth_mix_refuses_a_set_in_another_order(tmp_path): ...
+
+def test_synth_mix_refuses_a_set_in_another_order(tmp_path):
+    ...
     # ValueError, và lời báo có đường dẫn của tập đó
+
 
 def test_names_match():
     assert names_match(N5, N4, True) and names_match(N4, N4, False)
     assert not names_match(N5, N4, False) and not names_match(["x"] + N4, N4, True)
 
-def test_train_exits_2_on_appended_names_without_the_flag_and_trains_with_it(tmp_path, monkeypatch): ...
+
+def test_train_exits_2_on_appended_names_without_the_flag_and_trains_with_it(tmp_path, monkeypatch):
+    ...
     # monkeypatch base_names → N4, train_run, smi; data.yaml N5: không cờ → SystemExit(2); có cờ → train_run được gọi
 ```
 
@@ -415,31 +472,46 @@ def test_train_exits_2_on_appended_names_without_the_flag_and_trains_with_it(tmp
 ```python
 CONFIG_ORDER = ["bbq150", "cheese145", "hot160", "original145", "sourcream150"]
 
+
 def test_choose_base_keeps_the_live_weights_when_they_have_every_class():
     assert choose_base(Path("live.pt"), N5, CONFIG_ORDER, None, None) == (Path("live.pt"), N5, None)
 
+
 def test_choose_base_takes_the_new_class_base_when_a_class_is_missing():
     assert choose_base(Path("live.pt"), N4, CONFIG_ORDER, Path("base.pt"), N5) == (
-        Path("base.pt"), N5, "classes not in the live weights: bbq150")
+        Path("base.pt"),
+        N5,
+        "classes not in the live weights: bbq150",
+    )
+
 
 def test_choose_base_compares_classes_as_a_set():
     assert choose_base(Path("live.pt"), list(reversed(N5)), CONFIG_ORDER, None, None)[0] == Path("live.pt")
+
 
 def test_choose_base_refuses_when_no_base_has_the_class():
     with pytest.raises(MissingClasses):
         choose_base(Path("live.pt"), N4, CONFIG_ORDER, Path("base.pt"), N4)
 
-def test_names_exits_5_when_the_configured_base_file_is_missing(tmp_path, monkeypatch, capsys): ...
+
+def test_names_exits_5_when_the_configured_base_file_is_missing(tmp_path, monkeypatch, capsys):
+    ...
     # base_names(live) → N4; --new-class-base trỏ tới file không có → SystemExit(5);
     # stderr có "bbq150" và đường dẫn, không có "Traceback"
 
-def test_names_writes_the_chosen_names_and_base(tmp_path, monkeypatch): ...
+
+def test_names_writes_the_chosen_names_and_base(tmp_path, monkeypatch):
+    ...
     # names.json == N5; base.json == {"weights": str(base), "reason": "classes not in the live weights: bbq150"}
 
-def test_cycle_names_step_passes_the_classes_and_the_new_class_base(): ...
+
+def test_cycle_names_step_passes_the_classes_and_the_new_class_base():
+    ...
     # argv có --classes bbq150,cheese145,…, --new-class-base <root>\slide_synth\base_bbq150\slide.pt, --out-base …\base.json
 
+
 def test_cycle_train_uses_base_json_and_falls_back_to_the_base_release(): ...
+
 
 def test_result_records_the_base_weights(): ...
 ```
