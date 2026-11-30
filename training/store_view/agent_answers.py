@@ -96,7 +96,8 @@ def merge_new_flavour(
 
 
 def complete_frame(boxes: list[dict], picks: dict[int, str | None], hidden: frozenset[str]) -> list[dict] | None:
-    """Every box answered from the agent's picks, or None when a box has no pick."""
+    """Every box answered from the agent's picks, or None when a box has no pick. A pick that cannot be placed
+    (a typo, a flavour on a box that is not a hidden one) raises ValueError and refuses the whole frame."""
     out = []
     for box in boxes:
         pick = picks.get(box["box_id"])
@@ -105,8 +106,11 @@ def complete_frame(boxes: list[dict], picks: dict[int, str | None], hidden: froz
         if pick in NOT_A_FLAVOUR:
             out.append({"box_id": box["box_id"], "verdict": pick})
             continue
+        blind = box.get("sku_id") in hidden or bool(box.get("needs_flavour"))
+        if pick != box.get("sku_id") and not (blind and pick in hidden):
+            raise ValueError(f"box {box['box_id']}: pick {pick!r} cannot be placed on this box")
         answer = _blind_answer(box, pick)
-        if not (box.get("sku_id") in hidden or box.get("needs_flavour")):
+        if not blind:
             del answer["blind"]
         out.append(answer)
     return out
@@ -210,7 +214,7 @@ def _run(table, answers, rmap, do_apply, decide, write) -> int:
         try:
             result = decide(audit, boxes, picks)
         except ValueError as e:
-            print(f"skipped {audit_id}: {e}")
+            print(f"skipped {audit_id}: refused, {e}")
             skipped += 1
             continue
         if isinstance(result, str):
@@ -236,6 +240,8 @@ def run_merge(
     table, answers: dict, rmap: list[dict], label: str, group: frozenset[str], do_apply: bool, now: str
 ) -> int:
     def decide(audit, boxes, picks):
+        if audit.get("bbq_answered_at"):
+            return "already merged"
         old = json.loads(audit.get("verdicts_json") or "[]")
         new, conflicts = merge_new_flavour(boxes, old, picks, label, group)
         changed = sum(1 for v in new if v not in old)

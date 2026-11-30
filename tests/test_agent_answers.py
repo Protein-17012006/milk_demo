@@ -281,3 +281,35 @@ def test_complete_dry_run_writes_nothing(table, capsys):
     run_complete(table, answers_for(rmap, "hot160", "hot160"), rmap, G, False, NOW)
     assert get(table) == row
     assert "dry run: nothing written (use --apply)" in capsys.readouterr().out
+
+
+def test_complete_frame_refuses_a_pick_it_cannot_place():
+    th = {"box_id": 9, "sku_id": "TMP-MLK-TH-00"}
+    with pytest.raises(ValueError):
+        complete_frame([HIDDEN_BOX], {1: "bbq_150"}, G)
+    with pytest.raises(ValueError):
+        complete_frame([QUESTION_BOX], {2: "bbq_150"}, G)
+    with pytest.raises(ValueError):
+        complete_frame([th], {9: "hot160"}, G)
+    assert complete_frame([th], {9: "not_product"}, G) == [{"box_id": 9, "verdict": "not_product"}]
+
+
+def test_complete_with_a_typo_pick_is_refused_and_leaves_the_audit_pending(table, capsys):
+    row = put(table)
+    rmap = rmap_for(1, 3)
+    run_complete(table, answers_for(rmap, "hot160", "bbq_150"), rmap, G, True, NOW)
+    assert get(table) == row
+    assert "refused" in capsys.readouterr().out
+
+
+def test_merge_runs_once_per_audit_so_a_rerun_keeps_a_conflict_mask(table, capsys):
+    put(table, verdicts=[{"box_id": 1, "verdict": "correct", "blind": True}])
+    rmap = rmap_for(1)
+    answers = answers_for(rmap, "bbq150")
+    run_merge(table, answers, rmap, "bbq150", G, True, NOW)
+    masked = get(table)
+    assert json.loads(masked["verdicts_json"]) == [{"box_id": 1, "verdict": "out_of_scope"}]
+    capsys.readouterr()
+    run_merge(table, answers, rmap, "bbq150", G, True, "2026-11-30T23:00:00+07:00")
+    assert get(table) == masked
+    assert "already merged" in capsys.readouterr().out
