@@ -35,6 +35,9 @@ from model_versions import STATE_ID, request_running
 from milk import release
 from ops.audit_facts import Facts, scan_audits
 from ops.audit_facts import facts as read_facts
+from ops.close_frames import apply as close_frames
+from ops.close_frames import close_due, close_settings
+from ops.close_frames import plan as frames_to_close
 from ops.cycle_result import TRAINING_FIELDS, stopped_row
 from ops.cycle_state import Layout, RunState, list_runs, load_settings, read_run, write_run
 from ops.decide import DEFAULT_PARALLEL_DAYS, LABEL_FREE_COUNTS, cycle_steps, labels_after, next_steps, night_rate
@@ -54,6 +57,8 @@ Compute = Callable[[list[str], Path, float], int]
 LABEL_FREE_DIR = "label_free"  # in the camera's training folder: <version>.json is the comparison's result
 COMPARE_TIMEOUT_S = 20 * 60
 COMPARE_RETRY_S = 60 * 60  # a comparison that wrote no result is not started again sooner than this
+CLOSE_FILE = "close_frames.json"  # in the camera's training folder: the day the close turn last ran, and what it did
+CLOSE_RETRY_S = 60 * 60  # a close turn that raised is not tried again sooner than this
 RUNNING = ("stage1_running", "stage2_running")
 FINISHED = ("done", "failed")
 LASTING_ERRORS = ("ResourceNotFoundException", "ValidationException")  # mark_fed_back says them once (R60)
@@ -93,6 +98,7 @@ class Runner:
         now: Callable[[], datetime] | None = None,
         captures_reader: CapturesReader | None = None,
         compute: Compute | None = None,
+        audits_table=None,
     ) -> None:
         self.root = Path(root)
         self.camera_id = camera_id
@@ -122,6 +128,9 @@ class Runner:
         self._captures_reader = captures_reader
         self._compute: Compute = compute or run_child
         self._compare_tried_at: dict[str, float] = {}
+        # closing the frames nobody touched (spec 5.8): the table is written to, so it is asked for by name
+        self._audits_table = audits_table
+        self._close_failed_at: float | None = None
 
     # --- reading ------------------------------------------------------------------------------------------------
 
@@ -202,6 +211,7 @@ class Runner:
             done.append(step)
         if self._layout is not None and not done and not door_failed:
             done.extend(self._cycle_turn(state, rows))  # what the door just did changes what it read: next turn
+            self._close_turn(rows)
         self._heartbeat()
         return done
 
@@ -464,6 +474,55 @@ class Runner:
             log.info("done: %s", step)
             done.append(step)
         return done
+
+    # --- closing the frames nobody touched (spec 5.8) ---------------------------------------------------------------
+
+    def _close_path(self) -> Path:
+        return self._layout.training / CLOSE_FILE
+
+    def _last_close_day(self) -> str | None:
+        try:
+            return json.loads(self._close_path().read_text(encoding="utf-8")).get("day")
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def _close_turn(self, versions: dict[str, dict]) -> None:
+        """Once a day from the configured hour, sets the old pending frames that nobody touched to skipped. It reads
+        the audits itself, right now (not the copy the facts keep for 30 minutes), and closes each frame by its own
+        conditional write, so one a person saved meanwhile stays as it is and is named in `left`. A turn that ran is
+        not repeated that day, whatever it closed. One that raises is logged and tried again no sooner than
+        CLOSE_RETRY_S later; it never keeps another part of the turn from running (R13)."""
+        if self._layout is None or self._audits_table is None:
+            return
+        if self._close_failed_at is not None and self._clock() - self._close_failed_at < CLOSE_RETRY_S:
+            return
+        try:
+            now = self._cycle_now()
+            settings = close_settings(load_settings(self._layout))
+            if not close_due(now, self._last_close_day(), settings):
+                return
+            audits = scan_audits(self._audits_table, self.camera_id)
+            picked = frames_to_close(audits, versions, self._layout, now, settings.after_days, self.camera_id)
+            closed, left = close_frames(self._audits_table, picked, now)
+            path = self._close_path()
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "day": now.date().isoformat(),
+                        "at": now.isoformat(timespec="seconds"),
+                        "closed": closed,
+                        "left": left,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, path)
+            self._close_failed_at = None
+            log.info("closed %d stale frame%s, left %d", len(closed), "" if len(closed) == 1 else "s", len(left))
+        except Exception:  # noqa: BLE001 - never stops the loop; the next try is in an hour
+            log.exception("close turn failed")
+            self._close_failed_at = self._clock()
 
     def _facts_for(self, settings: dict, runs: list[RunState]) -> Facts | None:
         """The facts of the audits, worked out on every turn from the runs and the held-out days as they are now (R53).
@@ -855,6 +914,7 @@ def main(argv: list[str] | None = None) -> None:
         layout=Layout(args.root, args.camera),
         audits_reader=lambda: scan_audits(audits, args.camera),
         corrections_table=dynamodb.Table(args.corrections_table),
+        audits_table=audits,
     )
     while True:
         try:

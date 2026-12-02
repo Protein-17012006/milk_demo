@@ -71,6 +71,11 @@
    "max_far_share": 0.1,
    "max_agree_drop": 0.02
   },
+  "close_stale": {
+   "enabled": false,
+   "after_days": 3,
+   "at": "12:00"
+  },
   "review_cutoff": "21:00",
   "holdout_span_days": 3,
   "holdout_wait_hours": 48,
