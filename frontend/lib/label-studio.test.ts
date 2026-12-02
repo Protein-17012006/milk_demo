@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import {
   answerForKey,
   answerSpot,
+  cancelMark,
   canSave,
+  clearDraft,
+  goToSpot,
   keepEarlier,
   loadDraft,
   moveSpot,
@@ -224,6 +227,33 @@ test("reopening a spot makes it active; reopening a kept box appends a spot", ()
   assert.equal(kept.active, 4);
 });
 
+test("going to a spot shows the spots step on it, also from the missed step, without an undo step", () => {
+  let s = openFrame(mixed());
+  s = answerSpot(answerSpot(answerSpot(s, "hot160"), "not_ours"), "cheese160");
+  s = resolveLost(s, "gone");
+  assert.equal(s.phase, "missed");
+  const back = goToSpot(s, 3); // the lost spot
+  assert.equal(back.phase, "spots");
+  assert.equal(back.active, 3);
+  assert.equal(back.undo.length, s.undo.length);
+  assert.equal(spotsLeft(back), 0);
+  assert.equal(goToSpot(s, 4), s); // no such spot
+  assert.equal(goToSpot(s, -1), s);
+  const none = openFrame(frameOf({}));
+  assert.equal(goToSpot(none, 0), none);
+});
+
+test("cancelling a pending mark drops the point and is one undo step", () => {
+  let s = openFrame(frameOf({}));
+  assert.equal(cancelMark(s), s); // nothing pending
+  s = placeMark(s, 5, 6);
+  const cancelled = cancelMark(s);
+  assert.equal(cancelled.pending, null);
+  assert.equal(canSave(cancelled), true);
+  assert.equal(cancelled.undo.length, s.undo.length + 1);
+  assert.deepEqual(undo(cancelled).pending, { x: 5, y: 6 });
+});
+
 test("the save body holds only what the person did", () => {
   const f = mixed();
   f.studio.marks = [{ sku_id: "hot160", x: 10.4, y: 20.6, kept: true, from_time: "06:20" }];
@@ -321,7 +351,21 @@ class Store {
   getItem(k: string) {
     return this.data.get(k) ?? null;
   }
+  removeItem(k: string) {
+    this.data.delete(k);
+  }
 }
+
+test("a draft is removed after the frame is saved, and only that frame's", () => {
+  const store = new Store();
+  saveDraft(store, "AUD-1", openFrame(mixed()));
+  saveDraft(store, "AUD-2", openFrame(mixed()));
+  clearDraft(store, "AUD-1");
+  assert.equal(loadDraft(store, "AUD-1", mixed()), null);
+  assert.ok(loadDraft(store, "AUD-2", mixed()));
+  clearDraft(store, "AUD-9"); // none there: nothing happens
+  clearDraft({ removeItem: () => { throw new Error("blocked"); } }, "AUD-2"); // storage blocked: no throw
+});
 
 test("a draft comes back for the same frame and is dropped when the frame's boxes changed", () => {
   const f = mixed();

@@ -105,7 +105,7 @@ export function canSave(s: FrameState): boolean {
 // --- changing the state -------------------------------------------------------------------------------------------
 
 function snapshot(s: FrameState): string {
-  // `undo: undefined` drops the list from the JSON
+  // `undo: undefined` drops the list from the JSON
   return JSON.stringify({ ...s, undo: undefined });
 }
 
@@ -173,6 +173,14 @@ export function moveSpot(s: FrameState, step: 1 | -1): FrameState {
   return active === s.active ? s : { ...s, active };
 }
 
+/** Navigation only (no undo step): spot `index` becomes the active one and the spots step is shown, also from the
+ * missed step (a click on a spot of the picture, or going back to the spots). An index outside the list changes
+ * nothing. */
+export function goToSpot(s: FrameState, index: number): FrameState {
+  if (index < 0 || index >= s.spots.length) return s;
+  return { ...s, active: index, phase: "spots" };
+}
+
 export function nextStep(s: FrameState): FrameState {
   if (s.phase !== "spots" || spotsLeft(s) > 0) return s;
   return commit(s, { ...s, phase: "missed" });
@@ -188,6 +196,12 @@ export function nameMark(s: FrameState, sku: string | null, lookAlikes?: string[
   if (!s.pending) return s;
   const mark: Mark = lookAlikes ? { sku_id: sku, look_alikes: lookAlikes, ...s.pending } : { sku_id: sku, ...s.pending };
   return commit(s, { ...s, marks: [...s.marks, mark], pending: null });
+}
+
+/** Drops the point clicked for a mark that has no product yet (Esc); undo brings it back. */
+export function cancelMark(s: FrameState): FrameState {
+  if (!s.pending) return s;
+  return commit(s, { ...s, pending: null });
 }
 
 export function removeMark(s: FrameState, index: number): FrameState {
@@ -258,6 +272,15 @@ export function saveDraft(store: Pick<Storage, "setItem">, auditId: string, s: F
     store.setItem(draftKey(auditId), JSON.stringify({ ...s, undo: [] }));
   } catch {
     // storage full or blocked: the draft is a convenience
+  }
+}
+
+/** Removes a frame's draft once the frame is saved or skipped. */
+export function clearDraft(store: Pick<Storage, "removeItem">, auditId: string): void {
+  try {
+    store.removeItem(draftKey(auditId));
+  } catch {
+    // storage blocked: the draft is a convenience
   }
 }
 
