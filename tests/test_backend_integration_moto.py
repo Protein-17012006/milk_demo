@@ -4897,19 +4897,50 @@ def test_the_day_lists_the_cameras_frames_of_that_day_by_capture_time(monkeypatc
     _review_frame()  # 06:55
     _studio_frame("TRN-CAM-S01-A-20261203-08", "08:10", [HOT_BOX], status="skipped")
     _studio_frame("TRN-CAM-S01-A-20261203-09", "09:05", [HOT_BOX], status="done", keep_closed=True)
-    sheet = {"check_of": "TRN-CAM-S01-A-20261203-06"}
-    _studio_frame("CHK-mine", "06:40", [HOT_BOX], assigned_to="tester@datagent.io", **sheet)
-    _studio_frame("CHK-theirs", "06:40", [HOT_BOX], assigned_to=ANN, **sheet)  # another labeller's check
     _studio_frame("AUD-CAM-S01-B-20261203-07", "07:00", [HOT_BOX], camera_id="CAM-S01-B")
     _studio_frame("AUD-CAM-S01-A-20261202-07", "07:00", [HOT_BOX], capture_timestamp="2026-12-02T07:00:00+07:00")
     assert _call(api, "GET", f"/v1/label/frames/{frame}")[1]["studio"]["day"] == [
-        {"audit_id": "CHK-mine", "time": "06:40", "purpose": "training", "status": "pending"},
         {"audit_id": "TRN-CAM-S01-A-20261203-06", "time": "06:40", "purpose": "training", "status": "done"},
         {"audit_id": REVIEW, "time": "06:55", "purpose": "review", "status": "pending"},
         {"audit_id": frame, "time": "07:00", "purpose": "scoring", "status": "pending"},
         {"audit_id": "TRN-CAM-S01-A-20261203-08", "time": "08:10", "purpose": "training", "status": "skipped"},
         {"audit_id": "TRN-CAM-S01-A-20261203-09", "time": "09:05", "purpose": "training", "status": "kept"},
     ]
+
+
+def _day(api, audit_id: str, email: str) -> list[dict]:
+    status, view = _call(api, "GET", f"/v1/label/frames/{audit_id}", email=email)
+    assert status == 200
+    return view["studio"]["day"]
+
+
+@mock_aws
+def test_the_day_shows_a_pending_check_in_place_of_its_key_and_only_to_its_labeller(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)  # TRN-CAM-S01-A-20261121-08, taken at 08:07, labelled
+    answers = [{"box_id": 1, "answer": "hot160"}, {"box_id": 2, "answer": "cheese145"}]
+    for hour in range(10, 19):
+        assert _save(api, _frame_to_label(hour), answers, email=ANN)[0] == 200
+    (sheet,) = _sheets()  # ANN's check of the key: same camera, same capture time
+    labelled = [
+        {"audit_id": f"TRN-CAM-S01-A-20261121-{h}", "time": f"{h}:07", "purpose": "training", "status": "done"}
+        for h in range(10, 19)
+    ]
+    waiting = {"audit_id": sheet["audit_id"], "time": "08:07", "purpose": "training", "status": "pending"}
+    key = {"audit_id": key_id, "time": "08:07", "purpose": "training", "status": "done"}
+    # to its labeller the key's place holds the sheet, as a frame still waiting: on the sheet itself ...
+    own = _day(api, sheet["audit_id"], ANN)
+    assert key_id not in [e["audit_id"] for e in own] and [e for e in own if e["time"] == "08:07"] == [waiting]
+    assert own == [waiting, *labelled]
+    # ... and on any other frame of that camera and day
+    other = "TRN-CAM-S01-A-20261121-10"
+    assert _day(api, other, ANN) == own
+    # another team member sees the key as it is and no sheet
+    assert _day(api, other, BINH) == [key, *labelled]
+    # once answered, the sheet is gone and the key is itself again
+    assert _save(api, sheet["audit_id"], answers, email=ANN)[0] == 200
+    assert _day(api, other, ANN) == [key, *labelled]
+    assert _day(api, sheet["audit_id"], ANN) == [key, *labelled]
 
 
 @mock_aws

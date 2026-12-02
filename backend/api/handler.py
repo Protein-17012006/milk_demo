@@ -1980,27 +1980,37 @@ def _studio_boxes(audit: dict[str, Any], view: dict[str, Any]) -> tuple[list[dic
 
 def _studio_day(audits: list[dict[str, Any]], audit: dict[str, Any], user: dict[str, Any]) -> list[dict]:
     """The frames of this frame's camera and day (capture_timestamp[:10]) in capture order, for the studio's day
-    strip; another labeller's check sheet is not one of them."""
+    strip. A check sheet is never listed as itself, so nothing tells a frame is a check or puts its key's answers
+    beside it: while the user has a pending sheet of one of these frames (its `check_of`), the sheet takes that
+    frame's place as a frame still waiting; a sheet answered or skipped, or anyone else's, leaves the key as it is."""
     day = str(audit.get("capture_timestamp") or "")[:10]
+    waiting = {
+        a.get("check_of"): a["audit_id"]
+        for a in audits
+        if label_checks.is_sheet(a) and a.get("assigned_to") == user["email"] and a.get("status") == "pending"
+    }
     frames = sorted(
         (
             a
             for a in audits
-            if a.get("camera_id") == audit.get("camera_id")
+            if not label_checks.is_sheet(a)
+            and a.get("camera_id") == audit.get("camera_id")
             and str(a.get("capture_timestamp") or "")[:10] == day
-            and _in_my_queue(a, user)
         ),
         key=lambda a: (str(a.get("capture_timestamp") or ""), str(a["audit_id"])),
     )
-    return [
-        {
-            "audit_id": a["audit_id"],
-            "time": str(a.get("capture_timestamp") or "")[11:16],
-            "purpose": _purpose(a),
-            "status": "kept" if a.get("keep_closed") else a.get("status"),
-        }
-        for a in frames
-    ]
+    out = []
+    for a in frames:
+        sheet = waiting.get(a["audit_id"])
+        out.append(
+            {
+                "audit_id": sheet or a["audit_id"],
+                "time": str(a.get("capture_timestamp") or "")[11:16],
+                "purpose": _purpose(a),
+                "status": "pending" if sheet else ("kept" if a.get("keep_closed") else a.get("status")),
+            }
+        )
+    return out
 
 
 def _studio_products(masters: list[dict[str, Any]]) -> list[dict]:
