@@ -36,7 +36,8 @@ SCORING_KINDS = ("AUD", "TRN")  # closed after their own age
 COMPARE_KIND, REVIEW_KIND = "CMP", "REV"
 KINDS = (*SCORING_KINDS, COMPARE_KIND, REVIEW_KIND)  # any other prefix (CHK, ...) is never closed
 # What a person or an agent leaves on a frame. A frame with any of them (the key present, whatever its value) is
-# touched: never closed, and not closed by a write that finds one that was not there when the frame was read.
+# touched: never closed, and not closed by a write that finds one that was not there when the frame was read. The
+# agent's and the re-judge's marks are written by training/store_view/agent_answers.py and rejudge.py.
 MARKS = (
     "labeled_by",
     "labeled_at",
@@ -47,6 +48,12 @@ MARKS = (
     "misses_checked",
     "answer_key",
     "skip_reason",
+    "fill_agent_answers_json",
+    "fill_answered_at",
+    "bbq_agent_answers_json",
+    "agent_missed_json",
+    "labeled_by_before_blind",
+    "rejudge_requested_at",
 )
 ANSWERS = ("verdicts_json", "missed_json")
 _EMPTY = (None, "", "[]")

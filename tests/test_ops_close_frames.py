@@ -165,6 +165,20 @@ def test_only_frames_of_the_given_camera_are_considered():
     ]
 
 
+def test_the_marks_hold_every_mark_the_agent_and_rejudge_tools_write():
+    # writers: training/store_view/agent_answers.py (fill, merge, review) and training/store_view/rejudge.py
+    written = (
+        "fill_agent_answers_json",
+        "fill_answered_at",
+        "bbq_agent_answers_json",
+        "agent_missed_json",
+        "labeled_by_before_blind",
+        "rejudge_requested_at",
+    )
+    assert set(written) <= set(MARKS)
+    assert len(set(MARKS)) == len(MARKS)
+
+
 @pytest.mark.parametrize("mark", MARKS)
 def test_a_frame_with_any_mark_is_never_closed(mark):
     assert to_close([frame("AUD", "2026-12-01", **{mark: "x"})], NOW, None, {}, {}) == []
@@ -366,6 +380,28 @@ def test_any_change_between_the_read_and_the_write_leaves_the_frame_alone(tables
     before = row_of(tables.audits, item)
     assert close(tables.audits, read, "stale_frame", NOW) is False
     assert row_of(tables.audits, item) == before
+
+
+@pytest.mark.parametrize("mark", MARKS)
+def test_any_mark_written_between_the_read_and_the_write_leaves_the_frame_alone(tables, mark):
+    item = stored(tables.audits, frame("AUD", "2026-12-01"))
+    read = row_of(tables.audits, item)
+    assert untouched(read)
+    tables.audits.update_item(
+        Key={"store_id": item["store_id"], "audit_id": item["audit_id"]},
+        UpdateExpression="SET #n = :v",
+        ExpressionAttributeNames={"#n": mark},
+        ExpressionAttributeValues={":v": "x"},
+    )
+    before = row_of(tables.audits, item)
+    assert close(tables.audits, read, "stale_frame", NOW) is False
+    assert row_of(tables.audits, item) == before
+
+
+def test_an_untouched_frame_is_closed_by_the_write_that_checks_every_mark(tables):
+    item = stored(tables.audits, frame("TRN", "2026-12-01"))
+    assert close(tables.audits, row_of(tables.audits, item), "stale_frame", NOW) is True
+    assert row_of(tables.audits, item)["status"] == "skipped"
 
 
 def test_a_frame_read_without_answers_is_not_closed_once_they_appear(tables):
