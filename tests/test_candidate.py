@@ -298,6 +298,33 @@ def test_a_candidate_not_run_because_the_stream_is_read_all_the_time_says_so(tmp
     assert (status["candidate"], status["stopped"]) == ("v2", "not run: the worker reads the stream continuously")
 
 
+def test_a_look_that_cannot_be_computed_stops_the_candidate_and_never_escapes(status_path, crop, monkeypatch):
+    def broken(image, detections):
+        raise ValueError("no cv2")
+
+    monkeypatch.setattr(candidate, "with_looks", broken)
+    runner = CandidateRunner(FakePipeline(), "v2", status_path, box_looks=True)
+    runner.hold("CAP-1", TS, "CAM-S01-A", crop, (0, 0))
+    assert runner.flush(deadline=1e12) == []
+    assert runner.stopped == "error: ValueError"
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert (status["errors"], status["stopped"]) == (1, "error: ValueError")
+
+
+def test_the_candidates_time_is_the_models_not_the_looks(status_path, crop, monkeypatch):
+    clock = {"t": 0.0}
+    monkeypatch.setattr(candidate.time, "perf_counter", lambda: clock["t"])
+
+    def slow(image, detections):
+        clock["t"] += 5.0
+        return detections
+
+    monkeypatch.setattr(candidate, "with_looks", slow)
+    runner = CandidateRunner(FakePipeline(), "v2", status_path, clock=FakeClock(step=1.0), box_looks=True)
+    runner.hold("CAP-1", TS, "CAM-S01-A", crop, (0, 0))
+    assert runner.flush(deadline=1e12)[0]["processing_time_ms"] == 0
+
+
 def test_the_candidates_boxes_carry_a_look_on_the_crop_only_when_asked(status_path):
     img = np.full((40, 60, 3), 90, np.uint8)
     off = CandidateRunner(FakePipeline(), "v2", status_path, clock=FakeClock(step=1.0))

@@ -151,6 +151,32 @@ def test_a_candidate_that_breaks_stops_itself_and_the_live_release_goes_on(tmp_p
     assert len(windows) >= 1
 
 
+def test_a_look_that_cannot_be_computed_costs_the_frame_nothing(tmp_path, monkeypatch):
+    def broken(image, detections):
+        raise ValueError("no cv2")
+
+    (tmp_path / "off").mkdir()
+    (tmp_path / "broken").mkdir()
+    off = [
+        p["record"]
+        for p in run_worker(tmp_path / "off", monkeypatch, ShadePipeline("candidate")).of("/internal/persist")
+    ]
+    monkeypatch.setattr(counter, "with_looks", broken)
+    hub = run_worker(tmp_path / "broken", monkeypatch, ShadePipeline("candidate"), box_looks=True)
+    got = [p["record"] for p in hub.of("/internal/persist")]
+    assert got and not any("look" in d for r in got for d in r["detections"])
+    moment = ("capture_id", "capture_timestamp", "processing_time_ms", "reading_id", "image_filename", "bounding_box")
+
+    def settled(record):
+        return (
+            [{k: v for k, v in r.items() if k not in moment} for r in record["rows"]],
+            record["counts"],
+            {k: v for k, v in record["log"].items() if k not in moment},
+        )
+
+    assert settled(got[0]) == settled(off[0])
+
+
 def test_the_switch_puts_a_look_on_every_stored_box_and_changes_nothing_else(tmp_path, monkeypatch):
     def stored(box_looks, sub):
         hub = run_worker(tmp_path / sub, monkeypatch, ShadePipeline("candidate"), box_looks=box_looks)

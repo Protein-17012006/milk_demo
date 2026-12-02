@@ -245,7 +245,10 @@ def main(argv: list[str] | None = None) -> None:
             detections = normalise(pipeline.detect(crop), x0, y0)
             processing_ms = round((time.perf_counter() - started) * 1000)
             if s.box_looks:  # on the full original frame, after the model's time was taken: it is not model time
-                detections = with_looks(image, detections)
+                try:
+                    detections = with_looks(image, detections)
+                except Exception:  # noqa: BLE001 - the looks never cost a frame its count: it goes on without them
+                    log.exception("frame %s: could not compute the looks; counted without them", frame.seq)
             done_at.append(time.time())
             # On the original frame, before any blur; no zone set means the cabinet is taken as in view
             display_score, display_visible = display.check(image, detections, time.time()) if display else (None, True)

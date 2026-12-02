@@ -108,6 +108,9 @@ class CandidateRunner:
             started = time.perf_counter()
             try:
                 detections = self._pipeline.detect(crop)
+                processing_ms = round((time.perf_counter() - started) * 1000)  # the model's time, not the looks'
+                if self._box_looks:  # on the crop it holds, the boxes still relative to it
+                    detections = with_looks(crop, detections)
             except Exception as exc:  # noqa: BLE001 - a candidate's failure must never reach the live counting
                 log.exception("candidate %s failed on %s", self.version, capture_id)
                 self._held.clear()
@@ -115,8 +118,6 @@ class CandidateRunner:
                 self.stopped = f"error: {type(exc).__name__}"
                 self.write_status()
                 return []
-            if self._box_looks:  # on the crop it holds, the boxes still relative to it
-                detections = with_looks(crop, detections)
             boxes = []
             for d in detections:
                 x, y, w, h = (int(round(float(v))) for v in d.box)
@@ -130,7 +131,7 @@ class CandidateRunner:
                     "capture_id": capture_id,
                     "capture_timestamp": capture_timestamp,
                     "candidate_version": self.version,
-                    "processing_time_ms": round((time.perf_counter() - started) * 1000),
+                    "processing_time_ms": processing_ms,
                     "detections": boxes,
                 }
             )
