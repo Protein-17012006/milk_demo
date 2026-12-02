@@ -71,7 +71,7 @@ from training.store_view.auto_label_reuse import (
     trn_precedents,
     truth_precedents,
 )
-from training.store_view.auto_label_review import REVIEW_CAP, cap_queue, group_inputs, reviewed_segments
+from training.store_view.auto_label_review import REVIEW_CAP, cap_queue, far_counts, group_inputs, reviewed_segments
 from training.store_view.clean_labels import LabelRow, gallery_rows, load_points
 from training.store_view.holdout_days import capture_held_out
 from training.store_view.proposers import Proposal, region_prompts
@@ -601,7 +601,8 @@ def main(argv: list[str] | None = None) -> None:
         r = queue(props, _people(args, props)[2], REUSE_MIN_SIM)
         existing = json.loads(args.existing_review.read_text(encoding="utf-8")) if args.existing_review else []
         reviewed = reviewed_segments(existing) & set(r.new_frames)
-        kept = cap_queue(r.new_frames, args.cap, reviewed)
+        far = far_counts(props, r.new_frames)
+        kept = cap_queue(r.new_frames, args.cap, reviewed, far)
         (args.proposals / "queue.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
         reasons = Counter(d.reason.split(":")[0] for ds in r.decisions.values() for d in ds.values())
         print(
@@ -611,6 +612,7 @@ def main(argv: list[str] | None = None) -> None:
                     "new_frames": len(kept),
                     "already_reviewed": len(reviewed),
                     "over_cap": len(r.new_frames) - len(reviewed) - len(kept),
+                    "far": sum(far.get(seg, 0) for seg in kept),
                     "reused": len(r.links),
                     "waiting": reasons["waits"],
                     "conflict": reasons["reuse_conflict"],

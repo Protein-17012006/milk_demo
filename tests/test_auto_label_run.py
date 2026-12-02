@@ -320,6 +320,16 @@ def test_queue_command_skips_segments_that_have_a_review_frame_and_keeps_the_cap
     assert got == {"seg-2": ["seg-2-t0"]}
 
 
+def test_queue_command_keeps_the_segment_with_a_far_can(tmp_path):
+    # two segments of one review can each, same day, different places: seg-1 would win the tie by id, but seg-2's can
+    # is "far" from every known flavour, so with room for one frame seg-2 is asked and seg-1 waits for the next run
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["CAP-S01-20261124-100000-1", "CAP-S01-20261124-100100-1"])
+    write_proposal(props, "seg-1", ["CAP-S01-20261124-100000-1"], [(CAN1, None, ["review", None, "disagree"])])
+    write_proposal(props, "seg-2", ["CAP-S01-20261124-100100-1"], [(CAN2, None, ["review", None, "far"])])
+    assert run_queue(tmp_path, props, frames, "--cap", "1") == {"seg-2": ["seg-2-t0"]}
+
+
 SLIDE_CLASSES = ["cheese145", "hot160", "original145", "sourcream150"]  # the camera config's order (alphabetical)
 SLIDE = frozenset(SLIDE_CLASSES)  # the Slide group: classes and look-alikes
 V3_ORDER = "original145,sourcream150,cheese145,hot160"  # model.names of the Slide v3 weights

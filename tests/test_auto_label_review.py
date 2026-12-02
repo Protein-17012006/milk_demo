@@ -3,6 +3,7 @@
 
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import boto3
 import cv2
@@ -14,8 +15,10 @@ from moto import mock_aws
 from training.store_view import auto_label_run
 from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_review import (
+    REVIEW_CAP,
     audit_id,
     cap_queue,
+    far_counts,
     group_inputs,
     main,
     pick_frame,
@@ -241,6 +244,40 @@ def test_cap_keeps_the_segments_with_the_most_cans():
     assert sorted(kept) == [f"seg-20261130-{n:03d}" for n in expected]
     assert all(kept[s] == new[s] for s in kept)
     assert "seg-20261130-003" not in cap_queue(new, 100, skip={"seg-20261130-003"})
+
+
+def test_segments_with_far_cans_are_asked_first():
+    new = {"seg-a": ["t1", "t2", "t3", "t4"], "seg-b": ["t1"], "seg-c": ["t1", "t2"]}
+    assert set(cap_queue(new, 2, far={"seg-b": 1, "seg-c": 2})) == {"seg-c", "seg-b"}
+    assert set(cap_queue(new, 2)) == {"seg-a", "seg-c"}  # without far cans: as before
+
+
+def test_more_far_cans_come_before_fewer_and_ties_fall_back_to_the_undecided_count():
+    new = {"seg-a": ["t1"], "seg-b": ["t1", "t2", "t3"], "seg-c": ["t1", "t2"]}
+    assert set(cap_queue(new, 1, far={"seg-a": 2, "seg-b": 1})) == {"seg-a"}
+    assert set(cap_queue(new, 2, far={"seg-a": 1, "seg-c": 1})) == {"seg-c", "seg-a"}  # tie on far: more cans first
+
+
+def test_far_counts_come_from_the_machines_own_decisions():
+    p = {
+        "segment": "seg-1",
+        "decisions": {"seg-1-t0": Decision("review", None, "far"), "seg-1-t1": Decision("review", None, "disagree")},
+    }
+    assert far_counts([p], {"seg-1": ["seg-1-t0", "seg-1-t1"]}) == {"seg-1": 1}
+
+
+def test_far_counts_leave_out_segments_not_in_the_queue_and_segments_without_far_cans():
+    far = {"segment": "seg-1", "decisions": {"seg-1-t0": Decision("review", None, "far")}}
+    near = {"segment": "seg-2", "decisions": {"seg-2-t0": Decision("review", None, "disagree")}}
+    gone = {"segment": "seg-3", "decisions": {"seg-3-t0": Decision("review", None, "far")}}
+    new = {"seg-1": ["seg-1-t0"], "seg-2": ["seg-2-t0"]}
+    assert far_counts([far, near, gone], new) == {"seg-1": 1}
+
+
+def test_camera_config_asks_for_five_review_frames():
+    root = Path(__file__).resolve().parents[1]
+    cfg = json.loads((root / "training/store_view/cameras/CAM-S01-A.json").read_text(encoding="utf-8"))
+    assert cfg["training"]["review_cap"] == 5 and REVIEW_CAP == 5
 
 
 def test_export_reads_an_audits_file_and_never_dynamodb(tmp_path, monkeypatch):

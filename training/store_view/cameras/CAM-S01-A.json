@@ -61,7 +61,7 @@
    "22:00",
    "06:00"
   ],
-  "review_cap": 20,
+  "review_cap": 5,
   "review_cutoff": "21:00",
   "holdout_span_days": 3,
   "holdout_wait_hours": 48,

@@ -25,7 +25,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from training.store_view.auto_label import Decision
+from training.store_view.auto_label import FAR, Decision
 from training.store_view.clean_labels import (
     LabelRow,
     answer_kind,
@@ -38,7 +38,7 @@ from training.store_view.clean_labels import (
 STORE_ID = "DEMO-S01"
 REGION_NAME = "ap-southeast-1"
 ICT = timezone(timedelta(hours=7))
-REVIEW_CAP = 20  # review frames at most per run (part 4 spec 5.3 step 7)
+REVIEW_CAP = 5  # review frames at most per run (self-labelling spec 5.5)
 
 
 def audit_id(camera: str, segment: str) -> str:
@@ -90,11 +90,31 @@ def reviewed_segments(audits: list[dict]) -> set[str]:
     return {a["segment_id"] for a in audits if str(a.get("audit_id", "")).startswith("REV-") and a.get("segment_id")}
 
 
-def cap_queue(new_frames: dict[str, list[str]], limit: int, skip: set[str] = frozenset()) -> dict[str, list[str]]:
-    """The segments of the queue that get a review frame this run: never one in skip, at most limit of them, those
-    with the most cans to decide first, ties by segment id. The cans of the others stay undecided, so the labels mask
-    them; they are not asked."""
-    ranked = sorted((seg for seg in new_frames if seg not in skip), key=lambda seg: (-len(new_frames[seg]), seg))
+def far_counts(proposals: list[dict], new_frames: dict[str, list[str]]) -> dict[str, int]:
+    """For each segment of the queue, how many of its cans the machine itself judged far from every known flavour.
+    Counted from the proposals' own decisions: queue may since have changed a can's reason to reuse_conflict."""
+    out: dict[str, int] = {}
+    for p in proposals:
+        queued = set(new_frames.get(p["segment"], ()))
+        n = sum(1 for t, d in p["decisions"].items() if t in queued and d.reason == FAR)
+        if n:
+            out[p["segment"]] = n
+    return out
+
+
+def cap_queue(
+    new_frames: dict[str, list[str]],
+    limit: int,
+    skip: set[str] = frozenset(),
+    far: dict[str, int] | None = None,
+) -> dict[str, list[str]]:
+    """The segments of the queue that get a review frame this run: never one in skip, at most limit of them. Those
+    with far cans come first, the most far cans first, then those with the most cans to decide, ties by segment id.
+    The cans of the others stay undecided, so the labels mask them; they are not asked."""
+    far = far or {}
+    ranked = sorted(
+        (seg for seg in new_frames if seg not in skip), key=lambda seg: (-far.get(seg, 0), -len(new_frames[seg]), seg)
+    )
     kept = set(ranked[: max(limit, 0)])
     return {seg: tracks for seg, tracks in new_frames.items() if seg in kept}
 
