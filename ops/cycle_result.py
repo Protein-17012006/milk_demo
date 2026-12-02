@@ -22,7 +22,7 @@ from pathlib import Path
 from milk import release
 from ops.cycle_state import Layout, RunState, read_run
 
-TRAINING_FIELDS = ("label_frames", "labellers", "training_run", "quick_numbers")
+TRAINING_FIELDS = ("label_frames", "labellers", "training_run", "quick_numbers", "label_free_check")
 STAGING_DIR = "release.staging"  # in the run's folder: where its release is put together before it is moved
 RESULT_FILE = "result.json"
 _REASON_LIMIT = 300  # as ops.runner cuts the reasons it writes
@@ -86,6 +86,7 @@ def write_release(
     used_audits: dict,
     gate: dict,
     staging: Path,
+    label_free_check: bool = False,
 ) -> Path:
     """The release folder of a run that passed: the base release's settings with its new weights. It is put together
     under `staging` (on the same volume, outside releases/), whatever an earlier attempt left there removed first, and
@@ -112,6 +113,8 @@ def write_release(
             "training_run": run_id,
             "quick_numbers": quick_numbers(gate),
         }
+        if label_free_check:  # milk-ops compares this release without labels
+            body["label_free_check"] = True
         (part / release.RELEASE_FILE).write_text(json.dumps(body, indent=1, ensure_ascii=False), encoding="utf-8")
         release.load_release(staging, release_id)  # the worker's own reader must accept what was written
         folder.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +193,7 @@ def _write_result(run_dir: Path, release_id: str) -> None:
     os.replace(tmp, path)
 
 
-def make(root: Path, camera: str, run_id: str) -> str:
+def make(root: Path, camera: str, run_id: str, label_free_check: bool = False) -> str:
     """The run's release (made now, or the one it made before) and runs/<id>/result.json naming it. Its parent and
     settings are the run's base release, the one stage 2 trained from (R44), whatever is live now."""
     layout = Layout(Path(root), camera)
@@ -206,7 +209,7 @@ def make(root: Path, camera: str, run_id: str) -> str:
         taken = {p.name for p in layout.releases.iterdir()}  # a folder without release.json takes its name too
         made = next_release_id(base.id, datetime.now().strftime("%Y%m%d"), taken)
         weights = run_dir / "train" / "slide.pt"
-        write_release(layout.releases, base, made, weights, run_id, used, gate, run_dir / STAGING_DIR)
+        write_release(layout.releases, base, made, weights, run_id, used, gate, run_dir / STAGING_DIR, label_free_check)
     _write_result(run_dir, made)
     return made
 
@@ -218,8 +221,9 @@ def main(argv: list[str] | None = None) -> None:
     cmd.add_argument("--root", required=True, type=Path, help="the Datagent root")
     cmd.add_argument("--camera", required=True)
     cmd.add_argument("--run", required=True)
+    cmd.add_argument("--label-free-check", action="store_true", help="the release was compared without labels")
     args = parser.parse_args(argv)
-    print(make(args.root, args.camera, args.run))
+    print(make(args.root, args.camera, args.run, args.label_free_check))
 
 
 if __name__ == "__main__":

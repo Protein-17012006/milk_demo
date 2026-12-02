@@ -31,7 +31,7 @@ import threading
 import time
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -39,7 +39,8 @@ from milk import release
 from ops.cycle_result import label_counts
 from ops.cycle_state import Layout, RunState, in_night, load_settings, read_run, write_run
 from training.store_view.harvest import ANALYTICS_BUCKET, AUDITS_TABLE
-from training.store_view.holdout_days import HOLDOUT_DAYS_ENV, ICT
+from training.store_view.holdout_days import HOLDOUT_DAYS_ENV, ICT, read_entries
+from training.store_view.label_free import held_out_day_for, settings_of
 
 PAUSE_EXITS = {3}
 OUTCOME_EXITS = {4: "gate_failed", 5: "data_failed"}
@@ -329,13 +330,16 @@ def _base_names(layout, state, settings):
 
 
 def _labels(layout, state, settings):
-    return [
+    argv = [
         *("training.store_view.auto_label_run", "labels", "--proposals", _r(layout, state, "proposals")),
         *("--frames", str(layout.frames), *_group(layout, settings), "--segments", _all_segments(layout, settings)),
         *("--truth", str(layout.truth), "--rows", _r(layout, state, "rows2.json")),
         *("--missed", _r(layout, state, "missed2.json"), "--review", _r(layout, state, "review.json")),
         *("--class-order", _names(layout, state), "--out", _r(layout, state, "labels")),
     ]
+    if settings.get("mask_ghosts"):  # the switch is off by default
+        argv += ["--mask-ghosts"]
+    return argv
 
 
 def _s2_check(layout, state, settings):
@@ -386,7 +390,7 @@ def _train(layout, state, settings):
 
 
 def _gate(layout, state, settings):
-    return [
+    argv = [
         *("training.store_view.slide_gate", "run"),
         *("--live-release", str(layout.releases / base_release(state) / release.RELEASE_FILE)),
         *("--new-weights", _r(layout, state, "train/slide.pt"), "--env-file", str(layout.worker_env)),
@@ -397,10 +401,19 @@ def _gate(layout, state, settings):
         *("--min-free-gb", str(settings["min_free_gb"])),  # else exit 3: a busy GPU pauses the gate (R64)
         *(*_group(layout, settings), "--out", _r(layout, state, "gate.json")),
     ]
+    label_free = settings_of(settings)
+    if label_free.enabled:  # the gate runs the label-free check whenever it is given the two arguments
+        day = held_out_day_for(read_entries(layout.holdout_file), state.stage2_started_at)
+        argv += ["--gallery", _r(layout, state, "gallery.npz")]
+        argv += ["--label-free", json.dumps({"day": day, **asdict(label_free)})]
+    return argv
 
 
 def _result(layout, state, settings):
-    return ["ops.cycle_result", "make", "--root", str(layout.root), "--camera", layout.camera, "--run", state.id]
+    argv = ["ops.cycle_result", "make", "--root", str(layout.root), "--camera", layout.camera, "--run", state.id]
+    if settings_of(settings).enabled:  # the release says it was compared without labels
+        argv += ["--label-free-check"]
+    return argv
 
 
 STAGE1: list[Step] = [

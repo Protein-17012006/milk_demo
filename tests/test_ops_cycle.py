@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from milk import release
 from ops import cycle, cycle_result
 from ops.cycle_state import Layout, RunState, load_settings, read_run, write_run
 from training.store_view.holdout_days import ICT
+from training.store_view.label_free import settings_of
 
 REPO = Path(__file__).resolve().parents[1]
 CAMERA = "CAM-S01-A"
@@ -1013,3 +1014,86 @@ def test_gallery_check_runs_right_after_the_gallery(tmp_path):
         layout, read_run(layout, RUN_ID), {k: v for k, v in SETTINGS.items() if k != "min_gallery_cans"}
     )
     assert "--min" not in plain
+
+
+DRAWN = [
+    {"day": "2026-11-30", "start": "2026-11-29", "drawn_at": "2026-11-28T22:01:00+07:00"},
+    {"day": "2026-12-03", "start": "2026-12-02", "drawn_at": "2026-12-01T23:05:00+07:00"},  # after stage 2 began
+]
+SWITCHES_ON = {**SETTINGS, "mask_ghosts": True, "label_free": {"enabled": True}}
+
+
+def run_both_stages(layout, settings, steps):
+    layout.holdout_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.holdout_file.write_text(json.dumps(DRAWN), encoding="utf-8")
+    cycle.run_stage(layout, RUN_ID, 1, settings, call=steps, now=at(NIGHT1))
+    cycle.run_stage(layout, RUN_ID, 2, settings, call=steps, now=at(NIGHT2))
+
+
+def test_the_switches_reach_their_steps_only_when_on(tmp_path):
+    off = make_layout(tmp_path / "off")
+    steps = Steps(off)
+    run_both_stages(off, SETTINGS, steps)
+    assert "--mask-ghosts" not in steps.argv("labels")
+    assert not {"--gallery", "--label-free"} & set(flags(steps.argv("gate")))
+    assert "--label-free-check" not in steps.argv("result")
+
+    on = make_layout(tmp_path / "on")
+    steps = Steps(on)
+    run_both_stages(on, SWITCHES_ON, steps)
+    gate = flags(steps.argv("gate"))
+    lf = json.loads(gate["--label-free"])
+    assert lf["day"] == "2026-11-30" and lf["min_read_boxes"] == 100  # the drawn day before stage 2 began; defaults
+    assert lf == {"day": "2026-11-30", **asdict(settings_of(SWITCHES_ON))}
+    assert gate["--gallery"].endswith("gallery.npz") and gate["--gallery"].startswith(str(on.runs / RUN_ID))
+    assert "--mask-ghosts" in steps.argv("labels") and "--label-free-check" in steps.argv("result")
+
+    only_mask = make_layout(tmp_path / "mask")
+    steps = Steps(only_mask)
+    run_both_stages(only_mask, {**SETTINGS, "mask_ghosts": True}, steps)
+    assert "--mask-ghosts" in steps.argv("labels")
+    assert "--gallery" not in flags(steps.argv("gate")) and "--label-free-check" not in steps.argv("result")
+
+
+def test_the_label_free_day_is_null_when_no_day_was_drawn_before_stage_2(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    run_both_stages(layout, SWITCHES_ON, steps)
+    layout.holdout_file.write_text("[]", encoding="utf-8")
+    state = read_run(layout, RUN_ID)
+    assert json.loads(flags(cycle._gate(layout, state, SWITCHES_ON))["--label-free"])["day"] is None
+
+
+def test_every_command_parses_with_the_switches_on(tmp_path, monkeypatch):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    run_both_stages(layout, SWITCHES_ON, steps)
+
+    class Parsed(Exception):
+        pass
+
+    parse = argparse.ArgumentParser.parse_args
+
+    def parsed(self, args=None, namespace=None):
+        raise Parsed(parse(self, args, namespace))
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parsed)
+    seen = {}
+    for name in ("labels", "gate", "result"):
+        module, *rest = steps.argv(name)
+        with pytest.raises(Parsed) as caught:
+            importlib.import_module(module).main(rest)
+        seen[name] = caught.value.args[0]
+    assert seen["labels"].mask_ghosts is True
+    assert seen["gate"].gallery
+    day, parsed_settings = seen["gate"].label_free  # the gate's own parser read the JSON
+    assert day == "2026-11-30" and parsed_settings == settings_of(SWITCHES_ON)
+    assert seen["result"].label_free_check is True
+
+
+def test_camera_config_has_the_new_switches_off():
+    path = REPO / "training/store_view/cameras/CAM-S01-A.json"
+    training = json.loads(path.read_text(encoding="utf-8"))["training"]
+    assert training["mask_ghosts"] is False and training["label_free"]["enabled"] is False
+    assert settings_of(training) == settings_of({})  # the config's numbers are the defaults of the code
+    assert training["label_free"] == asdict(settings_of({}))

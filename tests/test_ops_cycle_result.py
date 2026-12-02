@@ -281,3 +281,34 @@ def test_make_needs_the_base_release(tmp_path):
     with pytest.raises(ValueError, match="no base release"):
         cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
     assert release.release_ids(layout.releases) == [LIVE]
+
+
+def test_a_release_made_with_the_label_free_check_says_so(tmp_path):
+    assert "label_free_check" in cycle_result.TRAINING_FIELDS
+    releases, live = make_live(tmp_path)
+    weights = tmp_path / "slide.pt"
+    weights.write_bytes(b"weights")
+    used = {"AUD-1": "a"}
+    plain = cycle_result.write_release(releases, live, "plain", weights, RUN_ID, used, gate(), tmp_path / "s1")
+    assert "label_free_check" not in json.loads((plain / "release.json").read_text(encoding="utf-8"))
+    checked = cycle_result.write_release(
+        releases, live, "checked", weights, RUN_ID, used, gate(), tmp_path / "s2", label_free_check=True
+    )
+    assert json.loads((checked / "release.json").read_text(encoding="utf-8"))["label_free_check"] is True
+    assert release.load_release(releases, "checked").parent == LIVE
+
+
+def test_make_carries_the_flag_through_the_cli(tmp_path, capsys):
+    layout, run_dir = passed_run(tmp_path)
+    cycle_result.main(
+        ["make", "--root", str(layout.root), "--camera", "CAM-S01-A", "--run", RUN_ID, "--label-free-check"]
+    )
+    new_id = capsys.readouterr().out.strip()
+    raw = json.loads((layout.releases / new_id / "release.json").read_text(encoding="utf-8"))
+    assert raw["label_free_check"] is True and result_of(run_dir) == {"release": new_id}
+
+
+def test_make_without_the_flag_leaves_the_key_out(tmp_path):
+    layout, _ = passed_run(tmp_path)
+    new_id = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
+    assert "label_free_check" not in json.loads((layout.releases / new_id / "release.json").read_text(encoding="utf-8"))
