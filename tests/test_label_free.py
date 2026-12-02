@@ -77,8 +77,49 @@ def test_a_new_version_with_no_agreement_share_counts_as_zero():
     ]
 
 
+def test_rule_5_a_new_version_that_reads_far_fewer_boxes_fails():
+    day = "2026-12-17"
+    live = {**OK, "read": 900}
+    assert rules(live, {**live, "read": 3}, day, S) == [
+        "new version reads fewer Slide boxes: the gallery names 3 on 2026-12-17 vs live 900 (may fall 20%)"
+    ]
+    assert rules(live, {**live, "read": 720}, day, S) == []  # exactly at the limit: passes
+    assert len(rules(live, {**live, "read": 719}, day, S)) == 1
+    assert rules(live, {**live, "read": 1200}, day, S) == []  # reading more is never this rule's matter
+    assert rules(live, None, day, S) == []  # the live version alone, as measured before turning on: never the line
+    assert all("reads fewer" not in line for line in rules({**live, "read_share": 0.1, "far_share": 0.9}, None, day, S))
+    half = LabelFreeSettings(max_read_drop=0.5)
+    assert rules(live, {**live, "read": 450}, day, half) == []
+    assert rules(live, {**live, "read": 449}, day, half) == [
+        "new version reads fewer Slide boxes: the gallery names 449 on 2026-12-17 vs live 900 (may fall 50%)"
+    ]
+
+
+def test_rules_4_and_5_both_speak_rule_4_first():
+    day = "2026-12-17"
+    live = {**OK, "read": 900}
+    assert rules(live, {**live, "read": 3, "agree_share": 0.5}, day, S) == [
+        "new version agrees with the gallery on 50% of Slide boxes on 2026-12-17 vs live 86% (may fall 2 points)",
+        "new version reads fewer Slide boxes: the gallery names 3 on 2026-12-17 vs live 900 (may fall 20%)",
+    ]
+
+
+def test_rule_5_is_not_reached_when_the_live_version_cannot_be_measured():
+    assert rules({**OK, "read": 62}, {**OK, "read": 0}, "2026-12-17", S) == [
+        "cannot measure 2026-12-17: the gallery names 62 Slide boxes of the live version (needs 100)"
+    ]
+
+
+def test_the_module_names_five_rules():
+    import training.store_view.label_free as module
+
+    assert "five rules" in module.__doc__ and "four rules" not in module.__doc__
+    assert "rules 4 and 5" in rules.__doc__
+
+
 def test_settings_default_to_the_specs_starting_thresholds():
-    assert settings_of({}) == LabelFreeSettings(False, 120, 100, 0.70, 0.10, 0.02)
+    assert settings_of({}) == LabelFreeSettings(False, 120, 100, 0.70, 0.10, 0.02, 0.20)
+    assert settings_of({}).max_read_drop == 0.20
     assert settings_of({"label_free": {"enabled": True, "max_far_share": 0.12}}).max_far_share == 0.12
     with pytest.raises(ValueError):
         settings_of({"label_free": {"max_far": 0.12}})

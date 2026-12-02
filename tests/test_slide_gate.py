@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import sys
@@ -9,7 +10,7 @@ import pytest
 
 from milk.cvoutput import Detection
 from training.store_view import slide_gate, slide_train
-from training.store_view.label_free import BoxRead
+from training.store_view.label_free import BoxRead, LabelFreeSettings
 from training.store_view.labels import to_yolo
 from training.store_view.slide_gallery import Gallery
 from training.store_view.slide_gate import (
@@ -854,8 +855,8 @@ def test_the_label_free_frames_reuse_the_gates_detections(layout, fake_reads):
 
 
 def test_the_label_free_check_takes_every_field_of_its_settings(layout, fake_reads):
-    every = {"enabled": True, "frames": 2, "min_read_boxes": 1, "min_read_share": 0.7, "max_far_share": 0.1}
-    main(layout.argv + lf("2026-12-01", max_agree_drop=0.02, **every))
+    every = {**dataclasses.asdict(LabelFreeSettings()), "enabled": True, "frames": 2, "min_read_boxes": 1}
+    main(layout.argv + lf("2026-12-01", **every))
     assert json.loads(layout.out.read_text())["label_free"]["frames"] == 2  # at most `frames` frames, evenly spread
 
 

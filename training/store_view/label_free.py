@@ -1,4 +1,4 @@
-"""The label-free check: four numbers read from the colour gallery and four rules over them (spec 5.6).
+"""The label-free check: four numbers read from the colour gallery and five rules over them (spec 5.6).
 
 Standard library only: the gate, the stage process and milk-ops (a virtualenv with boto3 and nothing else) all import
 it. It does arithmetic and wording; reading the pictures is done elsewhere.
@@ -36,6 +36,7 @@ class LabelFreeSettings:
     min_read_share: float = 0.70
     max_far_share: float = 0.10
     max_agree_drop: float = 0.02
+    max_read_drop: float = 0.20
 
 
 def settings_of(settings: dict) -> LabelFreeSettings:
@@ -75,7 +76,9 @@ def _pct(x: float | None) -> str:
 
 
 def rules(live: dict, new: dict | None, where: str, s: LabelFreeSettings) -> list[str]:
-    """The failure lines of the live release's numbers (rules 1-3) and, when `new` is given, of the new one (rule 4)."""
+    """The failure lines of the live release's numbers (rules 1-3) and, when `new` is given, of the new one
+    (rules 4 and 5: it may not agree with the gallery much less, nor have far fewer boxes named by it, than the live
+    one). Rules 2-5 speak only once rule 1 holds: too few boxes of the live release named means nothing is judged."""
     if live["read"] < s.min_read_boxes:
         return [
             f"cannot measure {where}: the gallery names {live['read']} Slide boxes of the live version "
@@ -96,6 +99,11 @@ def rules(live: dict, new: dict | None, where: str, s: LabelFreeSettings) -> lis
         lines.append(
             f"new version agrees with the gallery on {_pct(new['agree_share'])} of Slide boxes on {where} "
             f"vs live {_pct(live['agree_share'])} (may fall {100 * s.max_agree_drop:.0f} points)"
+        )
+    if new is not None and new["read"] < live["read"] * (1 - s.max_read_drop) - EPS:
+        lines.append(
+            f"new version reads fewer Slide boxes: the gallery names {new['read']} on {where} vs live {live['read']} "
+            f"(may fall {100 * s.max_read_drop:.0f}%)"
         )
     return lines
 
