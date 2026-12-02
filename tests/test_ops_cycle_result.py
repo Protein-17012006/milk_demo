@@ -298,8 +298,28 @@ def test_a_release_made_with_the_label_free_check_says_so(tmp_path):
     assert release.load_release(releases, "checked").parent == LIVE
 
 
+def make_with_gate(tmp_path, gate_extra, asked):
+    layout, run_dir = passed_run(tmp_path)
+    (run_dir / "gate.json").write_text(json.dumps({**gate(), **gate_extra}), encoding="utf-8")
+    new_id = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID, label_free_check=asked)
+    return json.loads((layout.releases / new_id / "release.json").read_text(encoding="utf-8"))
+
+
+def test_make_carries_the_flag_when_asked_and_the_gate_ran_the_check(tmp_path):
+    assert make_with_gate(tmp_path, {"label_free": {"day": "2026-11-30"}}, True)["label_free_check"] is True
+
+
+def test_make_leaves_the_flag_out_when_the_gate_did_not_run_the_check(tmp_path):
+    assert "label_free_check" not in make_with_gate(tmp_path, {}, True)  # switch turned on after the gate ran
+
+
+def test_make_leaves_the_flag_out_when_not_asked(tmp_path):
+    assert "label_free_check" not in make_with_gate(tmp_path, {"label_free": {"day": "2026-11-30"}}, False)
+
+
 def test_make_carries_the_flag_through_the_cli(tmp_path, capsys):
     layout, run_dir = passed_run(tmp_path)
+    (run_dir / "gate.json").write_text(json.dumps({**gate(), "label_free": {"day": "d"}}), encoding="utf-8")
     cycle_result.main(
         ["make", "--root", str(layout.root), "--camera", "CAM-S01-A", "--run", RUN_ID, "--label-free-check"]
     )

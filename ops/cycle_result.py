@@ -209,7 +209,10 @@ def make(root: Path, camera: str, run_id: str, label_free_check: bool = False) -
         taken = {p.name for p in layout.releases.iterdir()}  # a folder without release.json takes its name too
         made = next_release_id(base.id, datetime.now().strftime("%Y%m%d"), taken)
         weights = run_dir / "train" / "slide.pt"
-        write_release(layout.releases, base, made, weights, run_id, used, gate, run_dir / STAGING_DIR, label_free_check)
+        # the gate's own record decides: it holds a label_free block only when it ran the check, and the switch may
+        # have been turned on after the gate ran
+        checked = label_free_check and "label_free" in gate
+        write_release(layout.releases, base, made, weights, run_id, used, gate, run_dir / STAGING_DIR, checked)
     _write_result(run_dir, made)
     return made
 
