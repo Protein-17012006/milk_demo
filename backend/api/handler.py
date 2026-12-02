@@ -26,6 +26,7 @@ import compare
 import keep
 import label_agreement
 import label_checks
+import label_home
 import model_versions
 import shelf
 from audit_scoring import (
@@ -2122,6 +2123,53 @@ def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str
     return _json_response(200, out, event)
 
 
+LABEL_HOME_DAYS = label_home.DAYS
+
+
+def _handle_label_home(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """GET /label/home: the opening page's worklist of one camera (`camera_id`, else the first one with an audit) and
+    what the user's answers did in the last days. Keeping is off: a review or comparison frame asks the boxes its
+    studio view asks, every other pending frame asks all its boxes."""
+    audits = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if _in_my_queue(a, user)]
+    cameras = sorted({a["camera_id"] for a in audits if a.get("camera_id")})
+    camera_id = (event.get("queryStringParameters") or {}).get("camera_id") or (cameras[0] if cameras else None)
+    mine = [a for a in audits if a.get("camera_id") == camera_id] if camera_id else []
+    state = {}
+    if camera_id:
+        key = {"camera_id": camera_id, "version_id": model_versions.STATE_ID}
+        state = from_dynamodb(ddb.Table(MODEL_VERSIONS_TABLE).get_item(Key=key).get("Item")) or {}
+    training = state.get("training") or {}
+    raw = {a["audit_id"]: a for a in mine}
+    look = None
+
+    def asks_of(frame: dict[str, Any]) -> int:
+        nonlocal look
+        if look is None:
+            look = _look_alikes(_scan_all(ddb.Table(SKU_MASTER_TABLE)))
+        item = raw[frame["audit_id"]]
+        boxes, _ = _studio_boxes(item, _audit_view(item, look))
+        return sum(1 for b in boxes if b["state"] == "ask")
+
+    def estimate(day_frames: list[dict[str, Any]]) -> dict[str, Any]:  # every box of a pending frame is an ask
+        boxes = sum(len(f["ai_boxes"]) for f in day_frames)
+        return {"boxes": boxes, "kept": 0, "closed": 0, "asks": boxes, "about": False}
+
+    frames = []
+    for a in mine:
+        whole = _whole_audit(a)
+        whole["checks_json"] = a.get("checks_json")
+        frames.append(whole)
+    since = (datetime.now(ICT) - timedelta(days=LABEL_HOME_DAYS)).isoformat(timespec="seconds")
+    body = {
+        "camera_id": camera_id,
+        "cameras": cameras,
+        "keeping": False,
+        "jobs": label_home.jobs(frames, training, estimate, asks_of, user["email"]),
+        "did": label_home.did(frames, user["email"], training, since),
+    }
+    return _json_response(200, body, event)
+
+
 _KEY_FIELDS = ("answer_key", "answer_key_by", "answer_key_at", "key_verdicts_json", "key_missed_json")
 
 
@@ -2569,7 +2617,9 @@ def _route_model(method: str, route_path: str, event: dict[str, Any], user: dict
 
 
 def _route_label(method: str, route_path: str, event: dict[str, Any], user: dict[str, Any], s3, ddb):
-    parts = route_path.strip("/").split("/")  # label, frames, <id>
+    parts = route_path.strip("/").split("/")  # label, frames, <id> | label, home
+    if parts == ["label", "home"] and method == "GET":
+        return _handle_label_home(event, user, ddb)
     if len(parts) == 3 and parts[:2] == ["label", "frames"]:
         if method == "GET":
             return _handle_label_frame_get(parts[2], event, user, s3, ddb)
