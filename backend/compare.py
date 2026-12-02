@@ -21,7 +21,7 @@ from typing import Any
 from model_health import capture_boxes
 
 SAME_PLACE = 0.5  # two boxes are one object when they share this much of the smaller one (as MILK_LONG_TH_OVERLAP)
-PRIVATE_KEYS = ("src", "live_sku", "cand_sku")
+PRIVATE_KEYS = ("src", "live_sku", "cand_sku", "look")
 CMP_PER_DAY = 8  # comparison frames per camera per day, at most
 
 
@@ -73,6 +73,7 @@ def _merged(live: dict | None, cand: dict | None) -> dict:
         "src": "both" if live is not None and cand is not None else ("live" if live is not None else "cand"),
         "live_sku": live.get("sku_id") if live is not None else None,
         "cand_sku": cand.get("sku_id") if cand is not None else None,
+        **({"look": shown["look"]} if shown.get("look") else {}),  # the live release's when both drew the box
     }
 
 
@@ -82,7 +83,7 @@ def differs(boxes: list[dict]) -> bool:
 
 
 def public_boxes(boxes: list[dict]) -> list[dict]:
-    """The boxes as the browser may have them: without who drew them."""
+    """The boxes as the browser may have them: without who drew them and without their look."""
     return [{k: v for k, v in b.items() if k not in PRIVATE_KEYS} for b in boxes]
 
 

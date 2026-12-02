@@ -38,7 +38,8 @@ def _label(row: dict) -> str | None:
 
 
 def capture_boxes(item: dict) -> list[dict]:
-    """Every box of one capture as {box_id, sku_id (model label or None), conf, box}, box_id from 1."""
+    """Every box of one capture as {box_id, sku_id (model label or None), conf, box}, box_id from 1. A box whose
+    detection carries a look (base64 colour vector, server side only) has it as "look"; otherwise there is no key."""
     detections = _json_list(item.get("detections_json"))
     if detections:
         return [
@@ -47,6 +48,7 @@ def capture_boxes(item: dict) -> list[dict]:
                 "sku_id": d.get("sku_id"),
                 "conf": float(d.get("conf", 0.0)),
                 "box": [int(v) for v in d["box"]],
+                **({"look": d["look"]} if d.get("look") else {}),
             }
             for i, d in enumerate(detections, start=1)
         ]

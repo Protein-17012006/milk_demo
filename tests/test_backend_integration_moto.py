@@ -238,6 +238,65 @@ def test_capture_keeps_model_version_and_boxes(monkeypatch: pytest.MonkeyPatch):
     assert old["model_version"] == "unknown" and "detections_json" not in old
 
 
+LOOK_A = "A" * 192  # a look as the worker sends it: 144 bytes as base64
+LOOK_B = "B" * 192
+
+
+@mock_aws
+def test_a_look_goes_from_the_capture_to_the_frame_and_never_to_the_browser(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    dets = [
+        {"sku_id": "hot160", "conf": 0.9, "box": [10, 20, 50, 80], "look": LOOK_A},
+        {"sku_id": "hot160", "conf": 0.8, "box": [70, 20, 50, 80]},
+    ]
+    _ingest(ingest, "CAM-S01-A", "130000", [("hot160", 1)])
+    _ingest(ingest, "CAM-S01-A", "140700", [("hot160", 2)], detections=dets, with_frame=True)
+    _ingest(ingest, "CAM-S01-A", "141200", [("hot160", 2)], detections=dets, with_frame=True)
+    capture = _table("test-captures").get_item(Key={"camera_id": "CAM-S01-A", "capture_id": "CAP-S01-20261121-140700"})[
+        "Item"
+    ]
+    assert json.loads(capture["detections_json"]) == dets
+    ingest.lambda_handler({"action": "sample_audits", "hour": "20261121-14"})
+    assert set(_audits()) == {AUDIT_14, TRN_14}
+    for frame in _audits().values():
+        stored = json.loads(frame["ai_boxes_json"])
+        assert stored[0]["look"] == LOOK_A and "look" not in stored[1]
+    for audit_id in (AUDIT_14, TRN_14):
+        status, detail = _call(api, "GET", f"/v1/model/audits/{audit_id}")
+        assert status == 200 and len(detail["ai_boxes"]) == 2
+        assert all("look" not in b for b in detail["ai_boxes"])
+        assert LOOK_A not in json.dumps(detail) and '"look"' not in json.dumps(detail)
+    body = {
+        "verdicts": [
+            {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160"},
+            {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},
+        ],
+        "missed": [],
+    }
+    status, saved = _call(api, "PUT", f"/v1/model/audits/{AUDIT_14}", body={**body, "misses_checked": True})
+    assert status == 200 and LOOK_A not in json.dumps(saved) and '"look"' not in json.dumps(saved)
+    skipped = _call(api, "POST", f"/v1/model/audits/{TRN_14}/skip", body={"reason": "blocked"})[1]
+    assert LOOK_A not in json.dumps(skipped) and '"look"' not in json.dumps(skipped)
+
+
+@mock_aws
+def test_looks_in_the_detections_change_nothing_in_the_cv_output_export(monkeypatch):
+    api, _ = _backend(monkeypatch)
+    cap = _put_capture("2026-11-24", "10:00:00", 2)
+    plain = _export(api)["body"]
+    dets = [{"sku_id": "hot160", "conf": 0.9, "box": [1, 2, 3, 4], "look": LOOK_B}]
+    _table("test-captures").update_item(
+        Key={"camera_id": "CAM-S01-A", "capture_id": cap},
+        UpdateExpression="SET detections_json = :d",
+        ExpressionAttributeValues={":d": json.dumps(dets)},
+    )
+    with_looks = _export(api)["body"]
+    assert with_looks == plain
+    lines = with_looks.lstrip("﻿").splitlines()
+    assert lines[0].split(",") == common.CV_OUTPUT_COLUMNS and len(lines) == 2
+    assert LOOK_B not in with_looks
+
+
 @mock_aws
 def test_hourly_sampling_picks_one_frame_and_copies_it(monkeypatch: pytest.MonkeyPatch):
     _, ingest = _backend(monkeypatch)

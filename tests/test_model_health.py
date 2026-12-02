@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -52,3 +53,16 @@ def test_hour_stats():
 
 def test_an_hour_without_captures():
     assert hour_stats([]) == {"captures": 0}
+
+
+def test_a_box_keeps_the_look_of_its_detection():
+    item = {
+        "detections_json": json.dumps(
+            [
+                {"sku_id": "hot160", "conf": 0.9, "box": [1, 2, 3, 4], "look": "QUJD"},
+                {"sku_id": None, "conf": 0.2, "box": [5, 6, 7, 8]},
+            ]
+        )
+    }
+    boxes = capture_boxes(item)
+    assert boxes[0]["look"] == "QUJD" and "look" not in boxes[1]

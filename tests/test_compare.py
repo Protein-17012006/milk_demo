@@ -382,3 +382,12 @@ def test_a_flavour_not_visible_is_evidence_for_the_frame_and_no_product_row():
     t = compare.tally([audit], "v2")
     assert (t["frames"], t["days"], t["per_sku"]) == (1, 1, {})
     json.dumps(t)  # no None key
+
+
+def test_a_merged_box_keeps_a_look_and_the_public_boxes_have_none():
+    live = [{"box_id": 1, "sku_id": "hot160", "conf": 0.9, "box": [10, 10, 40, 60], "look": "TElWRQ=="}]
+    cand = [{"box_id": 1, "sku_id": "cheese145", "conf": 0.8, "box": [11, 10, 40, 60], "look": "Q0FORA=="}]
+    merged = compare.merge_boxes(live, cand)
+    assert merged[0]["look"] == "TElWRQ=="  # the live release's when both drew the box
+    assert compare.merge_boxes([], cand)[0]["look"] == "Q0FORA=="
+    assert all("look" not in b for b in compare.public_boxes(merged))
