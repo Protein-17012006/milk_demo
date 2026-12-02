@@ -23,6 +23,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -36,9 +37,11 @@ from ops.audit_facts import Facts, scan_audits
 from ops.audit_facts import facts as read_facts
 from ops.cycle_result import TRAINING_FIELDS, stopped_row
 from ops.cycle_state import Layout, RunState, list_runs, load_settings, read_run, write_run
-from ops.decide import cycle_steps, labels_after, next_steps, night_rate
+from ops.decide import DEFAULT_PARALLEL_DAYS, LABEL_FREE_COUNTS, cycle_steps, labels_after, next_steps, night_rate
+from ops.decide import _needs_label_free as needs_label_free
 from training.store_view.clean_labels import group_classes, look_alikes_of
 from training.store_view.holdout_days import draw_day, read_days, read_entries
+from training.store_view.label_free import harvested_until, settings_of
 
 log = logging.getLogger("ops.runner")
 ICT = timezone(timedelta(hours=7))
@@ -46,6 +49,11 @@ NIGHT_EVERY_S = 30 * 60  # the night rule reads many capture rows: twice an hour
 RECONCILE_EVERY_S = 5 * 60  # a restart asked only because the worker runs something else: not more often
 NightReader = Callable[[str, str | None], list[dict]]
 Launch = Callable[[list[str], Path], None]
+CapturesReader = Callable[[str, str | None], list[dict]]
+Compute = Callable[[list[str], Path, float], int]
+LABEL_FREE_DIR = "label_free"  # in the camera's training folder: <version>.json is the comparison's result
+COMPARE_TIMEOUT_S = 20 * 60
+COMPARE_RETRY_S = 60 * 60  # a comparison that wrote no result is not started again sooner than this
 RUNNING = ("stage1_running", "stage2_running")
 FINISHED = ("done", "failed")
 LASTING_ERRORS = ("ResourceNotFoundException", "ValidationException")  # mark_fed_back says them once (R60)
@@ -83,6 +91,8 @@ class Runner:
         corrections_table=None,
         launch: Launch | None = None,
         now: Callable[[], datetime] | None = None,
+        captures_reader: CapturesReader | None = None,
+        compute: Compute | None = None,
     ) -> None:
         self.root = Path(root)
         self.camera_id = camera_id
@@ -108,6 +118,10 @@ class Runner:
         self._facts_at: float | None = None
         self._audit_rows: list[dict] | None = None
         self._skipped_seen = 0
+        # the label-free comparison of a loop-made parallel release (spec 5.7)
+        self._captures_reader = captures_reader
+        self._compute: Compute = compute or run_child
+        self._compare_tried_at: dict[str, float] = {}
 
     # --- reading ------------------------------------------------------------------------------------------------
 
@@ -154,6 +168,7 @@ class Runner:
             return []
         rows = self._rows()
         state = {k: v for k, v in rows.pop(STATE_ID, {}).items() if k not in ("camera_id", "version_id")}
+        label_free, harvested = self._label_free_facts(rows.get(state.get("candidate") or ""))
         steps = next_steps(
             pointer,
             state,
@@ -163,6 +178,8 @@ class Runner:
             self._night(state, rows),
             now=datetime.now(ICT),
             worker_started=release.read_worker_status(self.root),
+            label_free=label_free,
+            harvested_until=harvested,
         )
         done: list[tuple] = []
         door_failed = False
@@ -174,17 +191,47 @@ class Runner:
                     continue
                 self._reconciled_at = self._clock()
             try:
-                getattr(self, "_do_" + step[0])(*step[1:])
+                outcome = getattr(self, "_do_" + step[0])(*step[1:])
             except Exception:  # noqa: BLE001 - the next turn reads the state again and goes on
                 log.exception("step %s failed", step)
                 door_failed = True
                 break
+            if outcome is False:  # asked for again every turn, and not due yet: no work, so the slow loop may go on
+                continue
             log.info("done: %s", step)
             done.append(step)
         if self._layout is not None and not done and not door_failed:
             done.extend(self._cycle_turn(state, rows))  # what the door just did changes what it read: next turn
         self._heartbeat()
         return done
+
+    def _result_path(self, version: str) -> Path:
+        return self._layout.training / LABEL_FREE_DIR / f"{version}.json"
+
+    def _read_result(self, version: str) -> dict | None:
+        """The comparison's result file of `version`; None when it is not there, not readable, or another version's."""
+        try:
+            result = json.loads(self._result_path(version).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(result, dict) or result.get("version") not in (None, version):
+            return None
+        return result
+
+    def _label_free_facts(self, row: dict | None) -> tuple[dict | None, str | None]:
+        """What next_steps needs about the comparison of the running candidate: its result file and the last day the
+        frames were harvested. Only read when the candidate is waiting for the comparison. The manifest is appended by
+        another task while this one runs, so a half-written last row is no day for this turn (R12): this fact must
+        never keep the door's own steps from running."""
+        if self._layout is None or not needs_label_free(row):
+            return None, None
+        version = (row or {}).get("version_id") or ""
+        try:
+            harvested = harvested_until(self._layout.frames)
+        except (ValueError, KeyError, OSError) as exc:  # JSONDecodeError and a bad timestamp are ValueErrors
+            log.warning("harvest day not read this turn: %s: %s", type(exc).__name__, exc)
+            harvested = None
+        return self._read_result(version), harvested
 
     def _heartbeat(self) -> None:
         try:
@@ -586,6 +633,82 @@ class Runner:
     def _do_sync_training(self, summary: dict) -> None:
         self._set(STATE_ID, {"training": summary}, must_exist=True)
 
+    # --- the label-free comparison of a loop-made parallel release (spec 5.7) --------------------------------------
+
+    def _do_label_free_compare(self, version: str) -> bool | None:
+        """Reads the candidate's captures and runs the comparison with the live release as a child process of the
+        label venv (it needs numpy and cv2). The child writes <training>/label_free/<version>.json whole or not at all.
+        Returns False when it did nothing: a result is already there, or the last try was less than COMPARE_RETRY_S ago
+        (the child that wrote nothing is tried again later, not on every turn)."""
+        if self._read_result(version) is not None:
+            return False
+        if self._clock() - self._compare_tried_at.get(version, float("-inf")) < COMPARE_RETRY_S:
+            return False
+        self._compare_tried_at[version] = self._clock()
+        layout = self._layout
+        row = _plain(self.table.get_item(Key=self._key(version)).get("Item") or {})
+        if not row.get("training_run") or not row.get("parallel_started_at"):
+            raise RuntimeError(f"{version}: the row names no training_run or no parallel_started_at to compare from")
+        if self._captures_reader is None:
+            raise RuntimeError("no captures reader: the comparison has nothing to read")
+        settings = load_settings(layout)
+        started_at = row["parallel_started_at"]
+        days = int((row.get("criteria") or {}).get("min_days", DEFAULT_PARALLEL_DAYS))
+        out = self._result_path(version)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        captures = out.with_name(f"{version}.captures.json")
+        tmp = captures.with_name(captures.name + ".tmp")
+        tmp.write_text(json.dumps(self._captures_reader(version, started_at)), encoding="utf-8")
+        os.replace(tmp, captures)
+        argv = [str(layout.python("label")), "-m", "training.store_view.label_free_run", "parallel"]
+        argv += ["--captures", str(captures), "--frames", str(layout.frames)]
+        argv += ["--gallery", str(layout.runs / row["training_run"] / "gallery.npz")]
+        argv += ["--config", str(layout.camera_config), "--group", settings.get("group", "slide")]
+        argv += ["--candidate", version, "--started-at", started_at, "--days", str(days)]
+        argv += ["--settings", json.dumps({"label_free": asdict(settings_of(settings))}), "--out", str(out)]
+        code = self._compute(argv, layout.repo, COMPARE_TIMEOUT_S)
+        if code != 0:
+            log.warning(
+                "label-free comparison of %s exited with %s; tried again in %d min",
+                version,
+                code,
+                COMPARE_RETRY_S // 60,
+            )
+        return None
+
+    def _do_label_free_pass(self, version: str, result: dict) -> None:
+        """Writes that the comparison passed and opens put-live: the counts of the criteria that wait for days, frames
+        and differing boxes become 0, the criteria as they were are kept beside. One conditional write, which a second
+        call does not apply (next_steps asks for it again until the row has `label_free`)."""
+        row = _plain(self.table.get_item(Key=self._key(version)).get("Item") or {})
+        if not row:
+            return
+        before = row.get("criteria") or release.DEFAULT_CRITERIA.get(row.get("kind"), {})
+        criteria = {**before, **dict.fromkeys(LABEL_FREE_COUNTS, 0)}
+        label_free = {
+            "passed": True,
+            "at": self._now(),
+            "where": result.get("where"),
+            "frames": result.get("frames"),
+            "live": result.get("live"),
+            "new": result.get("new"),
+        }
+        try:
+            self.table.update_item(
+                Key=self._key(version),
+                UpdateExpression="SET #c = :c, #b = :b, #l = :l",
+                ConditionExpression="attribute_exists(version_id) AND attribute_not_exists(#l)",
+                ExpressionAttributeNames={"#c": "criteria", "#b": "criteria_before_label_free", "#l": "label_free"},
+                ExpressionAttributeValues={
+                    ":c": _for_table(criteria),
+                    ":b": _for_table(before),
+                    ":l": _for_table(label_free),
+                },
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+
 
 def launch_detached(argv: list[str], cwd: Path) -> None:
     """Starts a stage of the slow loop and returns at once: its own process group, no console, at idle priority, so it
@@ -615,6 +738,24 @@ def launch_detached(argv: list[str], cwd: Path) -> None:
             return
 
 
+def run_child(argv: list[str], cwd: Path, timeout_s: float) -> int:
+    """Runs a child to its end at idle priority, so it never slows the counting worker. Its output goes to
+    <out>.log beside the file named by --out. A child that outlasts `timeout_s` is killed and counts as -1."""
+    out = Path(argv[argv.index("--out") + 1])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
+    with open(out.with_name(out.name + ".log"), "ab") as log_file:
+        proc = subprocess.Popen(
+            argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, creationflags=flags
+        )
+        try:
+            return proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            return -1
+
+
 def restart_worker_task() -> None:
     """Stops and starts the scheduled task that keeps the counting worker running."""
     command = "Stop-ScheduledTask -TaskName milk-worker; Start-ScheduledTask -TaskName milk-worker"
@@ -633,6 +774,30 @@ def night_reader_for(captures_table, camera_id: str, store_code: str) -> NightRe
             "KeyConditionExpression": Key("camera_id").eq(camera_id) & Key("capture_id").between(low, high),
             "FilterExpression": Attr("candidate_version").eq(version) & Attr("display_visible").eq(False),
             "ProjectionExpression": "display_visible, candidate_version, candidate_detections_json, detections_json",
+        }
+        resp = captures_table.query(**kwargs)
+        items = resp.get("Items", [])
+        while "LastEvaluatedKey" in resp:
+            resp = captures_table.query(ExclusiveStartKey=resp["LastEvaluatedKey"], **kwargs)
+            items.extend(resp.get("Items", []))
+        return [_plain(item) for item in items]
+
+    return read
+
+
+def captures_reader_for(captures_table, camera_id: str, store_code: str) -> CapturesReader:
+    """Reads, from the backend's captures table, every capture of this camera that a candidate has read since the day
+    its parallel run started (capture ids are CAP-<store code>-<YYYYMMDD>-<HHMMSS>), with the live release's boxes
+    and the candidate's: what the label-free comparison reads."""
+
+    def read(version: str, since: str | None) -> list[dict]:
+        day = (since or "")[:10].replace("-", "")
+        low, high = f"CAP-{store_code}-{day}", f"CAP-{store_code}-~"
+        kwargs = {
+            "KeyConditionExpression": Key("camera_id").eq(camera_id) & Key("capture_id").between(low, high),
+            "FilterExpression": Attr("candidate_version").eq(version),
+            "ProjectionExpression": "capture_id, capture_timestamp, display_visible, detections_json, "
+            "candidate_version, candidate_detections_json",
         }
         resp = captures_table.query(**kwargs)
         items = resp.get("Items", [])
@@ -678,6 +843,7 @@ def main(argv: list[str] | None = None) -> None:
         dynamodb.Table(f"milk-backend-{args.env}-model-versions"),
         restart=restart_worker_task,
         night_reader=night_reader_for(captures, args.camera, args.store_code),
+        captures_reader=captures_reader_for(captures, args.camera, args.store_code),
         layout=Layout(args.root, args.camera),
         audits_reader=lambda: scan_audits(audits, args.camera),
         corrections_table=dynamodb.Table(args.corrections_table),
