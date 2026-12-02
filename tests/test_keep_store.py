@@ -723,3 +723,196 @@ def test_the_next_frame_is_the_first_pending_hourly_one_after(table):
     assert keep_store.next_waiting(frames, following) == _id("TRN", "08:10")
     assert keep_store.next_waiting(frames, _id("TRN", "08:10")) is None
     assert keep_store.next_waiting(frames, "AUD-NOPE") is None
+
+
+# --- A corrected source answer moves what was kept from it (Task 17) --------------------------------------------------
+
+
+def _but(item, *names):
+    return {k: v for k, v in item.items() if k not in names}
+
+
+def _compact(value):
+    return json.dumps(value, separators=(",", ":"))
+
+
+def test_a_corrected_answer_reaches_the_frames_that_kept_it_and_no_other_verdict(table):
+    person = _done(table, _id("TRN", "06:20"), "06:20", missed=[MARK])  # box 1 original145, box 2 hot160
+    kept = [put(table, _id("AUD", "06:40"), "06:40"), put(table, _id("TRN", "07:10"), "07:10")]
+    assert _walk(table) == kept
+    # a frame a person labelled later with answers of their own at the same places: nothing in it was kept
+    own = _done(table, _id("AUD", "07:40"), "07:40", verdicts=[{"box_id": 1, "verdict": "correct"}, PERSON[1]])
+    # the person corrects box 1 of 06:20: original145 -> cheese145
+    _person_saves(table, person, [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "cheese145"}, PERSON[1]])
+    rows = {audit_id: row(table, audit_id) for audit_id in (person, *kept, own)}
+    frames = _frames(table)
+    assert keep_store.rederive(table, frames, f"{person}#1", "cheese145", NONE) == kept
+    for audit_id in kept:
+        after = row(table, audit_id)
+        one, two = json.loads(after["verdicts_json"])
+        old_two = json.loads(rows[audit_id]["verdicts_json"])[1]
+        assert one == {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "cheese145", "kept_from": f"{person}#1"}
+        # the other verdict is the very text it was, and nothing else of the row moved: still the system's, at the
+        # same time, with the same marks
+        assert two == old_two == {"box_id": 2, "verdict": "correct", "kept_from": f"{person}#2"}
+        assert _compact(two) in after["verdicts_json"] and _compact(two) in rows[audit_id]["verdicts_json"]
+        assert _but(after, "verdicts_json") == _but(rows[audit_id], "verdicts_json")
+        assert (after["labeled_by"], after["keep_closed"]) == (keep.KEPT_BY, True)
+        # the caller's list follows the table
+        mine = _in(frames, audit_id)
+        assert mine["verdicts"] == [one, two] and mine["verdicts_json"] == after["verdicts_json"]
+    for audit_id in (person, own):  # the source's own frame and a person's answers are not touched
+        assert row(table, audit_id) == rows[audit_id]
+    # done once, it is done: a second call changes nothing
+    assert keep_store.rederive(table, frames, f"{person}#1", "cheese145", NONE) == []
+    assert keep_store.rederive(table, _frames(table), f"{person}#1", "cheese145", NONE) == []
+
+
+def test_a_kept_answer_becomes_right_or_wrong_for_the_box_it_sits_on(table):
+    # at 06:40 the model named the can at box 1's place original145: the person's "hot160" sits there as Wrong SKU
+    renamed = [_box(1, P1, A, "original145"), _box(2, P2, B)]
+    blind_right = {"box_id": 1, "verdict": "correct", "blind": True}  # picked without seeing the name
+    cant_tell = {"box_id": 2, "verdict": "out_of_scope"}
+    for camera, look, blind in (("CAM-S01-A", NONE, {}), ("CAM-S01-B", SLIDE, {"blind": True})):
+        source = _done(table, _id("TRN", "06:20", camera), "06:20", camera=camera, verdicts=[blind_right, cant_tell])
+        later = put(table, _id("AUD", "06:40", camera), "06:40", renamed, camera=camera)
+        assert _walk(table, look, camera) == [later]
+        wrong = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "hot160", **blind, "kept_from": f"{source}#1"}
+        assert _verdicts(table, later)[0] == wrong
+        # the person corrects 06:20's box 1 to original145: on a box named original145 that is Right
+        corrected = {**blind_right, "verdict": "wrong_sku", "true_sku_id": "original145"}
+        _person_saves(table, source, [corrected, cant_tell])
+        assert keep_store.rederive(table, _frames(table, camera), f"{source}#1", "original145", look) == [later]
+        right = _verdicts(table, later)[0]
+        assert right == {"box_id": 1, "verdict": "correct", **blind, "kept_from": f"{source}#1"}
+        assert keep.answer_of(renamed[0], right) == "original145"
+
+
+def test_a_still_there_mark_follows_a_corrected_product_and_is_left_alone_otherwise(table):
+    person = _done(table, _id("TRN", "06:20"), "06:20")  # box 1 original145, box 2 hot160
+    one = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": f"{person}#1"}
+    two = {"box_id": 2, "verdict": "correct", "kept_from": f"{person}#2"}
+    still = {"sku_id": "hot160", "x": 320, "y": 130, "kept_from": f"{person}#2"}  # box 2's spot, answered still there
+    copied = {"sku_id": "hot160", "x": 900, "y": 50, "kept_from": person}  # a mark kept from the frame
+    mine = {"sku_id": "cheese145", "x": 700, "y": 50}  # a person's own
+    closed = {"status": "done", "labeled_by": keep.KEPT_BY, "keep_closed": True, "label_rule": RULE}
+    gone = put(table, _id("AUD", "06:40"), "06:40", [_box(1, P1, A)], [one], missed=[still, copied, mine], **closed)
+    back = put(table, _id("TRN", "07:10"), "07:10", TWO, [one, two], **closed)
+    frames = _frames(table)
+    assert keep_store.rederive(table, frames, f"{person}#2", "cheese145", NONE) == [gone, back]
+    assert _verdicts(table, gone) == [one]
+    assert json.loads(row(table, gone)["missed_json"]) == [{**still, "sku_id": "cheese145"}, copied, mine]
+    assert _in(frames, gone)["missed"] == [{**still, "sku_id": "cheese145"}, copied, mine]
+    assert _verdicts(table, back) == [one, {**two, "verdict": "wrong_sku", "true_sku_id": "cheese145"}]
+    # corrected again, to "not ours": the kept verdict follows; a mark says a product is there, so it stays as it is
+    before = row(table, gone)
+    assert keep_store.rederive(table, frames, f"{person}#2", keep.NOT_OURS, NONE) == [back]
+    assert row(table, gone) == before
+    assert _verdicts(table, back) == [one, {"box_id": 2, "verdict": "not_product", "kept_from": f"{person}#2"}]
+
+
+class _Underneath:
+    """The table, where somebody else adds a mark to the row `audit_id` just before each of the first `times` writes
+    made to that row through this wrapper (so each of those writes finds the row changed since it was read)."""
+
+    def __init__(self, table, audit_id, times):
+        self.table, self.audit_id, self.left, self.marks = table, audit_id, times, []
+
+    def __getattr__(self, name):
+        return getattr(self.table, name)
+
+    def update_item(self, **kwargs):
+        if kwargs["Key"]["audit_id"] == self.audit_id and self.left:
+            self.left -= 1
+            self.marks.append({"sku_id": "cheese145", "x": 600 + 10 * len(self.marks), "y": 50})
+            self.table.update_item(
+                Key=kwargs["Key"],
+                UpdateExpression="SET missed_json = :m",
+                ExpressionAttributeValues={":m": json.dumps(self.marks)},
+            )
+        return self.table.update_item(**kwargs)
+
+
+def _kept_twice(table):
+    """06:20 a person's frame; 06:40 and 07:10 closed by the system with its answers kept. (source of box 1, closed)."""
+    person = _done(table, _id("TRN", "06:20"), "06:20")
+    kept = [put(table, _id("AUD", "06:40"), "06:40"), put(table, _id("TRN", "07:10"), "07:10")]
+    assert _walk(table) == kept
+    _person_saves(table, person, [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "cheese145"}, PERSON[1]])
+    return f"{person}#1", kept
+
+
+def test_rederive_retries_once_when_a_row_changed_underneath(table, capsys):
+    source, kept = _kept_twice(table)
+    frames = _frames(table)
+    busy = _Underneath(table, kept[0], times=1)
+    capsys.readouterr()
+    assert keep_store.rederive(busy, frames, source, "cheese145", NONE) == kept
+    assert busy.left == 0 and capsys.readouterr().out == ""
+    for audit_id in kept:
+        assert _verdicts(table, audit_id)[0] == {
+            "box_id": 1,
+            "verdict": "wrong_sku",
+            "true_sku_id": "cheese145",
+            "kept_from": source,
+        }
+    # what the other writer added stands beside the answer that followed, in the table and in the caller's list
+    assert json.loads(row(table, kept[0])["missed_json"]) == busy.marks
+    mine = _in(frames, kept[0])
+    assert mine["missed"] == busy.marks and mine["missed_json"] == row(table, kept[0])["missed_json"]
+    assert mine["verdicts_json"] == row(table, kept[0])["verdicts_json"]
+
+
+def test_rederive_leaves_a_row_that_keeps_changing_and_says_so(table, capsys):
+    source, kept = _kept_twice(table)
+    frames = _frames(table)
+    busy = _Underneath(table, kept[0], times=2)
+    capsys.readouterr()
+    assert keep_store.rederive(busy, frames, source, "cheese145", NONE) == [kept[1]]
+    assert busy.left == 0
+    left = row(table, kept[0])
+    assert _verdicts(table, kept[0])[0]["true_sku_id"] == "original145"  # left as it was, the other writer's mark kept
+    assert json.loads(left["missed_json"]) == busy.marks and left["labeled_by"] == keep.KEPT_BY
+    assert _verdicts(table, kept[1])[0]["true_sku_id"] == "cheese145"  # the frames after it are not held back
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines == [{"keep_rederive_left": kept[0], "source": source}]
+
+
+def test_a_done_frame_saved_again_keeps_what_the_person_left_alone():
+    """The pure pieces of a person's save of a done frame: which stored verdicts and marks stay, which boxes are
+    corrected sources, and what shows the body was made for another state of the frame."""
+    boxes = [_box(1, P1), _box(2, P2), _box(3, P3)]
+    stored = [
+        {"box_id": 1, "verdict": "correct", "kept_from": "SRC#1"},  # kept: hot160
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "cheese145", "kept_from": "SRC#2"},  # kept: cheese145
+        {"box_id": 3, "verdict": "out_of_scope"},  # this frame's own answer: can't tell
+    ]
+    given = {1: "hot160", 2: "original145", 3: "original145"}
+    theirs = [
+        {"box_id": 1, "verdict": "correct"},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"},
+        {"box_id": 3, "verdict": "wrong_sku", "true_sku_id": "original145"},
+    ]
+    # box 1 left alone stays kept, kept_from and all; boxes 2 and 3 changed are the person's
+    assert keep_store.resaved_verdicts(boxes, stored, given, theirs) == [stored[0], theirs[1], theirs[2]]
+    # only box 3 was an answer given on this frame: box 2 was kept, so what was kept from SRC#2 is not touched
+    assert keep_store.corrected_sources("F", boxes, stored, given) == [("F#3", "original145")]
+    assert keep_store.corrected_sources("F", boxes, stored, {**given, 3: keep.CANT_TELL}) == []
+    # a mark the person left (same place and product) keeps its source; a moved, changed or new one is theirs
+    kept_mark = {**MARK, "kept_from": "SRC"}
+    group = {**GROUP_MARK, "kept_from": "SRC#4"}
+    body = [dict(MARK), {**MARK, "x": 901}, dict(GROUP_MARK), {"sku_id": "cheese145", "x": 900, "y": 50}]
+    assert keep_store.resaved_marks([kept_mark, group, {"sku_id": "hot160", "x": 5, "y": 5}], body) == [
+        kept_mark,
+        body[1],
+        group,
+        body[3],
+    ]
+    assert keep_store.resaved_marks([kept_mark], [dict(MARK), dict(MARK)]) == [kept_mark, MARK]  # claimed once
+    # the studio asks every box of a done frame, and no lost spot
+    answers = [{"box_id": i, "answer": a} for i, a in given.items()]
+    assert keep_store.resave_gaps(boxes, answers, []) == []
+    assert keep_store.resave_gaps(boxes, answers[1:], [{"lost_id": "SRC#5", "result": "still"}]) == [
+        "box 1 is asked and has no answer",
+        "no lost spot is asked on this frame",
+    ]

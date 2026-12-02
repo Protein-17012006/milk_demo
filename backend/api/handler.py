@@ -1816,14 +1816,32 @@ def _keep_plan(ddb, audit: dict[str, Any], masters: list[dict[str, Any]], lost_o
     return plan, frames
 
 
-def _walk_day(ddb, store_id: str, camera_id: str, day: str, masters: list[dict[str, Any]], lost_on: bool):
-    """Closes what one camera-day can close now (keep_store.advance_day, with the catalogue, look-alikes and rule a save
-    uses): (the audit ids closed, in order; the day's frames after the walk)."""
+def _day_following(
+    ddb, store_id: str, camera_id: str, day: str, masters: list[dict[str, Any]], corrections=()
+) -> list[dict]:
+    """One camera-day's frames (keep_store.day_frames), read now, after what was kept from each answer a person
+    corrected ((source, new answer) of `corrections`) has followed it (keep_store.rederive, with the look-alikes a save
+    uses); the frames follow what was written."""
     table = ddb.Table(AUDITS_TABLE)
-    now = datetime.now(ICT).isoformat(timespec="seconds")
     frames = keep_store.day_frames(table, store_id, camera_id, day)
+    look = _look_alikes(masters)
+    for source, answer in corrections:
+        keep_store.rederive(table, frames, source, answer, look)
+    return frames
+
+
+def _walk_day(
+    ddb, store_id: str, camera_id: str, day: str, masters: list[dict[str, Any]], lost_on: bool, corrections=()
+):
+    """Closes what one camera-day can close now (keep_store.advance_day, with the catalogue, look-alikes and rule a save
+    uses), once what was kept from each corrected answer of `corrections` has followed it (_day_following), so nothing
+    closes with an answer a person has just changed: (the audit ids closed, in order; the day's frames after the
+    walk)."""
+    now = datetime.now(ICT).isoformat(timespec="seconds")
+    frames = _day_following(ddb, store_id, camera_id, day, masters, corrections)
     catalog, look = set(_choices_of(masters)), _look_alikes(masters)
-    return keep_store.advance_day(table, frames, catalog, look, LABEL_RULE, now, lost_on=lost_on), frames
+    closed = keep_store.advance_day(ddb.Table(AUDITS_TABLE), frames, catalog, look, LABEL_RULE, now, lost_on=lost_on)
+    return closed, frames
 
 
 def _close_waiting_days(ddb, audits: list[dict[str, Any]]) -> list[str]:
@@ -2003,7 +2021,9 @@ def _store_labels(
 ) -> dict[str, Any]:
     """Saves a person's labelling of a frame (both label routes) and returns the stored row; then, unless the frame
     is a check sheet, puts a check in their queue when one is due. `extra`: more fields to write (a save under a keep
-    plan writes checks_json and lost_json)."""
+    plan writes checks_json and lost_json). The frame becomes the person's: whatever the row held when they read it,
+    `keep_closed` goes (the system may close a frame between a person's read and their write; their save wins, and
+    the row must not go on saying the system closed it)."""
     saved = _set_audit(
         ddb,
         audit,
@@ -2017,7 +2037,7 @@ def _store_labels(
             "labeled_at": datetime.now(ICT).isoformat(timespec="seconds"),
             **(extra or {}),
         },
-        remove=("skip_reason", "skip_note"),
+        remove=("skip_reason", "skip_note", "keep_closed"),
     )
     if not label_checks.is_sheet(saved):  # answering a check is not a frame towards the next one
         _assign_check(ddb, user)
@@ -2223,12 +2243,38 @@ def _planned_save(
     return 200, {"verdicts": verdicts, "missed": marks, "extra": keep_store.save_fields(plan, given, lost, check)}
 
 
+def _resaved(
+    audit: dict[str, Any], answers: list[dict], verdicts: list[dict], marks: list[dict]
+) -> tuple[list[dict], list[dict], list[tuple[str, str]]]:
+    """A person's save of a frame already done (a person's, or one the system closed), its answers checked: (the
+    verdicts and marks to store, the corrected sources). What the person left alone of what was kept stays kept,
+    `kept_from` included (keep_store.resaved_verdicts, resaved_marks); the rest is theirs. The corrected sources are
+    (source, new answer) of each answer given on this frame that they changed (keep_store.corrected_sources): what was
+    kept from it follows. A check sheet gives nothing, so it has none."""
+    boxes = json.loads(audit.get("ai_boxes_json") or "[]")
+    stored = json.loads(audit.get("verdicts_json") or "[]")
+    given = {item["box_id"]: item["answer"] for item in answers}
+    corrected = (
+        [] if label_checks.is_sheet(audit) else keep_store.corrected_sources(audit["audit_id"], boxes, stored, given)
+    )
+    return (
+        keep_store.resaved_verdicts(boxes, stored, given, verdicts),
+        keep_store.resaved_marks(json.loads(audit.get("missed_json") or "[]"), marks),
+        corrected,
+    )
+
+
 def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
     """Saves a person's answers ({"answers": [{"box_id", "answer"}], "lost", "missed", "check"}) in the shape the audit
     route saves verdicts in, the missed cans checked; answers {"saved": the GET view, "closed", "next"}. With keeping
-    on, a frame keeping has a plan for is saved under that plan (_planned_save), and after the save of an hourly frame
-    its day is walked: `closed` are the frames the system closed, `next` the first hourly frame after this one still
-    waiting (null when none)."""
+    on, a frame keeping has a plan for is saved under that plan (_planned_save). A frame already done (a person's, or
+    one the system closed) is answered in full, as the studio asks it (with keeping on, a body that does not answer
+    every box, or that gives a lost result, was made for an older state of the frame: 409 PLAN_CHANGED, nothing
+    stored), keeps as kept what the person left alone of what was kept (_resaved), and becomes theirs. With keeping on,
+    what was kept from each answer of the frame the person changed then follows it (keep_store.rederive), and after the
+    save of an hourly frame its day is walked: `closed` are the frames the system closed, `next` the first hourly frame
+    after this one still waiting (null when none). The kept answers follow before the walk, so it closes nothing with
+    an answer just changed."""
     audit = _find_my_audit(ddb, audit_id, user)
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
@@ -2243,12 +2289,19 @@ def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str
     look = _look_alikes(masters)
     keeping, lost_on = _keep_switches()
     plan = _keep_plan(ddb, audit, masters, lost_on)[0] if keeping else None
+    corrected: list[tuple[str, str]] = []
     if plan is not None:
         status, out = _planned_save(audit, {**body, "lost": lost}, plan, masters, look)
         if status != 200:
             return _json_response(status, out, event)
         saved = _store_labels(ddb, audit, user, out["verdicts"], out["missed"], out["extra"])
     else:
+        stored = json.loads(audit.get("ai_boxes_json") or "[]")
+        done = audit.get("status") == "done"
+        gaps = keep_store.resave_gaps(stored, answers, lost) if keeping and done else []
+        if gaps:
+            message = "the frame's questions changed since it was opened: " + "; ".join(gaps)
+            return _json_response(409, {"error": "PLAN_CHANGED", "message": message}, event)
         boxes, _ = _studio_boxes(audit, _audit_view(audit, look))
         verdicts, errors = _studio_verdicts(audit, boxes, answers, set(_choices_of(masters)), look)
         if lost:
@@ -2256,14 +2309,19 @@ def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str
         if errors:  # the missed points still say what is wrong with them
             errors += _labels_errors([], [], missed, masters, look)
         else:
-            errors = _labels_errors(json.loads(audit.get("ai_boxes_json") or "[]"), verdicts, missed, masters, look)
+            errors = _labels_errors(stored, verdicts, missed, masters, look)
         if errors:
             return _json_response(400, {"error": "INVALID_ANSWERS", "message": "; ".join(errors)}, event)
-        saved = _store_labels(ddb, audit, user, verdicts, _clean_missed(missed, look))
+        marks = _clean_missed(missed, look)
+        if done:
+            verdicts, marks, corrected = _resaved(audit, answers, verdicts, marks)
+        saved = _store_labels(ddb, audit, user, verdicts, marks)
     closed, following = [], None  # keeping off, or a frame that is not hourly: nothing else changes
     if keeping and keep_store.is_hourly(saved):
-        closed, frames = _walk_day(ddb, *_day_of(saved), masters, lost_on)
+        closed, frames = _walk_day(ddb, *_day_of(saved), masters, lost_on, corrected)
         following = keep_store.next_waiting(frames, audit_id)
+    elif keeping and corrected:  # a review or comparison frame gives too; nothing waits on it, so nothing is walked
+        _day_following(ddb, *_day_of(saved), masters, corrected)
     out = {"saved": _studio_view(saved, masters, user, s3, ddb), "closed": closed, "next": following}
     return _json_response(200, out, event)
 
@@ -2471,6 +2529,7 @@ def _handle_model_audit_skip(audit_id: str, event: dict[str, Any], user: dict[st
             "labeled_by": user["email"],
             "labeled_at": datetime.now(ICT).isoformat(timespec="seconds"),
         },
+        remove=("keep_closed",),  # a person's skip: the row no longer says the system closed it
     )
     masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
     keeping, lost_on = _keep_switches()

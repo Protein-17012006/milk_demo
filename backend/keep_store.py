@@ -1,7 +1,8 @@
 """Keeping applied to the audits table (spec docs/superpowers/specs/2026-12-02-label-studio-design.md; the rule itself
 is keep.py): which frames of a camera's day take part and in which order, the plan of one frame, the row of a frame the
-system closes, and the walk that closes every frame with nothing to ask up to the first one that needs a person. Then,
-without the table, a planned frame as the studio shows it and what a person's save of it stores (the API Lambda's
+system closes, the walk that closes every frame with nothing to ask up to the first one that needs a person, and the
+kept answers that follow a source answer a person corrected (rederive). Then, without the table, a planned frame as
+the studio shows it and what a person's save of it, or of a frame already done, stores (the API Lambda's
 PUT /label/frames reads and writes the rows).
 
 A frame is a whole audit: the row with ai_boxes_json, verdicts_json and missed_json read into ai_boxes, verdicts and
@@ -198,6 +199,19 @@ def kept_verdict(box: dict, kept: keep.BoxPlan, look_alikes) -> dict:
     return {**verdict, "kept_from": kept.source}
 
 
+def _as_read(frame: dict, values: dict[str, Any]) -> list[str]:
+    """The conditions that the row still holds the answer texts (verdicts_json, missed_json) `frame` was read with,
+    their values added to `values`; a text the row did not have must still be missing."""
+    conditions = []
+    for name in _TEXTS:
+        if frame.get(name) is None:
+            conditions.append(f"attribute_not_exists(#{name})")
+        else:
+            values[f":read_{name}"] = frame[name]
+            conditions.append(f"#{name} = :read_{name}")
+    return conditions
+
+
 def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str, now: str) -> bool:
     """Stores the frame as labelled by the system (keep.KEPT_BY) with its plan's kept answers and marks; True when it
     did. Each kept answer is stored as kept_verdict stores it (as if a person had just picked it on that box, naming
@@ -222,13 +236,7 @@ def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str
     names = {f"#{name}": name for name in (*new, *MARKS)}
     values: dict[str, Any] = {f":set_{name}": value for name, value in new.items()}
     values[":pending"] = "pending"
-    conditions = ["#status = :pending"]
-    for name in _TEXTS:
-        if frame.get(name) is None:
-            conditions.append(f"attribute_not_exists(#{name})")
-        else:
-            values[f":read_{name}"] = frame[name]
-            conditions.append(f"#{name} = :read_{name}")
+    conditions = ["#status = :pending", *_as_read(frame, values)]
     conditions += [f"attribute_not_exists(#{mark})" for mark in MARKS]  # none was there when read (not touched)
     try:
         table.update_item(
@@ -272,6 +280,105 @@ def advance_day(
             break
         closed.append(frame["audit_id"])
     return closed
+
+
+# A kept answer is a function of its source (spec 5.4, "Sửa một câu gốc về sau"): when a person changes the answer
+# a source gives, everything of the day kept from it is stored again for the new answer. It stays a kept answer: its
+# frame is not labelled anew.
+
+
+def _following(frame: dict, source: str, answer: str, look_alikes) -> tuple[list[dict], list[dict]] | None:
+    """(verdicts, missed) of `frame` with what it kept from `source` following `answer`, or None when nothing changes:
+    each verdict kept from it, stored again for `answer` on the frame's own box (kept_verdict; `kept_from` unchanged);
+    each mark made from a lost spot of it ("still there", `kept_from` the source) given `answer` as its product when
+    `answer` is a product, and left as it is when not. Every other verdict and mark is the very object it was."""
+    boxes = {box["box_id"]: box for box in frame.get("ai_boxes") or []}
+    verdicts = [
+        kept_verdict(boxes[v["box_id"]], keep.BoxPlan(v["box_id"], "kept", answer=answer, source=source), look_alikes)
+        if v.get("kept_from") == source and v.get("box_id") in boxes
+        else v
+        for v in frame.get("verdicts") or []
+    ]
+    product = keep.is_product(answer)
+    missed = [
+        {**m, "sku_id": answer} if product and m.get("kept_from") == source else m for m in frame.get("missed") or []
+    ]
+    if verdicts == (frame.get("verdicts") or []) and missed == (frame.get("missed") or []):
+        return None
+    return verdicts, missed
+
+
+def _follow(table, frame: dict, source: str, answer: str, look_alikes) -> bool | None:
+    """Stores what `frame` kept from `source` as following `answer` (_following), writing only the answer texts that
+    change and only if the row still holds the texts `frame` was read with; then `frame` follows the table. True when
+    written, False when nothing changes, None when the row changed since it was read (nothing written)."""
+    following = _following(frame, source, answer, look_alikes)
+    if following is None:
+        return False
+    verdicts, missed = following
+    new = {}
+    if verdicts != (frame.get("verdicts") or []):
+        new["verdicts_json"] = _text(verdicts)
+    if missed != (frame.get("missed") or []):
+        new["missed_json"] = _text(missed)
+    values: dict[str, Any] = {f":set_{name}": value for name, value in new.items()}
+    conditions = _as_read(frame, values)
+    try:
+        table.update_item(
+            Key={"store_id": frame["store_id"], "audit_id": frame["audit_id"]},
+            UpdateExpression="SET " + ", ".join(f"#{name} = :set_{name}" for name in new),
+            ConditionExpression=" AND ".join(conditions),
+            ExpressionAttributeNames={f"#{name}": name for name in _TEXTS},
+            ExpressionAttributeValues=values,
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return None
+        raise
+    frame.update(verdicts=verdicts, missed=missed, **new)
+    return True
+
+
+def _read_again(table, frame: dict) -> dict | None:
+    """The frame's row read again, as day_frames reads it; None when it is gone or cannot be a frame any more."""
+    item = table.get_item(Key={"store_id": frame["store_id"], "audit_id": frame["audit_id"]}).get("Item")
+    if item is None:
+        return None
+    try:
+        return _frame_of(item)
+    except ValueError:
+        return None
+
+
+def rederive(table, frames: list[dict], source: str, answer: str, look_alikes) -> list[str]:
+    """After a person changed what the source `source` ("<audit_id>#<box_id>") says to `answer`: on every frame of
+    `frames` (day_frames: one camera's day) but the source's own, each verdict kept from that source is stored again
+    for `answer` on that frame's own box (kept_verdict: right, wrong or blind as that box's name demands; `kept_from`
+    unchanged), and each mark made from a lost spot of it ("still there") takes `answer` as its product when `answer`
+    is a product; nothing else changes by a byte. Only the answer texts are written: status, labeled_by, labeled_at and
+    every other field stay, as a kept answer following its source is no new act of labelling.
+    Each frame is written only if its row still holds the answer texts it was read with. When it does not, the row is
+    read again and the write tried once more; if that fails too, the frame is left as it is and one JSON line names
+    it. A frame written, or read again, follows the table in `frames`. Returns the audit ids changed, in order.
+    `answer` is the caller's to check (a product of the catalogue)."""
+    own = source.partition("#")[0]
+    changed = []
+    for frame in frames:
+        if frame.get("audit_id") == own:
+            continue
+        written = _follow(table, frame, source, answer, look_alikes)
+        if written is None:  # the row changed since it was read: once more, on the row as it is now
+            fresh = _read_again(table, frame)
+            if fresh is not None:
+                frame.clear()
+                frame.update(fresh)
+                written = _follow(table, frame, source, answer, look_alikes)
+            if written is None:
+                print(json.dumps({"keep_rederive_left": frame.get("audit_id"), "source": source}))
+                continue
+        if written:
+            changed.append(frame["audit_id"])
+    return changed
 
 
 def next_waiting(frames: list[dict], audit_id: str) -> str | None:
@@ -390,13 +497,10 @@ def _same_mark(kept: dict, mark: dict) -> bool:
     return all(kept.get(k) == mark.get(k) for k in ("x", "y", "sku_id", "look_alikes"))
 
 
-def saved_marks(plan: keep.FramePlan, marks: list[dict], lost: list[dict]) -> list[dict]:
-    """missed_json of a save under the plan. `marks` are the body's marks as they are stored: one at the place of a kept
-    mark of the plan, with its product, is that mark left by the person and keeps its `kept_from`; a kept mark the body
-    does not have is gone. Then, in the plan's order, one mark per lost spot answered still (at the centre of its box,
-    rounded, with its product and `kept_from` its source) or other (there, the product chosen, no `kept_from`); none
-    for gone. `lost` covers the plan."""
-    unclaimed = list(plan.marks)
+def _left_alone(kept: list[dict], marks: list[dict]) -> list[dict]:
+    """`marks` (the body's, as they are stored), each one that is a mark of `kept` left by the person (the same place
+    and product; each kept mark claimed once) carrying that mark's `kept_from`."""
+    unclaimed = list(kept)
     out = []
     for mark in marks:
         match = next((k for k in unclaimed if _same_mark(k, mark)), None)
@@ -405,6 +509,16 @@ def saved_marks(plan: keep.FramePlan, marks: list[dict], lost: list[dict]) -> li
             continue
         unclaimed = [k for k in unclaimed if k is not match]
         out.append({**mark, "kept_from": match["kept_from"]})
+    return out
+
+
+def saved_marks(plan: keep.FramePlan, marks: list[dict], lost: list[dict]) -> list[dict]:
+    """missed_json of a save under the plan. `marks` are the body's marks as they are stored: one at the place of a kept
+    mark of the plan, with its product, is that mark left by the person and keeps its `kept_from`; a kept mark the body
+    does not have is gone. Then, in the plan's order, one mark per lost spot answered still (at the centre of its box,
+    rounded, with its product and `kept_from` its source) or other (there, the product chosen, no `kept_from`); none
+    for gone. `lost` covers the plan."""
+    out = _left_alone(plan.marks, marks)
     results = {item["lost_id"]: item for item in lost}
     for spot in plan.lost:
         item = results[spot.lost_id]
@@ -444,3 +558,66 @@ def save_fields(plan: keep.FramePlan, given: dict[int, str], lost: list[dict], c
 
 def _text(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"))
+
+
+# --- A person's save of a frame already done (no table) ---------------------------------------------------------------
+# A done frame (a person's, or one the system closed) has no plan: the studio asks every box again with the stored
+# answers filled in. What the person leaves alone of what was kept stays kept; what they change is theirs; and what was
+# kept from an answer given on this frame follows the change (rederive, run by the caller).
+
+
+def resave_gaps(boxes: list[dict], answers: list[dict], lost: list) -> list[str]:
+    """What shows that the save of a done frame was made for another state of it (a browser that opened it while it
+    still waited, before the system or someone else finished it): a stored box (`boxes`) the body does not answer, as
+    the studio asks every box of a done frame, or a lost result, which only a frame still waiting can ask. Empty when
+    the body answers every box and gives none."""
+    answered = {item.get("box_id") for item in answers if isinstance(item.get("box_id"), int)}
+    gaps = [f"box {b['box_id']} is asked and has no answer" for b in boxes if b["box_id"] not in answered]
+    if lost:
+        gaps.append("no lost spot is asked on this frame")
+    return gaps
+
+
+def _left_as_kept(box: dict, stored: dict | None, given: dict[int, str]) -> bool:
+    """A kept answer (a stored verdict with `kept_from`) that the body gives again on its box."""
+    return (
+        stored is not None and bool(stored.get("kept_from")) and given.get(box["box_id"]) == keep.answer_of(box, stored)
+    )
+
+
+def resaved_verdicts(boxes: list[dict], stored: list[dict], given: dict[int, str], verdicts: list[dict]) -> list[dict]:
+    """The verdicts a person's save of a done frame stores: `verdicts` (the person's answers as any save stores them,
+    one per box answered), except that where the stored verdict was kept (`kept_from`) and the body gives the same
+    answer (keep.answer_of on the stored box) that stored verdict stays as it is, `kept_from` included. `boxes` and
+    `stored` are the frame's stored boxes and verdicts, `given` the body's answers by box id."""
+    by_id = {box["box_id"]: box for box in boxes}
+    before = {v.get("box_id"): v for v in stored}
+    out = []
+    for verdict in verdicts:
+        box_id = verdict["box_id"]
+        out.append(before[box_id] if _left_as_kept(by_id[box_id], before.get(box_id), given) else verdict)
+    return out
+
+
+def resaved_marks(stored: list[dict], marks: list[dict]) -> list[dict]:
+    """missed_json of a person's save of a done frame: the body's `marks` (as they are stored), each one that is the same
+    (x, y and product) as a stored mark carrying `kept_from` keeping that `kept_from`; the others are the person's."""
+    return _left_alone([m for m in stored if m.get("kept_from")], marks)
+
+
+def corrected_sources(
+    audit_id: str, boxes: list[dict], stored: list[dict], given: dict[int, str]
+) -> list[tuple[str, str]]:
+    """(source, new answer) for each box of the done frame `audit_id` whose stored verdict was an answer given on this
+    frame (no `kept_from`) and that the body answers differently: what was kept from it follows (rederive). A box that
+    was itself kept and is changed is only a new answer of this frame: what was kept elsewhere names its own source."""
+    before = {v.get("box_id"): v for v in stored}
+    out = []
+    for box in boxes:
+        old, new = before.get(box["box_id"]), given.get(box["box_id"])
+        if old is None or old.get("kept_from") or new is None:
+            continue
+        was = keep.answer_of(box, old)
+        if was is not None and new != was:
+            out.append((f"{audit_id}#{box['box_id']}", new))
+    return out
