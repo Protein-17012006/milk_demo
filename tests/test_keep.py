@@ -178,3 +178,204 @@ def test_the_limits():
         keep.decode_look(A), keep.decode_look(B)
     )
     assert keep.decode_look(None) is None and keep.decode_look("not base64!") is None
+
+
+# --- lost boxes, kept marks, the check, a whole frame's plan ---
+
+import copy  # noqa: E402
+import hashlib  # noqa: E402
+
+PREV = _frame(
+    "TRN-C-20261203-08",
+    "08:20",
+    [_box(1, (100, 100, 40, 60)), _box(2, (300, 100, 40, 60)), _box(3, (500, 100, 40, 60))],
+    [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"},
+        {"box_id": 2, "verdict": "out_of_scope"},
+        {"box_id": 3, "verdict": "not_product"},
+    ],
+)
+NOW = "AUD-C-20261203-09"
+
+
+def _now(boxes):
+    return _frame(NOW, "09:10", boxes, status="pending")
+
+
+def test_a_product_that_had_a_box_and_now_has_none_is_a_lost_spot():
+    spots = keep.lost_spots(_now([]), PREV)
+    assert spots == [
+        keep.LostSpot("TRN-C-20261203-08#1", (100, 100, 40, 60), "original145", "TRN-C-20261203-08#1", "08:20")
+    ]
+
+
+def test_a_lost_spot_passes_on_the_source_of_a_kept_answer():
+    prev = _frame(
+        "AUD-C-20261203-08",
+        "08:20",
+        [_box(4, (100, 100, 40, 60))],
+        [{"box_id": 4, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": "TRN-C-20261203-06#1"}],
+    )
+    (spot,) = keep.lost_spots(_now([]), prev)
+    assert (spot.lost_id, spot.source) == ("AUD-C-20261203-08#4", "TRN-C-20261203-06#1")
+
+
+def test_a_box_at_the_same_place_is_not_a_lost_spot():
+    assert keep.lost_spots(_now([_box(7, (104, 102, 40, 60), look=B)]), PREV) == []
+
+
+def test_a_box_that_covers_the_centre_is_not_a_lost_spot_and_the_edge_counts():
+    wide = _box(7, (0, 0, 400, 400))  # not the same place, but contains the centre (120, 130)
+    assert keep.lost_spots(_now([wide]), PREV) == []
+    edge = _box(7, (0, 0, 120, 130))  # centre exactly on the corner
+    assert keep.lost_spots(_now([edge]), PREV) == []
+    near = _box(7, (0, 0, 119, 130))
+    assert len(keep.lost_spots(_now([near]), PREV)) == 1
+
+
+def test_an_earlier_answer_cant_tell_or_not_ours_is_not_a_lost_spot():
+    # boxes 2 (cant_tell) and 3 (not_product on a named box = not_ours) are not products
+    assert [s.lost_id for s in keep.lost_spots(_now([]), PREV)] == ["TRN-C-20261203-08#1"]
+
+
+def test_no_previous_frame_means_no_lost_spots_and_no_kept_marks():
+    assert keep.lost_spots(_now([]), None) == []
+    assert keep.kept_marks(_now([]), None) == []
+
+
+def test_a_mark_is_kept_while_no_box_covers_it_and_dropped_when_one_does():
+    prev = {
+        **PREV,
+        "missed": [
+            {"sku_id": "hot160", "x": 700, "y": 50},
+            {"sku_id": None, "look_alikes": ["a", "b"], "x": 120, "y": 130, "kept_from": "TRN-C-20261203-06"},
+            {"sku_id": "cheese145", "x": 900, "y": 50},
+        ],
+    }
+    frame = _now([_box(1, (100, 100, 40, 60)), _box(2, (880, 40, 20, 10))])  # covers the 2nd mark; 3rd on an edge
+    assert keep.kept_marks(frame, prev) == [{"sku_id": "hot160", "x": 700, "y": 50, "kept_from": "TRN-C-20261203-08"}]
+    assert "kept_from" not in prev["missed"][0]  # the input is not changed
+    assert keep.kept_marks(_now([]), prev)[1] == {
+        "sku_id": None,
+        "look_alikes": ["a", "b"],
+        "x": 120,
+        "y": 130,
+        "kept_from": "TRN-C-20261203-06",
+    }
+
+
+def _five_kept():
+    boxes = [_box(i, (100 + 100 * i, 100, 40, 60)) for i in range(1, 6)]
+    prev = _frame(
+        "TRN-C-20261203-08",
+        "08:20",
+        boxes,
+        [{"box_id": i, "verdict": "wrong_sku", "true_sku_id": "original145"} for i in range(1, 6)],
+    )
+    return prev, _frame("AUD-C-20261203-09", "09:10", boxes, status="pending")
+
+
+def test_a_frame_with_five_kept_products_asks_one_of_them_again_the_same_one_each_time():
+    prev, frame = _five_kept()
+    earlier = keep.units_of(prev)
+    plan = keep.plan_frame(frame, earlier, prev, CAT)
+    index = int(hashlib.sha256(frame["audit_id"].encode()).hexdigest(), 16) % 5
+    assert plan.check == index + 1
+    assert keep.plan_frame(frame, earlier, prev, CAT).check == plan.check
+    asked = [b for b in plan.boxes if b.state == "ask"]
+    assert len(asked) == 1 and asked[0].box_id == plan.check and asked[0].reason == "check"
+    assert (asked[0].answer, asked[0].source, asked[0].time) == (
+        "original145",
+        f"TRN-C-20261203-08#{plan.check}",
+        "08:20",
+    )
+    assert sum(b.state == "kept" for b in plan.boxes) == 4
+    assert not plan.held and not keep.nothing_to_ask(plan)
+
+
+def test_with_four_kept_products_there_is_no_check():
+    prev, frame = _five_kept()
+    prev["ai_boxes"] = prev["ai_boxes"][:4]
+    prev["verdicts"] = prev["verdicts"][:4]
+    frame["ai_boxes"] = frame["ai_boxes"][:4]
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT)
+    assert plan.check is None and all(b.state == "kept" for b in plan.boxes)
+    assert keep.nothing_to_ask(plan)
+
+
+def test_a_kept_cant_tell_answer_is_never_the_check():
+    prev, frame = _five_kept()
+    prev["verdicts"] = [{"box_id": i, "verdict": "out_of_scope"} for i in range(1, 6)]
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT)
+    assert plan.check is None and keep.nothing_to_ask(plan)
+
+
+def _one_kept():
+    prev = _frame(
+        "TRN-C-20261203-08",
+        "08:20",
+        [_box(1, (100, 100, 40, 60))],
+        [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"}],
+    )
+    return prev, _frame("AUD-C-20261203-09", "09:10", [_box(1, (100, 100, 40, 60))], status="pending")
+
+
+def test_the_fifth_frame_in_a_row_that_could_close_is_held():
+    prev, frame = _one_kept()
+    earlier = keep.units_of(prev)
+    held = keep.plan_frame(frame, earlier, prev, CAT, run_before=4)
+    assert held.held and held.check == 1
+    assert (held.boxes[0].state, held.boxes[0].reason, held.boxes[0].answer) == ("ask", "check", "original145")
+    free = keep.plan_frame(frame, earlier, prev, CAT, run_before=3)
+    assert not free.held and free.check is None and free.boxes[0].state == "kept"
+
+
+def test_a_frame_that_asks_something_is_not_held_and_a_held_frame_without_candidates_has_no_check():
+    prev, frame = _one_kept()
+    frame["ai_boxes"].append(_box(2, (800, 100, 40, 60)))  # new: asked anyway
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT, run_before=9)
+    assert not plan.held and plan.check is None
+    empty = keep.plan_frame(_now([]), [], None, CAT, run_before=4)
+    assert empty.held and empty.check is None and not keep.nothing_to_ask(empty)
+
+
+def test_nothing_to_ask_is_true_for_an_all_kept_plan_false_with_a_lost_spot_and_false_when_held():
+    prev, frame = _one_kept()
+    earlier = keep.units_of(prev)
+    assert keep.nothing_to_ask(keep.plan_frame(frame, earlier, prev, CAT))
+    lost_prev = {**prev, "ai_boxes": prev["ai_boxes"] + [_box(2, (800, 100, 40, 60))]}
+    lost_prev["verdicts"] = prev["verdicts"] + [{"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"}]
+    plan = keep.plan_frame(frame, earlier, lost_prev, CAT)
+    assert [s.lost_id for s in plan.lost] == ["TRN-C-20261203-08#2"] and not keep.nothing_to_ask(plan)
+    assert not keep.nothing_to_ask(keep.plan_frame(frame, earlier, prev, CAT, run_before=4))
+    assert not keep.nothing_to_ask(keep.FramePlan(boxes=[]))
+
+
+def test_with_lost_on_false_a_lost_box_asks_nothing():
+    prev, frame = _one_kept()
+    prev["ai_boxes"].append(_box(2, (800, 100, 40, 60)))
+    prev["verdicts"].append({"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"})
+    earlier = keep.units_of(prev)
+    assert keep.plan_frame(frame, earlier, prev, CAT, lost_on=True).lost
+    plan = keep.plan_frame(frame, earlier, prev, CAT, lost_on=False)
+    assert plan.lost == [] and keep.nothing_to_ask(plan)
+
+
+def test_lost_spots_and_marks_of_a_product_outside_the_catalogue_are_dropped():
+    prev, frame = _one_kept()
+    prev["ai_boxes"].append(_box(2, (800, 100, 40, 60)))
+    prev["verdicts"].append({"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "gone100"})
+    prev["missed"] = [{"sku_id": "gone100", "x": 5, "y": 5}, {"sku_id": None, "look_alikes": ["a"], "x": 6, "y": 6}]
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT)
+    assert plan.lost == []
+    assert [m["x"] for m in plan.marks] == [6]
+    assert all(m["kept_from"] == "TRN-C-20261203-08" for m in plan.marks)
+
+
+def test_plan_frame_changes_none_of_its_arguments():
+    prev, frame = _five_kept()
+    prev["missed"] = [{"sku_id": "hot160", "x": 5, "y": 5}]
+    earlier = keep.units_of(prev)
+    before = copy.deepcopy((prev, frame, earlier, CAT))
+    keep.plan_frame(frame, earlier, prev, CAT, run_before=4)
+    assert (prev, frame, earlier, CAT) == before

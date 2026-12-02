@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -24,8 +25,8 @@ KEPT_BY = "keep"
 
 SAME_PLACE = 0.5  # least intersection over union for two boxes to be "at the same place"
 SAME_LOOK = 0.755  # least dot product of two unit-length looks to be "the same look"
-CHECK_MIN = 5  # used by the check of a frame's kept boxes (a later task)
-HOLD_EVERY = 5  # used by the periodic hold of a frame (a later task)
+CHECK_MIN = 5  # least kept product answers in a frame for one of them to be asked again (the check)
+HOLD_EVERY = 5  # every this-many-th frame in a row that could close by itself is held for a person
 
 _NOT_PRODUCTS = (NOT_OURS, NOT_GOODS, CANT_TELL)
 _LOOK_BYTES = 144
@@ -173,7 +174,7 @@ class BoxPlan:
 
 @dataclass
 class FramePlan:
-    """The plan for a whole frame; `lost`, `marks`, `check` and `held` are filled by later steps."""
+    """The plan for a whole frame: its boxes, the lost spots, the kept marks, the box asked again (`check`) and `held`."""
 
     boxes: list[BoxPlan]
     lost: list = field(default_factory=list)
@@ -200,3 +201,96 @@ def plan_boxes(frame: dict, earlier: list[Unit], catalog: set[str]) -> list[BoxP
         else:
             plans.append(BoxPlan(box_id, "kept", None, match.answer, match.source, match.time))
     return plans
+
+
+@dataclass(frozen=True)
+class LostSpot:
+    """A product answered in the previous frame at a place where this frame has no box."""
+
+    lost_id: str
+    box: tuple[float, float, float, float]
+    answer: str
+    source: str
+    time: str
+
+
+def _contains(box: Sequence[float], x: float, y: float) -> bool:
+    bx, by, bw, bh = box
+    return bx <= x <= bx + bw and by <= y <= by + bh
+
+
+def lost_spots(frame: dict, previous: dict | None) -> list[LostSpot]:
+    """One LostSpot per product box of `previous` that `frame` has no box at the same place or over the centre of."""
+    if previous is None:
+        return []
+    here = [b["box"] for b in frame.get("ai_boxes") or []]
+    verdicts = {v.get("box_id"): v for v in previous.get("verdicts") or []}
+    time = (previous.get("capture_timestamp") or "")[11:16]
+    spots = []
+    for box in previous.get("ai_boxes") or []:
+        verdict = verdicts.get(box.get("box_id"))
+        if verdict is None:
+            continue
+        answer = answer_of(box, verdict)
+        if answer is None or not is_product(answer):
+            continue
+        x, y, w, h = box["box"]
+        if any(same_place(b, (x, y, w, h)) or _contains(b, x + w / 2, y + h / 2) for b in here):
+            continue
+        lost_id = f"{previous.get('audit_id')}#{box['box_id']}"
+        spots.append(LostSpot(lost_id, (x, y, w, h), answer, verdict.get("kept_from") or lost_id, time))
+    return spots
+
+
+def kept_marks(frame: dict, previous: dict | None) -> list[dict]:
+    """The marks of `previous` that no box of `frame` contains, as new dicts carrying `kept_from`."""
+    if previous is None:
+        return []
+    here = [b["box"] for b in frame.get("ai_boxes") or []]
+    marks = []
+    for mark in previous.get("missed") or []:
+        if any(_contains(b, mark["x"], mark["y"]) for b in here):
+            continue
+        marks.append({**mark, "kept_from": mark.get("kept_from") or previous.get("audit_id")})
+    return marks
+
+
+def _ask_again(candidates: list[BoxPlan], audit_id: str) -> int:
+    """Turn the candidate chosen by the audit id's hash into a "check" ask (keeping its answer); return its box id."""
+    index = int(hashlib.sha256(audit_id.encode()).hexdigest(), 16) % len(candidates)
+    chosen = candidates[index]
+    chosen.state, chosen.reason = "ask", "check"
+    return chosen.box_id
+
+
+def plan_frame(
+    frame: dict,
+    earlier: list[Unit],
+    previous: dict | None,
+    catalog: set[str],
+    *,
+    lost_on: bool = True,
+    run_before: int = 0,
+) -> FramePlan:
+    """The plan for a whole frame; `previous` is the newest done hourly frame of the day before it (or None) and
+    `run_before` the number of frames closed by the system directly before this one."""
+    boxes = plan_boxes(frame, earlier, catalog)
+    lost = [s for s in lost_spots(frame, previous) if s.answer in catalog] if lost_on else []
+    marks = [m for m in kept_marks(frame, previous) if m.get("sku_id") is None or m["sku_id"] in catalog]
+    audit_id = frame["audit_id"]
+
+    check = None
+    found = [b for b in boxes if b.state == "kept" and b.answer is not None and is_product(b.answer)]
+    if len(found) >= CHECK_MIN:
+        check = _ask_again(found, audit_id)
+    held = False
+    if not any(b.state == "ask" for b in boxes) and not lost and run_before >= HOLD_EVERY - 1:
+        held = True
+        if found:
+            check = _ask_again(found, audit_id)
+    return FramePlan(boxes, lost, marks, check, held)
+
+
+def nothing_to_ask(plan: FramePlan) -> bool:
+    """True when the frame could close by itself: it has boxes, all kept, no lost spot, and it is not held."""
+    return bool(plan.boxes) and all(b.state == "kept" for b in plan.boxes) and not plan.lost and not plan.held
