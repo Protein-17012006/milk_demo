@@ -7,7 +7,10 @@ import pytest
 from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_labels import (
     apply_review,
+    cut_out,
     frame_labels,
+    grey_share,
+    mask_report,
     painted_judged,
     people_over_machine,
     segment_judged,
@@ -262,3 +265,53 @@ def test_a_reused_training_answer_names_its_own_audit():
     ]
     links = [("s1", "s1-t0", "trn:C7@10,10", "hot160")]
     assert used_audits(links, rows, [], {}, {"s1": ["W1"]}, {}) == {"TRN-G": "ann@x"}
+
+
+def test_cut_out_keeps_the_area_outside_every_hole():
+    area = (0, 0, 10, 10)
+    assert cut_out(area, []) == [area] and cut_out(area, [(0, 0, 10, 10)]) == []
+    grid = np.zeros((10, 10), bool)
+    for x, y, w, h in cut_out(area, [(4, 4, 2, 2), (8, 0, 5, 5)]):
+        assert not grid[y : y + h, x : x + w].any()  # pieces do not overlap
+        grid[y : y + h, x : x + w] = True
+    want = np.ones((10, 10), bool)
+    want[4:6, 4:6] = want[0:5, 8:10] = False
+    assert (grid == want).all()
+
+
+def test_grey_share_is_the_union_of_the_masks_inside_the_region():
+    region = (0, 0, 10, 10)
+    assert grey_share([], region) == 0.0
+    assert grey_share([(0, 0, 5, 10), (0, 0, 10, 5)], region) == 0.75  # overlapping masks count once
+    assert grey_share([(-5, -5, 10, 10)], region) == 0.25  # a mask half outside counts its inside part
+
+
+def test_a_ghost_is_grey_where_it_was_seen_else_at_its_median_box():
+    ghost = can("s-t2", ["C1"], box=(1300, 300, 60, 150), median=(1290, 300, 60, 150))
+    d = {"s-t2": Decision("drop", None, "ghost")}
+    assert frame_labels("C1", [ghost], d, CLASSES, [], mask_ghosts=True) == ([], [(1300, 300, 60, 150)])
+    assert frame_labels("C2", [ghost], d, CLASSES, [], mask_ghosts=True) == ([], [(1290, 300, 60, 150)])
+    assert frame_labels("C1", [ghost], d, CLASSES, []) == ([], [])  # switched off: as before
+
+
+def test_a_ghost_never_greys_a_labelled_box_of_the_same_frame():
+    kept, ghost = can("s-t0", ["C1"], box=(1000, 300, 70, 160)), can("s-t1", ["C1"], box=(1040, 300, 70, 160))
+    d = {"s-t0": Decision("accept", "cheese145", "agree"), "s-t1": Decision("drop", None, "ghost")}
+    lines, masks = frame_labels("C1", [kept, ghost], d, CLASSES, [], mask_ghosts=True)
+    assert len(lines) == 1 and masks == [(1070, 300, 40, 160)]
+
+
+@pytest.mark.parametrize("reason", ["gallery_none", "human_not_product"])
+def test_other_drops_stay_background(reason):
+    t = can("s-t0", ["C1"])
+    assert frame_labels("C1", [t], {"s-t0": Decision("drop", None, reason)}, CLASSES, [], mask_ghosts=True) == ([], [])
+
+
+def test_mask_report_measures_the_grey_share_before_and_after():
+    kept = can("s-t0", ["C1"], box=(1000, 300, 70, 160))  # median (990, 300, 70, 160): masked on C2
+    ghost = can("s-t1", ["C1"], box=(1100, 300, 100, 160), median=(1100, 300, 100, 160))
+    d = {"s-t0": Decision("accept", "cheese145", "agree"), "s-t1": Decision("drop", None, "ghost")}
+    r = mask_report(["C1", "C2"], [kept, ghost], d, CLASSES, [], (1000, 300, 1200, 460))
+    assert r == {"ghosts": 1, "before": [0.0, 0.3], "after": [0.5, 0.8], "overlaps": 0}
+    near_kept = can("s-t1", ["C1"], box=(1040, 300, 70, 160))
+    assert mask_report(["C1"], [kept, near_kept], d, CLASSES, [], (1000, 300, 1200, 460))["overlaps"] == 1

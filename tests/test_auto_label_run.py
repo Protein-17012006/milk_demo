@@ -834,3 +834,50 @@ def test_gate1_exits_0_when_it_passes(tmp_path, monkeypatch):
     out = tmp_path / "s.json"
     main([*args, "--json-out", str(out)])  # returns, no SystemExit
     assert json.loads(out.read_text())["failures"] == []
+
+
+def test_labels_command_masks_ghosts_only_when_asked(tmp_path):
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"])
+    cans = [(CAN1, None, ["accept", "cheese145", "agree"]), (CAN2, None, ["drop", None, "ghost"])]
+    write_proposal(props, "seg-1", ["A1"], cans)
+    segments = [day_segment("seg-1", ["A1"])]
+    out = run_labels(tmp_path, frames, props, segments, "--mask-ghosts")
+    grey = cv2.imread(str(out / "images" / "A1.jpg"))
+    assert all(abs(int(v) - 127) <= 4 for v in grey[30, 50])  # inside the ghost (CAN2), every channel
+    assert (out / "labels" / "A1.txt").read_text().startswith("2 ")  # the accepted can is still labelled
+    assert not all(abs(int(v) - 127) <= 4 for v in grey[30, 20])  # the labelled can (CAN1) is not greyed
+    (tmp_path / "out").rename(tmp_path / "out-on")
+    out = run_labels(tmp_path, frames, props, segments)
+    plain = cv2.imread(str(out / "images" / "A1.jpg"))
+    assert not all(abs(int(v) - 127) <= 4 for v in plain[30, 50])  # switched off: the ghost stays as photographed
+    assert (plain != cv2.imread(str(tmp_path / "out-on" / "images" / "A1.jpg"))).any()
+
+
+def run_mask_report(tmp_path, frames, props, segments, region):
+    config = slide_config(tmp_path)
+    (tmp_path / "truth.json").write_text("{}")
+    (tmp_path / "segments.json").write_text(json.dumps(segments))
+    report = tmp_path / "report.json"
+    args = ["--proposals", str(props), "--frames", str(frames), "--config", str(config), "--class-order", V3_ORDER]
+    args += ["--segments", str(tmp_path / "segments.json"), "--truth", str(tmp_path / "truth.json")]
+    main(["mask-report", *args, "--region", region, "--json-out", str(report)])
+    return json.loads(report.read_text())
+
+
+def test_mask_report_command_says_stop_above_a_third(tmp_path, capsys):
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1", "A2"])
+    ghost = ((0, 0, 100, 40), None, ["drop", None, "ghost"])  # 40% of the 100 x 100 region on every frame
+    write_proposal(props, "seg-1", ["A1", "A2"], [ghost])
+    write_proposal(props, "seg-2", ["B1"], [ghost, (CAN1, None, ["too_short", None, "too_short"])])  # not measured
+    segments = [day_segment("seg-1", ["A1", "A2"]), day_segment("seg-2", ["B1"])]
+    report = run_mask_report(tmp_path, frames, props, segments, "0,0,100,100")
+    assert report["stop"] is True and report["frames"] == 2
+    assert report["median_before"] == 0.0 and report["median_after"] == 0.4 and report["overlaps"] == 0
+    assert report["segments"] == [
+        {"segment": "seg-1", "ghosts": 1, "median_before": 0.0, "median_after": 0.4, "overlaps": 0}
+    ]
+    assert "median frame: 0% of the Slide region grey before, 40% after (stop above 33%)" in capsys.readouterr().out
+    small = run_mask_report(tmp_path, frames, props, segments, "0,0,100,200")  # the same ghost is 20% of this region
+    assert small["stop"] is False and small["median_after"] == 0.2

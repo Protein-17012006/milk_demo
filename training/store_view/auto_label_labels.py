@@ -28,6 +28,7 @@ from training.store_view.labels import to_yolo
 
 FRAME_SIZE = (2560, 1440)
 GREY = 127
+GHOST_REASON = "ghost"  # the reason of auto_label.decide's drop of a can seen too seldom
 LABELLED_FRAMES = ("TRN-", "CMP-")  # frames people labelled in full; a review frame's answers come in the review file
 
 
@@ -57,12 +58,16 @@ def frame_labels(
     mask_radius: int = 40,
     size: tuple[int, int] = FRAME_SIZE,
     judged=(),
+    mask_ghosts: bool = False,
 ) -> tuple[list[str], list[tuple[int, int, int, int]]]:
     """YOLO lines (class number = the flavour's place in class_order) and grey areas (x, y, w, h) of one frame. judged
     are the boxes people judged as a can on the segment's training and comparison frames: one whose centre lies in no
     box of a track labelled or masked on this frame is painted grey too, so a can a person saw never becomes
-    background."""
+    background. With mask_ghosts, a can dropped as a ghost is grey too (spec 5.4), at its box where the machine saw it
+    on this frame, else at its median box, cut around every box that has a YOLO line here: a ghost never greys a
+    labelled can. Cans dropped for another reason stay background."""
     lines, masks = [], []
+    labelled: list[tuple[int, int, int, int]] = []
     for t in tracks:
         d = decisions.get(t.id)
         if d is None or d.status == "drop":
@@ -73,13 +78,89 @@ def frame_labels(
                 raise ValueError(f"{t.id}: flavour {d.sku!r} is not in the class order {class_order}")
             if own is not None:
                 lines += to_yolo([list(own)], *size, cls=class_order.index(d.sku))
+                labelled.append(_int_box(own))
                 continue
         masks.append(_int_box(own if own is not None else t.box))
     for x, y in missed:
         masks.append((int(round(x)) - mask_radius, int(round(y)) - mask_radius, 2 * mask_radius, 2 * mask_radius))
     covering = covering_boxes(capture_id, tracks, decisions)
     masks += [_int_box(box) for box in judged if uncovered(box, covering)]
+    if mask_ghosts:
+        for t in tracks:
+            if is_ghost(decisions.get(t.id)):
+                masks += cut_out(ghost_area(t, capture_id), labelled)
     return lines, masks
+
+
+def is_ghost(d: Decision | None) -> bool:
+    return d is not None and d.status == "drop" and d.reason == GHOST_REASON
+
+
+def ghost_area(t: Track, capture_id: str) -> tuple[int, int, int, int]:
+    """Where a ghost can is greyed on a frame: its box there if the machine saw it, else its median box."""
+    own = t.box_in(capture_id)
+    return _int_box(own if own is not None else t.box)
+
+
+def cut_out(area: tuple[int, int, int, int], holes: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+    """The part of area (x, y, w, h) outside every hole, as rectangles that do not overlap."""
+    pieces = [area]
+    for hx, hy, hw, hh in holes:
+        rest = []
+        for x, y, w, h in pieces:
+            ix0, iy0, ix1, iy1 = max(x, hx), max(y, hy), min(x + w, hx + hw), min(y + h, hy + hh)
+            if ix0 >= ix1 or iy0 >= iy1:
+                rest.append((x, y, w, h))
+                continue
+            rest += [
+                (x, y, w, iy0 - y),  # above the hole
+                (x, iy1, w, y + h - iy1),  # below it
+                (x, iy0, ix0 - x, iy1 - iy0),  # left of it
+                (ix1, iy0, x + w - ix1, iy1 - iy0),  # right of it
+            ]
+        pieces = [r for r in rest if r[2] > 0 and r[3] > 0]
+    return pieces
+
+
+def grey_share(masks: list[tuple[int, int, int, int]], region: tuple[int, int, int, int]) -> float:
+    """The share of region (x0, y0, x1, y1) that the union of the grey areas (x, y, w, h) covers."""
+    import numpy as np
+
+    x0, y0, x1, y1 = region
+    grid = np.zeros((max(y1 - y0, 0), max(x1 - x0, 0)), bool)
+    if not grid.size:
+        return 0.0
+    for x, y, w, h in masks:
+        grid[max(y - y0, 0) : max(y + h - y0, 0), max(x - x0, 0) : max(x + w - x0, 0)] = True
+    return float(grid.mean())
+
+
+def mask_report(
+    capture_ids: list[str],
+    tracks: list[Track],
+    decisions: dict[str, Decision],
+    class_order: list[str],
+    missed: list[list[float]],
+    region: tuple[int, int, int, int],
+    judged=(),
+) -> dict:
+    """What greying the ghosts would do to these frames (spec 5.4), measured before the switch is turned on: ghosts
+    (cans dropped as ghosts), before and after (the grey share of region on each frame without and with mask_ghosts)
+    and overlaps (pairs of a frame and a ghost whose area touches a box with a YOLO line on that frame)."""
+    before, after, overlaps = [], [], 0
+    ghosts = [t for t in tracks if is_ghost(decisions.get(t.id))]
+    for cid in capture_ids:
+        before.append(grey_share(frame_labels(cid, tracks, decisions, class_order, missed, judged=judged)[1], region))
+        masks_after = frame_labels(cid, tracks, decisions, class_order, missed, judged=judged, mask_ghosts=True)[1]
+        after.append(grey_share(masks_after, region))
+        labelled = [t.box_in(cid) for t in tracks if (d := decisions.get(t.id)) and d.status == "accept"]
+        for g in ghosts:
+            gx, gy, gw, gh = ghost_area(g, cid)
+            overlaps += any(
+                b is not None and gx < b[0] + b[2] and b[0] < gx + gw and gy < b[1] + b[3] and b[1] < gy + gh
+                for b in labelled
+            )
+    return {"ghosts": len(ghosts), "before": before, "after": after, "overlaps": overlaps}
 
 
 def covering_boxes(capture_id: str, tracks: list[Track], decisions: dict[str, Decision]) -> list[tuple]:
@@ -154,11 +235,12 @@ def write_segment(
     never: set[str] = frozenset(),
     mask_radius: int = 40,
     judged=(),
+    mask_ghosts: bool = False,
 ) -> Counter:
     """A grey-masked copy and a YOLO label file for each frame of a training segment; never a scoring frame, nothing
     from a held-out segment, nothing from a segment too short to decide. judged are the boxes people judged as a can on
     the segment's training and comparison frames (segment_judged): like the missed points, each is checked on every
-    frame written (see frame_labels)."""
+    frame written (see frame_labels). mask_ghosts greys the cans dropped as ghosts too."""
     import cv2
 
     counts: Counter = Counter()
@@ -180,7 +262,7 @@ def write_segment(
             counts["skipped_unreadable"] += 1
             continue
         size = (image.shape[1], image.shape[0])
-        lines, masks = frame_labels(cid, tracks, decisions, class_order, missed, mask_radius, size, judged)
+        lines, masks = frame_labels(cid, tracks, decisions, class_order, missed, mask_radius, size, judged, mask_ghosts)
         for x, y, w, h in masks:
             image[max(y, 0) : max(y + h, 0), max(x, 0) : max(x + w, 0)] = GREY
         (out / "images").mkdir(parents=True, exist_ok=True)

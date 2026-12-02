@@ -10,7 +10,10 @@ labels           the training segments' proposals, people's decisions reused -> 
                  and comparison frames masked over their segment, the boxes people judged as cans on those frames
                  masked over their segment too where no track labels or masks them (and, where the machine accepted
                  a can there, the person's answer wins), <out>/used_audits.json {audit_id: labeled_by} and
-                 <out>/summary.json (the counts; person_relabelled and person_masked: the cans that answer changed)
+                 <out>/summary.json (the counts; person_relabelled and person_masked: the cans that answer changed);
+                 with --mask-ghosts a can dropped as a ghost is grey too, never over a labelled box (default off)
+mask-report      what labels --mask-ghosts would do, measured without writing a frame: the median share of --region
+                 grey before and after, in --json-out with "stop" (true above 33%); the line printed, exit 0 always
 redecide         the decisions of a proposals folder again with another gallery (CPU only): same cans, colours and
                  votes read again -> one file per segment in --out
 gate1            the held-out proposals against the hand-drawn truth, people simulated by the truth (design 5.7)
@@ -31,7 +34,9 @@ python -m training.store_view.auto_label_run queue --proposals DIR --truth truth
     --config C [--group slide] [--rows rows.json] [--review review.json] [--cap 20] [--existing-review audits.json]
 python -m training.store_view.auto_label_run labels --proposals DIR --frames F --config C --segments S ^
     --truth truth.json --out DIR --class-order original145,sourcream150,cheese145,hot160 [--group slide] ^
-    [--rows rows.json] [--missed missed.json] [--review review.json]
+    [--rows rows.json] [--missed missed.json] [--review review.json] [--mask-ghosts]
+python -m training.store_view.auto_label_run mask-report (the arguments of labels, but --region x0,y0,x1,y1
+    --json-out F instead of --out)
 python -m training.store_view.auto_label_run gate1 --proposals DIR --truth truth.json --segments S --frames F ^
     --config C [--group slide] [--rows rows.json] [--score-region x0,y0,x1,y1] [--json-out F]   (exit 4 when it fails)
 python -m training.store_view.auto_label_run reuse-pairs --truth truth.json --segments S --frames F
@@ -47,6 +52,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, time, timedelta
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 
@@ -54,6 +60,7 @@ from training.store_view.auto_label import Decision, Track, cluster, decide
 from training.store_view.auto_label_gate import GATE1_NOTES, failures, simulate
 from training.store_view.auto_label_labels import (
     apply_review,
+    mask_report,
     painted_judged,
     people_over_machine,
     segment_judged,
@@ -429,15 +436,45 @@ def _draft(args) -> None:
         print(line)
 
 
-def _labels(args) -> None:
-    """The labels command (see the module text)."""
+@dataclasses.dataclass
+class SegmentInput:
+    """One training segment as the labels are made of it: its proposal, the decisions after people's answers (review,
+    reuse, people_over_machine), the cans a person's answer changed, and the points and boxes masked over it."""
+
+    segment: dict
+    proposal: dict
+    decisions: dict
+    changed: dict
+    own_missed: list
+    missed: list
+    judged: list
+
+
+@dataclasses.dataclass
+class LabelInputs:
+    """What the labels and mask-report commands read: the class order, people's files, the queue's reuse result, the
+    scoring frames and frame paths, and each segment's SegmentInput."""
+
+    class_order: list[str]
+    rows: list
+    points: list
+    review: dict
+    reused: object
+    scoring: set
+    paths: dict
+    segments: list[SegmentInput]
+
+
+def _segment_inputs(args) -> LabelInputs:
+    """The part labels and mask-report share: people's files read, their decisions applied, each segment's missed
+    points and judged boxes found."""
     from training.store_view.dataset import read_scoring_frames
 
     group = load_group(args.config, args.group)
     try:
         class_order = class_order_of(args.class_order, group["classes"])
     except ValueError as exc:
-        raise SystemExit(f"labels: {exc}") from None
+        raise SystemExit(f"{args.command}: {exc}") from None
     segs = {s["id"]: s for s in json.loads(args.segments.read_text(encoding="utf-8"))}
     points = load_points(args.missed) if args.missed else []
     props = load_proposals(args.proposals)
@@ -445,33 +482,52 @@ def _labels(args) -> None:
     for p in props:
         p["decisions"] = apply_review(p["decisions"], review.get(p["segment"], {}))
     r = queue(props, precedents, REUSE_MIN_SIM)
-    scoring, paths, total = read_scoring_frames(args.frames), _paths(args.frames), Counter()
-    written: dict[str, list[str]] = {}
-    masked: dict[str, list] = {}
-    beaten = Counter()  # cans the machine accepted whose label a person's answer changed (R62)
+    scoring, paths = read_scoring_frames(args.frames), _paths(args.frames)
+    items = []
     for p in props:
         seg = segs[p["segment"]]
         own_missed = segment_missed(points, seg.get("members", []), scoring)
         judged = segment_judged(rows, seg.get("members", []), scoring)
         decisions, changed = people_over_machine(p["tracks"], r.decisions[p["segment"]], judged, class_order)
         missed = review.get(p["segment"], {}).get("missed", []) + [[m.x, m.y] for m in own_missed]
+        items.append(SegmentInput(seg, p, decisions, changed, own_missed, missed, judged))
+    return LabelInputs(class_order, rows, points, review, r, scoring, paths, items)
+
+
+def _labels(args) -> None:
+    """The labels command (see the module text)."""
+    inputs = _segment_inputs(args)
+    r, rows, points, review = inputs.reused, inputs.rows, inputs.points, inputs.review
+    total: Counter = Counter()
+    written: dict[str, list[str]] = {}
+    masked: dict[str, list] = {}
+    beaten = Counter()  # cans the machine accepted whose label a person's answer changed (R62)
+    for item in inputs.segments:
+        seg, p, decisions = item.segment, item.proposal, item.decisions
         total += write_segment(
             seg,
             p["frames"],
-            paths,
+            inputs.paths,
             p["tracks"],
             decisions,
-            class_order,
-            missed,
+            inputs.class_order,
+            item.missed,
             args.out,
-            never=scoring,
-            judged=[row.box for row in judged],
+            never=inputs.scoring,
+            judged=[row.box for row in item.judged],
+            mask_ghosts=args.mask_ghosts,
         )
         written[seg["id"]] = [cid for cid in p["frames"] if (args.out / "labels" / f"{cid}.txt").is_file()]
-        answers = [row for said in changed.values() for row in said]
-        masked[seg["id"]] = [*own_missed, *painted_judged(judged, written[seg["id"]], p["tracks"], decisions), *answers]
+        answers = [row for said in item.changed.values() for row in said]
+        masked[seg["id"]] = [
+            *item.own_missed,
+            *painted_judged(item.judged, written[seg["id"]], p["tracks"], decisions),
+            *answers,
+        ]
         if written[seg["id"]]:
-            beaten.update("person_relabelled" if decisions[t].status == "accept" else "person_masked" for t in changed)
+            beaten.update(
+                "person_relabelled" if decisions[t].status == "accept" else "person_masked" for t in item.changed
+            )
     used = used_audits(r.links, rows, points, review, written, masked)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "used_audits.json").write_text(json.dumps(used, indent=1, sort_keys=True), encoding="utf-8")
@@ -483,6 +539,55 @@ def _labels(args) -> None:
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True), encoding="utf-8")
     print(json.dumps(summary))
+
+
+MASK_STOP = 1 / 3  # the median frame must not be more than a third grey after the ghosts are greyed (spec 5.4)
+
+
+def _mask_report(args) -> None:
+    """The mask-report command (see the module text): what --mask-ghosts would do, measured on the frames labels would
+    write, without writing any."""
+    inputs = _segment_inputs(args)
+    per_segment, before, after, overlaps = [], [], [], 0
+    for item in inputs.segments:
+        seg, p, decisions = item.segment, item.proposal, item.decisions
+        if seg.get("split") != "train" or any(d.status == "too_short" for d in decisions.values()):
+            continue
+        frames = [cid for cid in p["frames"] if cid not in inputs.scoring and cid in inputs.paths]
+        rep = mask_report(
+            frames,
+            p["tracks"],
+            decisions,
+            inputs.class_order,
+            item.missed,
+            args.region,
+            [row.box for row in item.judged],
+        )
+        per_segment.append(
+            {
+                "segment": seg["id"],
+                "ghosts": rep["ghosts"],
+                "median_before": median(rep["before"]) if frames else 0.0,
+                "median_after": median(rep["after"]) if frames else 0.0,
+                "overlaps": rep["overlaps"],
+            }
+        )
+        before += rep["before"]
+        after += rep["after"]
+        overlaps += rep["overlaps"]
+    result = {
+        "segments": per_segment,
+        "frames": len(after),
+        "median_before": median(before) if before else 0.0,
+        "median_after": median(after) if after else 0.0,
+        "overlaps": overlaps,
+    }
+    result["stop"] = result["median_after"] > MASK_STOP
+    args.json_out.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    print(
+        f"median frame: {result['median_before']:.0%} of the Slide region grey before, "
+        f"{result['median_after']:.0%} after (stop above {MASK_STOP:.0%})"
+    )
 
 
 def _clock(text: str) -> time:
@@ -539,6 +644,18 @@ def main(argv: list[str] | None = None) -> None:
     lab.add_argument("--review", type=Path)
     lab.add_argument("--class-order", required=True, help="a,b,c,d: the model.names of the weights trained on")
     lab.add_argument("--group", default="slide")
+    lab.add_argument(
+        "--mask-ghosts", action="store_true", help="grey the cans dropped as ghosts (never a labelled box)"
+    )
+    mr = sub.add_parser("mask-report")
+    for name in ("--proposals", "--frames", "--config", "--segments", "--truth", "--json-out"):
+        mr.add_argument(name, type=Path, required=True)
+    mr.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
+    mr.add_argument("--missed", type=Path, help="their missed points (clean_labels --out-missed)")
+    mr.add_argument("--review", type=Path)
+    mr.add_argument("--class-order", required=True, help="a,b,c,d: the model.names of the weights trained on")
+    mr.add_argument("--group", default="slide")
+    mr.add_argument("--region", type=_region, required=True, help="x0,y0,x1,y1 of the Slide region")
     g = sub.add_parser("gate1")
     for name in ("--proposals", "--truth", "--segments", "--frames", "--config"):
         g.add_argument(name, type=Path, required=True)
@@ -622,6 +739,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command == "labels":
         _labels(args)
+        return
+    if args.command == "mask-report":
+        _mask_report(args)
         return
     if args.command == "redecide":
         args.out.mkdir(parents=True, exist_ok=True)
