@@ -86,21 +86,26 @@ from milk import look
 from milk.cvoutput import Detection
 from training.store_view import slide_gallery
 
+
 def _image(seed=3):
     return np.random.default_rng(seed).integers(0, 255, (200, 300, 3), dtype=np.uint8)
+
 
 def test_the_worker_and_the_loop_give_the_same_colour():
     crop = _image()[20:120, 40:140]
     assert np.allclose(look.colour(crop), slide_gallery.colour(crop))
+
 
 def test_a_look_is_144_bytes_of_text():
     text = look.look_text(_image(), (40, 20, 100, 100))
     assert len(text) == 192 and len(base64.b64decode(text)) == 144
     assert text == slide_gallery.look_text(_image()[20:120, 40:140])
 
+
 def test_a_box_under_4_px_has_no_look():
     assert look.look_text(_image(), (10, 10, 3, 50)) is None
     assert look.look_text(_image(), (290, 190, 30, 30)) is not None  # clipped at the frame edge, still 10 px
+
 
 def test_with_looks_changes_nothing_else():
     dets = [Detection("hot160", "Hot", 0.9, (40, 20, 100, 100)), Detection(None, None, 0.4, (10, 10, 2, 2))]
@@ -131,15 +136,20 @@ def test_with_looks_changes_nothing_else():
 ```python
 # tests/test_cvoutput.py
 def test_persist_record_writes_a_look_only_where_there_is_one():
-    dets = [Detection("hot160", "Hot", 0.91, (1, 2, 30, 40), look="QUJD"), Detection("hot160", "Hot", 0.9, (5, 6, 30, 40))]
+    dets = [
+        Detection("hot160", "Hot", 0.91, (1, 2, 30, 40), look="QUJD"),
+        Detection("hot160", "Hot", 0.9, (5, 6, 30, 40)),
+    ]
     record = persist_record({"capture_id": "C"}, [], {}, 12, dets, "v1")
     assert record["detections"][0]["look"] == "QUJD"
     assert "look" not in record["detections"][1]
 
+
 # tests/test_config.py
 def test_box_looks_is_off_unless_asked(monkeypatch):  # use the file's existing way of loading settings
     assert load(...).box_looks is False
-    monkeypatch.setenv("MILK_BOX_LOOKS", "1"); assert load(...).box_looks is True
+    monkeypatch.setenv("MILK_BOX_LOOKS", "1")
+    assert load(...).box_looks is True
 ```
 
 In `tests/test_counter_loop.py`, with the file's existing fake pipeline and hub: one run with the switch off asserts no persisted detection has `look`; one run with it on asserts every persisted detection of a box of at least 4 px has a 192-character `look`, and that `rows`, `counts` and the capture log line are identical between the two runs. In `tests/test_candidate.py`: the candidate's recorded boxes carry `look` under the same switch.
@@ -163,17 +173,24 @@ In `tests/test_counter_loop.py`, with the file's existing fake pipeline and hub:
 ```python
 # tests/test_model_health.py
 def test_a_box_keeps_the_look_of_its_detection():
-    item = {"detections_json": json.dumps([{"sku_id": "hot160", "conf": 0.9, "box": [1, 2, 3, 4], "look": "QUJD"},
-                                           {"sku_id": None, "conf": 0.2, "box": [5, 6, 7, 8]}])}
+    item = {
+        "detections_json": json.dumps(
+            [
+                {"sku_id": "hot160", "conf": 0.9, "box": [1, 2, 3, 4], "look": "QUJD"},
+                {"sku_id": None, "conf": 0.2, "box": [5, 6, 7, 8]},
+            ]
+        )
+    }
     boxes = capture_boxes(item)
     assert boxes[0]["look"] == "QUJD" and "look" not in boxes[1]
+
 
 # tests/test_compare.py
 def test_a_merged_box_keeps_a_look_and_the_public_boxes_have_none():
     live = [{"box_id": 1, "sku_id": "hot160", "conf": 0.9, "box": [10, 10, 40, 60], "look": "TElWRQ=="}]
     cand = [{"box_id": 1, "sku_id": "cheese145", "conf": 0.8, "box": [11, 10, 40, 60], "look": "Q0FORA=="}]
     merged = merge_boxes(live, cand)
-    assert merged[0]["look"] == "TElWRQ=="           # the live release's when both drew the box
+    assert merged[0]["look"] == "TElWRQ=="  # the live release's when both drew the box
     assert merge_boxes([], cand)[0]["look"] == "Q0FORA=="
     assert all("look" not in b for b in public_boxes(merged))
 ```
@@ -236,17 +253,20 @@ from backend import keep  # use the import style of tests/test_blind_labels.py
 NAMED = {"box_id": 1, "sku_id": "hot160", "box": [0, 0, 10, 10]}
 BLANK = {"box_id": 2, "sku_id": None, "box": [0, 0, 10, 10]}
 
+
 def test_every_answer_survives_a_round_trip_on_the_same_box():
     for box in (NAMED, BLANK):
         for answer in ("hot160", "cheese145", keep.NOT_OURS, keep.CANT_TELL):
             assert keep.answer_of(box, keep.verdict_for(box, answer)) == answer
     assert keep.answer_of(BLANK, keep.verdict_for(BLANK, keep.NOT_GOODS)) == keep.NOT_GOODS
 
+
 def test_the_stored_form():
     assert keep.verdict_for(NAMED, "hot160") == {"box_id": 1, "verdict": "correct"}
     assert keep.verdict_for(NAMED, "cheese145") == {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "cheese145"}
     assert keep.verdict_for(BLANK, keep.NOT_OURS) == {"box_id": 2, "verdict": "correct"}
     assert keep.verdict_for(NAMED, keep.NOT_GOODS)["verdict"] == "not_product"
+
 
 def test_what_counts_as_a_product():
     assert keep.is_product("hot160") and not any(map(keep.is_product, (keep.NOT_OURS, keep.NOT_GOODS, keep.CANT_TELL)))
@@ -506,53 +526,92 @@ What it must do (spec 5.7; every item is checked in Step 3):
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def _look(*hot):                      # a unit vector with weight on the given bins, as text
+def _look(*hot):  # a unit vector with weight on the given bins, as text
     v = [0.0] * 144
-    for i in hot: v[i] = 1.0
+    for i in hot:
+        v[i] = 1.0
     n = sum(x * x for x in v) ** 0.5
     return base64.b64encode(bytes(round(x / n * 255) for x in v)).decode()
 
+
 A, B = _look(1, 2, 3), _look(100, 101)
+
+
 def _frame(audit_id, time, boxes, verdicts=(), status="done"):
-    return {"audit_id": audit_id, "capture_timestamp": f"2026-12-03T{time}:00+07:00", "status": status,
-            "ai_boxes": list(boxes), "verdicts": list(verdicts), "missed": []}
+    return {
+        "audit_id": audit_id,
+        "capture_timestamp": f"2026-12-03T{time}:00+07:00",
+        "status": status,
+        "ai_boxes": list(boxes),
+        "verdicts": list(verdicts),
+        "missed": [],
+    }
+
+
 def _box(i, xywh, look=A, sku="hot160"):
     return {"box_id": i, "sku_id": sku, "conf": 0.9, "box": list(xywh), **({"look": look} if look else {})}
 
-EARLY = _frame("TRN-C-20261203-06", "06:20", [_box(1, (100, 100, 40, 60))], [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"}])
+
+EARLY = _frame(
+    "TRN-C-20261203-06",
+    "06:20",
+    [_box(1, (100, 100, 40, 60))],
+    [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"}],
+)
 CAT = {"hot160", "original145", "cheese145"}
 
+
 def test_same_place_and_same_look_keeps_the_answer_and_names_where_a_person_gave_it():
-    plan = keep.plan_boxes(_frame("AUD-C-20261203-07", "07:10", [_box(1, (104, 102, 40, 60))], status="pending"), keep.units_of(EARLY), CAT)
+    plan = keep.plan_boxes(
+        _frame("AUD-C-20261203-07", "07:10", [_box(1, (104, 102, 40, 60))], status="pending"), keep.units_of(EARLY), CAT
+    )
     assert plan[0] == keep.BoxPlan(1, "kept", None, "original145", "TRN-C-20261203-06#1", "06:20")
 
+
 def test_same_place_another_look_is_asked_as_looking_different():
-    plan = keep.plan_boxes(_frame("AUD-…", "07:10", [_box(1, (104, 102, 40, 60), look=B)], status="pending"), keep.units_of(EARLY), CAT)
+    plan = keep.plan_boxes(
+        _frame("AUD-…", "07:10", [_box(1, (104, 102, 40, 60), look=B)], status="pending"), keep.units_of(EARLY), CAT
+    )
     assert (plan[0].state, plan[0].reason) == ("ask", "diff")
 
+
 def test_nothing_at_that_place_is_new():
-    plan = keep.plan_boxes(_frame("AUD-…", "07:10", [_box(1, (400, 100, 40, 60))], status="pending"), keep.units_of(EARLY), CAT)
+    plan = keep.plan_boxes(
+        _frame("AUD-…", "07:10", [_box(1, (400, 100, 40, 60))], status="pending"), keep.units_of(EARLY), CAT
+    )
     assert (plan[0].state, plan[0].reason) == ("ask", "new")
 
-def test_a_box_without_a_look_is_asked_and_its_neighbour_is_still_kept():        # Review Focus 1
+
+def test_a_box_without_a_look_is_asked_and_its_neighbour_is_still_kept():  # Review Focus 1
     boxes = [_box(1, (104, 102, 40, 60), look=None), _box(2, (104, 102, 40, 60))]
     plan = keep.plan_boxes(_frame("AUD-…", "07:10", boxes, status="pending"), keep.units_of(EARLY), CAT)
     assert [(p.state, p.reason) for p in plan] == [("ask", "new"), ("kept", None)]
 
-def test_a_kept_product_that_left_the_catalogue_is_asked():                       # Review Focus 3
-    plan = keep.plan_boxes(_frame("AUD-…", "07:10", [_box(1, (104, 102, 40, 60))], status="pending"), keep.units_of(EARLY), {"hot160"})
+
+def test_a_kept_product_that_left_the_catalogue_is_asked():  # Review Focus 3
+    plan = keep.plan_boxes(
+        _frame("AUD-…", "07:10", [_box(1, (104, 102, 40, 60))], status="pending"), keep.units_of(EARLY), {"hot160"}
+    )
     assert plan[0].state == "ask"
 
+
 def test_the_newest_matching_answer_wins_and_a_kept_answer_passes_its_source_on():
-    middle = _frame("AUD-C-20261203-06", "06:40", [_box(1, (100, 100, 40, 60))],
-                    [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": "TRN-C-20261203-06#1"}])
+    middle = _frame(
+        "AUD-C-20261203-06",
+        "06:40",
+        [_box(1, (100, 100, 40, 60))],
+        [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": "TRN-C-20261203-06#1"}],
+    )
     units = keep.units_of(EARLY) + keep.units_of(middle)
     plan = keep.plan_boxes(_frame("TRN-…", "07:10", [_box(1, (100, 100, 40, 60))], status="pending"), units, CAT)
     assert (plan[0].source, plan[0].time) == ("TRN-C-20261203-06#1", "06:40")
 
+
 def test_the_limits():
     assert keep.same_place((0, 0, 10, 10), (0, 0, 10, 20)) and not keep.same_place((0, 0, 10, 10), (0, 0, 10, 21))
-    assert keep.same_look(keep.decode_look(A), keep.decode_look(A)) and not keep.same_look(keep.decode_look(A), keep.decode_look(B))
+    assert keep.same_look(keep.decode_look(A), keep.decode_look(A)) and not keep.same_look(
+        keep.decode_look(A), keep.decode_look(B)
+    )
     assert keep.decode_look(None) is None and keep.decode_look("not base64!") is None
 ```
 
