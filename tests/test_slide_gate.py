@@ -825,6 +825,24 @@ def test_label_free_failures_join_the_gate_failures(layout, fake_reads):
     assert line in result["failures"] and result["label_free"]["failures"] == [line]
 
 
+def test_label_free_failures_come_first_so_the_stopped_row_keeps_them(layout, fake_reads):
+    from ops.cycle_result import stopped_row
+    from ops.cycle_state import RunState
+
+    fake_reads.far = True
+    main(layout.argv + lf("2026-12-01", min_read_boxes=1))
+    result = json.loads(layout.out.read_text())
+    line = "possible new product: 100% of Slide boxes on 2026-12-01 match no known flavour (limit 10%)"
+    assert result["failures"] == [line, "night 50.0 per 100 vs live 0.0, needs at most 1.0"]
+    outcome = {
+        "result": "gate_failed",
+        "step": "gate",
+        "detail": {**result, "failures": [*result["failures"], "x" * 400]},
+    }
+    run = RunState(id="train-1", status="done", stage=2, created_at="x", trigger="schedule", outcome=outcome)
+    assert stopped_row(run, LIVE_ID, "now")["stopped_reason"].startswith(f"Training train-1: {line}")
+
+
 def test_a_held_out_day_without_daytime_frames_cannot_be_measured(layout, fake_reads):
     main(layout.argv + lf("2026-11-29"))
     result = json.loads(layout.out.read_text())

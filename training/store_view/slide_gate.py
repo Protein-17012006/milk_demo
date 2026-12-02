@@ -561,9 +561,9 @@ def run(args: argparse.Namespace, smi=None) -> int:
     result["s2_scored_known"] = scored_known
     result["failures"] = unread + gate(result["new"], result["live"], first, result["new"]["TH"]["failures"])
     result["notes"] = gate_notes(result["new"], result["live"])
-    if block is not None:
+    if block is not None:  # its lines go first: the Stopped row keeps only the first 300 characters
         result["label_free"] = block
-        result["failures"] += block["failures"]
+        result["failures"] = block["failures"] + result["failures"]
     _write_json(args.out, result)
 
     counts = {part: len(rows) for part, rows in scored["new"].items()}
