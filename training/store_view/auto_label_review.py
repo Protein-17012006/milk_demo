@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -132,11 +133,18 @@ def pick_frame(proposal: dict, track_ids: list[str]) -> str:
 
 
 def review_boxes(
-    proposal: dict, decisions: dict[str, Decision], track_ids: list[str], frame: str, look_alikes: list[str] = ()
+    proposal: dict,
+    decisions: dict[str, Decision],
+    track_ids: list[str],
+    frame: str,
+    look_alikes: list[str] = (),
+    looks: Mapping[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """The boxes of the review frame and the stored verdicts (a Right on each accepted can; the labeller does not show
     it on a look-alike can, see the module text). A "?" box carries `look_alikes`, the flavours to pick from: the
-    backend finds a "?" box's choices from the names it was drawn with, and a review box has none (R65)."""
+    backend finds a "?" box's choices from the names it was drawn with, and a review box has none (R65). `looks` maps
+    a track id to the look (look_text) of its box in this frame; a box whose track is in it carries `look`, the rest
+    (and every box when `looks` is None) have no such key."""
     boxes: list[dict] = []
     verdicts: list[dict] = []
     for t in proposal["tracks"]:
@@ -150,9 +158,13 @@ def review_boxes(
             asked["needs_flavour"] = True
             if look_alikes:
                 asked["look_alikes"] = list(look_alikes)
+            if looks and t.id in looks:
+                asked["look"] = looks[t.id]
             boxes.append(asked)
         elif d is not None and d.status == "accept":
             boxes.append({"box_id": len(boxes) + 1, "track_id": t.id, "sku_id": d.sku, "conf": 1.0, "box": box})
+            if looks and t.id in looks:
+                boxes[-1]["look"] = looks[t.id]
             verdicts.append({"box_id": len(boxes), "verdict": "correct"})
     return boxes, verdicts
 
@@ -166,9 +178,10 @@ def review_item(
     image_key: str,
     model_version: str,
     look_alikes: list[str] = (),
+    looks: Mapping[str, str] | None = None,
 ) -> dict:
     """The pending audit row of one segment's review frame, shaped like the ingest's sampled frames."""
-    boxes, verdicts = review_boxes(proposal, decisions, track_ids, manifest_row["capture_id"], look_alikes)
+    boxes, verdicts = review_boxes(proposal, decisions, track_ids, manifest_row["capture_id"], look_alikes, looks)
     return {
         "store_id": STORE_ID,
         "audit_id": audit_id(camera, proposal["segment"]),
@@ -256,6 +269,25 @@ def _put_frame(s3, row: dict, frames_dir: Path, bucket: str, key: str) -> bool:
     return True
 
 
+def frame_looks(proposal: dict, frame: str, picture: Path) -> dict[str, str]:
+    """The look of every track the frame shows, by track id, cut from the frame's picture; {} when the picture is not
+    on disk or cannot be read. A box under 4 px on a side has no look."""
+    import cv2
+
+    from training.store_view.slide_gallery import crop_of, look_text
+
+    image = cv2.imread(str(picture)) if Path(picture).is_file() else None
+    if image is None:
+        return {}
+    out: dict[str, str] = {}
+    for t in proposal["tracks"]:
+        own = t.box_in(frame)
+        crop = crop_of(image, own) if own is not None else None
+        if crop is not None:
+            out[t.id] = look_text(crop)
+    return out
+
+
 def push(
     proposals_dir: Path,
     queue_json: Path,
@@ -304,7 +336,11 @@ def push(
         if not _put_frame(s3, row, frames_dir, analytics_bucket, key):
             skipped.append(seg)
             continue
-        item = review_item(props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version, choices)
+        picture = Path(frames_dir) / row["path"] if row.get("path") else Path("")
+        looks = frame_looks(props[seg], frame, picture)
+        item = review_item(
+            props[seg], decided.decisions[seg], track_ids, camera, row, key, model_version, choices, looks
+        )
         try:
             table.put_item(Item=item, ConditionExpression="attribute_not_exists(audit_id)")
             created.append(item["audit_id"])

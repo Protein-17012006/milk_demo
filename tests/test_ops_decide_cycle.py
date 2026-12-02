@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from ops.audit_facts import Facts
 from ops.cycle_state import RunState
-from ops.decide import cycle_steps, labels_after
+from ops.decide import _summary, cycle_steps, labels_after
 
 ICT = timezone(timedelta(hours=7))
 SETTINGS = {
@@ -342,6 +342,7 @@ def test_the_summary_is_unchanged_on_the_next_tick():
         "clean_new",
         "min_clean_labels",
         "last_result",
+        "holdout_day",
     }
     assert summary["next_schedule"] == "2026-12-05T21:03:14+07:00"
     assert summary["clean_new"] == 120 and summary["last_result"] is None
@@ -379,3 +380,15 @@ def test_the_summary_says_what_the_run_waits_for():
     t = trained()
     s = summary(DAY, [t], facts())
     assert s["last_result"] == {"run": t.id, "result": "passed", "at": t.ended_at, "release": "rel-x"}
+
+
+def test_the_summary_names_the_newest_held_out_day():
+    older = {"day": "2026-11-25", "start": "2026-11-24", "drawn_at": "2026-11-24T00:00:00+07:00"}
+    newer = {"day": "2026-12-03", "start": "2026-12-01", "drawn_at": "2026-12-01T00:00:00+07:00"}
+
+    def sent(entries):
+        return _summary(DAY, state(), {}, [], facts(), entries, SETTINGS)
+
+    for entries in ([older, newer], [newer, older]):
+        assert sent(entries)["holdout_day"] == "2026-12-03"
+    assert sent([])["holdout_day"] is None

@@ -450,6 +450,7 @@ def _summary(
         "clean_new": facts.clean_new if facts else None,
         "min_clean_labels": settings["min_clean_labels"],
         "last_result": _last_result(runs),
+        "holdout_day": max((e["day"] for e in entries), default=None),
     }
 
 

@@ -97,6 +97,35 @@ def test_a_question_box_offers_the_groups_flavours():
     assert "look_alikes" not in next(b for b in boxes if not b.get("needs_flavour"))  # the backend names those
 
 
+def test_review_boxes_carry_the_looks_they_are_given():
+    looks = {"s-t0": "A" * 192, "s-t1": "B" * 192}  # s-t2 is not a box here; a track without a look gets no key
+    boxes, _ = review_boxes(proposal(), DECISIONS, ["s-t1"], "F2", looks=looks)
+    assert [b["look"] for b in boxes] == ["A" * 192, "B" * 192]  # the accepted box and the "?" box
+    plain, _ = review_boxes(proposal(), DECISIONS, ["s-t1"], "F2")
+    assert all("look" not in b for b in plain)
+    partial, _ = review_boxes(proposal(), DECISIONS, ["s-t1"], "F2", looks={"s-t1": "B" * 192})
+    assert "look" not in partial[0] and partial[1]["look"] == "B" * 192
+
+
+@mock_aws
+def test_push_puts_the_looks_of_the_review_frames_boxes_on_them(tmp_path):
+    s3 = boto3.client("s3", region_name=REGION)
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    table = audits_table(ddb)
+    frames = hub_frames(tmp_path, s3, FRAMES)
+    picture = np.zeros((60, 100, 3), np.uint8)
+    picture[10:50, 10:30] = (0, 0, 255)  # the accepted can is red
+    cv2.imwrite(str(frames / "2026-11-24" / "F2.jpg"), picture)
+    props = tmp_path / "props"
+    write_proposal(props, proposal(), DECISIONS)
+    (props / "queue.json").write_text(json.dumps({"s": ["s-t1"]}))
+    run_push(tmp_path, frames, props, s3, ddb)
+    item = table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})["Item"]
+    boxes = json.loads(item["ai_boxes_json"])
+    assert [b["track_id"] for b in boxes] == ["s-t0", "s-t1"]
+    assert all(len(b["look"]) == 192 for b in boxes) and boxes[0]["look"] != boxes[1]["look"]
+
+
 def test_a_can_not_seen_in_the_chosen_frame_gets_no_box():
     boxes, _ = review_boxes(proposal(), DECISIONS, ["s-t1"], "F1")
     assert [b["track_id"] for b in boxes] == ["s-t0"]
