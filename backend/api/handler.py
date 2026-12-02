@@ -23,6 +23,7 @@ from typing import Any
 import blind_labels
 import boto3
 import compare
+import keep
 import label_agreement
 import label_checks
 import model_versions
@@ -1812,11 +1813,9 @@ def _handle_model_audits(event: dict[str, Any], user: dict[str, Any], ddb) -> di
     return _json_response(200, {"items": items, "counts": counts}, event)
 
 
-def _handle_model_audit_get(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
-    audit = _find_my_audit(ddb, audit_id, user)
-    if not audit:
-        return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
-    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+def _labeller_view(audit: dict[str, Any], masters: list[dict[str, Any]], s3) -> dict[str, Any]:
+    """One frame as a labeller opens it (GET /model/audits/{id}): _audit_view with the look-alikes of the catalogue,
+    the "flavour not visible" groups, a link to the picture and the products to pick from."""
     look = _look_alikes(masters)
     view = _audit_view(audit, look)
     view["missed_groups"] = blind_labels.missed_groups(look)
@@ -1824,7 +1823,14 @@ def _handle_model_audit_get(audit_id: str, event: dict[str, Any], user: dict[str
     view["sku_choices"] = sorted(
         ({"label": label, "name": name} for label, name in _choices_of(masters).items()), key=lambda c: c["name"]
     )
-    return _json_response(200, view, event)
+    return view
+
+
+def _handle_model_audit_get(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
+    audit = _find_my_audit(ddb, audit_id, user)
+    if not audit:
+        return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
+    return _json_response(200, _labeller_view(audit, _scan_all(ddb.Table(SKU_MASTER_TABLE)), s3), event)
 
 
 def _set_audit(ddb, audit: dict[str, Any], values: dict[str, Any], remove: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -1863,10 +1869,7 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
     masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
     look = _look_alikes(masters)
     stored_boxes = json.loads(audit.get("ai_boxes_json") or "[]")
-    groups = [g["look_alikes"] for g in blind_labels.missed_groups(look)]
-    errors = validate_labels(stored_boxes, verdicts, missed, set(_choices_of(masters)), groups=groups)
-    if any(not isinstance(m.get("x"), (int, float)) or not isinstance(m.get("y"), (int, float)) for m in missed):
-        errors.append("every missed point needs numbers x and y")
+    errors = _labels_errors(stored_boxes, verdicts, missed, masters, look)
     if errors:
         return _json_response(400, {"error": "INVALID_LABELS", "message": "; ".join(errors)}, event)
     # a flavour picked on a box shown without its name is stored as Right or Wrong SKU, marked blind
@@ -1882,7 +1885,25 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
         ],
         look,
     )
-    clean_missed = [
+    saved = _store_labels(ddb, audit, user, clean_verdicts, _clean_missed(missed, look))
+    return _json_response(200, _audit_view(saved, look), event)
+
+
+def _labels_errors(
+    stored_boxes: list[dict], verdicts: list[dict], missed: list[dict], masters: list[dict[str, Any]], look
+) -> list[str]:
+    """What stops a labelling from being saved (both label routes): validate_labels against the catalogue and its
+    "flavour not visible" groups, and a missed point without numbers x and y."""
+    groups = [g["look_alikes"] for g in blind_labels.missed_groups(look)]
+    errors = validate_labels(stored_boxes, verdicts, missed, set(_choices_of(masters)), groups=groups)
+    if any(not isinstance(m.get("x"), (int, float)) or not isinstance(m.get("y"), (int, float)) for m in missed):
+        errors.append("every missed point needs numbers x and y")
+    return errors
+
+
+def _clean_missed(missed: list[dict], look: blind_labels.LookAlikes) -> list[dict]:
+    """The missed points as they are stored: a product and x, y, or a "flavour not visible" group in its order."""
+    return [
         {"sku_id": m["sku_id"], "x": m["x"], "y": m["y"]}
         if m.get("sku_id") is not None
         else {
@@ -1893,12 +1914,19 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
         }
         for m in missed
     ]
+
+
+def _store_labels(
+    ddb, audit: dict[str, Any], user: dict[str, Any], verdicts: list[dict], missed: list[dict]
+) -> dict[str, Any]:
+    """Saves a person's labelling of a frame (both label routes) and returns the stored row; then, unless the frame
+    is a check sheet, puts a check in their queue when one is due."""
     saved = _set_audit(
         ddb,
         audit,
         {
-            "verdicts_json": json.dumps(clean_verdicts, separators=(",", ":")),
-            "missed_json": json.dumps(clean_missed, separators=(",", ":")),
+            "verdicts_json": json.dumps(verdicts, separators=(",", ":")),
+            "missed_json": json.dumps(missed, separators=(",", ":")),
             "status": "done",
             "label_rule": LABEL_RULE,
             "misses_checked": True,
@@ -1909,7 +1937,179 @@ def _handle_model_audit_put(audit_id: str, event: dict[str, Any], user: dict[str
     )
     if not label_checks.is_sheet(saved):  # answering a check is not a frame towards the next one
         _assign_check(ddb, user)
-    return _json_response(200, _audit_view(saved, look), event)
+    return saved
+
+
+# --- Label studio, one frame (spec docs/superpowers/specs/2026-12-02-label-studio-design.md; keeping off) ----------
+# The studio asks "what is this unit?" for each box (backend/keep.py) and stores the answers in the shape the audit
+# route stores verdicts in, so every reader of the labels keeps working.
+
+
+def _machine_answers_stay(audit: dict[str, Any]) -> bool:
+    """A review or comparison frame nobody has labelled yet: an answer the machine stored there, where the browser may
+    see it, is kept and not asked. A labelled frame and a check sheet are asked in full."""
+    labelled = audit.get("status") == "done" or label_checks.is_sheet(audit)
+    return _purpose(audit) in ("review", "compare") and not labelled
+
+
+def _studio_boxes(audit: dict[str, Any], view: dict[str, Any]) -> tuple[list[dict], list[dict]]:
+    """(studio.boxes, studio.prefill) of a frame. Answers are read from what _audit_view serves (`view`): a served
+    verdict on its served box, so an answer the browser may not see (the machine's flavour of a look-alike) is never
+    kept or prefilled. On a review or comparison frame nobody has labelled, a box with such an answer is kept by the
+    machine and every other box is asked, "unsure" on a "?" box; on any other frame every box is asked and the answers
+    are prefilled."""
+    served = {b["box_id"]: b for b in view["ai_boxes"]}
+    shown: dict[Any, str] = {}
+    for verdict in view["verdicts"]:
+        box = served.get(verdict.get("box_id"))
+        answer = keep.answer_of(box, verdict) if box else None
+        if answer is not None:
+            shown[box["box_id"]] = answer
+    stored = json.loads(audit.get("ai_boxes_json") or "[]")
+    if not _machine_answers_stay(audit):
+        prefill = [{"box_id": b["box_id"], "answer": shown[b["box_id"]]} for b in stored if b["box_id"] in shown]
+        return [{"box_id": b["box_id"], "state": "ask", "reason": "ask"} for b in stored], prefill
+    boxes = [
+        {"box_id": b["box_id"], "state": "kept", "answer": shown[b["box_id"]], "from_time": None, "by": "machine"}
+        if b["box_id"] in shown
+        else {"box_id": b["box_id"], "state": "ask", "reason": "unsure" if b.get("needs_flavour") else "ask"}
+        for b in stored
+    ]
+    return boxes, []
+
+
+def _studio_day(audits: list[dict[str, Any]], audit: dict[str, Any], user: dict[str, Any]) -> list[dict]:
+    """The frames of this frame's camera and day (capture_timestamp[:10]) in capture order, for the studio's day
+    strip; another labeller's check sheet is not one of them."""
+    day = str(audit.get("capture_timestamp") or "")[:10]
+    frames = sorted(
+        (
+            a
+            for a in audits
+            if a.get("camera_id") == audit.get("camera_id")
+            and str(a.get("capture_timestamp") or "")[:10] == day
+            and _in_my_queue(a, user)
+        ),
+        key=lambda a: (str(a.get("capture_timestamp") or ""), str(a["audit_id"])),
+    )
+    return [
+        {
+            "audit_id": a["audit_id"],
+            "time": str(a.get("capture_timestamp") or "")[11:16],
+            "purpose": _purpose(a),
+            "status": "kept" if a.get("keep_closed") else a.get("status"),
+        }
+        for a in frames
+    ]
+
+
+def _studio_products(masters: list[dict[str, Any]]) -> list[dict]:
+    """What a box can be answered as: each product of the catalogue (_choices_of: label -> product name) with the photo
+    of the SKU Master row of that name (the table's key), null when the row has none or there is no row."""
+    rows = {m.get("sku_id"): m for m in masters}
+    return sorted(
+        (
+            {"label": label, "name": name, "image_url": (rows.get(name) or {}).get("image_url")}
+            for label, name in _choices_of(masters).items()
+        ),
+        key=lambda p: (p["name"], p["label"]),
+    )
+
+
+def _studio_view(audit: dict[str, Any], masters: list[dict[str, Any]], user: dict[str, Any], s3, ddb) -> dict:
+    """GET /label/frames/{id}: the frame as the audit route serves it, the products, and the studio's part."""
+    view = _labeller_view(audit, masters, s3)
+    boxes, prefill = _studio_boxes(audit, view)
+    store_frames = _query_all(ddb.Table(AUDITS_TABLE), KeyConditionExpression=Key("store_id").eq(audit["store_id"]))
+    view["products"] = _studio_products(masters)
+    view["studio"] = {
+        "keeping": False,
+        "boxes": boxes,
+        "lost": [],
+        "marks": [],
+        "check": None,
+        "day": _studio_day(store_frames, audit, user),
+        "prefill": prefill,
+    }
+    return view
+
+
+def _studio_verdicts(
+    audit: dict[str, Any], boxes: list[dict], answers: list[dict], catalog: set[str], look: blind_labels.LookAlikes
+) -> tuple[list[dict], list[str]]:
+    """(the verdicts a studio save stores, in box order; what is wrong with the answers). Each answer becomes the
+    verdict a browser showing its box would send (keep.browser_verdict: a box shown without its name is a "?" box or
+    a hidden look-alike, as serve_boxes decides) and is stored as the audit route stores it (normalise_answers). A box
+    the studio kept (`boxes`) and the body leaves alone keeps its stored verdict. Refused: a box asked and not
+    answered, a product not in the catalogue, "not goods" on any box but one drawn without a name."""
+    stored = json.loads(audit.get("ai_boxes_json") or "[]")
+    by_id = {b["box_id"]: b for b in stored}
+    kept = {b["box_id"] for b in boxes if b["state"] == "kept"}
+    errors: list[str] = []
+    seen: set = set()
+    sent: list[dict] = []
+    for item in answers:
+        box_id, answer = item.get("box_id"), item.get("answer")
+        box = by_id.get(box_id) if isinstance(box_id, int) else None
+        if box is None:
+            errors.append(f"box {box_id} is not in this frame")
+            continue
+        if box_id in seen:
+            errors.append(f"box {box_id} has more than one answer")
+            continue
+        seen.add(box_id)
+        if not isinstance(answer, str) or not answer:
+            errors.append(f"box {box_id} has no answer")
+        elif keep.is_product(answer) and answer not in catalog:
+            errors.append(f"box {box_id}: unknown product {answer!r}")
+        elif answer == keep.NOT_GOODS and (box.get("sku_id") is not None or box.get("needs_flavour")):
+            errors.append(f"box {box_id} cannot be not goods: only a box drawn without a name can")
+        else:
+            nameless = bool(box.get("needs_flavour")) or look.hidden(box.get("sku_id"))
+            sent.append(keep.browser_verdict(box, answer, nameless))
+    errors += [f"box {b['box_id']} has no answer" for b in stored if b["box_id"] not in seen | kept]
+    answered = {v["box_id"]: v for v in blind_labels.normalise_answers(stored, sent, look)}
+    machine = {v.get("box_id"): v for v in json.loads(audit.get("verdicts_json") or "[]")}
+    stays = answered.keys() | kept
+    verdicts = [answered.get(b["box_id"]) or machine[b["box_id"]] for b in stored if b["box_id"] in stays]
+    return verdicts, errors
+
+
+def _handle_label_frame_get(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
+    audit = _find_my_audit(ddb, audit_id, user)
+    if not audit:
+        return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
+    return _json_response(200, _studio_view(audit, _scan_all(ddb.Table(SKU_MASTER_TABLE)), user, s3, ddb), event)
+
+
+def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
+    """Saves a person's answers ({"answers": [{"box_id", "answer"}], "lost", "missed", "check"}) in the shape the audit
+    route saves verdicts in, the missed cans checked; answers {"saved": the GET view, "closed", "next"}."""
+    audit = _find_my_audit(ddb, audit_id, user)
+    if not audit:
+        return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
+    body = _parse_body(event)
+    answers, missed, lost = body.get("answers"), body.get("missed"), body.get("lost", [])
+    if not all(isinstance(part, list) for part in (answers, missed, lost)) or not all(
+        isinstance(item, dict) for item in answers + missed
+    ):
+        message = "answers, lost and missed must be lists; each answer and each missed point an object"
+        return _json_response(400, {"error": "INVALID_ANSWERS", "message": message}, event)
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    look = _look_alikes(masters)
+    boxes, _ = _studio_boxes(audit, _audit_view(audit, look))
+    verdicts, errors = _studio_verdicts(audit, boxes, answers, set(_choices_of(masters)), look)
+    if lost:
+        errors.append("no lost spot is asked on this frame")
+    if errors:  # the missed points still say what is wrong with them
+        errors += _labels_errors([], [], missed, masters, look)
+    else:
+        errors = _labels_errors(json.loads(audit.get("ai_boxes_json") or "[]"), verdicts, missed, masters, look)
+    if errors:
+        return _json_response(400, {"error": "INVALID_ANSWERS", "message": "; ".join(errors)}, event)
+    saved = _store_labels(ddb, audit, user, verdicts, _clean_missed(missed, look))
+    out = {"saved": _studio_view(saved, masters, user, s3, ddb), "closed": [], "next": None}  # keeping off: none
+    return _json_response(200, out, event)
 
 
 _KEY_FIELDS = ("answer_key", "answer_key_by", "answer_key_at", "key_verdicts_json", "key_missed_json")
@@ -2358,6 +2558,16 @@ def _route_model(method: str, route_path: str, event: dict[str, Any], user: dict
     return _json_response(404, {"error": "ROUTE_NOT_FOUND", "method": method, "path": route_path}, event)
 
 
+def _route_label(method: str, route_path: str, event: dict[str, Any], user: dict[str, Any], s3, ddb):
+    parts = route_path.strip("/").split("/")  # label, frames, <id>
+    if len(parts) == 3 and parts[:2] == ["label", "frames"]:
+        if method == "GET":
+            return _handle_label_frame_get(parts[2], event, user, s3, ddb)
+        if method == "PUT":
+            return _handle_label_frame_put(parts[2], event, user, s3, ddb)
+    return _json_response(404, {"error": "ROUTE_NOT_FOUND", "method": method, "path": route_path}, event)
+
+
 def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
     method = (event.get("httpMethod") or "GET").upper()
     path = event.get("path") or "/"
@@ -2408,11 +2618,12 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
     s3, ddb = _clients()
 
     try:
-        if route_path.startswith("/model/"):
+        if route_path.startswith(("/model/", "/label/")):  # the team's pages: the Model page and the label studio
             err = _require_groups(user, WRITE_CORRECTION_GROUPS, event)
             if err:
                 return err
-            return _route_model(method, route_path, event, user, s3, ddb)
+            route = _route_label if route_path.startswith("/label/") else _route_model
+            return route(method, route_path, event, user, s3, ddb)
 
         if method == "GET" and route_path == "/products":
             return _handle_get_products(event, s3, ddb)
