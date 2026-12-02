@@ -1,5 +1,6 @@
 """Answers ("what is this unit") and their stored form."""
 
+import base64
 import sys
 from pathlib import Path
 
@@ -82,3 +83,98 @@ def test_what_counts_as_a_product():
 
 def test_the_keep_marker():
     assert keep.KEPT_BY == "keep"
+
+
+def _look(*hot):  # a unit vector with weight on the given bins, as text
+    v = [0.0] * 144
+    for i in hot:
+        v[i] = 1.0
+    n = sum(x * x for x in v) ** 0.5
+    return base64.b64encode(bytes(round(x / n * 255) for x in v)).decode()
+
+
+A, B = _look(1, 2, 3), _look(100, 101)
+
+
+def _frame(audit_id, time, boxes, verdicts=(), status="done"):
+    return {
+        "audit_id": audit_id,
+        "capture_timestamp": f"2026-12-03T{time}:00+07:00",
+        "status": status,
+        "ai_boxes": list(boxes),
+        "verdicts": list(verdicts),
+        "missed": [],
+    }
+
+
+def _box(i, xywh, look=A, sku="hot160"):
+    return {"box_id": i, "sku_id": sku, "conf": 0.9, "box": list(xywh), **({"look": look} if look else {})}
+
+
+EARLY = _frame(
+    "TRN-C-20261203-06",
+    "06:20",
+    [_box(1, (100, 100, 40, 60))],
+    [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"}],
+)
+CAT = {"hot160", "original145", "cheese145"}
+
+
+def test_same_place_and_same_look_keeps_the_answer_and_names_where_a_person_gave_it():
+    plan = keep.plan_boxes(
+        _frame("AUD-C-20261203-07", "07:10", [_box(1, (104, 102, 40, 60))], status="pending"), keep.units_of(EARLY), CAT
+    )
+    assert plan[0] == keep.BoxPlan(1, "kept", None, "original145", "TRN-C-20261203-06#1", "06:20")
+
+
+def test_same_place_another_look_is_asked_as_looking_different():
+    plan = keep.plan_boxes(
+        _frame("AUD-C-20261203-07", "07:10", [_box(1, (104, 102, 40, 60), look=B)], status="pending"),
+        keep.units_of(EARLY),
+        CAT,
+    )
+    assert (plan[0].state, plan[0].reason) == ("ask", "diff")
+
+
+def test_nothing_at_that_place_is_new():
+    plan = keep.plan_boxes(
+        _frame("AUD-C-20261203-07", "07:10", [_box(1, (400, 100, 40, 60))], status="pending"), keep.units_of(EARLY), CAT
+    )
+    assert (plan[0].state, plan[0].reason) == ("ask", "new")
+
+
+def test_a_box_without_a_look_is_asked_and_its_neighbour_is_still_kept():  # Review Focus 1
+    boxes = [_box(1, (104, 102, 40, 60), look=None), _box(2, (104, 102, 40, 60))]
+    plan = keep.plan_boxes(_frame("AUD-C-20261203-07", "07:10", boxes, status="pending"), keep.units_of(EARLY), CAT)
+    assert [(p.state, p.reason) for p in plan] == [("ask", "new"), ("kept", None)]
+
+
+def test_a_kept_product_that_left_the_catalogue_is_asked():  # Review Focus 3
+    plan = keep.plan_boxes(
+        _frame("AUD-C-20261203-07", "07:10", [_box(1, (104, 102, 40, 60))], status="pending"),
+        keep.units_of(EARLY),
+        {"hot160"},
+    )
+    assert plan[0].state == "ask"
+
+
+def test_the_newest_matching_answer_wins_and_a_kept_answer_passes_its_source_on():
+    middle = _frame(
+        "AUD-C-20261203-06",
+        "06:40",
+        [_box(1, (100, 100, 40, 60))],
+        [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": "TRN-C-20261203-06#1"}],
+    )
+    units = keep.units_of(EARLY) + keep.units_of(middle)
+    plan = keep.plan_boxes(
+        _frame("TRN-C-20261203-07", "07:10", [_box(1, (100, 100, 40, 60))], status="pending"), units, CAT
+    )
+    assert (plan[0].source, plan[0].time) == ("TRN-C-20261203-06#1", "06:40")
+
+
+def test_the_limits():
+    assert keep.same_place((0, 0, 10, 10), (0, 0, 10, 20)) and not keep.same_place((0, 0, 10, 10), (0, 0, 10, 21))
+    assert keep.same_look(keep.decode_look(A), keep.decode_look(A)) and not keep.same_look(
+        keep.decode_look(A), keep.decode_look(B)
+    )
+    assert keep.decode_look(None) is None and keep.decode_look("not base64!") is None
