@@ -809,10 +809,15 @@ class Runner:
             )
         return True
 
-    def _do_label_free_pass(self, version: str, result: dict) -> None:
+    def _do_label_free_pass(self, version: str, result: dict) -> bool | None:
         """Writes that the comparison passed and opens put-live: the counts of the criteria that wait for days, frames
         and differing boxes become 0, the criteria as they were are kept beside. One conditional write, which a second
-        call does not apply (next_steps asks for it again until the row has `label_free`)."""
+        call does not apply (next_steps asks for it again until the row has `label_free`). This is the one write that
+        opens put-live, so it checks its own input: nothing is written (False) unless `passed` is True and the result
+        is this version's (a result without a `version` key is taken as this version's, as next_steps takes it)."""
+        if result.get("passed") is not True or ("version" in result and result["version"] != version):
+            log.warning("label-free pass of %s not written: the result is not a pass of this version", version)
+            return False
         row = _plain(self.table.get_item(Key=self._key(version)).get("Item") or {})
         if not row:
             return

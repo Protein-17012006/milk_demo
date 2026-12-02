@@ -214,6 +214,33 @@ def test_a_second_pass_keeps_the_criteria_first_kept(world, flagged_candidate):
     assert row["criteria"] == {**DEFAULT, "min_days": 0, "min_frames": 0, "min_diff_boxes": 0}
 
 
+@pytest.mark.parametrize(
+    "result",
+    [
+        {**PASSED, "passed": False},
+        {**PASSED, "passed": "true"},
+        {**PASSED, "passed": 1},
+        {k: v for k, v in PASSED.items() if k != "passed"},
+        {**PASSED, "version": "v1x"},
+        {**PASSED, "version": None},
+    ],
+)
+def test_a_pass_writes_nothing_unless_its_result_passed_for_this_version(world, flagged_candidate, result):
+    w = world
+    before = _plain(version_row(w, "v2"))
+    assert w.runner._do_label_free_pass("v2", result) is False  # nothing done
+    after = _plain(version_row(w, "v2"))
+    assert after == before and "label_free" not in after and "criteria_before_label_free" not in after
+
+
+def test_a_pass_whose_result_names_no_version_is_written(world, flagged_candidate):
+    w = world
+    w.runner._do_label_free_pass("v2", {k: v for k, v in PASSED.items() if k != "version"})
+    row = _plain(version_row(w, "v2"))
+    assert row["label_free"]["passed"] is True
+    assert row["criteria"] == {**DEFAULT, "min_days": 0, "min_frames": 0, "min_diff_boxes": 0}
+
+
 def test_a_pass_for_a_row_that_is_not_there_creates_nothing(world, flagged_candidate):
     w = world
     w.runner._do_label_free_pass("v9", PASSED)
