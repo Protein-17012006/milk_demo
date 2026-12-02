@@ -497,6 +497,111 @@ export interface ApiAuditDetail {
   misses_checked?: boolean;
 }
 
+// --- Label studio (GET/PUT /label/frames/{id}, GET /label/home); mirrors backend/api/handler.py _studio_* ---
+
+/** A product a box can be answered as: its label, the SKU Master name and the photo (null when there is none). */
+export interface ApiStudioProduct {
+  label: string;
+  name: string;
+  image_url: string | null;
+}
+
+/** One box of the frame: asked (with why; `earlier` only on a box asked again as a check) or kept from an earlier answer. */
+export type ApiStudioBox =
+  | {
+      box_id: number;
+      state: "ask";
+      reason: "ask" | "unsure" | "new" | "diff" | "check";
+      earlier?: { answer: string; from_time: string | null };
+    }
+  | { box_id: number; state: "kept"; answer: string; from_time: string | null; by: "machine" | "you" | string };
+
+/** A can answered on an earlier frame that has no box here now: asked once ("No box here now"). */
+export interface ApiStudioLost {
+  lost_id: string;
+  box: [number, number, number, number]; // x, y, w, h of its box on the earlier frame
+  answer: string; // what it was answered as there
+  from_time: string | null;
+}
+
+/** A missed-can mark on the frame; kept ones come from an earlier frame of the day. */
+export interface ApiStudioMark {
+  sku_id: string | null;
+  look_alikes?: string[];
+  x: number;
+  y: number;
+  kept: boolean;
+  from_time: string | null;
+}
+
+/** One frame of the camera's day, for the day strip. */
+export interface ApiStudioDayFrame {
+  audit_id: string;
+  time: string; // HH:MM
+  purpose: AuditPurpose;
+  status: AuditStatus | "kept" | string;
+}
+
+export interface ApiStudioFrame extends ApiAuditDetail {
+  products: ApiStudioProduct[];
+  studio: {
+    keeping: boolean;
+    boxes: ApiStudioBox[];
+    lost: ApiStudioLost[];
+    marks: ApiStudioMark[];
+    check: number | null; // box id of the box asked again; its earlier answer is on that box's entry in `boxes`
+    day: ApiStudioDayFrame[];
+    prefill: { box_id: number; answer: string }[];
+  };
+}
+
+/** What the browser sends when it saves a frame: only what the person did. */
+export interface ApiStudioSave {
+  answers: { box_id: number; answer: string }[];
+  lost: { lost_id: string; result: "still" | "gone" | "other"; answer?: string }[];
+  missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
+  check: { box_id: number; first: string } | null;
+}
+
+export interface ApiStudioSaved {
+  saved: ApiStudioFrame;
+  closed: unknown[]; // frames closed by the save (none while keeping is off)
+  next: string | null; // the audit id to open next, or null
+}
+
+export interface ApiLabelJob {
+  kind: "run" | "compare" | "test_day" | "shelf";
+  day: string | null;
+  audit_ids: string[];
+  frames: number;
+  boxes: number;
+  kept: number;
+  closed: number;
+  asks: number;
+  about: boolean; // asks is an estimate
+  minutes: number;
+  due: string | null;
+  far: number | null;
+}
+
+export interface ApiLabelDid {
+  days: number;
+  answers: number;
+  boxes: number;
+  frames: number;
+  checks: { same: number; asked: number };
+  clean_new: number | null;
+  min_clean_labels: number | null;
+}
+
+export interface ApiLabelHome {
+  camera_id: string | null;
+  cameras: string[];
+  keeping: boolean;
+  jobs: ApiLabelJob[];
+  did: ApiLabelDid;
+}
+
 /** A 95% interval from resampling whole labelled frames; null under 2 frames. */
 export type ApiInterval = [number, number] | null;
 
@@ -827,6 +932,22 @@ export function createApiClient(getIdToken: TokenGetter) {
         method: "PUT",
         body: JSON.stringify(body),
       }) as Promise<ApiAuditDetail>,
+
+    getStudioFrame: (auditId: string) =>
+      requestWithAuth(`/label/frames/${encodeURIComponent(auditId)}`, getIdToken) as Promise<ApiStudioFrame>,
+
+    // a failed save throws ApiError (status 400 INVALID_ANSWERS, 404, 409 ...): catch it and read `status` and `code`
+    saveStudioFrame: (auditId: string, body: ApiStudioSave) =>
+      requestWithAuth(`/label/frames/${encodeURIComponent(auditId)}`, getIdToken, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }) as Promise<ApiStudioSaved>,
+
+    getLabelHome: (cameraId?: string) =>
+      requestWithAuth(
+        `/label/home${cameraId ? `?camera_id=${encodeURIComponent(cameraId)}` : ""}`,
+        getIdToken
+      ) as Promise<ApiLabelHome>,
 
     skipAudit: (auditId: string, reason: string, note?: string) =>
       requestWithAuth(`/model/audits/${encodeURIComponent(auditId)}/skip`, getIdToken, {

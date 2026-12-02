@@ -1,0 +1,284 @@
+/**
+ * One frame's state in the label studio, and every rule that changes it. Plain objects and pure functions: no React,
+ * no DOM, no network. Each function returns a new state and leaves its argument alone.
+ *
+ * A frame has two steps: "spots" (each asked box, and each unit that has no box here now, gets one answer) and
+ * "missed" (the person marks cans nobody drew a box on). The browser sends only what the person did; kept answers are
+ * filled in by the server (spec docs/superpowers/specs/2026-12-02-label-studio-design.md, 5.5 and 5.7).
+ */
+
+import type { ApiStudioFrame, ApiStudioSave } from "./api";
+import { FLAVOUR_KEYS } from "./audit-labeling.ts";
+
+/** A product label, or "not_ours", "not_goods", "cant_tell". */
+export type Answer = string;
+export type Reason = "ask" | "unsure" | "new" | "diff" | "check" | "again";
+export type LostResult = "still" | "gone" | "other";
+
+export type Spot =
+  | { kind: "box"; boxId: number; reason: Reason; answer: Answer | null }
+  | {
+      kind: "lost";
+      lostId: string;
+      box: [number, number, number, number];
+      result: LostResult | null;
+      answer: Answer | null;
+    };
+
+export interface Mark {
+  sku_id: string | null;
+  look_alikes?: string[];
+  x: number;
+  y: number;
+  kept?: boolean;
+  from_time?: string | null;
+}
+
+export interface FrameState {
+  phase: "spots" | "missed";
+  spots: Spot[];
+  active: number;
+  marks: Mark[];
+  pending: { x: number; y: number } | null;
+  /** The box asked again: the earlier answer, the person's first answer and whether it matched. */
+  check: { boxId: number; first: Answer | null; same: boolean | null; earlier: Answer | null } | null;
+  /** JSON snapshots of this state without this list, oldest first. */
+  undo: string[];
+}
+
+const UNDO_LIMIT = 80;
+const SPECIAL: readonly Answer[] = ["not_ours", "not_goods", "cant_tell"];
+const isProduct = (answer: Answer) => !SPECIAL.includes(answer);
+
+// --- opening a frame ----------------------------------------------------------------------------------------------
+
+function boxEntry(frame: ApiStudioFrame, boxId: number) {
+  return frame.studio.boxes.find((b) => b.box_id === boxId);
+}
+
+export function openFrame(frame: ApiStudioFrame): FrameState {
+  const prefill = new Map(frame.studio.prefill.map((p) => [p.box_id, p.answer]));
+  const spots: Spot[] = [];
+  for (const entry of frame.studio.boxes) {
+    if (entry.state !== "ask") continue;
+    spots.push({ kind: "box", boxId: entry.box_id, reason: entry.reason, answer: prefill.get(entry.box_id) ?? null });
+  }
+  for (const lost of frame.studio.lost) {
+    spots.push({ kind: "lost", lostId: lost.lost_id, box: lost.box, result: null, answer: null });
+  }
+  const marks: Mark[] = (frame.studio.marks.length ? frame.studio.marks : frame.missed).map((m) => ({ ...m }));
+  const checkId = frame.studio.check;
+  const entry = checkId === null ? undefined : boxEntry(frame, checkId);
+  const earlier = entry && entry.state === "ask" ? (entry.earlier?.answer ?? null) : null;
+  const state: FrameState = {
+    phase: spots.length ? "spots" : "missed",
+    spots,
+    active: 0,
+    marks,
+    pending: null,
+    check: checkId === null ? null : { boxId: checkId, first: null, same: null, earlier },
+    undo: [],
+  };
+  return { ...state, active: Math.max(0, firstUnanswered(state)) };
+}
+
+// --- reading the state --------------------------------------------------------------------------------------------
+
+/** A box spot is answered when it has an answer; a lost spot when it is still or gone, or other with a product. */
+function isAnswered(spot: Spot): boolean {
+  if (spot.kind === "box") return spot.answer !== null;
+  return spot.result === "still" || spot.result === "gone" || (spot.result === "other" && spot.answer !== null);
+}
+
+function firstUnanswered(s: FrameState): number {
+  return s.spots.findIndex((p) => !isAnswered(p));
+}
+
+export function spotsLeft(s: FrameState): number {
+  return s.spots.filter((p) => !isAnswered(p)).length;
+}
+
+export function canSave(s: FrameState): boolean {
+  return s.phase === "missed" && spotsLeft(s) === 0 && s.pending === null;
+}
+
+// --- changing the state -------------------------------------------------------------------------------------------
+
+function snapshot(s: FrameState): string {
+  // `undo: undefined` drops the list from the JSON
+  return JSON.stringify({ ...s, undo: undefined });
+}
+
+/** The state after a change, with the state before it on the undo list (at most UNDO_LIMIT kept). */
+function commit(before: FrameState, after: FrameState): FrameState {
+  return { ...after, undo: [...before.undo, snapshot(before)].slice(-UNDO_LIMIT) };
+}
+
+/** Moves to the next unanswered spot after `from`, wrapping; to the missed step when none is left. */
+function advance(s: FrameState, from: number): FrameState {
+  const n = s.spots.length;
+  for (let step = 1; step <= n; step++) {
+    const index = (from + step) % n;
+    if (!isAnswered(s.spots[index])) return { ...s, active: index, phase: "spots" };
+  }
+  return { ...s, phase: "missed" };
+}
+
+function withSpot(s: FrameState, index: number, spot: Spot): FrameState {
+  return { ...s, spots: s.spots.map((p, i) => (i === index ? spot : p)) };
+}
+
+/** Records the first answer given to the box asked again, and whether it matched the earlier one. */
+function noteCheck(s: FrameState, boxId: number, answer: Answer): FrameState["check"] {
+  const check = s.check;
+  if (!check || check.boxId !== boxId || check.first !== null) return check;
+  return { ...check, first: answer, same: check.earlier === null ? null : answer === check.earlier };
+}
+
+function setBoxAnswer(s: FrameState, index: number, answer: Answer): FrameState {
+  const spot = s.spots[index];
+  if (!spot || spot.kind !== "box") return s;
+  const next = withSpot({ ...s, check: noteCheck(s, spot.boxId, answer) }, index, { ...spot, answer });
+  return advance(next, index);
+}
+
+export function answerSpot(s: FrameState, answer: Answer): FrameState {
+  const spot = s.spots[s.active];
+  if (!spot) return s;
+  if (spot.kind === "box") return commit(s, setBoxAnswer(s, s.active, answer));
+  if (spot.result !== "other" || !isProduct(answer)) return s; // a lost unit takes a product only after "other"
+  return commit(s, advance(withSpot(s, s.active, { ...spot, answer }), s.active));
+}
+
+export function resolveLost(s: FrameState, result: LostResult): FrameState {
+  const spot = s.spots[s.active];
+  if (!spot || spot.kind !== "lost") return s;
+  const answer = result === "other" ? spot.answer : null;
+  const next = withSpot(s, s.active, { ...spot, result, answer });
+  return commit(s, result === "other" && answer === null ? next : advance(next, s.active));
+}
+
+/** Asks a box again: a spot already there becomes active; a kept box gets a new spot, reason "again". */
+export function reopenBox(s: FrameState, boxId: number): FrameState {
+  const index = s.spots.findIndex((p) => p.kind === "box" && p.boxId === boxId);
+  if (index >= 0) return { ...s, active: index, phase: "spots" };
+  const spots: Spot[] = [...s.spots, { kind: "box", boxId, reason: "again", answer: null }];
+  return commit(s, { ...s, spots, active: spots.length - 1, phase: "spots" });
+}
+
+/** Navigation only (no undo step); stays inside the list. */
+export function moveSpot(s: FrameState, step: 1 | -1): FrameState {
+  if (!s.spots.length) return s;
+  const active = Math.min(s.spots.length - 1, Math.max(0, s.active + step));
+  return active === s.active ? s : { ...s, active };
+}
+
+export function nextStep(s: FrameState): FrameState {
+  if (s.phase !== "spots" || spotsLeft(s) > 0) return s;
+  return commit(s, { ...s, phase: "missed" });
+}
+
+export function placeMark(s: FrameState, x: number, y: number): FrameState {
+  if (s.phase !== "missed") return s;
+  return commit(s, { ...s, pending: { x, y } });
+}
+
+/** Turns the pending point into a mark; `sku` null with `lookAlikes` is the "flavour not visible" mark. */
+export function nameMark(s: FrameState, sku: string | null, lookAlikes?: string[]): FrameState {
+  if (!s.pending) return s;
+  const mark: Mark = lookAlikes ? { sku_id: sku, look_alikes: lookAlikes, ...s.pending } : { sku_id: sku, ...s.pending };
+  return commit(s, { ...s, marks: [...s.marks, mark], pending: null });
+}
+
+export function removeMark(s: FrameState, index: number): FrameState {
+  if (index < 0 || index >= s.marks.length) return s;
+  return commit(s, { ...s, marks: s.marks.filter((_, i) => i !== index) });
+}
+
+/** On the box asked again: puts the earlier answer back (what the person first said stays on record). */
+export function keepEarlier(s: FrameState, frame: ApiStudioFrame): FrameState {
+  const check = s.check;
+  const entry = check ? boxEntry(frame, check.boxId) : undefined;
+  const earlier = entry && entry.state === "ask" ? entry.earlier?.answer : undefined;
+  const index = check ? s.spots.findIndex((p) => p.kind === "box" && p.boxId === check.boxId) : -1;
+  if (!earlier || index < 0) return s;
+  return commit(s, setBoxAnswer(s, index, earlier));
+}
+
+export function undo(s: FrameState): FrameState {
+  const last = s.undo[s.undo.length - 1];
+  if (last === undefined) return s;
+  return { ...(JSON.parse(last) as Omit<FrameState, "undo">), undo: s.undo.slice(0, -1) };
+}
+
+// --- keys ---------------------------------------------------------------------------------------------------------
+
+/** What a key answers on a spot: "1" the model's own name (only when the box shows one), "3" not ours, "4" can't
+ * tell, the flavour keys the n-th look-alike; on a lost spot "1" still there, "2" gone, "3" something else. */
+export function answerForKey(key: string, spot: Spot, frame: ApiStudioFrame): Answer | LostResult | null {
+  if (spot.kind === "lost") return ({ "1": "still", "2": "gone", "3": "other" } as Record<string, LostResult>)[key] ?? null;
+  const box = frame.ai_boxes.find((b) => b.box_id === spot.boxId);
+  if (key === "1") return box?.sku_id ?? null;
+  if (key === "3") return "not_ours";
+  if (key === "4") return "cant_tell";
+  const index = FLAVOUR_KEYS.indexOf(key.toLowerCase());
+  return index < 0 ? null : (box?.look_alikes?.[index] ?? null);
+}
+
+// --- saving -------------------------------------------------------------------------------------------------------
+
+export function toSaveBody(s: FrameState): ApiStudioSave {
+  const answers: ApiStudioSave["answers"] = [];
+  const lost: ApiStudioSave["lost"] = [];
+  for (const spot of s.spots) {
+    if (spot.kind === "box") {
+      if (spot.answer !== null) answers.push({ box_id: spot.boxId, answer: spot.answer });
+    } else if (spot.result !== null) {
+      lost.push(
+        spot.result === "other" && spot.answer !== null
+          ? { lost_id: spot.lostId, result: spot.result, answer: spot.answer }
+          : { lost_id: spot.lostId, result: spot.result }
+      );
+    }
+  }
+  const missed = s.marks.map((m) => {
+    const point = { sku_id: m.sku_id, x: Math.round(m.x), y: Math.round(m.y) };
+    return m.look_alikes ? { sku_id: m.sku_id, look_alikes: m.look_alikes, x: point.x, y: point.y } : point;
+  });
+  const check = s.check && s.check.first !== null ? { box_id: s.check.boxId, first: s.check.first } : null;
+  return { answers, lost, missed, check };
+}
+
+// --- the draft kept in the browser --------------------------------------------------------------------------------
+
+const draftKey = (auditId: string) => `label-studio:draft:v1:${auditId}`;
+
+export function saveDraft(store: Pick<Storage, "setItem">, auditId: string, s: FrameState): void {
+  try {
+    store.setItem(draftKey(auditId), JSON.stringify({ ...s, undo: [] }));
+  } catch {
+    // storage full or blocked: the draft is a convenience
+  }
+}
+
+const sameSet = (a: (string | number)[], b: (string | number)[]) =>
+  a.length === b.length && a.every((x) => b.includes(x));
+
+/** The draft of a frame, or null when there is none, it is not readable, or it was made for other boxes. */
+export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, frame: ApiStudioFrame): FrameState | null {
+  try {
+    const text = store.getItem(draftKey(auditId));
+    if (!text) return null;
+    const draft = JSON.parse(text) as FrameState;
+    if (!draft || !Array.isArray(draft.spots) || !Array.isArray(draft.marks)) return null;
+    const now = openFrame(frame).spots;
+    const boxIds = (spots: Spot[], again: boolean) =>
+      spots.flatMap((p) => (p.kind === "box" && (again || p.reason !== "again") ? [p.boxId] : []));
+    const lostIds = (spots: Spot[]) => spots.flatMap((p) => (p.kind === "lost" ? [p.lostId] : []));
+    if (!sameSet(boxIds(draft.spots, false), boxIds(now, true))) return null;
+    if (!sameSet(lostIds(draft.spots), lostIds(now))) return null;
+    return { ...draft, undo: [] };
+  } catch {
+    return null;
+  }
+}
