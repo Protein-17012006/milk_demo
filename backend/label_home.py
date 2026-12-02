@@ -129,6 +129,12 @@ def _kept_from(verdict: dict) -> str | None:
     return verdict.get("kept_from") or None
 
 
+def _source(kept_from: str) -> tuple[str, str | None]:
+    """(audit id, box id text or None) of a `kept_from`: "<audit_id>#<box_id>" or a plain audit id."""
+    audit_id, _, box = kept_from.partition("#")
+    return audit_id, box or None
+
+
 def did(frames: list[dict], email: str, training: dict, since: str) -> dict:
     """What `email` did in the days since `since` (ISO text): `answers` are the verdicts and missed marks a person
     gave (not the ones the system kept: `kept_from`) on frames labelled by them; `boxes` and `frames` count the
@@ -143,10 +149,25 @@ def did(frames: list[dict], email: str, training: dict, since: str) -> dict:
     answered = [f for f in mine if any(not _kept_from(v) for v in [*f.get("verdicts", []), *f.get("missed", [])])]
     answers = sum(1 for f in mine for v in [*f.get("verdicts", []), *f.get("missed", [])] if not _kept_from(v))
     answered_ids = {_id(f) for f in answered}
+    given = {(_id(f), str(v.get("box_id"))) for f in answered for v in f.get("verdicts", []) if not _kept_from(v)}
+
+    def came_from_a_person(verdict: dict, is_mark: bool) -> bool:
+        source = _kept_from(verdict)
+        if source is None:
+            return False
+        audit_id, box = _source(source)
+        if audit_id not in answered_ids:
+            return False
+        return is_mark or box is None or (audit_id, box) in given
+
     closed = [
         f
         for f in recent
-        if f.get("labeled_by") == keep.KEPT_BY and any(_kept_from(v) in answered_ids for v in f.get("verdicts", []))
+        if f.get("labeled_by") == keep.KEPT_BY
+        and (
+            any(came_from_a_person(v, False) for v in f.get("verdicts", []))
+            or any(came_from_a_person(m, True) for m in f.get("missed", []))
+        )
     ]
     counted = [f for f in [*answered, *closed] if _hourly(f)]
     checks = [c for f in answered for c in _checks_of(f)]

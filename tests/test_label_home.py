@@ -225,3 +225,51 @@ def test_did_reads_the_checks_and_leaves_check_sheets_out():
     chk = sheet("CHK-aa", status="done", labeled_by=ME, labeled_at="2026-12-02T10:00:00+07:00", verdicts=one)
     out = label_home.did([mine, other, chk], ME, {}, SINCE)
     assert out["checks"] == {"same": 3, "asked": 4} and out["frames"] == 2
+
+
+SOURCE = "TRN-CAM-S01-A-20261203-06"
+
+
+def test_a_kept_verdict_names_the_audit_and_box_of_the_answer_it_came_from():
+    mine = done_frame(SOURCE, ME, [{"box_id": 1, "verdict": "correct"}], boxes=2)
+    kept = done_frame(
+        "TRN-CAM-S01-A-20261203-07",
+        keep.KEPT_BY,
+        [{"box_id": 1, "verdict": "correct", "kept_from": f"{SOURCE}#1"}],
+        boxes=4,
+    )
+    on_unanswered_box = done_frame(
+        "TRN-CAM-S01-A-20261203-08",
+        keep.KEPT_BY,
+        [{"box_id": 1, "verdict": "correct", "kept_from": f"{SOURCE}#2"}],
+        boxes=5,
+    )
+    out = label_home.did([mine, kept, on_unanswered_box], ME, {}, SINCE)
+    assert (out["answers"], out["frames"], out["boxes"]) == (1, 2, 6)
+
+
+def test_a_kept_verdict_from_someone_elses_frame_is_not_counted():
+    theirs = done_frame(SOURCE, "b@x", [{"box_id": 1, "verdict": "correct"}])
+    kept = done_frame(
+        "TRN-CAM-S01-A-20261203-07",
+        keep.KEPT_BY,
+        [{"box_id": 1, "verdict": "correct", "kept_from": f"{SOURCE}#1"}],
+    )
+    out = label_home.did([theirs, kept], ME, {}, SINCE)
+    assert (out["answers"], out["frames"], out["boxes"]) == (0, 0, 0)
+    assert label_home.did([theirs, kept], "b@x", {}, SINCE)["frames"] == 2
+
+
+def test_a_kept_mark_names_a_frame_by_its_audit_id_alone_or_with_a_box():
+    mine = done_frame(SOURCE, ME, [{"box_id": 1, "verdict": "correct"}], boxes=2)
+    plain = done_frame(
+        "TRN-CAM-S01-A-20261203-07", keep.KEPT_BY, [], boxes=3, missed=[{"x": 1, "y": 2, "kept_from": SOURCE}]
+    )
+    boxed = done_frame(
+        "TRN-CAM-S01-A-20261203-08", keep.KEPT_BY, [], boxes=1, missed=[{"x": 1, "y": 2, "kept_from": f"{SOURCE}#1"}]
+    )
+    stranger = done_frame(
+        "TRN-CAM-S01-A-20261203-09", keep.KEPT_BY, [], boxes=7, missed=[{"x": 1, "y": 2, "kept_from": "TRN-77"}]
+    )
+    out = label_home.did([mine, plain, boxed, stranger], ME, {}, SINCE)
+    assert (out["answers"], out["frames"], out["boxes"]) == (1, 3, 6)
