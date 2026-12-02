@@ -353,3 +353,29 @@ def test_a_candidate_without_the_flag_is_judged_by_people_alone():
     fresh = {**PUT, "at": "2026-12-20T13:00:00+07:00"}  # PUT's own time would be past the 30-minute limit
     got = door(at("2026-12-20T13:00"), harvested_until="2026-12-19", request=fresh, label_free_check=False)
     assert ("fail", "r1", LABEL_FREE_FIRST) not in got and got[-1] == ("confirm", "r1", "v2")
+
+
+def test_put_live_of_a_flagged_release_is_refused_in_any_status():
+    fresh = {**PUT, "at": "2026-12-14T13:00:00+07:00"}
+    for status_name in ("candidate", "stopped"):
+        v2 = {**row(status_name), "label_free_check": True}
+        got = next_steps(
+            P("v1"),
+            state(request=fresh),
+            {"v1": row("live"), "v2": v2},
+            ["v1", "v2"],
+            None,
+            None,
+            now=at("2026-12-14T13:01"),
+        )
+        assert got == [("fail", "r1", LABEL_FREE_FIRST)], status_name
+
+
+def test_a_result_of_another_version_is_no_result():
+    now = at("2026-12-14T13:00")
+    stale = {**PASSED, "version": "v1x"}
+    assert door(now, result=stale) == []
+    assert door(now, result=stale, harvested_until="2026-12-13") == [("label_free_compare", "v2")]
+    assert door(now, result={**PASSED, "version": "v2"}) == [("label_free_pass", "v2", {**PASSED, "version": "v2"})]
+    failed_other = {"passed": False, "failures": ["x"], "version": "v1x"}
+    assert door(now, result=failed_other) == []

@@ -153,10 +153,15 @@ def parallel_due(started_at: str | None, now: datetime | None, harvested_until: 
     return now >= ends and harvested_until >= ends.astimezone(ICT).date().isoformat()
 
 
-def _needs_label_free(row: dict | None) -> bool:
-    """A loop-made release (its gate ran the label-free check) in parallel, not yet compared."""
+def _unmeasured(row: dict | None) -> bool:
+    """A loop-made release (its gate ran the label-free check) whose comparison has not passed, in any status."""
     row = row or {}
-    return bool(row.get("label_free_check")) and row.get("status") == "parallel" and "label_free" not in row
+    return bool(row.get("label_free_check")) and "label_free" not in row
+
+
+def _needs_label_free(row: dict | None) -> bool:
+    """An unmeasured release that is in parallel now, so the comparison can be asked for."""
+    return _unmeasured(row) and (row or {}).get("status") == "parallel"
 
 
 def next_steps(
@@ -184,7 +189,7 @@ def next_steps(
         if why_stop and request.get("version_id") == candidate:
             failed = ("fail", request["id"], f"The candidate was stopped: {why_stop}.")
             return [*steps, ("stop", candidate, why_stop), failed]
-        if request.get("action") == "put_live" and _needs_label_free(versions.get(request.get("version_id"))):
+        if request.get("action") == "put_live" and _unmeasured(versions.get(request.get("version_id"))):
             return [*steps, ("fail", request["id"], LABEL_FREE_FIRST)]
         if request.get("action") == "discard" and request.get("version_id") != candidate:
             return [*steps, ("mark_discarded", request["id"], request["version_id"])]
@@ -207,6 +212,8 @@ def next_steps(
         if not _runs_what_is_named(worker_started, pointer):
             return [*steps, ("restart_worker",)]
         if _needs_label_free(row):
+            if label_free and label_free.get("version") not in (None, candidate):
+                label_free = None  # the file of another release is no result for this one
             if label_free and label_free.get("passed"):
                 steps.append(("label_free_pass", candidate, label_free))
             elif label_free:
