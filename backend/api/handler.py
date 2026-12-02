@@ -2317,6 +2317,8 @@ def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str
             verdicts, marks, corrected = _resaved(audit, answers, verdicts, marks)
         saved = _store_labels(ddb, audit, user, verdicts, marks)
     closed, following = [], None  # keeping off, or a frame that is not hourly: nothing else changes
+    if keeping and corrected:  # saved, not yet followed: should the request die here, this says what to re-derive
+        print(json.dumps({"keep_corrected": audit_id, "sources": [source for source, _ in corrected]}))
     if keeping and keep_store.is_hourly(saved):
         closed, frames = _walk_day(ddb, *_day_of(saved), masters, lost_on, corrected)
         following = keep_store.next_waiting(frames, audit_id)

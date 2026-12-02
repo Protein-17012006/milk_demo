@@ -476,14 +476,15 @@ def test_day_frames_keeps_to_one_camera_and_one_day(table):
 
 
 class _Reads:
-    """The table, keeping the ids every query brings back; with `limit`, every query answers that many items at most,
-    as a partition past 1 MB answers in pages."""
+    """The table, keeping the ids every query brings back and the arguments of every query; with `limit`, every query
+    answers that many items at most, as a partition past 1 MB answers in pages."""
 
     def __init__(self, table, limit=None):
-        self.table, self.limit, self.queries, self.ids = table, limit, 0, []
+        self.table, self.limit, self.queries, self.ids, self.calls = table, limit, 0, [], []
 
     def query(self, **kwargs):
         self.queries += 1
+        self.calls.append(kwargs)
         resp = self.table.query(**kwargs, **({"Limit": self.limit} if self.limit else {}))
         self.ids += [item["audit_id"] for item in resp.get("Items", [])]
         return resp
@@ -501,6 +502,19 @@ def test_day_frames_follows_pagination(table):
     small = _Reads(table, limit=1)
     assert [f["audit_id"] for f in keep_store.day_frames(small, STORE, CAM, DAY)] == ids
     assert small.queries > 4  # more than one page per prefix
+
+
+def test_every_read_of_a_day_is_strongly_consistent(table):
+    # a save's plan, the walk after it and close_frame's decisions rest on this read, made milliseconds after a write:
+    # an eventually consistent read could still return a row as it was before that write
+    put(table, _id("TRN", "06:20"), "06:20")
+    put(table, f"REV-{CAM}-seg-20261203-001", "06:30", purpose="review")
+    put(table, _id("AUD", "06:40"), "06:40")
+    put(table, f"CMP-{CAM}-20261203-1", "07:05")
+    for reads in (_Reads(table), _Reads(table, limit=1)):  # one page per prefix, and every page of many
+        assert len(keep_store.day_frames(reads, STORE, CAM, DAY)) == 4
+        assert reads.calls and all(call.get("ConsistentRead") is True for call in reads.calls), reads.calls
+    assert any("ExclusiveStartKey" in call for call in reads.calls)  # the later pages were read that way too
 
 
 def test_a_kept_flavour_on_a_hidden_name_box_is_stored_as_a_blind_right_with_kept_from(table):  # R3, R10
@@ -816,10 +830,14 @@ class _Underneath:
     made to that row through this wrapper (so each of those writes finds the row changed since it was read)."""
 
     def __init__(self, table, audit_id, times):
-        self.table, self.audit_id, self.left, self.marks = table, audit_id, times, []
+        self.table, self.audit_id, self.left, self.marks, self.gets = table, audit_id, times, [], []
 
     def __getattr__(self, name):
         return getattr(self.table, name)
+
+    def get_item(self, **kwargs):
+        self.gets.append(kwargs)
+        return self.table.get_item(**kwargs)
 
     def update_item(self, **kwargs):
         if kwargs["Key"]["audit_id"] == self.audit_id and self.left:
@@ -861,6 +879,20 @@ def test_rederive_retries_once_when_a_row_changed_underneath(table, capsys):
     mine = _in(frames, kept[0])
     assert mine["missed"] == busy.marks and mine["missed_json"] == row(table, kept[0])["missed_json"]
     assert mine["verdicts_json"] == row(table, kept[0])["verdicts_json"]
+
+
+def test_the_retry_reads_the_row_strongly_consistent(table):
+    # it reads right after another writer's write made the condition fail: an eventually consistent read could return
+    # the very version that just failed, and the one more try would then fail on it too
+    source, kept = _kept_twice(table)
+    read_as = [{"Key": {"store_id": STORE, "audit_id": kept[0]}, "ConsistentRead": True}]
+    busy = _Underneath(table, kept[0], times=1)
+    assert keep_store.rederive(busy, _frames(table), source, "cheese145", NONE) == kept  # the retry that succeeds
+    assert busy.gets == read_as
+    again = _Underneath(table, kept[0], times=2)
+    again.marks = list(busy.marks)  # its marks go on from there, so each of its writes finds the row changed
+    assert keep_store.rederive(again, _frames(table), source, "hot160", NONE) == [kept[1]]  # the retry that gives up
+    assert again.gets == read_as
 
 
 def test_rederive_leaves_a_row_that_keeps_changing_and_says_so(table, capsys):

@@ -106,12 +106,15 @@ def _frame_of(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _query_prefix(table, store_id: str, prefix: str) -> list[dict[str, Any]]:
-    """Every row of the store whose audit id starts with `prefix`, page after page."""
+    """Every row of the store whose audit id starts with `prefix`, page after page, read strongly consistent: a save's
+    plan, the walk after it and every close decide on this read, often made milliseconds after a write (a person's
+    save, a close), and an eventually consistent read could return a row as it was before that write."""
     condition = Key("store_id").eq(store_id) & Key("audit_id").begins_with(prefix)
-    resp = table.query(KeyConditionExpression=condition)
+    resp = table.query(KeyConditionExpression=condition, ConsistentRead=True)
     items = list(resp.get("Items", []))
     while "LastEvaluatedKey" in resp:
-        resp = table.query(KeyConditionExpression=condition, ExclusiveStartKey=resp["LastEvaluatedKey"])
+        start = resp["LastEvaluatedKey"]
+        resp = table.query(KeyConditionExpression=condition, ConsistentRead=True, ExclusiveStartKey=start)
         items.extend(resp.get("Items", []))
     return items
 
@@ -340,8 +343,11 @@ def _follow(table, frame: dict, source: str, answer: str, look_alikes) -> bool |
 
 
 def _read_again(table, frame: dict) -> dict | None:
-    """The frame's row read again, as day_frames reads it; None when it is gone or cannot be a frame any more."""
-    item = table.get_item(Key={"store_id": frame["store_id"], "audit_id": frame["audit_id"]}).get("Item")
+    """The frame's row read again, as day_frames reads it (strongly consistent: it comes right after another writer's
+    write made a conditional write fail, and an older copy would make the one more try fail on it too); None when it is
+    gone or cannot be a frame any more."""
+    key = {"store_id": frame["store_id"], "audit_id": frame["audit_id"]}
+    item = table.get_item(Key=key, ConsistentRead=True).get("Item")
     if item is None:
         return None
     try:

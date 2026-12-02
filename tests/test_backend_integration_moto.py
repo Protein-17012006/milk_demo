@@ -5758,7 +5758,7 @@ def _list_walk(api) -> None:
 
 
 @mock_aws
-def test_saving_a_done_frame_again_moves_what_was_kept_from_it(monkeypatch: pytest.MonkeyPatch):
+def test_saving_a_done_frame_again_moves_what_was_kept_from_it(monkeypatch: pytest.MonkeyPatch, capsys):
     api, _ = _backend(monkeypatch)
     monkeypatch.setenv("LABEL_KEEP", "1")
     shelf = [_box(1, SPOTS[0]), _th(2, 1, KEEP_B)]  # box 1 a Slide can the model named hot160, shown as "?"
@@ -5771,8 +5771,14 @@ def test_saving_a_done_frame_again_moves_what_was_kept_from_it(monkeypatch: pyte
     # 06:20 opened again from the day strip: done, every box asked, its answers filled in; box 1 is corrected
     studio = _studio(api, first)
     assert studio["boxes"] == _asked(1, 2) and studio["prefill"] == answers
+    capsys.readouterr()
     status, out = _put(api, first, answers=[{"box_id": 1, "answer": "original145"}, answers[1]])
     assert (status, out["closed"], out["next"]) == (200, [], None)
+    # one line says which sources were corrected, so a save that dies before they are followed can be finished by hand
+    logged = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert [entry for entry in logged if "keep_corrected" in entry] == [
+        {"keep_corrected": first, "sources": [f"{first}#1"]}
+    ]
     for audit_id in kept:
         row, old = _audits()[audit_id], before[audit_id]
         (one, two), (old_one, old_two) = json.loads(row["verdicts_json"]), json.loads(old["verdicts_json"])
