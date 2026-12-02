@@ -9,7 +9,15 @@ from datetime import datetime
 from pathlib import Path
 
 from milk.release import Pointer as P
-from ops.decide import LIVE_SHELF_BOXES, LIVE_SHELF_CONF, NIGHT_FRAMES, NIGHT_LIMIT, next_steps, night_rate
+from ops.decide import (
+    LABEL_FREE_FIRST,
+    LIVE_SHELF_BOXES,
+    LIVE_SHELF_CONF,
+    NIGHT_FRAMES,
+    NIGHT_LIMIT,
+    next_steps,
+    night_rate,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -280,3 +288,68 @@ def test_night_rate_leaves_out_frames_where_the_live_release_sees_the_shelf():
 def test_the_night_rule_and_the_shelf_numbers_agree():
     # the backend's rule for "the shelf is in view" (backend/shelf.py), imported by path
     assert (LIVE_SHELF_BOXES, LIVE_SHELF_CONF) == (shelf.PRODUCTS_MIN_BOXES, shelf.PRODUCTS_MIN_CONF)
+
+
+STARTED = "2026-12-10T22:00:00+07:00"
+CRITERIA = {"min_days": 3, "min_frames": 30, "min_diff_boxes": 0, "alpha": 0.05, "max_sku_drop": 0.05}
+PASSED = {"passed": True, "failures": [], "where": "2026-12-10 to 2026-12-13", "frames": 360}
+PUT = {"id": "r1", "action": "put_live", "version_id": "v2", "at": "2026-12-14T13:00:00+07:00"}
+
+
+def at(text):
+    return datetime.fromisoformat(text + "+07:00")
+
+
+def door(now, *, harvested_until=None, result=None, request=None, **row_kw):
+    v2 = {
+        **row("parallel"),
+        "label_free_check": True,
+        "training_run": "train-20261208-2200",
+        "parallel_started_at": STARTED,
+        "criteria": CRITERIA,
+        **row_kw,
+    }
+    return next_steps(
+        P("v1", candidate="v2"),
+        state(candidate="v2", request=request),
+        {"v1": row("live"), "v2": v2},
+        ["v1", "v2"],
+        status("v2"),
+        None,
+        now=now,
+        label_free=result,
+        harvested_until=harvested_until,
+    )
+
+
+def test_the_comparison_starts_after_three_days_once_harvested():
+    assert door(at("2026-12-13T21:59"), harvested_until="2026-12-13") == []
+    assert door(at("2026-12-14T13:00"), harvested_until="2026-12-13") == [("label_free_compare", "v2")]
+
+
+def test_the_comparison_waits_for_the_harvest_to_cover_the_window():
+    assert door(at("2026-12-14T13:00"), harvested_until="2026-12-12") == []
+    assert door(at("2026-12-20T13:00"), harvested_until=None) == []
+
+
+def test_a_passed_comparison_is_written_once():
+    assert door(at("2026-12-14T13:00"), result=PASSED) == [("label_free_pass", "v2", PASSED)]
+    assert door(at("2026-12-14T13:00"), result=PASSED, label_free={"passed": True}) == []
+
+
+def test_a_failed_comparison_stops_the_candidate_with_its_numbers():
+    line = "possible new product: 14% of Slide boxes on 2026-12-10 to 2026-12-13 match no known flavour (limit 10%)"
+    got = door(at("2026-12-14T13:00"), result={"passed": False, "failures": [line]})
+    assert got == [("stop", "v2", f"label-free check: {line}")]
+
+
+def test_put_live_waits_for_the_label_free_pass():
+    assert door(at("2026-12-14T13:00"), request=PUT) == [("fail", "r1", LABEL_FREE_FIRST)]
+    after = door(at("2026-12-14T13:00"), request=PUT, label_free={"passed": True})
+    assert after[-1] == ("confirm", "r1", "v2")
+
+
+def test_a_candidate_without_the_flag_is_judged_by_people_alone():
+    fresh = {**PUT, "at": "2026-12-20T13:00:00+07:00"}  # PUT's own time would be past the 30-minute limit
+    got = door(at("2026-12-20T13:00"), harvested_until="2026-12-19", request=fresh, label_free_check=False)
+    assert ("fail", "r1", LABEL_FREE_FIRST) not in got and got[-1] == ("confirm", "r1", "v2")

@@ -11,14 +11,16 @@ Steps:
     ("register", id)                 a release folder without a row: write its row
     ("adopt", pointer)               live.json was changed by hand: the table follows the disk
     ("start_parallel", id)           put a waiting release beside the live one
-    ("stop", id, reason)             take a candidate out: it stopped itself, restarts the worker, or draws at night
-                                     more than the live release does
+    ("stop", id, reason)             take a candidate out: it stopped itself, restarts the worker, draws at night
+                                     more than the live release does, or failed the label-free comparison
     ("fail", request_id, message)    answer a request "no"
     ("mark_discarded", request_id, id) discard a release that is not running: only its row changes
     ("point", pointer)               write live.json for the request in hand
     ("restart_worker",)              for a request; or alone, when the worker runs something else than live.json names
     ("confirm", request_id, version) wait for the worker to say it runs `version`, then answer the request
     ("sync_status", id, numbers)     copy the worker's numbers about the candidate to its row
+    ("label_free_compare", id)       a loop-made parallel release has run its days: compare it with the live one
+    ("label_free_pass", id, result)  the comparison passed: write it to the release's row (a put-live now opens)
 
 cycle_steps (the slow loop, at the end of this file) returns at most one step of its own:
     ("holdout_draw", start)          draw the next held-out days, starting on `start`
@@ -59,6 +61,9 @@ EXPIRED = (
     "Ask again if it is still wanted."
 )
 NUMBERS = ("windows", "late", "errors")
+LABEL_FREE_FIRST = "The label-free check of this version has not passed yet, so it was not put live."
+LABEL_FREE_COUNTS = ("min_days", "min_frames", "min_diff_boxes")  # criteria that are 0 once met (Task 10 uses them)
+DEFAULT_PARALLEL_DAYS = 3
 
 
 def _named(raw) -> int:
@@ -140,6 +145,20 @@ def _runs_what_is_named(worker_started: dict | None, pointer: Pointer) -> bool:
     return (worker_started.get("live"), worker_started.get("candidate") or None) == (pointer.live, pointer.candidate)
 
 
+def parallel_due(started_at: str | None, now: datetime | None, harvested_until: str | None, days: int) -> bool:
+    """Whether a parallel run has lasted `days` and the harvest has read every ICT day up to the one it ended on."""
+    if not started_at or now is None or not harvested_until:
+        return False
+    ends = datetime.fromisoformat(started_at) + timedelta(days=days)
+    return now >= ends and harvested_until >= ends.astimezone(ICT).date().isoformat()
+
+
+def _needs_label_free(row: dict | None) -> bool:
+    """A loop-made release (its gate ran the label-free check) in parallel, not yet compared."""
+    row = row or {}
+    return bool(row.get("label_free_check")) and row.get("status") == "parallel" and "label_free" not in row
+
+
 def next_steps(
     pointer: Pointer,
     state: dict,
@@ -150,6 +169,8 @@ def next_steps(
     *,
     now: datetime | None = None,
     worker_started: dict | None = None,
+    label_free: dict | None = None,
+    harvested_until: str | None = None,
 ) -> list[tuple]:
     registers = [("register", release_id) for release_id in sorted(on_disk) if release_id not in versions]
     if not state:
@@ -163,6 +184,8 @@ def next_steps(
         if why_stop and request.get("version_id") == candidate:
             failed = ("fail", request["id"], f"The candidate was stopped: {why_stop}.")
             return [*steps, ("stop", candidate, why_stop), failed]
+        if request.get("action") == "put_live" and _needs_label_free(versions.get(request.get("version_id"))):
+            return [*steps, ("fail", request["id"], LABEL_FREE_FIRST)]
         if request.get("action") == "discard" and request.get("version_id") != candidate:
             return [*steps, ("mark_discarded", request["id"], request["version_id"])]
         goal = target(state, request)
@@ -183,6 +206,19 @@ def next_steps(
             return [*steps, ("stop", candidate, why_stop)]
         if not _runs_what_is_named(worker_started, pointer):
             return [*steps, ("restart_worker",)]
+        if _needs_label_free(row):
+            if label_free and label_free.get("passed"):
+                steps.append(("label_free_pass", candidate, label_free))
+            elif label_free:
+                failures = "; ".join(label_free.get("failures") or [])
+                return [*steps, ("stop", candidate, f"label-free check: {failures}")]
+            elif parallel_due(
+                row.get("parallel_started_at"),
+                now,
+                harvested_until,
+                int((row.get("criteria") or {}).get("min_days", DEFAULT_PARALLEL_DAYS)),
+            ):
+                steps.append(("label_free_compare", candidate))
         if worker_status and worker_status.get("candidate") == candidate:
             numbers = {k: int(worker_status.get(k) or 0) for k in NUMBERS}
             if numbers != {k: int((row.get("worker") or {}).get(k) or 0) for k in NUMBERS}:
