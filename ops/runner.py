@@ -41,7 +41,7 @@ from ops.close_frames import close_due, close_settings
 from ops.close_frames import plan as frames_to_close
 from ops.cycle_result import TRAINING_FIELDS, stopped_row
 from ops.cycle_state import Layout, RunState, list_runs, load_settings, read_run, write_run
-from ops.decide import DEFAULT_PARALLEL_DAYS, LABEL_FREE_COUNTS, cycle_steps, labels_after, next_steps, night_rate
+from ops.decide import LABEL_FREE_COUNTS, cycle_steps, labels_after, next_steps, night_rate, parallel_days
 from ops.decide import _needs_label_free as needs_label_free
 from training.store_view.clean_labels import group_classes, look_alikes_of
 from training.store_view.holdout_days import draw_day, read_days, read_entries
@@ -753,9 +753,11 @@ class Runner:
             raise RuntimeError(f"{version}: the row names no training_run or no parallel_started_at to compare from")
         if self._captures_reader is None:
             raise RuntimeError("no captures reader: the comparison has nothing to read")
+        days = parallel_days(row)  # the same reading as next_steps', which asks only when it is a number
+        if days is None:
+            raise RuntimeError(f"{version}: the row's criteria give no number of days (min_days) to compare over")
         settings = load_settings(layout)
         started_at = row["parallel_started_at"]
-        days = int((row.get("criteria") or {}).get("min_days", DEFAULT_PARALLEL_DAYS))
         out = self._result_path(version)
         out.parent.mkdir(parents=True, exist_ok=True)
         captures = out.with_name(f"{version}.captures.json")

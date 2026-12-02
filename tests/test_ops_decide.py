@@ -8,6 +8,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from milk.release import Pointer as P
 from ops.decide import (
     LABEL_FREE_FIRST,
@@ -369,6 +371,58 @@ def test_put_live_of_a_flagged_release_is_refused_in_any_status():
             now=at("2026-12-14T13:01"),
         )
         assert got == [("fail", "r1", LABEL_FREE_FIRST)], status_name
+
+
+def door_with_other_steps(**row_kw):
+    """The door on a day the comparison is due, with a release folder to register and worker numbers to copy."""
+    v2 = {
+        **row("parallel"),
+        "label_free_check": True,
+        "training_run": "train-20261208-2200",
+        "parallel_started_at": STARTED,
+        "criteria": CRITERIA,
+        **row_kw,
+    }
+    return next_steps(
+        P("v1", candidate="v2"),
+        state(candidate="v2"),
+        {"v1": row("live"), "v2": v2},
+        ["v1", "v2", "v3"],
+        status("v2", windows=7),
+        None,
+        now=at("2026-12-20T13:00"),
+        harvested_until="2026-12-19",
+    )
+
+
+OTHER_STEPS = [("register", "v3"), ("sync_status", "v2", {"windows": 7, "late": 0, "errors": 0})]
+
+
+@pytest.mark.parametrize(
+    "row_kw",
+    [
+        {"parallel_started_at": "soon"},
+        {"parallel_started_at": "2026-12-10T22:00:00"},  # no offset, while now has one
+        {"parallel_started_at": 20261210},
+        {"criteria": {**CRITERIA, "min_days": "three"}},
+        {"criteria": {**CRITERIA, "min_days": "3"}},
+        {"criteria": {**CRITERIA, "min_days": None}},
+        {"criteria": {**CRITERIA, "min_days": True}},
+        {"criteria": {**CRITERIA, "min_days": float("nan")}},
+        {"criteria": {**CRITERIA, "min_days": [3]}},
+        {"criteria": "3 days"},
+    ],
+)
+def test_odd_row_data_makes_the_comparison_not_due_and_the_doors_other_steps_stay(row_kw):
+    assert door_with_other_steps(**row_kw) == OTHER_STEPS
+
+
+def test_the_comparison_is_due_with_the_same_row_when_it_reads():
+    compare = ("label_free_compare", "v2")
+    assert door_with_other_steps() == [OTHER_STEPS[0], compare, OTHER_STEPS[1]]
+    assert door_with_other_steps(criteria={**CRITERIA, "min_days": 3.0}) == [OTHER_STEPS[0], compare, OTHER_STEPS[1]]
+    assert door_with_other_steps(criteria={}) == [OTHER_STEPS[0], compare, OTHER_STEPS[1]]  # the default 3 days
+    assert door_with_other_steps(criteria={**CRITERIA, "min_days": 30}) == OTHER_STEPS  # not yet
 
 
 def test_a_result_of_another_version_is_no_result():

@@ -145,12 +145,34 @@ def _runs_what_is_named(worker_started: dict | None, pointer: Pointer) -> bool:
     return (worker_started.get("live"), worker_started.get("candidate") or None) == (pointer.live, pointer.candidate)
 
 
-def parallel_due(started_at: str | None, now: datetime | None, harvested_until: str | None, days: int) -> bool:
-    """Whether a parallel run has lasted `days` and the harvest has read every ICT day up to the one it ended on."""
-    if not started_at or now is None or not harvested_until:
+def parallel_days(row: dict | None) -> int | None:
+    """The days a release's parallel run must last: its criteria's min_days, DEFAULT_PARALLEL_DAYS without one; None
+    when the criteria or their min_days are not a number (a text, a bool, nan), which no parallel run ever lasts."""
+    criteria = (row or {}).get("criteria")
+    if criteria is None:
+        criteria = {}
+    if not isinstance(criteria, dict):
+        return None
+    days = criteria.get("min_days", DEFAULT_PARALLEL_DAYS)
+    if isinstance(days, bool) or not isinstance(days, int | float):
+        return None
+    try:
+        return int(days)
+    except (ValueError, OverflowError):  # nan, inf
+        return None
+
+
+def parallel_due(started_at: str | None, now: datetime | None, harvested_until: str | None, days: int | None) -> bool:
+    """Whether a parallel run has lasted `days` and the harvest has read every ICT day up to the one it ended on. Odd
+    row data is "not due", never an error that ends the turn: a start that does not read as a time (or has no offset
+    while `now` has one), or days that are not a number (None)."""
+    if not started_at or now is None or not harvested_until or days is None:
         return False
-    ends = datetime.fromisoformat(started_at) + timedelta(days=days)
-    return now >= ends and harvested_until >= ends.astimezone(ICT).date().isoformat()
+    try:
+        ends = datetime.fromisoformat(started_at) + timedelta(days=days)
+        return now >= ends and harvested_until >= ends.astimezone(ICT).date().isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _unmeasured(row: dict | None) -> bool:
@@ -219,12 +241,7 @@ def next_steps(
             elif label_free:
                 failures = "; ".join(label_free.get("failures") or [])
                 return [*steps, ("stop", candidate, f"label-free check: {failures}")]
-            elif parallel_due(
-                row.get("parallel_started_at"),
-                now,
-                harvested_until,
-                int((row.get("criteria") or {}).get("min_days", DEFAULT_PARALLEL_DAYS)),
-            ):
+            elif parallel_due(row.get("parallel_started_at"), now, harvested_until, parallel_days(row)):
                 steps.append(("label_free_compare", candidate))
         if worker_status and worker_status.get("candidate") == candidate:
             numbers = {k: int(worker_status.get(k) or 0) for k in NUMBERS}
