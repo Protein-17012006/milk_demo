@@ -569,3 +569,103 @@ def test_check_sheets_take_no_part(table):  # R13
     assert _walk(table) == [hourly]
     assert [v["kept_from"] for v in _verdicts(table, hourly)] == [f"{person}#1", f"{person}#2"]
     assert row(table, waiting)["status"] == "pending"
+
+
+# --- A planned frame in the studio, and a person's save of it (Task 16): pure, no table ------------------------------
+
+SRC, OLDER = _id("TRN", "06:20"), _id("AUD", "05:40")
+GROUP_MARK = {"sku_id": None, "look_alikes": list(_SLIDE), "x": 1, "y": 2}
+
+
+def _studio_plan():
+    """A plan with an entry of every kind, built by hand: box 1 kept, box 2 the check, boxes 3 and 4 asked, one lost
+    spot whose answer was itself kept from OLDER, a kept mark from SRC and one kept from a frame of another day."""
+    boxes = [
+        keep.BoxPlan(1, "kept", None, "original145", f"{SRC}#1", "06:20"),
+        keep.BoxPlan(2, "ask", "check", "hot160", f"{SRC}#2", "06:20"),
+        keep.BoxPlan(3, "ask", "new"),
+        keep.BoxPlan(4, "ask", "diff"),
+    ]
+    lost = [keep.LostSpot(f"{SRC}#5", (500, 100, 40, 60), "cheese145", f"{OLDER}#5", "06:20")]
+    marks = [{**MARK, "kept_from": SRC}, {**GROUP_MARK, "kept_from": "AUD-CAM-S01-A-20261202-23#1"}]
+    return keep.FramePlan(boxes, lost, marks, check=2)
+
+
+def test_a_plan_as_the_studio_shows_it():
+    frames = [{"audit_id": SRC, "capture_timestamp": f"{DAY}T06:20:00+07:00"}]
+    part = keep_store.studio_part(_studio_plan(), frames)
+    assert part == {
+        "boxes": [
+            {"box_id": 1, "state": "kept", "answer": "original145", "from_time": "06:20", "by": "you"},
+            {"box_id": 2, "state": "ask", "reason": "check", "earlier": {"answer": "hot160", "from_time": "06:20"}},
+            {"box_id": 3, "state": "ask", "reason": "new"},
+            {"box_id": 4, "state": "ask", "reason": "diff"},
+        ],
+        "lost": [{"lost_id": f"{SRC}#5", "box": [500, 100, 40, 60], "answer": "cheese145", "from_time": "06:20"}],
+        "marks": [
+            {**MARK, "kept": True, "from_time": "06:20"},
+            {**GROUP_MARK, "kept": True, "from_time": None},  # kept from a frame that is not of this day
+        ],
+        "check": 2,
+    }
+    assert "kept_from" not in json.dumps(part) and OLDER not in json.dumps(part)
+
+
+def test_a_body_covers_a_plan_only_with_every_asked_box_and_every_lost_spot():
+    plan = _studio_plan()
+    answers = [{"box_id": i, "answer": "hot160"} for i in (2, 3, 4)]
+    lost = [{"lost_id": f"{SRC}#5", "result": "gone"}]
+    assert keep_store.plan_changed(plan, answers, lost) == []
+    assert keep_store.plan_changed(plan, [*answers, {"box_id": 1, "answer": "cheese145"}], lost) == []  # again
+    assert keep_store.plan_changed(plan, answers[1:], [{"lost_id": "X#1", "result": "gone"}]) == [
+        "box 2 is asked and has no answer",
+        f"lost spot {SRC}#5 has no result",
+        "lost spot X#1 is not asked",
+    ]
+
+
+def test_the_marks_and_the_records_a_save_stores_under_a_plan():
+    plan = _studio_plan()
+    moved = {"sku_id": "cheese145", "x": MARK["x"], "y": MARK["y"]}  # where a kept mark was, but another product
+    given = {2: "cheese145", 3: "hot160", 4: "not_ours"}
+    for result, chosen, extra in (
+        ("still", {}, [{"sku_id": "cheese145", "x": 520, "y": 130, "kept_from": f"{OLDER}#5"}]),
+        ("other", {"answer": "hot160"}, [{"sku_id": "hot160", "x": 520, "y": 130}]),
+        ("gone", {}, []),
+    ):
+        lost = [{"lost_id": f"{SRC}#5", "result": result, **chosen}]
+        # the group mark the person left keeps its source; the kept mark they removed is gone; theirs has none
+        marks = keep_store.saved_marks(plan, [GROUP_MARK, moved], lost)
+        assert marks == [{**GROUP_MARK, "kept_from": "AUD-CAM-S01-A-20261202-23#1"}, moved, *extra]
+        fields = keep_store.save_fields(plan, given, lost, {"box_id": 2, "first": "hot160"})
+        entry = {"lost_id": f"{SRC}#5", "box": [500, 100, 40, 60], "answer": "cheese145", "result": result}
+        assert json.loads(fields["lost_json"]) == [{**entry, **({"other": "hot160"} if chosen else {})}]
+        assert json.loads(fields["checks_json"]) == [
+            {
+                "box_id": 2,
+                "earlier": "hot160",
+                "kept_from": f"{SRC}#2",
+                "first": "hot160",
+                "same": True,
+                "final": "cheese145",
+            }
+        ]
+    # no first answer sent for the check: the answer given is the first one
+    check = json.loads(keep_store.save_fields(plan, given, lost, None)["checks_json"])[0]
+    assert (check["first"], check["same"], check["final"]) == ("cheese145", False, "cheese145")
+    # a plan without a check or lost spots stores neither record
+    assert keep_store.save_fields(keep.FramePlan(plan.boxes[:1]), {}, [], None) == {}
+
+
+def test_the_next_frame_is_the_first_pending_hourly_one_after(table):
+    _done(table, _id("TRN", "06:20"), "06:20")
+    saved = _done(table, _id("AUD", "06:40"), "06:40")
+    put(table, f"REV-{CAM}-seg-20261203-001", "06:50", purpose="review")  # not hourly
+    put(table, _id("TRN", "07:10"), "07:10", status="skipped", skip_reason="blurry")
+    following = put(table, _id("AUD", "07:40"), "07:40")
+    put(table, _id("TRN", "08:10"), "08:10")
+    frames = _frames(table)
+    assert keep_store.next_waiting(frames, saved) == following
+    assert keep_store.next_waiting(frames, following) == _id("TRN", "08:10")
+    assert keep_store.next_waiting(frames, _id("TRN", "08:10")) is None
+    assert keep_store.next_waiting(frames, "AUD-NOPE") is None

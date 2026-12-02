@@ -52,6 +52,20 @@ Parameters:
     Type: String
     Default: ""
     Description: Address that receives backend alarms (ingest DLQ). Empty = alarm topic without a subscriber.
+  LabelKeep:
+    Type: String
+    Default: "0"
+    AllowedValues:
+      - "0"
+      - "1"
+    Description: Label studio keeps earlier answers the same day and closes frames with nothing new ("1"); "0" asks every box.
+  LabelKeepLost:
+    Type: String
+    Default: "1"
+    AllowedValues:
+      - "0"
+      - "1"
+    Description: With LabelKeep on, ask about a can that has no box here now ("1"); "0" takes such a can as gone.
 
 Conditions:
   UseWaf: !Equals [!Ref EnableWaf, "true"]
@@ -712,6 +726,8 @@ Resources:
           ANALYTICS_BUCKET: !Ref AnalyticsBucket
           HUB_BUCKET: !Ref HubDataBucket
           ALLOWED_ORIGINS: !Ref AllowedOrigins
+          LABEL_KEEP: !Ref LabelKeep
+          LABEL_KEEP_LOST: !Ref LabelKeepLost
 
   IngestLambda:
     Type: AWS::Lambda::Function

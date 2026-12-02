@@ -24,6 +24,7 @@ import blind_labels
 import boto3
 import compare
 import keep
+import keep_store
 import label_agreement
 import label_checks
 import label_home
@@ -1678,13 +1679,20 @@ _NOT_TOLD = (
 )
 
 
+def _without_source(entries: list[dict]) -> list[dict]:
+    """Verdicts or marks without `kept_from`: where a kept answer was given stays on the server (spec 5.5)."""
+    return [{k: v for k, v in entry.items() if k != "kept_from"} for entry in entries]
+
+
 def _audit_view(item: dict[str, Any], look: blind_labels.LookAlikes = blind_labels.NONE) -> dict[str, Any]:
-    """The audit as the browser gets it: no box says which release drew it, and nothing says the frame is a check
-    sheet or an answer key. With `look` (_look_alikes), a box named as a product that has look-alikes shows no name
-    and only the answers given without the name are shown again (spec 2026-11-28-blind-flavour-labels-design)."""
+    """The audit as the browser gets it: no box says which release drew it or carries its look, no answer or mark says
+    where a kept answer came from, and nothing says the frame is a check sheet or an answer key. With `look`
+    (_look_alikes), a box named as a product that has look-alikes shows no name and only the answers given without the
+    name are shown again (spec 2026-11-28-blind-flavour-labels-design)."""
     out = _whole_audit(item)
     stored = out["ai_boxes"]
-    out["verdicts"] = blind_labels.serve_verdicts(stored, out["verdicts"], look)
+    out["verdicts"] = _without_source(blind_labels.serve_verdicts(stored, out["verdicts"], look))
+    out["missed"] = _without_source(out["missed"])
     out["ai_boxes"] = compare.public_boxes(blind_labels.serve_boxes(stored, look))
     for name in _NOT_TOLD:
         out.pop(name, None)
@@ -1774,19 +1782,105 @@ def _before_current_rule(audit: dict[str, Any]) -> bool:
     return audit.get("status") == "done" and _is_scoring(audit) and audit.get("label_rule") != LABEL_RULE
 
 
+# --- Keeping (spec 2026-12-02-label-studio-design 5.2-5.4, 5.10; the rule is keep.py, the table keep_store.py) -------
+# Off unless the API Lambda's LABEL_KEEP is "1" (template parameter LabelKeep). Then a box keeps the answer a person
+# gave earlier that day at the same place with the same look, only new or changed spots are asked, and the frames that
+# have nothing to ask are closed by the system: after a save or a skip, and before the queue or the opening page is
+# read. A row of a day that cannot be read (bad JSON, a box without a place) is logged and keeping steps aside for that
+# day: its frames are served and saved as with keeping off.
+
+_BAD_ROW = (ValueError, KeyError, TypeError)
+
+
+def _keep_switches() -> tuple[bool, bool]:
+    """(keeping on, "no box here now" questions on), read at request time: keeping only when LABEL_KEEP is "1"; with
+    it the lost-box questions, unless LABEL_KEEP_LOST is "0"."""
+    on = os.environ.get("LABEL_KEEP") == "1"
+    return on, on and os.environ.get("LABEL_KEEP_LOST", "1") != "0"
+
+
+def _day_of(audit: dict[str, Any]) -> tuple[str, str, str]:
+    """(store, camera, day) of a frame: the camera-day keeping reads it with."""
+    return audit["store_id"], str(audit.get("camera_id") or ""), str(audit.get("capture_timestamp") or "")[:10]
+
+
+def _log_bad_day(store_id: str, camera_id: str, day: str, exc: Exception) -> None:
+    print(
+        json.dumps(
+            {"keep_day_unreadable": {"store_id": store_id, "camera_id": camera_id, "day": day, "error": repr(exc)}}
+        )
+    )
+
+
+def _keep_plan(ddb, audit: dict[str, Any], masters: list[dict[str, Any]], lost_on: bool):
+    """(the keep plan of a pending hourly frame, its day's frames as read): keep_store.plan_for on the frame's camera-day.
+    (None, []) when it gets no plan: then every box is asked, as with keeping off; so also when a row of that day
+    cannot be read (logged)."""
+    if not keep_store.is_hourly(audit) or audit.get("status") != "pending":
+        return None, []  # plan_for gives none: nothing to read
+    store_id, camera_id, day = _day_of(audit)
+    try:
+        frames = keep_store.day_frames(ddb.Table(AUDITS_TABLE), store_id, camera_id, day)
+        plan = keep_store.plan_for(frames, audit["audit_id"], set(_choices_of(masters)), LABEL_RULE, lost_on=lost_on)
+    except _BAD_ROW as exc:
+        _log_bad_day(store_id, camera_id, day, exc)
+        return None, []
+    return plan, frames
+
+
+def _walk_day(ddb, store_id: str, camera_id: str, day: str, masters: list[dict[str, Any]], lost_on: bool):
+    """Closes what one camera-day can close now (keep_store.advance_day, with the catalogue, look-alikes and rule a save
+    uses): (the audit ids closed, in order; the day's frames after the walk). ([], []) when a row of that day cannot
+    be read (logged)."""
+    table = ddb.Table(AUDITS_TABLE)
+    now = datetime.now(ICT).isoformat(timespec="seconds")
+    try:
+        frames = keep_store.day_frames(table, store_id, camera_id, day)
+        catalog, look = set(_choices_of(masters)), _look_alikes(masters)
+        closed = keep_store.advance_day(table, frames, catalog, look, LABEL_RULE, now, lost_on=lost_on)
+    except _BAD_ROW as exc:
+        _log_bad_day(store_id, camera_id, day, exc)
+        return [], []
+    return closed, frames
+
+
+def _close_waiting_days(ddb, audits: list[dict[str, Any]]) -> list[str]:
+    """With keeping on: walks every camera-day that has a pending hourly frame among `audits` (rows already read), so
+    nobody is handed a frame the system can close; the audit ids closed. Nothing with keeping off."""
+    keeping, lost_on = _keep_switches()
+    days = sorted(
+        {_day_of(a) for a in audits if a.get("status") == "pending" and keep_store.is_hourly(a)} if keeping else set()
+    )
+    if not days:
+        return []
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    return [
+        audit_id
+        for store_id, camera_id, day in days
+        for audit_id in _walk_day(ddb, store_id, camera_id, day, masters, lost_on)[0]
+    ]
+
+
 def _handle_model_audits(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     """Audits of the last `days` days (0: all), newest first, optionally of one status; old_rule=1 keeps only the
     frames labelled under an older rule, for the Model page's "Relabel them". counts are always those of the range.
-    A check sheet is listed, and counted, for its own labeller only; it reads like any frame of its purpose."""
+    A check sheet is listed, and counted, for its own labeller only; it reads like any frame of its purpose. With
+    keeping on, the frames of the range the system can close are closed first and the list is read again."""
     params = event.get("queryStringParameters") or {}
     status = params.get("status") or ""
     days = int(params.get("days") or 7)
     old_rule = params.get("old_rule") in ("1", "true")
-    audits = [
-        a
-        for a in _scan_all(ddb.Table(AUDITS_TABLE))
-        if _in_my_queue(a, user) and _within_days(str(a.get("capture_timestamp", "")), days)
-    ]
+
+    def in_range() -> list[dict[str, Any]]:
+        return [
+            a
+            for a in _scan_all(ddb.Table(AUDITS_TABLE))
+            if _in_my_queue(a, user) and _within_days(str(a.get("capture_timestamp", "")), days)
+        ]
+
+    audits = in_range()
+    if _close_waiting_days(ddb, audits):
+        audits = in_range()
     counts = {s: sum(1 for a in audits if a.get("status") == s) for s in ("pending", "done", "skipped")}
     chosen = sorted(
         (a for a in audits if (not status or a.get("status") == status) and (not old_rule or _before_current_rule(a))),
@@ -1918,10 +2012,16 @@ def _clean_missed(missed: list[dict], look: blind_labels.LookAlikes) -> list[dic
 
 
 def _store_labels(
-    ddb, audit: dict[str, Any], user: dict[str, Any], verdicts: list[dict], missed: list[dict]
+    ddb,
+    audit: dict[str, Any],
+    user: dict[str, Any],
+    verdicts: list[dict],
+    missed: list[dict],
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Saves a person's labelling of a frame (both label routes) and returns the stored row; then, unless the frame
-    is a check sheet, puts a check in their queue when one is due."""
+    is a check sheet, puts a check in their queue when one is due. `extra`: more fields to write (a save under a keep
+    plan writes checks_json and lost_json)."""
     saved = _set_audit(
         ddb,
         audit,
@@ -1933,6 +2033,7 @@ def _store_labels(
             "misses_checked": True,
             "labeled_by": user["email"],
             "labeled_at": datetime.now(ICT).isoformat(timespec="seconds"),
+            **(extra or {}),
         },
         remove=("skip_reason", "skip_note"),
     )
@@ -2028,7 +2129,9 @@ def _studio_products(masters: list[dict[str, Any]]) -> list[dict]:
 
 
 def _studio_view(audit: dict[str, Any], masters: list[dict[str, Any]], user: dict[str, Any], s3, ddb) -> dict:
-    """GET /label/frames/{id}: the frame as the audit route serves it, the products, and the studio's part."""
+    """GET /label/frames/{id}: the frame as the audit route serves it, the products, and the studio's part. With
+    keeping on, a frame keeping has a plan for (_keep_plan) shows that plan's boxes, lost spots, kept marks and check
+    (keep_store.studio_part); any other frame is served as with keeping off."""
     view = _labeller_view(audit, masters, s3)
     boxes, prefill = _studio_boxes(audit, view)
     store_frames = _query_all(ddb.Table(AUDITS_TABLE), KeyConditionExpression=Key("store_id").eq(audit["store_id"]))
@@ -2042,17 +2145,29 @@ def _studio_view(audit: dict[str, Any], masters: list[dict[str, Any]], user: dic
         "day": _studio_day(store_frames, audit, user),
         "prefill": prefill,
     }
+    keeping, lost_on = _keep_switches()
+    if keeping:
+        view["studio"]["keeping"] = True
+        plan, frames = _keep_plan(ddb, audit, masters, lost_on)
+        if plan is not None:  # a planned frame is pending and untouched: nothing to prefill
+            view["studio"].update(keep_store.studio_part(plan, frames), prefill=[])
     return view
 
 
 def _studio_verdicts(
-    audit: dict[str, Any], boxes: list[dict], answers: list[dict], catalog: set[str], look: blind_labels.LookAlikes
+    audit: dict[str, Any],
+    boxes: list[dict],
+    answers: list[dict],
+    catalog: set[str],
+    look: blind_labels.LookAlikes,
+    standing: dict[Any, dict] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """(the verdicts a studio save stores, in box order; what is wrong with the answers). Each answer becomes the
     verdict a browser showing its box would send (keep.browser_verdict: a box shown without its name is a "?" box or
     a hidden look-alike, as serve_boxes decides) and is stored as the audit route stores it (normalise_answers). A box
-    the studio kept (`boxes`) and the body leaves alone keeps its stored verdict. Refused: a box asked and not
-    answered, a product not in the catalogue, "not goods" on any box but one drawn without a name."""
+    the studio kept (`boxes`) and the body leaves alone keeps its stored verdict, or with `standing` (box id -> verdict:
+    the answers keeping fills in) the verdict given there. Refused: a box asked and not answered, a product not in the
+    catalogue, "not goods" on any box but one drawn without a name."""
     stored = json.loads(audit.get("ai_boxes_json") or "[]")
     by_id = {b["box_id"]: b for b in stored}
     kept = {b["box_id"] for b in boxes if b["state"] == "kept"}
@@ -2080,9 +2195,10 @@ def _studio_verdicts(
             sent.append(keep.browser_verdict(box, answer, nameless))
     errors += [f"box {b['box_id']} has no answer" for b in stored if b["box_id"] not in seen | kept]
     answered = {v["box_id"]: v for v in blind_labels.normalise_answers(stored, sent, look)}
-    machine = {v.get("box_id"): v for v in json.loads(audit.get("verdicts_json") or "[]")}
+    if standing is None:  # the verdict stored on the row (the machine's, on a review or comparison frame)
+        standing = {v.get("box_id"): v for v in json.loads(audit.get("verdicts_json") or "[]")}
     stays = answered.keys() | kept
-    verdicts = [answered.get(b["box_id"]) or machine[b["box_id"]] for b in stored if b["box_id"] in stays]
+    verdicts = [answered.get(b["box_id"]) or standing[b["box_id"]] for b in stored if b["box_id"] in stays]
     return verdicts, errors
 
 
@@ -2093,9 +2209,44 @@ def _handle_label_frame_get(audit_id: str, event: dict[str, Any], user: dict[str
     return _json_response(200, _studio_view(audit, _scan_all(ddb.Table(SKU_MASTER_TABLE)), user, s3, ddb), event)
 
 
+def _planned_save(
+    audit: dict[str, Any], body: dict[str, Any], plan: keep.FramePlan, masters: list[dict[str, Any]], look
+) -> tuple[int, dict[str, Any]]:
+    """A person's save of a frame keeping has a plan for (the plan read from the table now): (200, {"verdicts",
+    "missed", "extra"} to store) or the refusal. 409 PLAN_CHANGED, nothing stored, when the body does not cover the
+    plan: it was made for another one. 400 INVALID_ANSWERS for a wrong answer, lost result, check or mark. An answer
+    the person gave (to an asked box, or again to a kept one) is stored as today, without `kept_from`; every kept box
+    the body leaves alone gets its kept answer as the system's close stores it (keep_store.kept_verdict)."""
+    answers, missed, lost, check = body["answers"], body["missed"], body["lost"], body.get("check")
+    if not all(isinstance(item, dict) and isinstance(item.get("lost_id"), str) for item in lost):
+        return 400, {"error": "INVALID_ANSWERS", "message": "each lost result must be an object with its lost_id"}
+    gaps = keep_store.plan_changed(plan, answers, lost)
+    if gaps:
+        message = "the frame's questions changed since it was opened: " + "; ".join(gaps)
+        return 409, {"error": "PLAN_CHANGED", "message": message}
+    stored = json.loads(audit.get("ai_boxes_json") or "[]")
+    catalog = set(_choices_of(masters))
+    states = [{"box_id": b.box_id, "state": b.state} for b in plan.boxes]
+    kept = keep_store.kept_verdicts(stored, plan, look)
+    verdicts, errors = _studio_verdicts(audit, states, answers, catalog, look, kept)
+    errors += keep_store.body_errors(lost, check, catalog)
+    if errors:  # the missed points still say what is wrong with them
+        errors += _labels_errors([], [], missed, masters, look)
+    else:
+        errors = _labels_errors(stored, verdicts, missed, masters, look)
+    if errors:
+        return 400, {"error": "INVALID_ANSWERS", "message": "; ".join(errors)}
+    given = {item["box_id"]: item["answer"] for item in answers}
+    marks = keep_store.saved_marks(plan, _clean_missed(missed, look), lost)
+    return 200, {"verdicts": verdicts, "missed": marks, "extra": keep_store.save_fields(plan, given, lost, check)}
+
+
 def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
     """Saves a person's answers ({"answers": [{"box_id", "answer"}], "lost", "missed", "check"}) in the shape the audit
-    route saves verdicts in, the missed cans checked; answers {"saved": the GET view, "closed", "next"}."""
+    route saves verdicts in, the missed cans checked; answers {"saved": the GET view, "closed", "next"}. With keeping
+    on, a frame keeping has a plan for is saved under that plan (_planned_save), and after the save of an hourly frame
+    its day is walked: `closed` are the frames the system closed, `next` the first hourly frame after this one still
+    waiting (null when none)."""
     audit = _find_my_audit(ddb, audit_id, user)
     if not audit:
         return _json_response(404, {"error": "NOT_FOUND", "audit_id": audit_id}, event)
@@ -2108,18 +2259,30 @@ def _handle_label_frame_put(audit_id: str, event: dict[str, Any], user: dict[str
         return _json_response(400, {"error": "INVALID_ANSWERS", "message": message}, event)
     masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
     look = _look_alikes(masters)
-    boxes, _ = _studio_boxes(audit, _audit_view(audit, look))
-    verdicts, errors = _studio_verdicts(audit, boxes, answers, set(_choices_of(masters)), look)
-    if lost:
-        errors.append("no lost spot is asked on this frame")
-    if errors:  # the missed points still say what is wrong with them
-        errors += _labels_errors([], [], missed, masters, look)
+    keeping, lost_on = _keep_switches()
+    plan = _keep_plan(ddb, audit, masters, lost_on)[0] if keeping else None
+    if plan is not None:
+        status, out = _planned_save(audit, {**body, "lost": lost}, plan, masters, look)
+        if status != 200:
+            return _json_response(status, out, event)
+        saved = _store_labels(ddb, audit, user, out["verdicts"], out["missed"], out["extra"])
     else:
-        errors = _labels_errors(json.loads(audit.get("ai_boxes_json") or "[]"), verdicts, missed, masters, look)
-    if errors:
-        return _json_response(400, {"error": "INVALID_ANSWERS", "message": "; ".join(errors)}, event)
-    saved = _store_labels(ddb, audit, user, verdicts, _clean_missed(missed, look))
-    out = {"saved": _studio_view(saved, masters, user, s3, ddb), "closed": [], "next": None}  # keeping off: none
+        boxes, _ = _studio_boxes(audit, _audit_view(audit, look))
+        verdicts, errors = _studio_verdicts(audit, boxes, answers, set(_choices_of(masters)), look)
+        if lost:
+            errors.append("no lost spot is asked on this frame")
+        if errors:  # the missed points still say what is wrong with them
+            errors += _labels_errors([], [], missed, masters, look)
+        else:
+            errors = _labels_errors(json.loads(audit.get("ai_boxes_json") or "[]"), verdicts, missed, masters, look)
+        if errors:
+            return _json_response(400, {"error": "INVALID_ANSWERS", "message": "; ".join(errors)}, event)
+        saved = _store_labels(ddb, audit, user, verdicts, _clean_missed(missed, look))
+    closed, following = [], None  # keeping off, or a frame that is not hourly: nothing else changes
+    if keeping and keep_store.is_hourly(saved):
+        closed, frames = _walk_day(ddb, *_day_of(saved), masters, lost_on)
+        following = keep_store.next_waiting(frames, audit_id)
+    out = {"saved": _studio_view(saved, masters, user, s3, ddb), "closed": closed, "next": following}
     return _json_response(200, out, event)
 
 
@@ -2128,9 +2291,12 @@ LABEL_HOME_DAYS = label_home.DAYS
 
 def _handle_label_home(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     """GET /label/home: the opening page's worklist of one camera (`camera_id`, else the first one with an audit) and
-    what the user's answers did in the last days. Keeping is off: a review or comparison frame asks the boxes its
-    studio view asks, every other pending frame asks all its boxes."""
+    what the user's answers did in the last days. A review or comparison frame asks the boxes its studio view asks,
+    every other pending frame asks all its boxes. With keeping on, the frames the system can close (every camera's)
+    are closed first and the audits read again."""
     audits = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if _in_my_queue(a, user)]
+    if _close_waiting_days(ddb, audits):
+        audits = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if _in_my_queue(a, user)]
     cameras = sorted({a["camera_id"] for a in audits if a.get("camera_id")})
     camera_id = (event.get("queryStringParameters") or {}).get("camera_id") or (cameras[0] if cameras else None)
     mine = [a for a in audits if a.get("camera_id") == camera_id] if camera_id else []
@@ -2163,7 +2329,7 @@ def _handle_label_home(event: dict[str, Any], user: dict[str, Any], ddb) -> dict
     body = {
         "camera_id": camera_id,
         "cameras": cameras,
-        "keeping": False,
+        "keeping": _keep_switches()[0],
         "jobs": label_home.jobs(frames, training, estimate, asks_of, user["email"]),
         "did": label_home.did(frames, user["email"], training, since),
     }
@@ -2324,7 +2490,11 @@ def _handle_model_audit_skip(audit_id: str, event: dict[str, Any], user: dict[st
             "labeled_at": datetime.now(ICT).isoformat(timespec="seconds"),
         },
     )
-    return _json_response(200, _audit_view(saved, _look_alikes(_scan_all(ddb.Table(SKU_MASTER_TABLE)))), event)
+    masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+    keeping, lost_on = _keep_switches()
+    if keeping and keep_store.is_hourly(saved):  # the frames behind it may close now
+        _walk_day(ddb, *_day_of(saved), masters, lost_on)
+    return _json_response(200, _audit_view(saved, _look_alikes(masters)), event)
 
 
 def _hour_within_days(hour: str, days: int) -> bool:

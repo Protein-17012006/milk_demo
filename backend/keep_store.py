@@ -1,6 +1,8 @@
 """Keeping applied to the audits table (spec docs/superpowers/specs/2026-12-02-label-studio-design.md; the rule itself
 is keep.py): which frames of a camera's day take part and in which order, the plan of one frame, the row of a frame the
-system closes, and the walk that closes every frame with nothing to ask up to the first one that needs a person.
+system closes, and the walk that closes every frame with nothing to ask up to the first one that needs a person. Then,
+without the table, a planned frame as the studio shows it and what a person's save of it stores (the API Lambda's
+PUT /label/frames reads and writes the rows).
 
 A frame is a whole audit: the row with ai_boxes_json, verdicts_json and missed_json read into ai_boxes, verdicts and
 missed, plus the verdicts_json and missed_json texts it was read with. Its day is capture_timestamp[:10], its camera
@@ -232,3 +234,166 @@ def advance_day(
             break
         closed.append(frame["audit_id"])
     return closed
+
+
+def next_waiting(frames: list[dict], audit_id: str) -> str | None:
+    """The first pending hourly frame of `frames` (day_frames) captured after `audit_id`; None when there is none or
+    `audit_id` is not among them."""
+    index = next((i for i, f in enumerate(frames) if f.get("audit_id") == audit_id), None)
+    if index is None:
+        return None
+    return next((f["audit_id"] for f in frames[index + 1 :] if is_hourly(f) and f.get("status") == "pending"), None)
+
+
+# --- A planned frame in the studio, and a person's save of it (no table) ----------------------------------------------
+# The browser is told what a person answered and when, never a look or a `kept_from`; it sends only what the person did
+# (spec 5.5), and the server fills in every kept answer when it stores the save.
+
+LOST_RESULTS = ("still", "gone", "other")
+
+
+def _time(frame: dict) -> str | None:
+    return str(frame.get("capture_timestamp") or "")[11:16] or None
+
+
+def studio_part(plan: keep.FramePlan, frames: list[dict]) -> dict:
+    """The studio's boxes, lost spots, kept marks and check of a planned frame; `frames` (its day) give the time of the
+    frame each kept mark came from. A kept box shows the answer a person gave and when; the check box is asked and
+    names that answer only under `earlier`; an asked box says only why it is asked."""
+    times = {f.get("audit_id"): _time(f) for f in frames}
+    boxes = []
+    for b in plan.boxes:
+        if b.state == "kept":
+            boxes.append(
+                {"box_id": b.box_id, "state": "kept", "answer": b.answer, "from_time": b.time or None, "by": "you"}
+            )
+        elif b.reason == "check":
+            earlier = {"answer": b.answer, "from_time": b.time or None}
+            boxes.append({"box_id": b.box_id, "state": "ask", "reason": "check", "earlier": earlier})
+        else:
+            boxes.append({"box_id": b.box_id, "state": "ask", "reason": b.reason})
+    lost = [
+        {"lost_id": s.lost_id, "box": list(s.box), "answer": s.answer, "from_time": s.time or None} for s in plan.lost
+    ]
+    marks = [
+        {
+            "sku_id": m.get("sku_id"),
+            **({"look_alikes": m["look_alikes"]} if "look_alikes" in m else {}),
+            "x": m["x"],
+            "y": m["y"],
+            "kept": True,
+            "from_time": times.get(str(m.get("kept_from") or "").partition("#")[0]),
+        }
+        for m in plan.marks
+    ]
+    return {"boxes": boxes, "lost": lost, "marks": marks, "check": plan.check}
+
+
+def plan_changed(plan: keep.FramePlan, answers: list[dict], lost: list[dict]) -> list[str]:
+    """What shows that a save's body was made for another plan of the frame (someone saved an earlier frame since the
+    browser read it): an asked box (the check among them) the body does not answer, a lost spot it gives no result
+    for, a lost spot the plan does not have. Empty when the body covers the plan; answering a kept box too is fine."""
+    answered = {item.get("box_id") for item in answers if isinstance(item.get("box_id"), int)}
+    given = [item.get("lost_id") for item in lost]
+    planned = [s.lost_id for s in plan.lost]
+    gaps = [
+        f"box {b.box_id} is asked and has no answer"
+        for b in plan.boxes
+        if b.state == "ask" and b.box_id not in answered
+    ]
+    gaps += [f"lost spot {lost_id} has no result" for lost_id in planned if lost_id not in given]
+    gaps += [f"lost spot {lost_id} is not asked" for lost_id in dict.fromkeys(given) if lost_id not in planned]
+    return gaps
+
+
+def _a_product(answer: Any, catalog: set[str]) -> bool:
+    return isinstance(answer, str) and keep.is_product(answer) and answer in catalog
+
+
+def body_errors(lost: list[dict], check: Any, catalog: set[str]) -> list[str]:
+    """What is wrong with the lost results and the check of a body that covers its plan: a spot given more than one
+    result, a result that is not still, gone or other, "other" without a product of the catalogue, a check that is not
+    null or a box id with a first answer."""
+    errors: list[str] = []
+    seen: set[str] = set()
+    for item in lost:
+        lost_id, result = item["lost_id"], item.get("result")
+        if lost_id in seen:
+            errors.append(f"lost spot {lost_id} has more than one result")
+            continue
+        seen.add(lost_id)
+        if result not in LOST_RESULTS:
+            errors.append(f"lost spot {lost_id}: the result must be still, gone or other")
+        elif result == "other" and not _a_product(item.get("answer"), catalog):
+            errors.append(f"lost spot {lost_id}: other needs a product of the catalogue")
+    if check is not None:
+        first = check.get("first") if isinstance(check, dict) else None
+        if not isinstance(first, str) or not first or (keep.is_product(first) and first not in catalog):
+            errors.append("the check must be null or a box id with its first answer")
+    return errors
+
+
+def kept_verdicts(boxes: list[dict], plan: keep.FramePlan, look_alikes) -> dict[int, dict]:
+    """Box id -> the stored verdict (kept_verdict) of each box of `boxes` (the frame's stored boxes) the plan keeps."""
+    kept = {b.box_id: b for b in plan.boxes if b.state == "kept"}
+    return {
+        box["box_id"]: kept_verdict(box, kept[box["box_id"]], look_alikes) for box in boxes if box["box_id"] in kept
+    }
+
+
+def _same_mark(kept: dict, mark: dict) -> bool:
+    return all(kept.get(k) == mark.get(k) for k in ("x", "y", "sku_id", "look_alikes"))
+
+
+def saved_marks(plan: keep.FramePlan, marks: list[dict], lost: list[dict]) -> list[dict]:
+    """missed_json of a save under the plan. `marks` are the body's marks as they are stored: one at the place of a kept
+    mark of the plan, with its product, is that mark left by the person and keeps its `kept_from`; a kept mark the body
+    does not have is gone. Then, in the plan's order, one mark per lost spot answered still (at the centre of its box,
+    rounded, with its product and `kept_from` its source) or other (there, the product chosen, no `kept_from`); none
+    for gone. `lost` covers the plan."""
+    unclaimed = list(plan.marks)
+    out = []
+    for mark in marks:
+        match = next((k for k in unclaimed if _same_mark(k, mark)), None)
+        if match is None:
+            out.append(mark)
+            continue
+        unclaimed = [k for k in unclaimed if k is not match]
+        out.append({**mark, "kept_from": match["kept_from"]})
+    results = {item["lost_id"]: item for item in lost}
+    for spot in plan.lost:
+        item = results[spot.lost_id]
+        x, y, w, h = spot.box
+        place = {"x": round(x + w / 2), "y": round(y + h / 2)}
+        if item["result"] == "still":
+            out.append({"sku_id": spot.answer, **place, "kept_from": spot.source})
+        elif item["result"] == "other":
+            out.append({"sku_id": item["answer"], **place})
+    return out
+
+
+def save_fields(plan: keep.FramePlan, given: dict[int, str], lost: list[dict], check: Any) -> dict[str, str]:
+    """The records a save under the plan writes beside the answers, as JSON text: checks_json when the plan has a check
+    ({"box_id", "earlier", "kept_from", "first", "same", "final"}: `first` the body's first answer when its check names
+    that box, else the answer given; `final` the answer stored, `given[box id]`), lost_json when it has lost spots
+    ({"lost_id", "box", "answer", "result"} and "other": the product chosen). `lost` covers the plan."""
+    fields = {}
+    if plan.check is not None:
+        box = next(b for b in plan.boxes if b.box_id == plan.check)
+        final = given[box.box_id]
+        first = check["first"] if isinstance(check, dict) and check.get("box_id") == box.box_id else final
+        entry = {"box_id": box.box_id, "earlier": box.answer, "kept_from": box.source}
+        fields["checks_json"] = _text([{**entry, "first": first, "same": first == box.answer, "final": final}])
+    if plan.lost:
+        results = {item["lost_id"]: item for item in lost}
+        records = []
+        for spot in plan.lost:
+            item = results[spot.lost_id]
+            record = {"lost_id": spot.lost_id, "box": list(spot.box), "answer": spot.answer, "result": item["result"]}
+            records.append({**record, "other": item["answer"]} if item["result"] == "other" else record)
+        fields["lost_json"] = _text(records)
+    return fields
+
+
+def _text(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"))

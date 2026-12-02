@@ -24,9 +24,13 @@ def _tagged(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node):
 _CloudFormationLoader.add_multi_constructor("!", _tagged)
 
 
-def _resources() -> dict:
+def _template() -> dict:
     text = (ROOT / "infra" / "backend.yaml").read_text(encoding="utf-8")
-    return yaml.load(text, Loader=_CloudFormationLoader)["Resources"]
+    return yaml.load(text, Loader=_CloudFormationLoader)
+
+
+def _resources() -> dict:
+    return _template()["Resources"]
 
 
 def test_an_ingest_message_stays_hidden_for_six_times_the_ingest_timeout():
@@ -42,3 +46,16 @@ def test_an_ingest_message_gets_five_tries_before_the_dead_letter_queue():
     # throttles could send good captures to the dead-letter queue
     redrive = _resources()["IngestQueue"]["Properties"]["RedrivePolicy"]
     assert int(redrive["maxReceiveCount"]) == 5
+
+
+def test_the_api_function_takes_label_keep_and_label_keep_lost_from_two_parameters_keeping_off():
+    # keeping is switched on (LabelKeep "1") only after the measurement and hoang's OK (spec 5.9); the lost-box
+    # questions ride with it unless LabelKeepLost is "0"
+    template = _template()
+    variables = template["Resources"]["ApiLambda"]["Properties"]["Environment"]["Variables"]
+    assert (variables["LABEL_KEEP"], variables["LABEL_KEEP_LOST"]) == ("LabelKeep", "LabelKeepLost")
+    keep, lost = template["Parameters"]["LabelKeep"], template["Parameters"]["LabelKeepLost"]
+    assert (keep["Type"], keep["Default"], keep["AllowedValues"]) == ("String", "0", ["0", "1"])
+    assert (lost["Type"], lost["Default"], lost["AllowedValues"]) == ("String", "1", ["0", "1"])
+    ingest = template["Resources"]["IngestLambda"]["Properties"]["Environment"]["Variables"]
+    assert not {"LABEL_KEEP", "LABEL_KEEP_LOST"} & set(ingest)
