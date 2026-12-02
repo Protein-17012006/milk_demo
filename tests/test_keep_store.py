@@ -578,11 +578,12 @@ GROUP_MARK = {"sku_id": None, "look_alikes": list(_SLIDE), "x": 1, "y": 2}
 
 
 def _studio_plan():
-    """A plan with an entry of every kind, built by hand: box 1 kept, box 2 the check, boxes 3 and 4 asked, one lost
-    spot whose answer was itself kept from OLDER, a kept mark from SRC and one kept from a frame of another day."""
+    """A plan with an entry of every kind, built by hand: box 1 kept, box 2 the check (both answered at SRC, 06:20, and
+    read from a frame the system closed at 06:40), boxes 3 and 4 asked, one lost spot whose answer was itself kept from
+    OLDER, a kept mark from SRC and one kept from a frame of another day."""
     boxes = [
-        keep.BoxPlan(1, "kept", None, "original145", f"{SRC}#1", "06:20"),
-        keep.BoxPlan(2, "ask", "check", "hot160", f"{SRC}#2", "06:20"),
+        keep.BoxPlan(1, "kept", None, "original145", f"{SRC}#1", "06:40"),
+        keep.BoxPlan(2, "ask", "check", "hot160", f"{SRC}#2", "06:40"),
         keep.BoxPlan(3, "ask", "new"),
         keep.BoxPlan(4, "ask", "diff"),
     ]
@@ -609,6 +610,10 @@ def test_a_plan_as_the_studio_shows_it():
         "check": 2,
     }
     assert "kept_from" not in json.dumps(part) and OLDER not in json.dumps(part)
+    # every from_time is the time of the frame where a person gave the answer; a box whose source frame is not among
+    # the day's frames shows the time of the frame it was read from
+    alone = keep_store.studio_part(_studio_plan(), [])
+    assert (alone["boxes"][0]["from_time"], alone["boxes"][1]["earlier"]["from_time"]) == ("06:40", "06:40")
 
 
 def test_a_body_covers_a_plan_only_with_every_asked_box_and_every_lost_spot():
@@ -674,6 +679,36 @@ def test_a_right_given_with_the_name_shown_on_a_look_alike_box_gives_nothing_to_
     # the walk reads the rules it is given: with them the frame waits for a person, without them it closes
     assert _walk(table, SLIDE) == [] and row(table, later)["status"] == "pending"
     assert _walk(table, NONE) == [later]
+
+
+def test_day_frames_leaves_an_unreadable_row_out_and_says_which(table, capsys):  # R25
+    good = put(table, _id("TRN", "06:20"), "06:20")
+    unreadable = {
+        _id("AUD", "06:40"): {"verdicts_json": "[{broken"},  # JSON that does not parse
+        _id("TRN", "07:10"): {"verdicts_json": "[1]"},  # a verdict that is no object
+        _id("AUD", "07:40"): {"ai_boxes_json": '{"a": 1}'},  # boxes that are no list
+        _id("TRN", "08:10"): {"ai_boxes_json": json.dumps([{"box_id": "1", "box": list(P1)}])},  # id not an integer
+        _id("AUD", "08:40"): {"ai_boxes_json": json.dumps([{"box_id": 1, "box": [1, 2, 3]}])},  # three numbers
+        _id("TRN", "09:10"): {"verdicts_json": json.dumps([{"verdict": "correct"}])},  # a verdict without box_id
+        _id("AUD", "09:40"): {"missed_json": json.dumps([{"sku_id": "hot160", "x": "a", "y": 5}])},  # x no number
+    }
+    for audit_id, fields in unreadable.items():
+        put(table, audit_id, f"{audit_id[-2:]}:40", **fields)
+    capsys.readouterr()
+    assert [f["audit_id"] for f in _frames(table)] == [good]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert sorted(line["keep_row_unreadable"] for line in lines) == sorted(unreadable)  # one line for each
+    assert all(line["keep_row_unreadable"] in line["error"] for line in lines)
+
+
+def test_an_unreadable_pending_row_between_two_good_frames_does_not_block_the_walk(table):  # R25
+    person = _done(table, _id("TRN", "06:20"), "06:20")
+    stuck = put(table, _id("AUD", "06:40"), "06:40", ai_boxes_json='{"a": 1}')
+    after = put(table, _id("TRN", "07:10"), "07:10")
+    before = row(table, stuck)
+    assert _walk(table) == [after]
+    assert row(table, stuck) == before  # neither closed nor given anything: a person sees it as with keeping off
+    assert [v["kept_from"] for v in _verdicts(table, after)] == [f"{person}#1", f"{person}#2"]
 
 
 def test_the_next_frame_is_the_first_pending_hourly_one_after(table):

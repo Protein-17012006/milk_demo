@@ -1786,10 +1786,9 @@ def _before_current_rule(audit: dict[str, Any]) -> bool:
 # Off unless the API Lambda's LABEL_KEEP is "1" (template parameter LabelKeep). Then a box keeps the answer a person
 # gave earlier that day at the same place with the same look, only new or changed spots are asked, and the frames that
 # have nothing to ask are closed by the system: after a save or a skip, and before the queue or the opening page is
-# read. A row of a day that cannot be read (bad JSON, a box without a place) is logged and keeping steps aside for that
-# day: its frames are served and saved as with keeping off.
-
-_BAD_ROW = (ValueError, KeyError, TypeError)
+# read. A row that cannot be a frame (bad JSON, a box without a place, ...) is left out of its day where the day is
+# read (keep_store.day_frames logs it; Ruling R25): the rest of the day keeps keeping, and that frame is served and
+# saved as with keeping off. Nothing else is caught here: a programming error surfaces as a 500 with its traceback.
 
 
 def _keep_switches() -> tuple[bool, bool]:
@@ -1804,45 +1803,27 @@ def _day_of(audit: dict[str, Any]) -> tuple[str, str, str]:
     return audit["store_id"], str(audit.get("camera_id") or ""), str(audit.get("capture_timestamp") or "")[:10]
 
 
-def _log_bad_day(store_id: str, camera_id: str, day: str, exc: Exception) -> None:
-    print(
-        json.dumps(
-            {"keep_day_unreadable": {"store_id": store_id, "camera_id": camera_id, "day": day, "error": repr(exc)}}
-        )
-    )
-
-
 def _keep_plan(ddb, audit: dict[str, Any], masters: list[dict[str, Any]], lost_on: bool):
     """(the keep plan of a pending hourly frame, its day's frames as read): keep_store.plan_for on the frame's camera-day,
     with the catalogue, the look-alikes and the rule a save uses. (None, []) when it gets no plan: then every box is
-    asked, as with keeping off; so also when a row of that day cannot be read (logged)."""
+    asked, as with keeping off (so also for a row that cannot be a frame: day_frames leaves it out)."""
     if not keep_store.is_hourly(audit) or audit.get("status") != "pending":
         return None, []  # plan_for gives none: nothing to read
     store_id, camera_id, day = _day_of(audit)
-    try:
-        frames = keep_store.day_frames(ddb.Table(AUDITS_TABLE), store_id, camera_id, day)
-        catalog, look = set(_choices_of(masters)), _look_alikes(masters)
-        plan = keep_store.plan_for(frames, audit["audit_id"], catalog, LABEL_RULE, lost_on=lost_on, look_alikes=look)
-    except _BAD_ROW as exc:
-        _log_bad_day(store_id, camera_id, day, exc)
-        return None, []
+    frames = keep_store.day_frames(ddb.Table(AUDITS_TABLE), store_id, camera_id, day)
+    catalog, look = set(_choices_of(masters)), _look_alikes(masters)
+    plan = keep_store.plan_for(frames, audit["audit_id"], catalog, LABEL_RULE, lost_on=lost_on, look_alikes=look)
     return plan, frames
 
 
 def _walk_day(ddb, store_id: str, camera_id: str, day: str, masters: list[dict[str, Any]], lost_on: bool):
     """Closes what one camera-day can close now (keep_store.advance_day, with the catalogue, look-alikes and rule a save
-    uses): (the audit ids closed, in order; the day's frames after the walk). ([], []) when a row of that day cannot
-    be read (logged)."""
+    uses): (the audit ids closed, in order; the day's frames after the walk)."""
     table = ddb.Table(AUDITS_TABLE)
     now = datetime.now(ICT).isoformat(timespec="seconds")
-    try:
-        frames = keep_store.day_frames(table, store_id, camera_id, day)
-        catalog, look = set(_choices_of(masters)), _look_alikes(masters)
-        closed = keep_store.advance_day(table, frames, catalog, look, LABEL_RULE, now, lost_on=lost_on)
-    except _BAD_ROW as exc:
-        _log_bad_day(store_id, camera_id, day, exc)
-        return [], []
-    return closed, frames
+    frames = keep_store.day_frames(table, store_id, camera_id, day)
+    catalog, look = set(_choices_of(masters)), _look_alikes(masters)
+    return keep_store.advance_day(table, frames, catalog, look, LABEL_RULE, now, lost_on=lost_on), frames
 
 
 def _close_waiting_days(ddb, audits: list[dict[str, Any]]) -> list[str]:

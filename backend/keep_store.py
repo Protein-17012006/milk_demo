@@ -64,14 +64,43 @@ def touched(frame: dict) -> bool:
     return bool(frame.get("verdicts")) or bool(frame.get("missed")) or any(name in frame for name in MARKS)
 
 
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _objects(audit_id: str, row: dict[str, Any], name: str) -> list[dict]:
+    """The JSON field `name` of the row read: a list of objects, or ValueError naming the audit id."""
+    try:
+        value = json.loads(row.get(name) or "[]")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{audit_id}: {name} does not parse ({exc})") from exc
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        raise ValueError(f"{audit_id}: {name} is not a list of objects")
+    return value
+
+
 def _frame_of(item: dict[str, Any]) -> dict[str, Any]:
     """A row as a frame: its JSON fields read, the answer texts it was read with and every mark kept (the other JSON
-    texts are left out)."""
+    texts are left out). ValueError naming the audit id when the row cannot be a frame (Ruling R25): a JSON field that
+    does not parse, ai_boxes, verdicts or missed that is not a list of objects, a box without an integer box_id or a
+    box of four numbers, a verdict without an integer box_id, a mark without numbers x and y. Other fields are not
+    checked."""
     row = from_dynamodb(item)
+    audit_id = str(row.get("audit_id"))
     frame = {k: v for k, v in row.items() if not k.endswith("_json") or k in _TEXTS or k in MARKS}
-    frame["ai_boxes"] = json.loads(row.get("ai_boxes_json") or "[]")
-    frame["verdicts"] = json.loads(row.get("verdicts_json") or "[]")
-    frame["missed"] = json.loads(row.get("missed_json") or "[]")
+    frame["ai_boxes"] = _objects(audit_id, row, "ai_boxes_json")
+    frame["verdicts"] = _objects(audit_id, row, "verdicts_json")
+    frame["missed"] = _objects(audit_id, row, "missed_json")
+    for box in frame["ai_boxes"]:
+        place = box.get("box")
+        if not (isinstance(box.get("box_id"), int) and not isinstance(box.get("box_id"), bool)):
+            raise ValueError(f"{audit_id}: a box without an integer box_id")
+        if not (isinstance(place, (list, tuple)) and len(place) == 4 and all(_number(v) for v in place)):
+            raise ValueError(f"{audit_id}: box {box['box_id']} has no box of four numbers")
+    if not all(isinstance(v.get("box_id"), int) and not isinstance(v.get("box_id"), bool) for v in frame["verdicts"]):
+        raise ValueError(f"{audit_id}: a verdict without an integer box_id")
+    if not all(_number(m.get("x")) and _number(m.get("y")) for m in frame["missed"]):
+        raise ValueError(f"{audit_id}: a missed mark without numbers x and y")
     return frame
 
 
@@ -94,17 +123,23 @@ def day_frames(table, store_id: str, camera_id: str, day: str) -> list[dict]:
     """The camera's frames of that day (yyyy-mm-dd) of every kind but check sheets, by capture time then audit id. The
     hourly and comparison ids carry camera and day (CMP-<camera>-<yyyymmdd>-n); review rows are read for the camera and
     kept by their day. A row counts only when its own camera_id and day are these (one camera's id may start
-    another's)."""
+    another's). A row that cannot be a frame (_frame_of) is left out, with one JSON line logged naming it (Ruling
+    R25): it neither gives nor receives kept answers and holds no frame back; a person sees it as with keeping off."""
     ymd = day.replace("-", "")
     prefixes = (f"AUD-{camera_id}-{ymd}", f"TRN-{camera_id}-{ymd}", f"CMP-{camera_id}-{ymd}-", f"REV-{camera_id}-")
-    frames = [
-        _frame_of(item)
-        for prefix in prefixes
-        for item in _query_prefix(table, store_id, prefix)
-        if item.get("camera_id") == camera_id
-        and str(item.get("capture_timestamp") or "")[:10] == day
-        and not label_checks.is_sheet(item)
-    ]
+    frames = []
+    for prefix in prefixes:
+        for item in _query_prefix(table, store_id, prefix):
+            if (
+                item.get("camera_id") != camera_id
+                or str(item.get("capture_timestamp") or "")[:10] != day
+                or label_checks.is_sheet(item)
+            ):
+                continue
+            try:
+                frames.append(_frame_of(item))
+            except ValueError as exc:
+                print(json.dumps({"keep_row_unreadable": item.get("audit_id"), "error": str(exc)}))
     return sorted(frames, key=_order)
 
 
@@ -260,18 +295,25 @@ def _time(frame: dict) -> str | None:
 
 
 def studio_part(plan: keep.FramePlan, frames: list[dict]) -> dict:
-    """The studio's boxes, lost spots, kept marks and check of a planned frame; `frames` (its day) give the time of the
-    frame each kept mark came from. A kept box shows the answer a person gave and when; the check box is asked and
-    names that answer only under `earlier`; an asked box says only why it is asked."""
+    """The studio's boxes, lost spots, kept marks and check of a planned frame. A kept box shows the answer a person gave
+    and when; the check box is asked and names that answer only under `earlier`; an asked box says only why it is
+    asked. `from_time` of a kept box, the check and a kept mark is the capture time of the frame where a person gave
+    the answer (the frame its source names, looked up in `frames`, its day); a box whose source frame is not among
+    them shows the time of the frame its answer was read from, a mark none."""
     times = {f.get("audit_id"): _time(f) for f in frames}
+
+    def given_at(b: keep.BoxPlan) -> str | None:
+        source = str(b.source or "").partition("#")[0]
+        return times[source] if source in times else (b.time or None)
+
     boxes = []
     for b in plan.boxes:
         if b.state == "kept":
             boxes.append(
-                {"box_id": b.box_id, "state": "kept", "answer": b.answer, "from_time": b.time or None, "by": "you"}
+                {"box_id": b.box_id, "state": "kept", "answer": b.answer, "from_time": given_at(b), "by": "you"}
             )
         elif b.reason == "check":
-            earlier = {"answer": b.answer, "from_time": b.time or None}
+            earlier = {"answer": b.answer, "from_time": given_at(b)}
             boxes.append({"box_id": b.box_id, "state": "ask", "reason": "check", "earlier": earlier})
         else:
             boxes.append({"box_id": b.box_id, "state": "ask", "reason": b.reason})

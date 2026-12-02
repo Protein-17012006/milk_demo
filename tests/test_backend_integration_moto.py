@@ -5621,25 +5621,79 @@ def test_a_right_given_with_the_name_shown_on_a_look_alike_box_is_asked_again(mo
 
 
 @mock_aws
-def test_a_malformed_row_in_the_day_does_not_break_the_frame(monkeypatch: pytest.MonkeyPatch, capsys):
+def test_a_malformed_row_in_the_day_does_not_break_the_frame(monkeypatch: pytest.MonkeyPatch, capsys):  # R25
     api, _ = _backend(monkeypatch)
     monkeypatch.setenv("LABEL_KEEP", "1")
-    _labelled(_hourly("TRN", "06:20"), "06:20", [_th(1, 0)], _rights(1), verdicts_json="[{broken")
-    frame = _studio_frame(_hourly("AUD", "07:00"), "07:00", [_th(1, 0), _th(2, 1)])
-    # on another camera the earlier frame's JSON reads, but a box of it has no place
-    cam = "CAM-S01-B"
-    _labelled(_hourly("TRN", "06:20", cam), "06:20", [{"box_id": 1, "sku_id": TH}], _rights(1), camera_id=cam)
-    other = _studio_frame(_hourly("AUD", "07:00", cam), "07:00", [_th(1, 0), _th(2, 1)], camera_id=cam)
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    no_place = json.dumps([{"box_id": 1, "sku_id": TH}])
+    # camera -> what the 06:40 row holds that cannot be a frame, that row's status, and what any route that reads the
+    # row itself answers for it, with keeping on or off (the plain audit route gives the same)
+    bad_rows = {
+        "CAM-S01-A": ({"verdicts_json": "[1]"}, "done", 500),  # a verdict that is no object
+        "CAM-S01-B": ({"ai_boxes_json": '{"a": 1}'}, "done", 500),  # boxes that are no list
+        "CAM-S01-C": ({"missed_json": json.dumps([{"sku_id": TH, "y": 130}])}, "done", 200),  # a mark without x
+        "CAM-S01-D": ({"ai_boxes_json": no_place}, "done", 200),  # a box without a place
+        "CAM-S01-E": ({"ai_boxes_json": no_place}, "pending", 200),  # unreadable and still waiting
+        "CAM-S01-F": ({"verdicts_json": "[{broken"}, "done", 400),  # JSON that does not parse
+    }
+    days = {}
+    for cam, (bad, status, _) in bad_rows.items():
+        _labelled(_hourly("TRN", "06:20", cam), "06:20", shelf, _rights(1, 2), camera_id=cam)
+        bad_id = _hourly("AUD", "06:40", cam)
+        if status == "done":
+            _labelled(bad_id, "06:40", shelf, _rights(1, 2), camera_id=cam, **bad)
+        else:
+            _studio_frame(bad_id, "06:40", shelf, camera_id=cam, **bad)
+        frame = _studio_frame(_hourly("TRN", "07:00", cam), "07:00", [*shelf, _th(3, 2)], camera_id=cam)
+        closable = _studio_frame(_hourly("AUD", "07:20", cam), "07:20", [*shelf, _th(3, 2)], camera_id=cam)
+        days[cam] = (bad_id, frame, closable)
     capsys.readouterr()
-    for audit_id in (frame, other):
-        studio = _studio(api, audit_id)  # served as with keeping off
-        assert studio["keeping"] is True and studio["boxes"] == _asked(1, 2) and studio["lost"] == []
-        status, out = _put(api, audit_id, answers=[{"box_id": 1, "answer": TH}, {"box_id": 2, "answer": TH}])
-        assert (status, out["closed"], out["next"]) == (200, [], None)
-        assert _audits()[audit_id]["status"] == "done"
+    # the queue and the opening page walk every one of these days first
+    assert _call(api, "GET", "/v1/model/audits", query={"days": "0"})[0] == 200
+    assert _call(api, "GET", "/v1/label/home")[0] == 200
+    for cam, (_, frame, closable) in days.items():
+        # the rest of the day keeps keeping: the good frame's answers are kept and only the new pack is asked
+        studio = _studio(api, frame)
+        new = {"box_id": 3, "state": "ask", "reason": "new"}
+        assert studio["keeping"] is True and studio["boxes"] == [_kept(1), _kept(2), new], cam
+        status, out = _put(api, frame, answers=[{"box_id": 3, "answer": TH}])
+        assert (status, out["closed"], out["next"]) == (200, [closable], None), cam
+    for cam, (bad_id, _, _) in days.items():
+        # the row itself, and its camera's opening page, answer as they do with keeping off: nothing of it is keeping's
+        path = f"/v1/label/frames/{bad_id}"
+        on, home_on = _call(api, "GET", path), _call(api, "GET", "/v1/label/home", query={"camera_id": cam})
+        monkeypatch.setenv("LABEL_KEEP", "0")
+        off, home_off = _call(api, "GET", path), _call(api, "GET", "/v1/label/home", query={"camera_id": cam})
+        plain = _call(api, "GET", f"/v1/model/audits/{bad_id}")[0]
+        monkeypatch.setenv("LABEL_KEEP", "1")
+        assert on[0] == off[0] == plain == bad_rows[cam][2], cam
+        if on[0] == 200:
+            assert on[1]["studio"] == {**off[1]["studio"], "keeping": True}
+            assert _but(on[1], "studio", "frame_url") == _but(off[1], "studio", "frame_url")
+        else:
+            assert on[1] == off[1]
+        assert home_on[0] == home_off[0] == (400 if cam == "CAM-S01-F" else 200), cam  # the home parses every row
     logged = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
-    unreadable = [entry["keep_day_unreadable"] for entry in logged if "keep_day_unreadable" in entry]
-    assert {(e["camera_id"], e["day"]) for e in unreadable} == {("CAM-S01-A", STUDIO_DAY), (cam, STUDIO_DAY)}
+    named = [entry["keep_row_unreadable"] for entry in logged if "keep_row_unreadable" in entry]
+    assert set(named) == {bad_id for bad_id, _, _ in days.values()}
+
+
+@mock_aws
+def test_a_kept_answer_shows_the_time_a_person_gave_it_also_through_a_closed_frame(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    five = [_th(i + 1, i) for i in range(5)]
+    _labelled(_hourly("TRN", "06:20"), "06:20", five, _rights(1, 2, 3, 4, 5))  # a person answers at 06:20
+    closes = _studio_frame(_hourly("AUD", "06:40"), "06:40", five)
+    assert _call(api, "GET", "/v1/model/audits", query={"days": "0"})[0] == 200
+    assert _audits()[closes]["keep_closed"] is True  # kept and closed at 06:40
+    frame = _studio_frame(_hourly("TRN", "07:10"), "07:10", [*five, _th(6, 5)])
+    studio = _studio(api, frame)
+    check = studio["check"]
+    assert check in (1, 2, 3, 4, 5)
+    for entry in studio["boxes"][:5]:  # the newest answer at each place is the 06:40 one, given at 06:20
+        shown = entry["earlier"] if entry["box_id"] == check else entry
+        assert shown["from_time"] == "06:20", entry
 
 
 @mock_aws
