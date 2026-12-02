@@ -13,11 +13,14 @@ from training.store_view.agent_answers import (
     AGENT,
     complete_frame,
     earlier_agent_picks,
+    fill_frame,
     merge_new_flavour,
     picks_by_audit,
     run_complete,
+    run_fill,
     run_merge,
     write_complete,
+    write_fill,
     write_merge,
 )
 
@@ -613,3 +616,134 @@ def test_merge_runs_once_per_audit_so_a_rerun_keeps_a_conflict_mask(table, capsy
     run_merge(table, answers, rmap, "bbq150", G, True, "2026-11-30T23:00:00+07:00")
     assert get(table) == masked
     assert "already merged" in capsys.readouterr().out
+
+
+# fill: answers only where there is none
+
+
+TH_BOX = {"box_id": 3, "sku_id": "TMP-MLK-TH-00"}
+PERSONS = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"}
+
+
+def test_fill_frame_keeps_stored_answers_and_adds_the_missing_ones():
+    picks = {1: "bbq150", 2: "out_of_scope", 3: "TMP-MLK-TH-00"}
+    out, added = fill_frame([HIDDEN_BOX, QUESTION_BOX, TH_BOX], [PERSONS], picks, G)
+    assert out == [
+        PERSONS,
+        {"box_id": 2, "verdict": "out_of_scope"},
+        {"box_id": 3, "verdict": "correct"},
+    ]
+    assert added == {2: "out_of_scope", 3: "TMP-MLK-TH-00"}
+
+
+def test_fill_frame_leaves_a_box_without_a_pick_unanswered():
+    out, added = fill_frame([HIDDEN_BOX, QUESTION_BOX, TH_BOX], [], {1: None, 3: "TMP-MLK-TH-00"}, G)
+    assert out == [{"box_id": 3, "verdict": "correct"}] and added == {3: "TMP-MLK-TH-00"}
+
+
+def test_fill_frame_refuses_a_pick_it_cannot_place():
+    with pytest.raises(ValueError):
+        fill_frame([TH_BOX], [], {3: "hot160"}, G)
+    with pytest.raises(ValueError):
+        fill_frame([HIDDEN_BOX], [], {1: "bbq_150"}, G)
+
+
+def test_fill_with_apply_finishes_a_rejudge_frame_and_keeps_the_records(table, capsys):
+    put(
+        table,
+        verdicts=[PERSONS],
+        labeled_by="a@x",
+        rejudge_requested_at=REOPENED,
+        agent_answers_json='{"1":"hot160"}',
+        bbq_agent_answers_json='{"1":"hot160"}',
+    )
+    table.update_item(
+        Key={"store_id": STORE, "audit_id": "TRN-1"},
+        UpdateExpression="SET ai_boxes_json = :b",
+        ExpressionAttributeValues={":b": json.dumps([HIDDEN_BOX, QUESTION_BOX])},
+    )
+    rmap = rmap_for(1, 2)
+    assert run_fill(table, answers_for(rmap, "bbq150", "out_of_scope"), rmap, G, True, NOW) == 0
+    row = get(table)
+    assert row["status"] == "done" and row["labeled_by"] == AGENT and row["labeled_by_before_blind"] == "a@x"
+    assert row["label_rule"] == "B" and row["labeled_at"] == NOW and row["fill_answered_at"] == NOW
+    assert row["agent_answers_json"] == '{"1":"hot160"}' and row["bbq_agent_answers_json"] == '{"1":"hot160"}'
+    assert "bbq_answered_at" not in row and "verdicts_before_bbq_json" not in row
+    assert row["fill_agent_answers_json"] == '{"2":"out_of_scope"}'
+    assert json.loads(row["verdicts_json"]) == [PERSONS, {"box_id": 2, "verdict": "out_of_scope"}]
+    out = capsys.readouterr().out
+    assert "TRN-1 (pending): 1 answers added; 1 picks ignored (box already answered); every box answered: " in out
+    assert "done under the agent's name" in out and "written 1, skipped 0" in out and "frames finished: 1" in out
+
+
+def test_fill_leaves_a_frame_with_an_unanswered_box_pending_but_stores_the_new_answers(table, capsys):
+    put(table, verdicts=[], labeled_by="a@x")
+    rmap = rmap_for(1, 3)
+    run_fill(table, answers_for(rmap, "hot160", "unsure"), rmap, G, True, NOW)
+    row = get(table)
+    assert row["status"] == "pending" and row["labeled_by"] == "a@x" and "label_rule" not in row
+    assert json.loads(row["verdicts_json"]) == [{"box_id": 1, "verdict": "correct", "blind": True}]
+    assert row["fill_agent_answers_json"] == '{"1":"hot160"}' and row["fill_answered_at"] == NOW
+    out = capsys.readouterr().out
+    assert "TRN-1 (pending): 1 answers added; 1 boxes still without an answer: stays pending" in out
+    assert "frames finished: 0" in out
+
+
+def test_fill_never_finishes_a_review_frame(table, capsys):
+    put(table, "REV-1", verdicts=[], rejudge_requested_at=REOPENED)
+    rmap = rmap_for(1, 3, audit_id="REV-1")
+    run_fill(table, answers_for(rmap, "hot160", "cheese145"), rmap, G, True, NOW)
+    row = get(table, "REV-1")
+    assert row["status"] == "pending" and "labeled_by" not in row and "label_rule" not in row
+    assert (
+        len(json.loads(row["verdicts_json"])) == 2
+        and row["fill_agent_answers_json"] == '{"1":"hot160","3":"cheese145"}'
+    )
+    out = capsys.readouterr().out
+    assert "2 answers added; review frame: stays pending for the missed-can check" in out
+    assert "frames finished: 0" in out
+
+
+def test_fill_finishes_a_frame_whose_every_box_was_already_answered(table, capsys):
+    both = [{"box_id": 1, "verdict": "correct", "blind": True}, {"box_id": 3, "verdict": "not_product"}]
+    put(table, verdicts=both, labeled_by="a@x")
+    rmap = rmap_for(1)
+    run_fill(table, answers_for(rmap, "original145"), rmap, G, True, NOW)
+    row = get(table)
+    assert row["status"] == "done" and row["labeled_by"] == AGENT and row["label_rule"] == "B"
+    assert json.loads(row["verdicts_json"]) == both and row["fill_agent_answers_json"] == "{}"
+    assert "0 answers added; 1 picks ignored (box already answered); every box answered" in capsys.readouterr().out
+
+
+def test_fill_dry_run_writes_nothing(table, capsys):
+    row = put(table, verdicts=[{"box_id": 1, "verdict": "correct", "blind": True}])
+    rmap = rmap_for(3)
+    run_fill(table, answers_for(rmap, "cheese145"), rmap, G, False, NOW)
+    assert get(table) == row
+    out = capsys.readouterr().out
+    assert "dry run: nothing written (use --apply)" in out and "frames to finish: 1" in out
+
+
+def test_fill_skips_a_frame_changed_meanwhile(table):
+    put(table, verdicts=[PERSONS])
+    stale = get(table)
+    table.update_item(
+        Key={"store_id": STORE, "audit_id": "TRN-1"},
+        UpdateExpression="SET verdicts_json = :v",
+        ExpressionAttributeValues={":v": "[]"},
+    )
+    changed = get(table)
+    assert not write_fill(table, stale, [PERSONS, {"box_id": 3, "verdict": "out_of_scope"}], {3: "out_of_scope"}, NOW)
+    assert get(table) == changed
+
+
+def test_fill_refuses_check_sheets_and_skips_frames_that_are_not_pending(table, capsys):
+    chk = put(table, "CHK-1")
+    done = put(table, "TRN-2", status="done")
+    rmap = rmap_for(1, audit_id="CHK-1") + rmap_for(1, audit_id="TRN-2")
+    run_fill(table, answers_for(rmap, "hot160", "hot160"), rmap, G, True, NOW)
+    assert get(table, "CHK-1") == chk and get(table, "TRN-2") == done
+    out = capsys.readouterr().out
+    assert "skipped CHK-1: refused, fill takes no check (CHK-) frame" in out
+    assert "skipped TRN-2 (done): status is done, not pending" in out
+    assert "written 0, skipped 2" in out and "frames finished: 0" in out

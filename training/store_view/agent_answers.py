@@ -1,8 +1,8 @@
 """Turn an AI agent's blind flavour answers on box crops into stored audit answers.
 
 The agent answers on crops (answers JSON: crop name -> a model label, "unsure", "not_product" or "out_of_scope"); the
-map JSON (list of {crop, audit_id, store_id, box_id}) says which box of which audit each crop is. Two modes, both a dry
-run unless --apply, both one conditional write per audit:
+map JSON (list of {crop, audit_id, store_id, box_id}) says which box of which audit each crop is. Three modes, all a dry
+run unless --apply, all one conditional write per audit:
 
   merge     the new flavour (--label) has appeared in a group (--group) of look-alikes. A sure pick of the new flavour
             replaces Not our SKU / Out of scope and fills a missing answer; against a person's answer naming another
@@ -20,15 +20,23 @@ run unless --apply, both one conditional write per audit:
             (a store day in ICT; needs --camera, whose audits are scanned) the day's pending AUD-/TRN- frames without
             a box are finished too, with no answer, and each pending AUD-/TRN- frame of the day that stays pending is
             listed with the reason.
+  fill      a pending frame keeps every answer it holds and gets one only on each box without an answer, from the
+            agent's pick (built as complete builds it; --hidden as there). Picks on boxes already answered are ignored.
+            The added picks go to fill_agent_answers_json (agent_answers_json and the merge's records stay as they
+            are). A frame left with an answer on every box is done under the agent's name in the same write, as in
+            complete; a review frame (REV-) stays pending for the people's missed-can check.
 
-merge refuses scoring (AUD-) and check (CHK-) frames; complete takes scoring (AUD-) and teaching (TRN-) frames only.
-A crop missing from the map stops either mode with a one-line error (exit 2) before anything is read.
+merge refuses scoring (AUD-) and check (CHK-) frames; complete takes scoring (AUD-) and teaching (TRN-) frames only;
+fill takes any frame but a check sheet (CHK-).
+A crop missing from the map stops any mode with a one-line error (exit 2) before anything is read.
 
     python -m training.store_view.agent_answers merge --answers A.json --map M.json --label bbq150 \
         --group bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
     python -m training.store_view.agent_answers complete --answers A.json --map M.json \
         --hidden bbq150,cheese145,hot160,original145,sourcream150 [--day 2026-12-03 --camera CAM-S01-A] \
         [--profile default] [--apply]
+    python -m training.store_view.agent_answers fill --answers A.json --map M.json \
+        --hidden bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
 """
 
 from __future__ import annotations
@@ -56,6 +64,7 @@ NOT_A_FLAVOUR = frozenset({"not_product", "out_of_scope"})
 REVIEW_PREFIX = "REV-"
 COMPLETE_PREFIXES = ("AUD-", "TRN-")  # the frames complete finishes: scoring and teaching
 MERGE_REFUSED_PREFIXES = ("AUD-", "CHK-")  # merge never touches scoring frames or people's check sheets
+CHECK_PREFIX = "CHK-"  # people's check sheets: fill never touches them
 BAD_INPUT_EXIT = 2
 
 
@@ -158,6 +167,20 @@ def merge_new_flavour(
     return out + added, conflicts
 
 
+def _pick_answer(box: dict, pick: str, hidden: frozenset[str]) -> dict:
+    """The answer a sure pick makes for the box. A pick that cannot be placed (a typo, a flavour on a box that is not
+    a hidden one) raises ValueError."""
+    if pick in NOT_A_FLAVOUR:
+        return {"box_id": box["box_id"], "verdict": pick}
+    blind = box.get("sku_id") in hidden or bool(box.get("needs_flavour"))
+    if pick != box.get("sku_id") and not (blind and pick in hidden):
+        raise ValueError(f"box {box['box_id']}: pick {pick!r} cannot be placed on this box")
+    answer = _blind_answer(box, pick)
+    if not blind:
+        del answer["blind"]
+    return answer
+
+
 def complete_frame(boxes: list[dict], picks: dict[int, str | None], hidden: frozenset[str]) -> list[dict] | None:
     """Every box answered from the agent's picks, or None when a box has no pick. A pick that cannot be placed
     (a typo, a flavour on a box that is not a hidden one) raises ValueError and refuses the whole frame."""
@@ -166,17 +189,27 @@ def complete_frame(boxes: list[dict], picks: dict[int, str | None], hidden: froz
         pick = picks.get(box["box_id"])
         if pick is None:
             return None
-        if pick in NOT_A_FLAVOUR:
-            out.append({"box_id": box["box_id"], "verdict": pick})
-            continue
-        blind = box.get("sku_id") in hidden or bool(box.get("needs_flavour"))
-        if pick != box.get("sku_id") and not (blind and pick in hidden):
-            raise ValueError(f"box {box['box_id']}: pick {pick!r} cannot be placed on this box")
-        answer = _blind_answer(box, pick)
-        if not blind:
-            del answer["blind"]
-        out.append(answer)
+        out.append(_pick_answer(box, pick, hidden))
     return out
+
+
+def fill_frame(
+    boxes: list[dict], verdicts: list[dict], picks: dict[int, str | None], hidden: frozenset[str]
+) -> tuple[list[dict], dict[int, str]]:
+    """(the answers after filling, {box id: pick} of the boxes that got a new answer). A box that has an answer keeps
+    it, whatever its pick says; a box without one gets the answer complete_frame would build from its pick, or stays
+    without one when it has no pick. Stored answers keep their order; new ones follow in box order. A pick that
+    cannot be placed raises ValueError and refuses the whole frame."""
+    answered = {v.get("box_id") for v in verdicts}
+    out = list(verdicts)
+    added: dict[int, str] = {}
+    for box in boxes:
+        pick = picks.get(box["box_id"])
+        if box["box_id"] in answered or pick is None:
+            continue
+        out.append(_pick_answer(box, pick, hidden))
+        added[box["box_id"]] = pick
+    return out, added
 
 
 def _dump(value) -> str:
@@ -276,6 +309,37 @@ def write_complete(table, audit: dict, verdicts: list[dict], picks: dict, now: s
             ":rec": _record(picks),
         },
     )
+
+
+def _unanswered(boxes: list[dict], verdicts: list[dict]) -> int:
+    """How many boxes have no answer."""
+    return len({b["box_id"] for b in boxes} - {v.get("box_id") for v in verdicts})
+
+
+def fill_finishes(audit: dict, boxes: list[dict], verdicts: list[dict]) -> bool:
+    """Whether filled answers finish the frame: it is pending, it is not a review frame (REV-: its missed-can check
+    stays with a person, R78), and every box has an answer."""
+    return (
+        audit.get("status") == "pending"
+        and not str(audit.get("audit_id", "")).startswith(REVIEW_PREFIX)
+        and not _unanswered(boxes, verdicts)
+    )
+
+
+def write_fill(table, audit: dict, verdicts: list[dict], added: dict, now: str, finish: bool = False) -> bool:
+    """Store the filled answers and the picks that were added (fill_agent_answers_json); no earlier record is
+    written. With `finish` the same write marks the frame done under the agent's name as write_complete does, the
+    labeller before it kept in labeled_by_before_blind unless that is already set. False if the audit is not pending
+    any more or changed."""
+    expression = "SET verdicts_json = :new, fill_agent_answers_json = :rec, fill_answered_at = :now"
+    values = {":new": _dump(verdicts), ":rec": _record(added), ":now": now}
+    if finish:
+        expression += ", #s = :done, labeled_by = :by, labeled_at = :now, label_rule = :rule"
+        values.update({":done": "done", ":by": AGENT, ":rule": LABEL_RULE})
+        if "labeled_by" in audit:
+            expression += ", labeled_by_before_blind = if_not_exists(labeled_by_before_blind, :before)"
+            values[":before"] = audit["labeled_by"]
+    return _update(table, audit, expression, _conditional(audit, require_pending=True), values)
 
 
 def _audits(answers: dict, rmap: list[dict]) -> list[tuple[str, str, dict]] | None:
@@ -467,6 +531,49 @@ def run_complete(
     return 0
 
 
+def run_fill(table, answers: dict, rmap: list[dict], hidden: frozenset[str], do_apply: bool, now: str) -> int:
+    """Add the agent's answers to the boxes without one on pending frames (no check sheet), and finish the frames
+    left with an answer on every box (fill_finishes)."""
+    jobs = _audits(answers, rmap)
+    if jobs is None:
+        return BAD_INPUT_EXIT
+
+    def refuse(audit_id):
+        if audit_id.startswith(CHECK_PREFIX):
+            return "fill takes no check (CHK-) frame"
+        return None
+
+    def decide(audit, boxes, picks):
+        if audit.get("status") != "pending":
+            return f"status is {audit.get('status')}, not pending"
+        old = json.loads(audit.get("verdicts_json") or "[]")
+        new, added = fill_frame(boxes, old, picks, hidden)
+        finish = fill_finishes(audit, boxes, new)
+        if not added and not finish:
+            return None, "no answer changes", None
+        answered = {v.get("box_id") for v in old}
+        ignored = sum(1 for box_id, pick in picks.items() if pick is not None and box_id in answered)
+        note = f"{len(added)} answers added"
+        if ignored:
+            note += f"; {ignored} picks ignored (box already answered)"
+        left = _unanswered(boxes, new)
+        if finish:
+            note += "; every box answered: done under the agent's name"
+        elif not left:
+            note += "; review frame: stays pending for the missed-can check"
+        else:
+            note += f"; {left} boxes still without an answer: stays pending"
+        return new, note, (added, finish)
+
+    def write(table, audit, verdicts, picks, extra):
+        return write_fill(table, audit, verdicts, extra[0], now, finish=extra[1])
+
+    _, written = _run(table, jobs, do_apply, refuse, decide, write)
+    finished = sum(1 for _, _, (_, finish) in written if finish)
+    print(f"frames {'finished' if do_apply else 'to finish'}: {finished}")
+    return 0
+
+
 def _set(text: str) -> frozenset[str]:
     return frozenset(s for s in text.split(",") if s)
 
@@ -483,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     parsers = {}
-    for name in ("merge", "complete"):
+    for name in ("merge", "complete", "fill"):
         p = parsers[name] = sub.add_parser(name)
         p.add_argument("--answers", required=True)
         p.add_argument("--map", required=True)
@@ -495,6 +602,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--group", required=True)
         else:
             p.add_argument("--hidden", required=True)
+        if name == "complete":
             p.add_argument(
                 "--day",
                 type=_day,
@@ -513,6 +621,8 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
     if args.command == "merge":
         return run_merge(table, answers, rmap, args.label, _set(args.group), args.apply, now)
+    if args.command == "fill":
+        return run_fill(table, answers, rmap, _set(args.hidden), args.apply, now)
     return run_complete(table, answers, rmap, _set(args.hidden), args.apply, now, args.day, args.camera)
 
 
