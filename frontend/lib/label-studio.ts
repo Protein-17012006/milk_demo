@@ -158,12 +158,14 @@ export function resolveLost(s: FrameState, result: LostResult): FrameState {
   return commit(s, result === "other" && answer === null ? next : advance(next, s.active));
 }
 
-/** Asks a box again: a spot already there becomes active; a kept box gets a new spot, reason "again". */
-export function reopenBox(s: FrameState, boxId: number): FrameState {
+/** Asks a box again: a spot already there becomes active (as goToSpot); a kept box gets a new spot, reason "again". A
+ * box the frame does not have changes nothing. A pending mark is dropped; undo brings it back. */
+export function reopenBox(s: FrameState, boxId: number, frame: ApiStudioFrame): FrameState {
+  if (!boxEntry(frame, boxId)) return s;
   const index = s.spots.findIndex((p) => p.kind === "box" && p.boxId === boxId);
-  if (index >= 0) return { ...s, active: index, phase: "spots" };
+  if (index >= 0) return goToSpot(s, index);
   const spots: Spot[] = [...s.spots, { kind: "box", boxId, reason: "again", answer: null }];
-  return commit(s, { ...s, spots, active: spots.length - 1, phase: "spots" });
+  return commit(s, { ...s, spots, active: spots.length - 1, phase: "spots", pending: null });
 }
 
 /** Navigation only (no undo step); stays inside the list. */
@@ -173,11 +175,12 @@ export function moveSpot(s: FrameState, step: 1 | -1): FrameState {
   return active === s.active ? s : { ...s, active };
 }
 
-/** Navigation only (no undo step): spot `index` becomes the active one and the spots step is shown, also from the
- * missed step (a click on a spot of the picture, or going back to the spots). An index outside the list changes
- * nothing. */
+/** Spot `index` becomes the active one and the spots step is shown, also from the missed step (a click on a spot of the
+ * picture, or going back to the spots). Navigation only (no undo step), except that a pending mark is dropped: then it
+ * is one undo step, which brings the point back. An index outside the list changes nothing. */
 export function goToSpot(s: FrameState, index: number): FrameState {
   if (index < 0 || index >= s.spots.length) return s;
+  if (s.pending) return commit(s, { ...s, active: index, phase: "spots", pending: null });
   return { ...s, active: index, phase: "spots" };
 }
 
@@ -209,12 +212,14 @@ export function removeMark(s: FrameState, index: number): FrameState {
   return commit(s, { ...s, marks: s.marks.filter((_, i) => i !== index) });
 }
 
-/** On the box asked again: puts the earlier answer back (what the person first said stays on record). */
+/** On the box asked again, once the person answered it: puts the earlier answer back (what the person first said stays
+ * on record). Before that first answer it changes nothing, so the earlier answer is never shown early. */
 export function keepEarlier(s: FrameState, frame: ApiStudioFrame): FrameState {
   const check = s.check;
-  const entry = check ? boxEntry(frame, check.boxId) : undefined;
+  if (!check || check.first === null) return s;
+  const entry = boxEntry(frame, check.boxId);
   const earlier = entry && entry.state === "ask" ? entry.earlier?.answer : undefined;
-  const index = check ? s.spots.findIndex((p) => p.kind === "box" && p.boxId === check.boxId) : -1;
+  const index = s.spots.findIndex((p) => p.kind === "box" && p.boxId === check.boxId);
   if (!earlier || index < 0) return s;
   return commit(s, setBoxAnswer(s, index, earlier));
 }
@@ -263,6 +268,15 @@ export function toSaveBody(s: FrameState): ApiStudioSave {
   return { answers, lost, missed, check };
 }
 
+// --- the walk through a list of frames ----------------------------------------------------------------------------
+
+/** When the server names no next frame: the place in `auditIds` after `cursor` of the first frame not settled in this
+ * session (closed by a save, saved or skipped), or null when none is left and the studio closes. */
+export function nextInList(auditIds: readonly string[], cursor: number, settled: ReadonlySet<string>): number | null {
+  for (let i = Math.max(0, cursor + 1); i < auditIds.length; i++) if (!settled.has(auditIds[i])) return i;
+  return null;
+}
+
 // --- the draft kept in the browser --------------------------------------------------------------------------------
 
 const draftKey = (auditId: string) => `label-studio:draft:v1:${auditId}`;
@@ -287,20 +301,48 @@ export function clearDraft(store: Pick<Storage, "removeItem">, auditId: string):
 const sameSet = (a: (string | number)[], b: (string | number)[]) =>
   a.length === b.length && a.every((x) => b.includes(x));
 
-/** The draft of a frame, or null when there is none, it is not readable, or it was made for other boxes. */
+/** A point of the frame: an object with a finite x and y. */
+function isPoint(p: unknown): p is { x: number; y: number } {
+  const o = p as { x?: unknown; y?: unknown } | null;
+  return typeof o === "object" && o !== null && !Array.isArray(o) && Number.isFinite(o.x) && Number.isFinite(o.y);
+}
+
+const isAnswer = (v: unknown) => v === null || typeof v === "string";
+
+/** A stored check (missing reads as none) that is the check the server asks now: same box, same earlier answer. */
+function sameCheck(stored: unknown, now: FrameState["check"]): boolean {
+  if (stored === undefined || stored === null) return now === null;
+  const c = stored as Record<string, unknown>;
+  if (typeof c !== "object" || now === null) return false;
+  return c.boxId === now.boxId && c.earlier === now.earlier && isAnswer(c.first) && (c.same === null || typeof c.same === "boolean");
+}
+
+/** The draft of a frame, or null when there is none, it is not readable, it was made for other boxes or another check,
+ * or it would leave the frame stuck (no such step, no such spot, a pending point that is not a point). A draft written
+ * without `pending` or `check` reads them as null. */
 export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, frame: ApiStudioFrame): FrameState | null {
   try {
     const text = store.getItem(draftKey(auditId));
     if (!text) return null;
     const draft = JSON.parse(text) as FrameState;
     if (!draft || !Array.isArray(draft.spots) || !Array.isArray(draft.marks)) return null;
-    const now = openFrame(frame).spots;
+    const known = new Set(frame.studio.boxes.map((b) => b.box_id));
+    const spotOk = (p: Spot) =>
+      typeof p === "object" &&
+      p !== null &&
+      (p.kind === "box" ? known.has(p.boxId) && isAnswer(p.answer) : p.kind === "lost" && typeof p.lostId === "string");
+    if (!draft.spots.every(spotOk) || !draft.marks.every(isPoint)) return null;
+    if (draft.phase !== "spots" && draft.phase !== "missed") return null;
+    if (!Number.isInteger(draft.active) || draft.active < 0 || draft.active >= Math.max(1, draft.spots.length)) return null;
+    if (draft.pending !== undefined && draft.pending !== null && !isPoint(draft.pending)) return null;
+    const opened = openFrame(frame);
+    if (!sameCheck(draft.check, opened.check)) return null;
     const boxIds = (spots: Spot[], again: boolean) =>
       spots.flatMap((p) => (p.kind === "box" && (again || p.reason !== "again") ? [p.boxId] : []));
     const lostIds = (spots: Spot[]) => spots.flatMap((p) => (p.kind === "lost" ? [p.lostId] : []));
-    if (!sameSet(boxIds(draft.spots, false), boxIds(now, true))) return null;
-    if (!sameSet(lostIds(draft.spots), lostIds(now))) return null;
-    return { ...draft, undo: [] };
+    if (!sameSet(boxIds(draft.spots, false), boxIds(opened.spots, true))) return null;
+    if (!sameSet(lostIds(draft.spots), lostIds(opened.spots))) return null;
+    return { ...draft, pending: draft.pending ?? null, check: draft.check ?? null, undo: [] };
   } catch {
     return null;
   }

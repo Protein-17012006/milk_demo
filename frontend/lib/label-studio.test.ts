@@ -12,6 +12,7 @@ import {
   loadDraft,
   moveSpot,
   nameMark,
+  nextInList,
   nextStep,
   openFrame,
   placeMark,
@@ -139,7 +140,7 @@ test("a check remembers the first answer and whether it matched", () => {
   assert.deepEqual(s.check, { boxId: 7, first: null, same: null, earlier: "hot160" });
   s = answerSpot(s, "cheese160");
   assert.deepEqual([s.check?.first, s.check?.same], ["cheese160", false]);
-  s = answerSpot(reopenBox(s, 7), "hot160"); // a second answer does not change the record
+  s = answerSpot(reopenBox(s, 7, f), "hot160"); // a second answer does not change the record
   assert.deepEqual([s.check?.first, s.check?.same], ["cheese160", false]);
   const matched = answerSpot(openFrame(f), "hot160");
   assert.deepEqual([matched.check?.first, matched.check?.same], ["hot160", true]);
@@ -214,13 +215,14 @@ test("marks are placed in the missed step, named, and removed", () => {
 });
 
 test("reopening a spot makes it active; reopening a kept box appends a spot", () => {
-  let s = answerSpot(openFrame(mixed()), "hot160");
-  const same = reopenBox(s, 1);
+  const f = mixed();
+  let s = answerSpot(openFrame(f), "hot160");
+  const same = reopenBox(s, 1, f);
   assert.equal(same.active, 0);
   assert.equal(same.spots.length, 4);
   assert.equal(spotsLeft(same), spotsLeft(s));
   s = { ...s, phase: "missed" };
-  const kept = reopenBox(s, 4);
+  const kept = reopenBox(s, 4, f);
   assert.equal(kept.phase, "spots");
   assert.equal(kept.spots.length, 5);
   assert.deepEqual(kept.spots[4], { kind: "box", boxId: 4, reason: "again", answer: null });
@@ -262,7 +264,7 @@ test("the save body holds only what the person did", () => {
   s = answerSpot(s, "not_ours");
   s = answerSpot(s, "cheese160");
   s = resolveLost(s, "gone");
-  s = reopenBox(s, 4);
+  s = reopenBox(s, 4, f);
   s = answerSpot(s, "cheese160");
   s = placeMark(s, 30.2, 40.7);
   s = nameMark(s, null, ["a", "b"]);
@@ -304,7 +306,7 @@ test("functions never change their argument", () => {
   deepFreeze(f);
   let t = answerSpot(frozen, "hot160");
   t = resolveLost(moveSpot(t, 1), "still");
-  t = reopenBox(t, 4);
+  t = reopenBox(t, 4, f);
   t = placeMark({ ...t, phase: "missed" }, 1, 1);
   t = nameMark(t, "hot160");
   t = removeMark(t, 0);
@@ -372,7 +374,7 @@ test("a draft comes back for the same frame and is dropped when the frame's boxe
   const store = new Store();
   assert.equal(loadDraft(store, "AUD-1", f), null);
   let s = answerSpot(openFrame(f), "hot160");
-  s = reopenBox(s, 4); // an "again" spot does not count for the match
+  s = reopenBox(s, 4, f); // an "again" spot does not count for the match
   saveDraft(store, "AUD-1", s);
   const stored = store.data.get("label-studio:draft:v1:AUD-1");
   assert.ok(stored);
@@ -392,4 +394,160 @@ test("a draft comes back for the same frame and is dropped when the frame's boxe
   assert.equal(loadDraft(store, "AUD-2", f), null);
   store.setItem("label-studio:draft:v1:AUD-3", JSON.stringify({ spots: 3 }));
   assert.equal(loadDraft(store, "AUD-3", f), null);
+});
+
+test("a draft survives a reload and a new picture link", () => {
+  const store = new Store();
+  const s = answerSpot(answerSpot(openFrame(mixed()), "hot160"), "not_ours");
+  saveDraft(store, "AUD-1", s);
+  // after a reload the frame is another object, and its picture link is signed again
+  const reloaded = mixed();
+  reloaded.frame_url = "https://signed.example/fresh";
+  const back = loadDraft(store, "AUD-1", reloaded);
+  assert.ok(back);
+  assert.deepEqual(
+    back.spots.map((p) => (p.kind === "box" ? p.answer : p.result)),
+    ["hot160", "not_ours", null, null]
+  );
+  assert.equal(back.active, 2);
+  assert.equal(back.active, s.active);
+  assert.equal(back.phase, "spots");
+});
+
+test("a draft that would leave the frame unusable is dropped; a missing pending or check becomes null", () => {
+  const f = mixed();
+  const good = answerSpot(openFrame(f), "hot160");
+  const store = new Store();
+  const put = (draft: Record<string, unknown>) => store.setItem("label-studio:draft:v1:AUD-1", JSON.stringify(draft));
+  const load = () => loadDraft(store, "AUD-1", f);
+  const base = { ...good, undo: [] } as Record<string, unknown>;
+  put({ ...base, phase: "saved" });
+  assert.equal(load(), null);
+  for (const active of [-1, 4, 1.5, "1", null]) {
+    put({ ...base, active });
+    assert.equal(load(), null, `active ${JSON.stringify(active)}`);
+  }
+  for (const pending of ["x", 3, { x: 1 }, { x: "1", y: 2 }, [1, 2]]) {
+    put({ ...base, pending });
+    assert.equal(load(), null, `pending ${JSON.stringify(pending)}`);
+  }
+  put({ ...base, pending: { x: 1, y: 2 } });
+  assert.deepEqual(load()?.pending, { x: 1, y: 2 });
+  // a draft written without these fields: Save must not stay blocked by an undefined pending
+  const bare = { ...base };
+  delete bare.pending;
+  delete bare.check;
+  put(bare);
+  const back = load();
+  assert.ok(back);
+  assert.equal(back.pending, null);
+  assert.equal(back.check, null);
+  // a box spot the frame does not have, or a spot of no known kind
+  put({ ...base, spots: [...good.spots, { kind: "box", boxId: 99, reason: "again", answer: null }] });
+  assert.equal(load(), null);
+  put({ ...base, spots: [...good.spots, { kind: "odd" }] });
+  assert.equal(load(), null);
+  // an empty frame: active 0 is the only place
+  const empty = frameOf({});
+  saveDraft(store, "AUD-2", { ...openFrame(empty), active: 1 });
+  assert.equal(loadDraft(store, "AUD-2", empty), null);
+  saveDraft(store, "AUD-2", openFrame(empty));
+  assert.ok(loadDraft(store, "AUD-2", empty));
+});
+
+test("a draft whose check is not the server's check is dropped", () => {
+  const f = frameOf({
+    check: 7,
+    boxes: [
+      { box_id: 7, state: "ask", reason: "check", earlier: { answer: "hot160", from_time: "06:20" } },
+      { box_id: 8, state: "ask", reason: "ask" },
+    ],
+  });
+  const store = new Store();
+  const s = answerSpot(openFrame(f), "cheese160");
+  saveDraft(store, "AUD-1", s);
+  assert.deepEqual(loadDraft(store, "AUD-1", f)?.check, { boxId: 7, first: "cheese160", same: false, earlier: "hot160" });
+  // the server now asks box 8 as the check, or box 7 with another earlier answer, or no check at all
+  const other = frameOf({
+    check: 8,
+    boxes: [
+      { box_id: 7, state: "ask", reason: "ask" },
+      { box_id: 8, state: "ask", reason: "check", earlier: { answer: "hot160", from_time: "06:20" } },
+    ],
+  });
+  assert.equal(loadDraft(store, "AUD-1", other), null);
+  const earlier = frameOf({
+    check: 7,
+    boxes: [
+      { box_id: 7, state: "ask", reason: "check", earlier: { answer: "cheese160", from_time: "06:20" } },
+      { box_id: 8, state: "ask", reason: "ask" },
+    ],
+  });
+  assert.equal(loadDraft(store, "AUD-1", earlier), null);
+  const none = frameOf({
+    boxes: [
+      { box_id: 7, state: "ask", reason: "ask" },
+      { box_id: 8, state: "ask", reason: "ask" },
+    ],
+  });
+  assert.equal(loadDraft(store, "AUD-1", none), null);
+  // a draft made without a check, while the server asks one
+  saveDraft(store, "AUD-2", answerSpot(openFrame(none), "x"));
+  assert.equal(loadDraft(store, "AUD-2", f), null);
+});
+
+test("keepEarlier does nothing until the check has its first answer", () => {
+  const f = frameOf({
+    check: 7,
+    boxes: [
+      { box_id: 8, state: "ask", reason: "ask" },
+      { box_id: 7, state: "ask", reason: "check", earlier: { answer: "hot160", from_time: "06:20" } },
+    ],
+  });
+  const opened = openFrame(f);
+  assert.equal(keepEarlier(opened, f), opened);
+  const onCheck = answerSpot(opened, "cheese160"); // box 8 answered, the check box is active and still unanswered
+  assert.equal(onCheck.active, 1);
+  assert.equal(keepEarlier(onCheck, f), onCheck);
+  const answered = answerSpot(onCheck, "cheese160");
+  const spot = keepEarlier(answered, f).spots[1];
+  assert.equal(spot.kind === "box" && spot.answer, "hot160");
+});
+
+test("jumping back to a spot cancels a pending mark, and undo brings it back", () => {
+  const f = mixed();
+  let s = openFrame(f);
+  s = answerSpot(answerSpot(answerSpot(s, "hot160"), "not_ours"), "cheese160");
+  s = placeMark(resolveLost(s, "gone"), 5, 6);
+  assert.deepEqual(s.pending, { x: 5, y: 6 });
+  const back = goToSpot(s, 1);
+  assert.deepEqual([back.phase, back.active, back.pending], ["spots", 1, null]);
+  assert.equal(back.undo.length, s.undo.length + 1);
+  assert.deepEqual([undo(back).phase, undo(back).pending], ["missed", { x: 5, y: 6 }]);
+  const asked = reopenBox(s, 2, f); // a box already asked
+  assert.deepEqual([asked.phase, asked.active, asked.pending], ["spots", 1, null]);
+  const kept = reopenBox(s, 4, f); // a kept box
+  assert.deepEqual([kept.phase, kept.active, kept.pending], ["spots", 4, null]);
+  assert.deepEqual(undo(kept).pending, { x: 5, y: 6 });
+  // with nothing pending, going to a spot stays navigation only
+  const plain = resolveLost(answerSpot(answerSpot(answerSpot(openFrame(f), "a"), "b"), "c"), "gone");
+  assert.equal(goToSpot(plain, 1).undo.length, plain.undo.length);
+});
+
+test("the walk to the next frame passes over frames closed, saved or skipped in this session", () => {
+  const ids = ["A", "B", "C", "D"];
+  assert.equal(nextInList(ids, 0, new Set()), 1);
+  assert.equal(nextInList(ids, 0, new Set(["B", "C"])), 3);
+  assert.equal(nextInList(ids, 1, new Set(["A", "C"])), 3); // only forward
+  assert.equal(nextInList(ids, 0, new Set(["B", "C", "D"])), null);
+  assert.equal(nextInList(ids, 3, new Set()), null); // the last one
+  assert.equal(nextInList(ids, -1, new Set(["A"])), 1); // the cursor is before the list
+  assert.equal(nextInList([], 0, new Set()), null);
+});
+
+test("reopening a box the frame does not have changes nothing", () => {
+  const f = mixed();
+  const s = answerSpot(openFrame(f), "hot160");
+  assert.equal(reopenBox(s, 99, f), s);
+  assert.equal(reopenBox({ ...s, phase: "missed" }, 99, f).phase, "missed");
 });

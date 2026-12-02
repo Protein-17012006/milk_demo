@@ -93,7 +93,7 @@ function checkNote(frame: ApiStudioFrame, fs: FrameState, catalog: Catalog): { o
     ok: false,
     text: (
       <>
-        {at} this was {catalog.name(check.earlier)}, now {catalog.name(now)}. Your new answer stands. Press <Kbd>U</Kbd>{" "}
+        {at} this was {catalog.name(check.earlier)}, now {catalog.name(now)}. Your new answer stands. Press <Kbd>K</Kbd>{" "}
         to keep the earlier one.
       </>
     ),

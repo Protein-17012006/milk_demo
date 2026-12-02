@@ -1,0 +1,34 @@
+"use client";
+
+import React from "react";
+import { Kbd } from "./ProductPicker";
+
+/** The label studio's keys, opened from its top bar. */
+export function KeysPanel({ ref }: { ref: React.Ref<HTMLDivElement> }) {
+  return (
+    <div
+      ref={ref}
+      data-keys-panel
+      className="absolute right-4 top-[46px] z-[70] w-[380px] rounded-[12px] bg-white px-4 py-3.5 leading-[1.9] text-[#111827] shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
+    >
+      <h4 className="mb-1 font-semibold">Keys</h4>
+      <Kbd>Q</Kbd> <Kbd>W</Kbd> <Kbd>E</Kbd> <Kbd>R</Kbd> <Kbd>T</Kbd> … say what the unit is (its look-alikes, in order)
+      <br />
+      <Kbd>1</Kbd> the model&apos;s name is right (when it shows one)
+      <br />
+      <Kbd>3</Kbd> not our product · <Kbd>4</Kbd> can&apos;t tell
+      <br />
+      no box here now: <Kbd>1</Kbd> still there · <Kbd>2</Kbd> gone · <Kbd>3</Kbd> something else
+      <br />
+      <Kbd>←</Kbd> <Kbd>→</Kbd> previous / next spot
+      <br />
+      <Kbd>Enter</Kbd> next step, then save the frame
+      <br />
+      <Kbd>Z</Kbd> or <Kbd>Ctrl</Kbd>+<Kbd>Z</Kbd> undo · <Kbd>K</Kbd> keep the earlier answer after a check
+      <br />
+      <Kbd>F</Kbd> fit the shelf · <Kbd>H</Kbd> hide boxes
+      <br />
+      <Kbd>Esc</Kbd> cancel a mark; with nothing to cancel, close the studio
+    </div>
+  );
+}
