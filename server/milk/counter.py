@@ -27,6 +27,7 @@ from . import config, release
 from .candidate import load_candidate
 from .cvoutput import CaptureIdAllocator, Detection, build_capture, counts_of, persist_record
 from .display import DisplayCheck
+from .look import with_looks
 from .pipeline import load_pipeline
 from .privacy import load_blurrer
 from .sampling import Sampler
@@ -155,7 +156,9 @@ def main(argv: list[str] | None = None) -> None:
     # A candidate release, if live.json names one: it reads each window's stored frames once the window is over
     releases_dir = os.environ.get("MILK_RELEASES_DIR")
     candidate = (
-        load_candidate(Path(releases_dir), dict(os.environ), s.models_dir, sampled=not sampler.continuous)
+        load_candidate(
+            Path(releases_dir), dict(os.environ), s.models_dir, sampled=not sampler.continuous, box_looks=s.box_looks
+        )
         if releases_dir
         else None
     )
@@ -241,6 +244,8 @@ def main(argv: list[str] | None = None) -> None:
             started = time.perf_counter()
             detections = normalise(pipeline.detect(crop), x0, y0)
             processing_ms = round((time.perf_counter() - started) * 1000)
+            if s.box_looks:  # on the full original frame, after the model's time was taken: it is not model time
+                detections = with_looks(image, detections)
             done_at.append(time.time())
             # On the original frame, before any blur; no zone set means the cabinet is taken as in view
             display_score, display_visible = display.check(image, detections, time.time()) if display else (None, True)

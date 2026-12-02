@@ -194,7 +194,13 @@ def persist_record(
         "latency_ms": latency_ms,
         "model_version": model_version,
         "detections": [
-            {"sku_id": d.sku_id, "conf": round(d.confidence, 3), "box": [round(v) for v in d.box]} for d in detections
+            {
+                "sku_id": d.sku_id,
+                "conf": round(d.confidence, 3),
+                "box": [round(v) for v in d.box],
+                **({"look": d.look} if d.look else {}),
+            }
+            for d in detections
         ],
     }
 

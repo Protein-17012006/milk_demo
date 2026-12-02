@@ -222,3 +222,13 @@ def test_persist_record_keeps_every_box_with_its_own_score():
     assert rec["model_version"] == "v3"
     assert rec["detections"] == [{"sku_id": "hot160", "conf": 0.874, "box": [947, 326, 74, 166]}]
     assert rec["capture_id"] == "CAP-S01-20261123-125654-2" and rec["latency_ms"] == 104
+
+
+def test_persist_record_writes_a_look_only_where_there_is_one():
+    dets = [
+        Detection("hot160", "Hot", 0.91, (1, 2, 30, 40), look="QUJD"),
+        Detection("hot160", "Hot", 0.9, (5, 6, 30, 40)),
+    ]
+    record = persist_record({"capture_id": "C"}, [], {}, 12, dets, "v1")
+    assert record["detections"][0]["look"] == "QUJD"
+    assert "look" not in record["detections"][1]

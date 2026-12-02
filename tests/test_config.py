@@ -160,3 +160,10 @@ def test_read_env_file_gives_the_pairs_and_leaves_the_environment_alone(tmp_path
     monkeypatch.delenv("MILK_TEST_A", raising=False)
     assert config.read_env_file(str(env)) == {"MILK_TEST_A": "1", "MILK_TEST_B": "two"}
     assert "MILK_TEST_A" not in os.environ
+
+
+def test_box_looks_is_off_unless_asked(monkeypatch):
+    monkeypatch.delenv("MILK_BOX_LOOKS", raising=False)
+    assert config.load().box_looks is False
+    monkeypatch.setenv("MILK_BOX_LOOKS", "1")
+    assert config.load().box_looks is True

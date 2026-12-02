@@ -7,6 +7,7 @@ from test_release import write_release
 from milk import candidate, release
 from milk.candidate import LATE_LIMIT, MAX_HELD, CandidateRunner, load_candidate
 from milk.cvoutput import Detection
+from milk.look import look_text
 
 TS = "2026-11-27T10:00:05+07:00"
 
@@ -295,3 +296,16 @@ def test_a_candidate_not_run_because_the_stream_is_read_all_the_time_says_so(tmp
     assert load_candidate(tmp_path, {}, "", sampled=False) is None
     status = read_status(tmp_path)
     assert (status["candidate"], status["stopped"]) == ("v2", "not run: the worker reads the stream continuously")
+
+
+def test_the_candidates_boxes_carry_a_look_on_the_crop_only_when_asked(status_path):
+    img = np.full((40, 60, 3), 90, np.uint8)
+    off = CandidateRunner(FakePipeline(), "v2", status_path, clock=FakeClock(step=1.0))
+    on = CandidateRunner(FakePipeline(), "v2", status_path, clock=FakeClock(step=1.0), box_looks=True)
+    for runner in (off, on):
+        runner.hold("CAP-1", "2026-11-27T10:00:05+07:00", "CAM-S01-A", img, (10, 20))
+    plain = off.flush(deadline=100.0)[0]["detections"][0]
+    looked = on.flush(deadline=100.0)[0]["detections"][0]
+    assert "look" not in plain
+    assert looked["look"] == look_text(img, (5, 5, 30, 40)) and len(looked["look"]) == 192  # crop coordinates
+    assert {k: v for k, v in looked.items() if k != "look"} == plain

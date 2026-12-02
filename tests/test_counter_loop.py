@@ -80,7 +80,7 @@ class ShadePipeline:
         return [Detection("original145", "Slide Original 145g", 0.9, (int(image[0, 0, 0]), 10, 20, 30))]
 
 
-def run_worker(tmp_path, monkeypatch, candidate_pipeline):
+def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False):
     write_release(tmp_path, "v1", env={"MILK_PIPELINE": "null"}, kind="baseline")
     write_release(tmp_path, "v2", env={"MILK_PIPELINE": "null"}, kind="rules", parent="v1")
     release.write_pointer(tmp_path, release.Pointer(live="v1", candidate="v2"))
@@ -101,6 +101,10 @@ def run_worker(tmp_path, monkeypatch, candidate_pipeline):
         monkeypatch.setenv(key, value)
     for key in ("MILK_ENV_FILE", "MILK_ROI", "MILK_DISPLAY_ZONE", "MILK_MAX_FPS"):
         monkeypatch.delenv(key, raising=False)
+    if box_looks:
+        monkeypatch.setenv("MILK_BOX_LOOKS", "1")
+    else:
+        monkeypatch.delenv("MILK_BOX_LOOKS", raising=False)
     clock = Clock()
     hub = Hub(clock)
     monkeypatch.setattr(counter, "LatestFrameReader", lambda *args, **kwargs: Camera(clock))
@@ -145,3 +149,41 @@ def test_a_candidate_that_breaks_stops_itself_and_the_live_release_goes_on(tmp_p
     assert status["stopped"] == "error: RuntimeError"
     windows = {r["capture_id"][:-2] for r in stored}  # captures of more than one moment: counting went on
     assert len(windows) >= 1
+
+
+def test_the_switch_puts_a_look_on_every_stored_box_and_changes_nothing_else(tmp_path, monkeypatch):
+    def stored(box_looks, sub):
+        hub = run_worker(tmp_path / sub, monkeypatch, ShadePipeline("candidate"), box_looks=box_looks)
+        return hub, [p["record"] for p in hub.of("/internal/persist")]
+
+    (tmp_path / "off").mkdir()
+    (tmp_path / "on").mkdir()
+    hub_off, off = stored(False, "off")
+    hub_on, on = stored(True, "on")
+    assert off and on
+    assert not any("look" in d for r in off for d in r["detections"])
+    assert not any("look" in d for c in hub_off.of("/internal/candidate") for d in c["detections"])
+    for record in on:
+        for d in record["detections"]:
+            if d["box"][0] < 150:  # a box at least 4 px wide inside the 160 px frame
+                assert len(d["look"]) == 192
+    assert all(
+        len(d["look"]) == 192 for c in hub_on.of("/internal/candidate") for d in c["detections"] if d["box"][0] < 150
+    )
+
+    def settled(record):  # what a look must not change: the rows, the counts and the log line, but for their moment
+        moment = (
+            "capture_id",
+            "capture_timestamp",
+            "processing_time_ms",
+            "reading_id",
+            "image_filename",
+            "bounding_box",  # where the shade-drawn box stands depends on which frame the run was on
+        )
+        return (
+            [{k: v for k, v in r.items() if k not in moment} for r in record["rows"]],
+            record["counts"],
+            {k: v for k, v in record["log"].items() if k not in moment},
+        )
+
+    assert settled(on[0]) == settled(off[0])

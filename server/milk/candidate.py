@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from . import release
+from .look import with_looks
 from .pipeline import Pipeline, load_pipeline
 
 log = logging.getLogger(__name__)
@@ -52,8 +53,10 @@ class CandidateRunner:
         status_path: Path,
         clock: Callable[[], float] = time.time,
         load_times: list[str] | None = None,
+        box_looks: bool = False,
     ) -> None:
         self.version = version
+        self._box_looks = box_looks
         self.stopped: str | None = None
         self._pipeline = pipeline
         self._status_path = Path(status_path)
@@ -112,10 +115,15 @@ class CandidateRunner:
                 self.stopped = f"error: {type(exc).__name__}"
                 self.write_status()
                 return []
+            if self._box_looks:  # on the crop it holds, the boxes still relative to it
+                detections = with_looks(crop, detections)
             boxes = []
             for d in detections:
                 x, y, w, h = (int(round(float(v))) for v in d.box)
-                boxes.append({"sku_id": d.sku_id, "conf": round(float(d.confidence), 3), "box": [x + dx, y + dy, w, h]})
+                box = {"sku_id": d.sku_id, "conf": round(float(d.confidence), 3), "box": [x + dx, y + dy, w, h]}
+                if d.look:
+                    box["look"] = d.look
+                boxes.append(box)
             out.append(
                 {
                     "camera_id": camera_id,
@@ -135,7 +143,9 @@ class CandidateRunner:
         return out
 
 
-def load_candidate(root: Path, base_env: Mapping[str, str], models_dir: str, sampled: bool) -> CandidateRunner | None:
+def load_candidate(
+    root: Path, base_env: Mapping[str, str], models_dir: str, sampled: bool, box_looks: bool = False
+) -> CandidateRunner | None:
     """The runner of the candidate that live.json names, or None: no candidate, a worker that reads the stream all
     the time (there is no idle time to run it in), or a candidate that cannot be loaded. Never raises.
 
@@ -191,7 +201,7 @@ def load_candidate(root: Path, base_env: Mapping[str, str], models_dir: str, sam
         log.exception("candidate %s could not be loaded", version)
         _write_status(status_path, status(f"error: {type(exc).__name__}", load_times, 0, 1))
         return None
-    runner = CandidateRunner(pipeline, version, status_path, load_times=load_times)
+    runner = CandidateRunner(pipeline, version, status_path, load_times=load_times, box_looks=box_looks)
     runner.write_status()
     log.info("candidate %s loaded (%s)", version, pipeline.name)
     return runner

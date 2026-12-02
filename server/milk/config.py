@@ -96,6 +96,7 @@ class Settings:
     stream_tls_name: str | None = None
     sample_every_s: float = 0.0
     sample_for_s: float = 30.0
+    box_looks: bool = False  # every stored box also carries its colour as text (look.py)
 
 
 def _sampling() -> tuple[float, float]:
@@ -182,4 +183,5 @@ def load(env_file: str | None = None) -> Settings:
         stream_tls_name=_env("MILK_STREAM_TLS_NAME"),
         sample_every_s=sample_every_s,
         sample_for_s=sample_for_s,
+        box_looks=_flag("MILK_BOX_LOOKS", False),
     )
