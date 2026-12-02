@@ -1,7 +1,7 @@
 """Turn an AI agent's blind flavour answers on box crops into stored audit answers.
 
 The agent answers on crops (answers JSON: crop name -> a model label, "unsure", "not_product" or "out_of_scope"); the
-map JSON (list of {crop, audit_id, store_id, box_id}) says which box of which audit each crop is. Three modes, all a dry
+map JSON (list of {crop, audit_id, store_id, box_id}) says which box of which audit each crop is. Four modes, all a dry
 run unless --apply, all one conditional write per audit:
 
   merge     the new flavour (--label) has appeared in a group (--group) of look-alikes. A sure pick of the new flavour
@@ -12,7 +12,7 @@ run unless --apply, all one conditional write per audit:
             boxes with no answer. The answers before the first merge are kept in verdicts_before_bbq_json, the picks
             in bbq_agent_answers_json (agent_answers_json keeps the 30/11 agent pass). A reopened re-judge frame
             (pending, rejudge_requested_at) left with an answer on every box is done under the agent's name in the
-            same write, as on 30/11; a review frame (REV-) stays pending for the people's missed-can check. Each
+            same write, as on 30/11; a review frame (REV-) stays pending for the missed-can check (review). Each
             audit's line names its status, and the last line says how many answers of the label land on done frames
             (the colour gallery reads those) and on pending ones.
   complete  a pending frame whose every box has a pick is finished under the agent's name and label rule B (hidden =
@@ -24,11 +24,16 @@ run unless --apply, all one conditional write per audit:
             agent's pick (built as complete builds it; --hidden as there). Picks on boxes already answered are ignored.
             The added picks go to fill_agent_answers_json (agent_answers_json and the merge's records stay as they
             are). A frame left with an answer on every box is done under the agent's name in the same write, as in
-            complete; a review frame (REV-) stays pending for the people's missed-can check.
+            complete; a review frame (REV-) stays pending for the missed-can check (review).
+  review    a review frame (REV-) that is pending, has an answer on every box and no missed point yet gets the agent's
+            missed-can points (points JSON: audits -> audit_id, store_id, points of x, y and an optional sku_id; no
+            sku_id = the flavour cannot be seen, stored with the group as look-alikes) and is done under the agent's
+            name and label rule B in the same write. "points": [] finishes a frame with nothing missed. A person's
+            missed points are never replaced. This mode has no crops: no --answers / --map.
 
 merge refuses scoring (AUD-) and check (CHK-) frames; complete takes scoring (AUD-) and teaching (TRN-) frames only;
-fill takes any frame but a check sheet (CHK-).
-A crop missing from the map stops any mode with a one-line error (exit 2) before anything is read.
+fill takes any frame but a check sheet (CHK-); review takes review (REV-) frames only.
+A crop missing from the map stops merge, complete and fill with a one-line error (exit 2) before anything is read.
 
     python -m training.store_view.agent_answers merge --answers A.json --map M.json --label bbq150 \
         --group bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
@@ -37,6 +42,8 @@ A crop missing from the map stops any mode with a one-line error (exit 2) before
         [--profile default] [--apply]
     python -m training.store_view.agent_answers fill --answers A.json --map M.json \
         --hidden bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
+    python -m training.store_view.agent_answers review --points P.json \
+        --group bbq150,cheese145,hot160,original145,sourcream150 [--profile default] [--apply]
 """
 
 from __future__ import annotations
@@ -342,6 +349,57 @@ def write_fill(table, audit: dict, verdicts: list[dict], added: dict, now: str, 
     return _update(table, audit, expression, _conditional(audit, require_pending=True), values)
 
 
+def _is_number(value) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def missed_entries(points: list[dict], boxes: list[dict], group: list[str]) -> list[dict]:
+    """The agent's missed points in the stored shape: {"sku_id": label, "x", "y"}, or, when the flavour cannot be seen
+    (no sku_id), {"sku_id": None, "look_alikes": the group in the order given, "x", "y"}. ValueError when a point
+    cannot be stored: x or y is no number, the sku_id is outside the group, or the point lies inside a stored box
+    (that can has a box, it is not missed)."""
+    out = []
+    for point in points:
+        x, y = point.get("x"), point.get("y")
+        if not _is_number(x) or not _is_number(y):
+            raise ValueError(f"point {point!r} needs a number x and a number y")
+        sku = point.get("sku_id")
+        if sku is not None and sku not in group:
+            raise ValueError(f"point ({x}, {y}): sku_id {sku!r} is outside the group")
+        for box in boxes:
+            if not box.get("box"):  # a box without geometry cannot hold a point
+                continue
+            x0, y0, w, h = box["box"]
+            if x0 <= x <= x0 + w and y0 <= y <= y0 + h:
+                raise ValueError(f"point ({x}, {y}) lies inside box {box['box_id']}: that can has a box, not missed")
+        if sku is None:
+            out.append({"sku_id": None, "look_alikes": list(group), "x": x, "y": y})
+        else:
+            out.append({"sku_id": sku, "x": x, "y": y})
+    return out
+
+
+def write_review(table, audit: dict, missed: list[dict], now: str) -> bool:
+    """Store the agent's missed points and mark the review frame done under the agent's name and label rule B (the
+    labeller before it kept in labeled_by_before_blind unless that is already set). No answer is written. False if the
+    frame is not pending any more or its answers or missed points changed since it was read."""
+    expression = (
+        "SET #s = :done, missed_json = :m, misses_checked = :true, labeled_by = :by, labeled_at = :now, "
+        "label_rule = :rule, agent_missed_json = :m"
+    )
+    values = {":done": "done", ":m": _dump(missed), ":true": True, ":by": AGENT, ":now": now, ":rule": LABEL_RULE}
+    if "labeled_by" in audit:
+        expression += ", labeled_by_before_blind = if_not_exists(labeled_by_before_blind, :before)"
+        values[":before"] = audit["labeled_by"]
+    cond, names, cond_values = _conditional(audit, require_pending=True)
+    if "missed_json" in audit:
+        cond += " AND missed_json = :read_missed"
+        cond_values[":read_missed"] = audit["missed_json"]
+    else:
+        cond += " AND attribute_not_exists(missed_json)"
+    return _update(table, audit, expression, (cond, names, cond_values), values)
+
+
 def _audits(answers: dict, rmap: list[dict]) -> list[tuple[str, str, dict]] | None:
     """(audit_id, store_id, picks) for each audit in the answers, in audit order; None, after printing a one-line
     error, when a crop is not in the map (then nothing is read or written)."""
@@ -574,6 +632,56 @@ def run_fill(table, answers: dict, rmap: list[dict], hidden: frozenset[str], do_
     return 0
 
 
+def run_review(table, jobs: list[dict], group: list[str], do_apply: bool, now: str) -> int:
+    """Finish the review (REV-) frames the jobs name ({audit_id, store_id, points}) with the agent's missed points: a
+    frame must be pending, have an answer on every box and no missed point stored. One conditional write per audit."""
+    skipped = written = total = 0
+
+    def skip(audit_id: str, reason: str, audit: dict | None = None) -> None:
+        nonlocal skipped
+        skipped += 1
+        print(f"skipped {audit_id}" + (f" ({audit.get('status')})" if audit else "") + f": {reason}")
+
+    for job in jobs:
+        audit_id = job["audit_id"]
+        if not audit_id.startswith(REVIEW_PREFIX):
+            skip(audit_id, "refused, review takes review (REV-) frames only")
+            continue
+        audit = _read(table, job["store_id"], audit_id)
+        if audit is None:
+            skip(audit_id, "not in the table")
+            continue
+        if audit.get("status") != "pending":
+            skip(audit_id, f"status is {audit.get('status')}, not pending", audit)
+            continue
+        boxes = json.loads(audit.get("ai_boxes_json") or "[]")
+        left = _unanswered(boxes, json.loads(audit.get("verdicts_json") or "[]"))
+        if left:
+            skip(audit_id, f"{left} boxes without an answer", audit)
+            continue
+        try:
+            stored = json.loads(audit.get("missed_json") or "[]")
+        except ValueError:
+            stored = None  # not readable: not known to be empty, so never replaced
+        if stored != []:
+            skip(audit_id, "the frame already has missed points", audit)
+            continue
+        try:
+            missed = missed_entries(job.get("points", []), boxes, group)
+        except ValueError as e:
+            skip(audit_id, f"refused, {e}", audit)
+            continue
+        print(f"{audit_id} (pending): done with {len(missed)} missed points")
+        if do_apply and not write_review(table, audit, missed, now):
+            skip(audit_id, "changed meanwhile (condition failed)", audit)
+            continue
+        written += 1
+        total += len(missed)
+    print("dry run: nothing written (use --apply)" if not do_apply else f"written {written}, skipped {skipped}")
+    print(f"missed points {'written' if do_apply else 'to write'}: {total}")
+    return 0
+
+
 def _set(text: str) -> frozenset[str]:
     return frozenset(s for s in text.split(",") if s)
 
@@ -590,15 +698,19 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     parsers = {}
-    for name in ("merge", "complete", "fill"):
+    for name in ("merge", "complete", "fill", "review"):
         p = parsers[name] = sub.add_parser(name)
-        p.add_argument("--answers", required=True)
-        p.add_argument("--map", required=True)
+        if name == "review":
+            p.add_argument("--points", required=True)
+        else:
+            p.add_argument("--answers", required=True)
+            p.add_argument("--map", required=True)
         p.add_argument("--profile", default="default")
         p.add_argument("--table", default=DEFAULT_TABLE)
         p.add_argument("--apply", action="store_true")
-        if name == "merge":
-            p.add_argument("--label", required=True)
+        if name in ("merge", "review"):
+            if name == "merge":
+                p.add_argument("--label", required=True)
             p.add_argument("--group", required=True)
         else:
             p.add_argument("--hidden", required=True)
@@ -613,12 +725,17 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.command == "complete" and args.day and not args.camera:
         parsers["complete"].error("--day needs --camera")
-    answers = json.loads(Path(args.answers).read_text(encoding="utf-8"))
-    rmap = json.loads(Path(args.map).read_text(encoding="utf-8"))
-    if _audits(answers, rmap) is None:  # before AWS is opened
-        return BAD_INPUT_EXIT
+    if args.command == "review":
+        jobs = json.loads(Path(args.points).read_text(encoding="utf-8"))["audits"]
+    else:
+        answers = json.loads(Path(args.answers).read_text(encoding="utf-8"))
+        rmap = json.loads(Path(args.map).read_text(encoding="utf-8"))
+        if _audits(answers, rmap) is None:  # before AWS is opened
+            return BAD_INPUT_EXIT
     table = boto3.Session(profile_name=args.profile, region_name=REGION).resource("dynamodb").Table(args.table)
     now = datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
+    if args.command == "review":
+        return run_review(table, jobs, [s for s in args.group.split(",") if s], args.apply, now)
     if args.command == "merge":
         return run_merge(table, answers, rmap, args.label, _set(args.group), args.apply, now)
     if args.command == "fill":

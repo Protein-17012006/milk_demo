@@ -15,13 +15,16 @@ from training.store_view.agent_answers import (
     earlier_agent_picks,
     fill_frame,
     merge_new_flavour,
+    missed_entries,
     picks_by_audit,
     run_complete,
     run_fill,
     run_merge,
+    run_review,
     write_complete,
     write_fill,
     write_merge,
+    write_review,
 )
 
 REGION = "ap-southeast-1"
@@ -747,3 +750,130 @@ def test_fill_refuses_check_sheets_and_skips_frames_that_are_not_pending(table, 
     assert "skipped CHK-1: refused, fill takes no check (CHK-) frame" in out
     assert "skipped TRN-2 (done): status is done, not pending" in out
     assert "written 0, skipped 2" in out and "frames finished: 0" in out
+
+
+# ---- review: the agent's missed-can points finish a review frame ----
+
+FIVE = ["bbq150", "cheese145", "hot160", "original145", "sourcream150"]
+ANSWERED = [{"box_id": 1, "verdict": "correct", "blind": True}, {"box_id": 3, "verdict": "not_product"}]
+
+
+def review_job(*points, audit_id="REV-1"):
+    return [{"audit_id": audit_id, "store_id": STORE, "points": list(points)}]
+
+
+def test_missed_entries_shape_a_named_and_an_unnamed_point():
+    points = [{"x": 1200, "y": 240, "sku_id": "sourcream150"}, {"x": 990.5, "y": 410}]
+    out = missed_entries(points, [{"box_id": 1, "box": [100, 100, 50, 50]}], FIVE)
+    assert out == [
+        {"sku_id": "sourcream150", "x": 1200, "y": 240},
+        {"sku_id": None, "look_alikes": FIVE, "x": 990.5, "y": 410},
+    ]
+
+
+def test_missed_entries_refuse_a_point_inside_a_box_a_label_outside_the_group_and_a_point_without_numbers():
+    boxes = [{"box_id": 1, "box": [100, 100, 50, 50]}]
+    with pytest.raises(ValueError, match="box 1"):
+        missed_entries([{"x": 120, "y": 120}], boxes, FIVE)
+    with pytest.raises(ValueError, match="TMP-MLK-TH-00"):
+        missed_entries([{"x": 1, "y": 1, "sku_id": "TMP-MLK-TH-00"}], boxes, FIVE)
+    with pytest.raises(ValueError):
+        missed_entries([{"x": "a", "y": 1}], boxes, FIVE)
+    with pytest.raises(ValueError):
+        missed_entries([{"x": 1}], boxes, FIVE)
+
+
+def test_review_with_apply_finishes_an_answered_review_frame(table):
+    put(table, "REV-1", verdicts=ANSWERED, labeled_by="a@x")
+    boxes = [{"box_id": 1, "box": [0, 0, 10, 10]}, {"box_id": 3, "box": [20, 0, 10, 10]}]
+    table.update_item(
+        Key={"store_id": STORE, "audit_id": "REV-1"},
+        UpdateExpression="SET ai_boxes_json = :b",
+        ExpressionAttributeValues={":b": json.dumps(boxes)},
+    )
+    before = get(table, "REV-1")
+    run_review(table, review_job({"x": 500, "y": 40, "sku_id": "hot160"}, {"x": 90, "y": 40}), FIVE, True, NOW)
+    row = get(table, "REV-1")
+    want = [
+        {"sku_id": "hot160", "x": 500, "y": 40},
+        {"sku_id": None, "look_alikes": FIVE, "x": 90, "y": 40},
+    ]
+    assert row["status"] == "done" and row["labeled_by"] == AGENT and row["label_rule"] == "B"
+    assert row["labeled_by_before_blind"] == "a@x" and row["misses_checked"] is True
+    assert json.loads(row["missed_json"]) == want and row["agent_missed_json"] == row["missed_json"]
+    assert row["verdicts_json"] == before["verdicts_json"]
+
+
+def test_review_finishes_a_frame_with_no_missed_point(table):
+    put(table, "REV-1", verdicts=ANSWERED)
+    run_review(table, review_job(), FIVE, True, NOW)
+    row = get(table, "REV-1")
+    assert row["status"] == "done" and row["missed_json"] == "[]" and row["misses_checked"] is True
+
+
+def test_review_skips_a_frame_with_a_box_without_an_answer(table, capsys):
+    row = put(table, "REV-1", verdicts=ANSWERED[:1])
+    run_review(table, review_job(), FIVE, True, NOW)
+    assert get(table, "REV-1") == row
+    assert "skipped REV-1 (pending): 1 boxes without an answer" in capsys.readouterr().out
+
+
+def test_review_never_replaces_missed_points_already_stored(table, capsys):
+    row = put(table, "REV-1", verdicts=ANSWERED, missed_json='[{"sku_id":"hot160","x":5,"y":5}]')
+    run_review(table, review_job({"x": 500, "y": 40}), FIVE, True, NOW)
+    assert get(table, "REV-1") == row
+    assert "skipped REV-1 (pending): the frame already has missed points" in capsys.readouterr().out
+
+
+def test_review_takes_review_frames_only_and_only_pending_ones(table, capsys):
+    trn = put(table, "TRN-1", verdicts=ANSWERED)
+    done = put(table, "REV-2", status="done", verdicts=ANSWERED)
+    run_review(table, review_job(audit_id="TRN-1") + review_job(audit_id="REV-2"), FIVE, True, NOW)
+    assert get(table, "TRN-1") == trn and get(table, "REV-2") == done
+    out = capsys.readouterr().out
+    assert "skipped TRN-1: refused, review takes review (REV-) frames only" in out
+    assert "skipped REV-2 (done): status is done, not pending" in out
+
+
+def test_review_dry_run_writes_nothing(table, capsys):
+    row = put(table, "REV-1", verdicts=ANSWERED)
+    run_review(table, review_job({"x": 500, "y": 40}, {"x": 600, "y": 40, "sku_id": "bbq150"}), FIVE, False, NOW)
+    assert get(table, "REV-1") == row
+    out = capsys.readouterr().out
+    assert "REV-1 (pending): done with 2 missed points" in out
+    assert "dry run: nothing written (use --apply)" in out and "missed points to write: 2" in out
+
+
+def test_write_review_skips_a_frame_changed_meanwhile(table):
+    put(table, "REV-1", verdicts=ANSWERED)
+    stale = get(table, "REV-1")
+    key = {"store_id": STORE, "audit_id": "REV-1"}
+    table.update_item(
+        Key=key, UpdateExpression="SET missed_json = :m", ExpressionAttributeValues={":m": '[{"x":1,"y":1}]'}
+    )
+    changed = get(table, "REV-1")
+    assert not write_review(table, stale, [], NOW)
+    assert get(table, "REV-1") == changed
+    table.update_item(
+        Key=key,
+        UpdateExpression="SET missed_json = :m, verdicts_json = :v",
+        ExpressionAttributeValues={":m": "[]", ":v": "[]"},
+    )
+    again = get(table, "REV-1")
+    assert not write_review(table, {**again, "verdicts_json": json.dumps(ANSWERED)}, [], NOW)
+    assert get(table, "REV-1") == again
+
+
+def test_review_refuses_a_point_inside_a_box_and_leaves_the_frame_pending(table, capsys):
+    row = put(table, "REV-1", verdicts=ANSWERED)
+    table.update_item(
+        Key={"store_id": STORE, "audit_id": "REV-1"},
+        UpdateExpression="SET ai_boxes_json = :b",
+        ExpressionAttributeValues={
+            ":b": json.dumps([{"box_id": 1, "box": [0, 0, 10, 10]}, {"box_id": 3, "box": [20, 0, 10, 10]}])
+        },
+    )
+    row = get(table, "REV-1")
+    run_review(table, review_job({"x": 5, "y": 5}), FIVE, True, NOW)
+    assert get(table, "REV-1") == row
+    assert "skipped REV-1 (pending): refused, " in capsys.readouterr().out
