@@ -8,8 +8,10 @@ import numpy as np
 import pytest
 
 from milk.cvoutput import Detection
-from training.store_view import slide_train
+from training.store_view import slide_gate, slide_train
+from training.store_view.label_free import BoxRead
 from training.store_view.labels import to_yolo
+from training.store_view.slide_gallery import Gallery
 from training.store_view.slide_gate import (
     GATE_FAILED_EXIT,
     S2_SHORT_EXIT,
@@ -444,6 +446,8 @@ def layout(tmp_path, monkeypatch):
         (frames / day).mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(frames / day / f"{cid}.jpg"), np.zeros((8, width, 3), np.uint8))
         manifest.append({"capture_id": cid, "capture_timestamp": ts, "path": f"{day}/{cid}.jpg"})
+        if cid.startswith("N"):
+            manifest[-1]["display_visible"] = False  # the night frames: the display is dark
 
     frame("K1", "2026-11-25T10:00:00+07:00", 11)
     frame("K2", "2026-11-24T10:00:00+07:00", 12)
@@ -779,3 +783,89 @@ def test_an_s1_keyframe_without_a_capture_time_or_a_readable_frame_fails_the_gat
         manifest.write(json.dumps(row_k8) + "\n")
     assert main(layout.argv) == GATE_FAILED_EXIT
     assert json.loads(layout.out.read_text(encoding="utf-8"))["failures"] == ["S1: 2 of 3 frames not read"]
+
+
+# --- the label-free check ---
+
+GALLERY = None  # set by fake_reads: a small saved gallery with a far threshold
+
+
+@pytest.fixture
+def fake_reads(tmp_path, monkeypatch):
+    """read_frame answers for every box with the flavour the release gave it; `far` says the crop is near no flavour."""
+    saved = tmp_path / "gallery.npz"
+    Gallery(np.zeros((2, 144)), np.array(["a", "b"]), np.array(["x", "y"]), "t", far_threshold=0.5).save(saved)
+    monkeypatch.setattr(sys.modules[__name__], "GALLERY", saved)
+    fake = types.SimpleNamespace(far=False)
+
+    def read_frame(image, boxes, gallery, classes, release, frame):
+        return [BoxRead(release, frame, sku, sku, fake.far) for _, sku in boxes if sku in classes]
+
+    monkeypatch.setattr(slide_gate, "read_frame", read_frame)
+    return fake
+
+
+def lf(day, **kw):
+    return ["--gallery", str(GALLERY), "--label-free", json.dumps({"day": day, **kw})]
+
+
+def test_the_label_free_check_reads_the_held_out_days_daytime_frames(layout, fake_reads):
+    assert main(layout.argv + lf("2026-12-01", min_read_boxes=1)) == GATE_FAILED_EXIT  # night rule, as before
+    block = json.loads(layout.out.read_text())["label_free"]
+    assert (block["day"], block["frames"]) == ("2026-12-01", 3)  # A1, A2, A4; never N1, N2
+    assert (block["live"]["boxes"], block["new"]["boxes"], block["failures"]) == (4, 6, [])
+
+
+def test_label_free_failures_join_the_gate_failures(layout, fake_reads):
+    fake_reads.far = True
+    main(layout.argv + lf("2026-12-01", min_read_boxes=1))
+    result = json.loads(layout.out.read_text())
+    line = "possible new product: 100% of Slide boxes on 2026-12-01 match no known flavour (limit 10%)"
+    assert line in result["failures"] and result["label_free"]["failures"] == [line]
+
+
+def test_a_held_out_day_without_daytime_frames_cannot_be_measured(layout, fake_reads):
+    main(layout.argv + lf("2026-11-29"))
+    result = json.loads(layout.out.read_text())
+    assert result["label_free"]["frames"] == 0
+    assert (
+        "cannot measure 2026-11-29: the gallery names 0 Slide boxes of the live version (needs 100)"
+        in result["failures"]
+    )
+
+
+def test_without_a_held_out_day_the_label_free_check_fails(layout, fake_reads):
+    main(layout.argv + lf(None))
+    assert "label-free check: no held-out day to measure" in json.loads(layout.out.read_text())["failures"]
+
+
+def test_a_gallery_without_a_far_threshold_fails_the_label_free_check(layout, fake_reads):
+    Gallery(np.zeros((2, 144)), np.array(["a", "b"]), np.array(["x", "y"]), "t").save(GALLERY)
+    main(layout.argv + lf("2026-12-01"))
+    result = json.loads(layout.out.read_text())
+    assert "label-free check: the gallery has no far threshold" in result["failures"]
+    assert result["label_free"]["frames"] == 0
+
+
+def test_the_label_free_frames_reuse_the_gates_detections(layout, fake_reads):
+    main(layout.argv + lf("2026-12-01", min_read_boxes=1))
+    assert layout.seen["live"] == layout.seen["new"]
+    assert sorted(layout.seen["live"]) == [11, 13, 14, 16, 17, 18, 20, 21]  # A4 (16) is new; A1, A2 are read once
+
+
+def test_the_label_free_check_takes_every_field_of_its_settings(layout, fake_reads):
+    every = {"enabled": True, "frames": 2, "min_read_boxes": 1, "min_read_share": 0.7, "max_far_share": 0.1}
+    main(layout.argv + lf("2026-12-01", max_agree_drop=0.02, **every))
+    assert json.loads(layout.out.read_text())["label_free"]["frames"] == 2  # at most `frames` frames, evenly spread
+
+
+def test_an_unknown_label_free_key_is_refused_before_any_work(layout, fake_reads):
+    with pytest.raises(SystemExit):
+        main(layout.argv + lf("2026-12-01", min_read_box=1))
+    assert layout.loads == [] and not layout.out.exists()
+
+
+def test_label_free_needs_a_gallery(layout, fake_reads):
+    with pytest.raises(SystemExit):
+        main(layout.argv + ["--label-free", json.dumps({"day": "2026-12-01"})])
+    assert layout.loads == []
