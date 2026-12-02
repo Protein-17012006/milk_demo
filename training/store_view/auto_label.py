@@ -22,6 +22,7 @@ PRESENT_B_ONLY = 0.60  # or YOLOE alone sees it this often (a lid the detector m
 GHOST = 0.30  # seen in fewer frames than this: not a can
 STABLE = 0.80  # a source's flavour holds in at least this share of the frames it read the can
 MIN_FRAMES = 5  # fewer frames than this in a segment: nothing is decided
+FAR = "far"  # the can's colour is far from every known flavour: a person looks, whatever the sources say
 
 
 def _overlap(a, b) -> tuple[float, float]:
@@ -86,10 +87,11 @@ class Decision:
     reason: str
 
 
-def decide(track: Track, frames: list[str], gallery_counts: dict[str, int]) -> Decision:
+def decide(track: Track, frames: list[str], gallery_counts: dict[str, int], far: bool = False) -> Decision:
     """Accept a can only when independent sources agree: the detector and YOLOE that a can is there (or YOLOE alone,
     often, with the gallery not calling it a non-product), and the detector and the gallery on its flavour, each
-    steadily. Everything else goes to a person, or is dropped as a ghost."""
+    steadily. A can far from every known flavour (far) is never accepted: it may be a new product. Everything else
+    goes to a person, or is dropped as a ghost."""
     n = len(frames)
     if n < MIN_FRAMES:
         return Decision("too_short", None, "too_short")
@@ -102,7 +104,9 @@ def decide(track: Track, frames: list[str], gallery_counts: dict[str, int]) -> D
         none = sum(1 for c in b_frames if track.votes.get(c) and track.votes[c].none_hit)
         if none >= len(b_frames) / 2:
             return Decision("drop", None, "gallery_none")
-        return Decision("review", None, "no_A_flavour")
+        return Decision("review", None, FAR if far else "no_A_flavour")
+    if far:
+        return Decision("review", None, FAR)
     if a_frac < PRESENT_BOTH:
         return Decision("review", None, "weak")
     if b_frac < PRESENT_BOTH:

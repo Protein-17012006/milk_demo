@@ -80,6 +80,7 @@ from training.store_view.slide_gallery import (
     GalleryVote,
     colour,
     crop_of,
+    is_far,
     mean_colour,
     read,
 )
@@ -132,7 +133,7 @@ def run_segment(
                 t.votes[cid] = read(gallery, feats[(cid, p)])
                 own.append(feats[(cid, p)])
         t.colour = mean_colour(own)
-    return tracks, {t.id: decide(t, used, counts) for t in tracks}, used
+    return tracks, {t.id: decide(t, used, counts, far=is_far(gallery, t.colour)) for t in tracks}, used
 
 
 def _track_json(t: Track) -> dict:
@@ -268,7 +269,13 @@ def redecide(proposals: list[dict], load: Callable[[str], np.ndarray | None], ga
                     votes[t.id][cid] = read(gallery, feat)
                     own[t.id].append(feat)
         tracks = [dataclasses.replace(t, votes=votes[t.id], colour=mean_colour(own[t.id])) for t in p["tracks"]]
-        out.append({**p, "tracks": tracks, "decisions": {t.id: decide(t, p["frames"], counts) for t in tracks}})
+        out.append(
+            {
+                **p,
+                "tracks": tracks,
+                "decisions": {t.id: decide(t, p["frames"], counts, far=is_far(gallery, t.colour)) for t in tracks},
+            }
+        )
     return out
 
 

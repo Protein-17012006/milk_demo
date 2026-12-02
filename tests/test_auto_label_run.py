@@ -1,5 +1,6 @@
 """The auto-labeller's commands and camera config (training/store_view/auto_label_run.py)."""
 
+import dataclasses
 import json
 from datetime import datetime, time
 
@@ -8,7 +9,7 @@ import numpy as np
 import pytest
 
 from training.store_view import clean_labels
-from training.store_view.auto_label import Track
+from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_labels import apply_review
 from training.store_view.auto_label_review import review_file
 from training.store_view.auto_label_run import (
@@ -711,6 +712,17 @@ def test_a_late_review_answer_applies_in_the_next_run():
     assert second["decisions"][can2.id].status == "review"
     decided = apply_review(second["decisions"], review)[can2.id]
     assert (decided.status, decided.sku, decided.reason) == ("accept", "original145", "human")
+
+
+def test_a_can_far_from_every_known_flavour_is_reviewed_not_accepted():
+    frames = [f"F{i}" for i in range(6)]
+    far_off = dataclasses.replace(gallery(), far_threshold=1.01)  # every nearness is below 1.01
+    tracks, decisions, _ = run_segment("s1", frames, lambda cid: scene(), FakeSources(), far_off)
+    can1 = next(t for t in tracks if t.box == CAN1)
+    assert decisions[can1.id] == Decision("review", None, "far")
+    after = redecide([proposal_of(frames, gallery())], lambda cid: scene(), far_off)[0]  # proposal_of's ids are seg-1-*
+    after_can1 = next(t for t in after["tracks"] if t.box == CAN1)
+    assert after["decisions"][after_can1.id] == Decision("review", None, "far")
 
 
 def test_redecide_command_writes_one_file_per_segment(tmp_path):

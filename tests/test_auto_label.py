@@ -89,3 +89,18 @@ CASES = [
 def test_decide(name, args, want):
     t, frames = track(*args)
     assert decide(t, frames, COUNTS) == Decision(*want)
+
+
+FAR_CASES = [
+    ("would accept", (10, 10, 10, ["cheese145"] * 10, ["cheese145"] * 10), ("review", None, "far")),
+    ("disagree", (10, 10, 10, ["original145"] * 10, ["cheese145"] * 10), ("review", None, "far")),
+    ("ghost", (10, 2, 2, ["cheese145"] * 2, ["cheese145"] * 2), ("drop", None, "ghost")),
+    ("gallery says none", (10, 0, 8, (), [None] * 8, 6), ("drop", None, "gallery_none")),
+    ("too short", (3, 3, 3, ["cheese145"] * 3, ["cheese145"] * 3), ("too_short", None, "too_short")),
+]
+
+
+@pytest.mark.parametrize("name,args,want", FAR_CASES, ids=[c[0] for c in FAR_CASES])
+def test_a_far_can_is_reviewed_unless_it_is_dropped(name, args, want):
+    t, frames = track(*args)
+    assert decide(t, frames, COUNTS, far=True) == Decision(*want)
