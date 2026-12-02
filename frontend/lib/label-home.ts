@@ -142,6 +142,17 @@ export const HOW_IT_WORKS = [
 /** "How it works" while keeping answers within the day is switched off. */
 export const NOT_KEEPING = "Every box of a frame is asked for now; remembering answers within the day is not switched on yet.";
 
+const samePath = (a: string, b: string) => (a.replace(/\/+$/, "") || "/") === (b.replace(/\/+$/, "") || "/");
+
+/** Whether Enter on the page starts the first job, given the control that has the focus (`tag` lower case; `path` the
+ * pathname of a link): none does; so does the menu link of this same page, where arriving from the menu leaves the
+ * focus and its own Enter would only open the page again. Any other control keeps its own Enter: a job's own Start,
+ * the camera selector, a field, a link elsewhere. */
+export function pageEnterStarts(control: { tag: string; path?: string | null } | null, pathname: string): boolean {
+  if (!control) return true;
+  return control.tag === "a" && !!control.path && samePath(control.path, pathname);
+}
+
 /** After a job is done: the frames of the first job (in the reloaded worklist) that has one not yet opened in this
  * run, else null. A frame opened and left pending (its picture failed, say) is not opened again in the same run. */
 export function nextJob(jobs: Pick<ApiLabelJob, "audit_ids">[], opened: ReadonlySet<string>): string[] | null {

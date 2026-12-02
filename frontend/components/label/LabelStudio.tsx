@@ -123,11 +123,16 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const linkRetried = useRef<string | null>(null); // the frame whose picture link was already fetched again
   const keepAnswers = useRef(false); // the next load only brings a fresh picture link
   const keysRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
+  // the studio takes the focus, so no key reaches a control of the page behind it; the focus goes back on close
   useEffect(() => {
     open.current = true;
+    const before = document.activeElement;
+    dialogRef.current?.focus();
     return () => {
       open.current = false;
+      if (before instanceof HTMLElement && before.isConnected) before.focus();
     };
   }, []);
 
@@ -340,6 +345,10 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
       else onClose(false);
       return;
     }
+    if (e.key === " ") {
+      e.preventDefault(); // Space means nothing here: it neither scrolls nor presses a focused button
+      return;
+    }
     const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey;
     if (e.key === "Enter" && plainKey) {
       e.preventDefault(); // a focused button must not also be pressed, also while a save runs or a frame loads
@@ -388,7 +397,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     : `${plural(closed.length, "frame", "frames")} had nothing new and closed by ${closed.length === 1 ? "itself" : "themselves"}`;
 
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Label studio" className="fixed inset-0 z-[60] flex flex-col bg-[#0B0F17] text-[13px] text-[#111827]">
+    <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Label studio"
+      className="fixed inset-0 z-[60] flex flex-col bg-[#0B0F17] text-[13px] text-[#111827] outline-none">
       <div data-top-bar className="relative flex items-center gap-[18px] bg-[#111827] px-4 py-[9px] text-white">
         <span className="text-[14px] font-bold tracking-[0.2px]">Label studio</span>
         {frame && (
@@ -514,6 +524,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
               size={frameSize}
               brightness={brightness}
               catalog={catalog}
+              saved={!!heldHere}
               onAnswer={(answer) => apply(answerSpot(fs, answer))}
               onLost={(result) => apply(resolveLost(fs, result))}
               onMark={(sku, lookAlikes) => apply(nameMark(fs, sku, lookAlikes))}

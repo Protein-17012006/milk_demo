@@ -29,6 +29,8 @@ interface SpotPanelProps {
   size: { w: number; h: number } | null;
   brightness: number;
   catalog: Catalog;
+  /** The frame is saved and kept on screen (its answer-key mark failed): Enter goes on, it does not save. */
+  saved?: boolean;
   onAnswer(answer: string): void;
   onLost(result: LostResult): void;
   onMark(sku: string | null, lookAlikes?: string[]): void;
@@ -168,7 +170,7 @@ function LostSpot({ fs, catalog, onAnswer, onLost }: Pick<SpotPanelProps, "fs" |
   );
 }
 
-function MissedStep({ frame, fs, catalog, onMark }: Pick<SpotPanelProps, "frame" | "fs" | "catalog" | "onMark">) {
+function MissedStep({ frame, fs, catalog, saved, onMark }: Pick<SpotPanelProps, "frame" | "fs" | "catalog" | "saved" | "onMark">) {
   const groups = frame.missed_groups ?? [];
   const keptMarks = fs.marks.filter((m) => m.kept).length;
   const mine = fs.marks.length - keptMarks;
@@ -204,6 +206,10 @@ function MissedStep({ frame, fs, catalog, onMark }: Pick<SpotPanelProps, "frame"
             <Kbd>Esc</Kbd> cancel this mark
           </div>
         </>
+      ) : saved ? (
+        <div data-saved-note className="rounded-[8px] bg-[#DCFCE7] px-2.5 py-[7px] text-[12.5px] leading-snug text-[#166534]">
+          Saved. Press <Kbd>Enter</Kbd> for the next frame.
+        </div>
       ) : (
         <div className="rounded-[8px] bg-[#E0F2FE] px-2.5 py-[7px] text-[12.5px] leading-snug text-[#075985]">
           {mine > 0 ? `${mine} new ${mine === 1 ? "mark" : "marks"} on this frame. ` : ""}Nothing more to add? Press{" "}

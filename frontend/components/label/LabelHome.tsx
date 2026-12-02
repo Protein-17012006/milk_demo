@@ -16,6 +16,7 @@ import {
   jobTitle,
   leadText,
   nextJob,
+  pageEnterStarts,
   vietnamDay,
 } from "@/lib/label-home";
 import { LabelStudio } from "./LabelStudio";
@@ -26,7 +27,7 @@ const H2 = "mb-2.5 mt-[30px] text-[13px] font-semibold uppercase tracking-[0.6px
 const CHIP = "ml-2.5 inline-block rounded-full px-[9px] py-0.5 align-[2px] text-[12px] font-semibold";
 
 /** One job of the worklist: its number, title and chips, facts, what it does, cost and Start. Never an audit id. */
-function JobCard({ job, n, today, onStart }: { job: ApiLabelJob; n: number; today: string; onStart(): void }) {
+function JobCard({ job, n, today, ready, onStart }: { job: ApiLabelJob; n: number; today: string; ready: boolean; onStart(): void }) {
   const first = n === 1;
   const facts = jobFacts(job);
   const cost = jobCost(job);
@@ -66,8 +67,9 @@ function JobCard({ job, n, today, onStart }: { job: ApiLabelJob; n: number; toda
         <button
           type="button"
           data-start={first ? "all" : "job"}
+          disabled={!ready} // while the worklist is read again this card may already be done
           onClick={onStart}
-          className={`cursor-pointer rounded-[9px] px-[22px] py-2 text-[14px] font-bold ${
+          className={`cursor-pointer rounded-[9px] px-[22px] py-2 text-[14px] font-bold disabled:cursor-wait disabled:opacity-60 ${
             first ? "bg-[#EE730A] text-white" : "border border-[#D1D5DB] bg-white text-[#111827] hover:bg-[#F9FAFB]"
           }`}
         >
@@ -98,6 +100,10 @@ export function LabelHome() {
   const [today, setToday] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // the worklist asked for, and the one last read (or failed): between the two the shown list is old and starts nothing
+  const want = `${cameraId ?? ""}|${reloadKey}`;
+  const [readKey, setReadKey] = useState<string | null>(null);
+  const reading = readKey !== want;
   // the studio's frames; run counts the opened lists, so each one mounts a fresh studio
   const [open, setOpen] = useState<{ ids: string[]; chain: boolean; run: number } | null>(null);
   const opened = useRef(new Set<string>()); // frames opened in this run of jobs
@@ -106,10 +112,12 @@ export function LabelHome() {
   useEffect(() => {
     if (!allowed) return;
     let cancelled = false;
+    const key = `${cameraId ?? ""}|${reloadKey}`;
     api
       .getLabelHome(cameraId)
       .then((res) => {
         if (cancelled) return;
+        setReadKey(key);
         setHome(res);
         setToday(vietnamDay(new Date()));
         setError(null);
@@ -125,6 +133,7 @@ export function LabelHome() {
       .catch((err) => {
         if (cancelled) return;
         chainNext.current = false;
+        setReadKey(key);
         setError(errText(err));
       });
     return () => {
@@ -132,8 +141,9 @@ export function LabelHome() {
     };
   }, [allowed, api, cameraId, reloadKey]);
 
+  /** Opens the studio on a job; nothing while one is open (a key reaching the page behind it) or the list is old. */
   const start = (ids: string[], chain: boolean) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || open || reading) return;
     opened.current = new Set(ids);
     setOpen((prev) => ({ ids, chain, run: (prev?.run ?? 0) + 1 }));
   };
@@ -145,11 +155,14 @@ export function LabelHome() {
     setReloadKey((k) => k + 1);
   };
 
-  // Enter on the page starts the first job, unless a button or a field has the focus (its own Enter) or the studio is open
+  // Enter on the page starts the first job (lib pageEnterStarts: not while a control of the page has the focus, except
+  // the menu link of this page); never while the studio is open or the worklist is being read
   const onKey = (e: KeyboardEvent) => {
-    if (open || e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (open || reading || e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest?.("button, a, input, select, textarea, [contenteditable='true']")) return;
+    const control = target?.closest?.("button, a, input, select, textarea, [contenteditable='true']") ?? null;
+    const path = control instanceof HTMLAnchorElement ? new URL(control.href, window.location.href).pathname : null;
+    if (!pageEnterStarts(control && { tag: control.tagName.toLowerCase(), path }, window.location.pathname)) return;
     const first = home?.jobs[0];
     if (!first) return;
     e.preventDefault();
@@ -180,7 +193,8 @@ export function LabelHome() {
   const jobs = home?.jobs ?? [];
   const lead = leadText(jobs);
   return (
-    <div className="min-h-full bg-[#F6F7F9] text-[14px] text-[#111827]">
+    // inert while the studio is open: nothing behind it takes the focus or a key (the studio itself is a portal)
+    <div inert={open ? true : undefined} className="min-h-full bg-[#F6F7F9] text-[14px] text-[#111827]">
       <div data-label-top className="flex items-center gap-[18px] bg-[#111827] px-5 py-2.5 text-white">
         <b className="text-[15px]">Label studio</b>
         {today && <span className="text-[#C9CED6]">{dayLabel(today)}</span>}
@@ -226,6 +240,7 @@ export function LabelHome() {
                 job={job}
                 n={i + 1}
                 today={today}
+                ready={!reading && !open}
                 onStart={() => start(job.audit_ids, i === 0)}
               />
             ))}

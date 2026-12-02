@@ -12,6 +12,7 @@ import {
   jobTitle,
   leadText,
   nextJob,
+  pageEnterStarts,
   vietnamDay,
   WHAT_IT_DOES,
 } from "./label-home.ts";
@@ -154,6 +155,21 @@ test("what the answers did: three tiles, none showing a null, checks only once a
   for (const tile of didTiles({ ...DID, clean_new: null, min_clean_labels: null })) {
     assert.ok(!/null|undefined|NaN/.test(`${tile.big} ${tile.text}`));
   }
+});
+
+test("Enter on the page starts the first job, unless a control of the page has the focus", () => {
+  assert.equal(pageEnterStarts(null, "/label/"), true); // nothing focused, or a part of the page that is no control
+  // the menu link of this same page: arriving from the menu leaves the focus there
+  assert.equal(pageEnterStarts({ tag: "a", path: "/label/" }, "/label/"), true);
+  assert.equal(pageEnterStarts({ tag: "a", path: "/label" }, "/label/"), true);
+  assert.equal(pageEnterStarts({ tag: "a", path: "/label/" }, "/label"), true);
+  // a link elsewhere, a button (a job's own Start), the camera selector, a field: their own Enter
+  assert.equal(pageEnterStarts({ tag: "a", path: "/model/" }, "/label/"), false);
+  assert.equal(pageEnterStarts({ tag: "a", path: null }, "/label/"), false);
+  assert.equal(pageEnterStarts({ tag: "button" }, "/label/"), false);
+  assert.equal(pageEnterStarts({ tag: "select" }, "/label/"), false);
+  assert.equal(pageEnterStarts({ tag: "input" }, "/label/"), false);
+  assert.equal(pageEnterStarts({ tag: "textarea" }, "/label/"), false);
 });
 
 test("after a job, the page opens the first job that still has a frame not opened in this run", () => {
