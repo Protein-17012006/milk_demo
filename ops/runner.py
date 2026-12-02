@@ -70,6 +70,7 @@ COMPARE_TIMEOUT_S = 20 * 60  # a comparison child still running after this is ki
 COMPARE_RETRY_S = 60 * 60  # a comparison that wrote no result is not started again sooner than this
 CLOSE_FILE = "close_frames.json"  # in the camera's training folder: the day the close turn last ran, and what it did
 CLOSE_RETRY_S = 60 * 60  # a close turn that raised is not tried again sooner than this
+SETTINGS_SAID_EVERY_S = 60 * 60  # a settings block that does not read is said again no sooner than this
 RUNNING = ("stage1_running", "stage2_running")
 FINISHED = ("done", "failed")
 LASTING_ERRORS = ("ResourceNotFoundException", "ValidationException")  # mark_fed_back says them once (R60)
@@ -144,6 +145,9 @@ class Runner:
         # closing the frames nobody touched (spec 5.8): the table is written to, so it is asked for by name
         self._audits_table = audits_table
         self._close_failed_at: float | None = None
+        # a settings block that does not read holds the slow loop; the error is said once an hour, not every turn
+        self._settings_error: str | None = None
+        self._settings_error_at = float("-inf")
 
     # --- reading ------------------------------------------------------------------------------------------------
 
@@ -469,6 +473,8 @@ class Runner:
                 return []
             layout = self._layout
             settings = load_settings(layout)
+            if not self._settings_read(settings):
+                return []
             runs = list_runs(layout)
             facts = self._facts_for(settings, runs) if settings.get("enabled") else self._facts
             steps = cycle_steps(
@@ -487,6 +493,23 @@ class Runner:
             log.info("done: %s", step)
             done.append(step)
         return done
+
+    def _settings_read(self, settings: dict) -> bool:
+        """Whether the `label_free` and `close_stale` blocks read exactly. One that does not holds the slow loop as a
+        settings file that cannot be read does: nothing is launched or advanced until it is mended, so a typo is found
+        before a night of training, not at the gate. The error is said when it appears or changes, then at most once
+        every SETTINGS_SAID_EVERY_S. The door's own steps never wait on it."""
+        try:
+            settings_of(settings)
+            close_settings(settings)
+        except ValueError as exc:
+            said = str(exc)
+            if said != self._settings_error or self._clock() - self._settings_error_at >= SETTINGS_SAID_EVERY_S:
+                log.error("slow loop held, nothing launched: the settings do not read: %s", said)
+                self._settings_error, self._settings_error_at = said, self._clock()
+            return False
+        self._settings_error = None
+        return True
 
     # --- closing the frames nobody touched (spec 5.8) ---------------------------------------------------------------
 

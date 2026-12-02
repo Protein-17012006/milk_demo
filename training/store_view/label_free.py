@@ -39,13 +39,39 @@ class LabelFreeSettings:
     max_read_drop: float = 0.20
 
 
+_LEAST = {"frames": 1, "min_read_boxes": 0}  # the least value of each whole-number setting
+
+
+def _check(name: str, kind: str, value) -> None:
+    """A ValueError naming `label_free.<name>` when `value` is not of the setting's kind: a bool for a switch, a whole
+    number (never a bool) of at least its least value for a count, a number (never a bool) from 0 to 1 for a share."""
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise ValueError(f"label_free.{name} must be true or false, not {value!r}")
+    elif kind == "int":
+        least = _LEAST.get(name, 0)
+        if isinstance(value, bool) or not isinstance(value, int) or value < least:
+            raise ValueError(f"label_free.{name} must be a whole number of at least {least}, not {value!r}")
+    elif kind == "float":
+        if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
+            raise ValueError(f"label_free.{name} must be a share from 0 to 1, not {value!r}")
+
+
 def settings_of(settings: dict) -> LabelFreeSettings:
-    """The `label_free` block of the settings over the defaults; an unknown key is a ValueError."""
-    block = settings.get("label_free") or {}
-    known = {f.name for f in fields(LabelFreeSettings)}
-    unknown = sorted(set(block) - known)
+    """The `label_free` block of the settings over the defaults. A block that does not read exactly (not an object, an
+    unknown key, a text for the switch, a count that is not a whole number or is below its least value, a share that is
+    not a number from 0 to 1) is a ValueError naming the key: never guessed at."""
+    block = settings.get("label_free")
+    if block is None:
+        block = {}
+    if not isinstance(block, dict):
+        raise ValueError(f"label_free must be an object of settings, not {block!r}")
+    known = {f.name: f.type for f in fields(LabelFreeSettings)}
+    unknown = sorted(str(key) for key in set(block) - set(known))
     if unknown:
         raise ValueError(f"unknown label_free setting(s): {', '.join(unknown)}")
+    for name, value in block.items():
+        _check(name, known[name], value)
     return LabelFreeSettings(**block)
 
 

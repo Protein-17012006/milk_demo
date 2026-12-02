@@ -7,7 +7,9 @@ being exactly as it was read, so a person who saves between the read and the wri
 
     python -m ops.close_frames --root R --camera C [--env development] [--region ap-southeast-1] [--apply]
 
-Without --apply it only lists what it would close. Standard library plus boto3 (imported when a table is opened).
+Without --apply it only lists what it would close. A `close_stale` block that does not read stops --apply before
+anything is written; the dry run then lists by the default days and says so. Standard library plus boto3 (imported
+when a table is opened).
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -59,11 +62,15 @@ class CloseSettings:
 
 
 def close_settings(settings: dict) -> CloseSettings:
-    """The `close_stale` block of the settings over the defaults. A block that does not read exactly (an unknown key,
-    a text for a switch, fewer than one day, a clock that is not HH:MM) is a ValueError: never guessed at."""
-    block = settings.get("close_stale") or {}
+    """The `close_stale` block of the settings over the defaults. A block that does not read exactly (not an object, an
+    unknown key, a text for a switch, fewer than one day, a clock that is not HH:MM) is a ValueError: never guessed at."""
+    block = settings.get("close_stale")
+    if block is None:
+        block = {}
+    if not isinstance(block, dict):
+        raise ValueError(f"close_stale must be an object of settings, not {block!r}")
     known = {f.name for f in fields(CloseSettings)}
-    unknown = sorted(set(block) - known)
+    unknown = sorted(str(key) for key in set(block) - known)
     if unknown:
         raise ValueError(f"unknown close_stale setting(s): {', '.join(unknown)}")
     found = CloseSettings(**block)
@@ -292,16 +299,25 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.fromisoformat(args.now) if args.now else datetime.now(ICT)
     if now.utcoffset() is None:
         p.error("--now needs an offset, e.g. 2026-12-10T12:00:00+07:00")
+    layout = Layout(args.root, args.camera)
+    after_days = CloseSettings().after_days
+    try:
+        settings = load_settings(layout)
+    except (OSError, ValueError):
+        settings = None  # the config is not needed to look; its block is judged only when it is read
+    if settings is not None:
+        try:
+            after_days = close_settings(settings).after_days
+        except ValueError as exc:
+            if args.apply:  # never closes by a number it guessed
+                print(f"close_stale settings do not read: {exc}; nothing written", file=sys.stderr)
+                return 1
+            print(f"close_stale settings do not read: {exc}; listed with the defaults (after_days {after_days})")
 
     import boto3
 
     dynamodb = boto3.resource("dynamodb", region_name=args.region)
     audits_table = dynamodb.Table(f"milk-backend-{args.env}-audits")
-    layout = Layout(args.root, args.camera)
-    try:
-        after_days = close_settings(load_settings(layout)).after_days
-    except (OSError, ValueError):
-        after_days = CloseSettings().after_days  # the config is not needed to look
     versions = _versions(dynamodb.Table(f"milk-backend-{args.env}-model-versions"), args.camera)
     picked = plan(scan_audits(audits_table, args.camera), versions, layout, now, after_days, args.camera)
 

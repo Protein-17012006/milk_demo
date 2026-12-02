@@ -1,3 +1,4 @@
+import dataclasses
 import json
 
 import pytest
@@ -123,6 +124,52 @@ def test_settings_default_to_the_specs_starting_thresholds():
     assert settings_of({"label_free": {"enabled": True, "max_far_share": 0.12}}).max_far_share == 0.12
     with pytest.raises(ValueError):
         settings_of({"label_free": {"max_far": 0.12}})
+
+
+@pytest.mark.parametrize(
+    ("block", "key"),
+    [
+        ({"enabled": "false"}, "label_free.enabled"),  # a text is never read as a switch
+        ({"enabled": "true"}, "label_free.enabled"),
+        ({"enabled": 1}, "label_free.enabled"),
+        ({"enabled": None}, "label_free.enabled"),
+        ({"frames": 0}, "label_free.frames"),
+        ({"frames": "120"}, "label_free.frames"),
+        ({"frames": 120.0}, "label_free.frames"),
+        ({"frames": True}, "label_free.frames"),
+        ({"min_read_boxes": -1}, "label_free.min_read_boxes"),
+        ({"min_read_boxes": False}, "label_free.min_read_boxes"),
+        ({"min_read_boxes": 2.5}, "label_free.min_read_boxes"),
+        ({"min_read_share": 1.5}, "label_free.min_read_share"),
+        ({"min_read_share": "0.7"}, "label_free.min_read_share"),
+        ({"max_far_share": -0.1}, "label_free.max_far_share"),
+        ({"max_far_share": None}, "label_free.max_far_share"),
+        ({"max_agree_drop": True}, "label_free.max_agree_drop"),
+        ({"max_read_drop": float("nan")}, "label_free.max_read_drop"),
+        ({"max_read_drop": 20}, "label_free.max_read_drop"),
+        ({"max_far": 0.12}, "max_far"),
+    ],
+)
+def test_a_label_free_setting_that_does_not_read_exactly_is_refused_by_its_name(block, key):
+    with pytest.raises(ValueError, match=key.replace(".", r"\.")):
+        settings_of({"label_free": block})
+
+
+@pytest.mark.parametrize("block", [[1], "on", 5, True, False, []])
+def test_a_label_free_block_that_is_not_an_object_is_refused(block):
+    with pytest.raises(ValueError, match="label_free"):
+        settings_of({"label_free": block})
+
+
+def test_the_edges_of_each_label_free_setting_are_accepted():
+    edges = {"frames": 1, "min_read_boxes": 0, "min_read_share": 1, "max_far_share": 0, "max_read_drop": 1.0}
+    got = settings_of({"label_free": {"enabled": True, "max_agree_drop": 0.0, **edges}})
+    assert got == LabelFreeSettings(True, 1, 0, 1, 0, 0.0, 1.0)
+    assert settings_of({"label_free": None}) == LabelFreeSettings()  # a block written as null: the defaults
+    kinds = {f.name: f.type for f in dataclasses.fields(LabelFreeSettings)}
+    assert set(kinds.values()) <= {"bool", "int", "float"}  # every field is of a kind settings_of checks
+    for name, kind in kinds.items():  # and the defaults pass their own check
+        assert settings_of({"label_free": {name: getattr(LabelFreeSettings(), name)}}) == LabelFreeSettings(), kind
 
 
 def test_the_label_free_day_is_the_newest_drawn_before_stage_2_began():

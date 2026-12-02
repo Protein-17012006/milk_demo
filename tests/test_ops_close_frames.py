@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -292,6 +293,13 @@ def test_a_setting_that_cannot_be_read_exactly_is_refused(block):
         close_settings({"close_stale": block})
 
 
+@pytest.mark.parametrize("block", [[1], "on", 5, True, False, []])
+def test_a_close_stale_block_that_is_not_an_object_is_refused(block):
+    with pytest.raises(ValueError, match="close_stale"):
+        close_settings({"close_stale": block})
+    assert close_settings({"close_stale": None}) == CloseSettings()  # a block written as null: the defaults
+
+
 def test_close_due_once_a_day_from_its_hour():
     s = CloseSettings(enabled=True)
     assert not close_due(NOW.replace(hour=11, minute=59), None, s) and close_due(NOW, None, s)
@@ -438,6 +446,41 @@ def test_apply_closes_what_the_dry_run_listed(cli, capsys):
     assert sorted(i["audit_id"] for i in other if i["status"] == "pending") == sorted(
         [cli.kept["audit_id"], "AUD-CAM-S01-A-20261209-09", "AUD-CAM-S01-A-20261120-09"]
     )
+
+
+def camera_config(c, close_stale):
+    from ops.cycle_state import Layout
+
+    path = Layout(Path(c.root), CAMERA).camera_config
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"camera": CAMERA, "training": {"close_stale": close_stale}}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("block", [{"after_days": 0}, {"enabled": "false"}, {"after": 3}, "on", [1]])
+def test_apply_with_a_close_stale_block_that_does_not_read_is_an_error_and_writes_nothing(cli, capsys, block):
+    camera_config(cli, block)
+    before = scan_audits(cli.audits, CAMERA)
+    assert main(argv(cli, "--now", "2026-12-10T12:00:00+07:00", "--apply")) != 0
+    said = capsys.readouterr()
+    assert "close_stale" in said.err and "nothing written" in said.err
+    assert scan_audits(cli.audits, CAMERA) == before
+
+
+def test_the_dry_run_with_a_close_stale_block_that_does_not_read_lists_with_the_defaults_and_says_so(cli, capsys):
+    camera_config(cli, {"after_days": 0})
+    assert main(argv(cli, "--now", "2026-12-10T12:00:00+07:00")) == 0
+    out = capsys.readouterr().out
+    said = [line for line in out.splitlines() if "close_stale" in line]
+    assert len(said) == 1 and "after_days" in said[0] and "defaults" in said[0]
+    assert cli.old["audit_id"] in out and "AUD: 1" in out  # listed after the default 3 days
+    assert "dry run: nothing written (use --apply)" in out
+
+
+def test_apply_with_a_close_stale_block_that_reads_uses_its_days(cli, capsys):
+    camera_config(cli, {"enabled": False, "after_days": 30, "at": "12:00"})
+    assert main(argv(cli, "--now", "2026-12-10T12:00:00+07:00", "--apply")) == 0
+    assert "close_stale" not in capsys.readouterr().out
+    assert row_of(cli.audits, cli.old)["status"] == "pending"  # 9 days old: within 30
 
 
 def test_a_parallel_release_row_keeps_its_frames_in_the_dry_run(cli, capsys):

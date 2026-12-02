@@ -474,6 +474,47 @@ def test_a_corrupt_run_state_does_not_stop_the_door_steps(world, tables, caplog)
     assert version_row(w, "v2")["status"] == "live" and "cycle part failed" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("local", "named"),
+    [
+        ({"label_free": {"enabled": True, "min_read_box": 100}}, "min_read_box"),  # a typo in the label_free block
+        ({"label_free": {"enabled": "false"}}, "label_free.enabled"),
+        ({"label_free": {"max_read_drop": 1.5}}, "label_free.max_read_drop"),
+        ({"close_stale": {"after_days": 0}}, "close_stale.after_days"),
+        ({"close_stale": "on"}, "close_stale"),
+    ],
+)
+def test_a_settings_block_that_does_not_read_launches_nothing_and_is_said_once_an_hour(world, caplog, local, named):
+    w = world
+    settle(w)
+    a_run(w)  # created: stage 1 may be launched at any hour
+    w.layout.settings_file.write_text(json.dumps(local), encoding="utf-8")
+    with caplog.at_level("ERROR", logger="ops.runner"):
+        assert w.runner.tick() == []
+        w.clock.advance(minutes=30)
+        assert w.runner.tick() == []
+    assert not w.launched and read_run(w.layout, RUN).status == "created"
+    assert sum(named in r.getMessage() for r in caplog.records) == 1  # said once, not on every turn
+    caplog.clear()
+    w.clock.advance(minutes=31)
+    with caplog.at_level("ERROR", logger="ops.runner"):
+        assert w.runner.tick() == []
+    assert sum(named in r.getMessage() for r in caplog.records) == 1  # said again an hour later
+    assert not w.launched
+    w.layout.settings_file.unlink()  # mended: the run is launched on the next turn
+    w.clock.advance(minutes=1)
+    assert w.runner.tick() == [("cycle_launch", RUN, 1)] and len(w.launched) == 1
+
+
+def test_a_settings_block_that_does_not_read_never_holds_the_doors_steps(world, tables):
+    w = world
+    w.layout.settings_file.write_text(json.dumps({"label_free": {"enabled": "yes"}}), encoding="utf-8")
+    running_in_parallel(w.releases, tables.versions, w.worker)
+    ask(tables.versions, "put_live", "v2")
+    assert [s[0] for s in w.runner.tick()] == ["point", "restart_worker", "confirm"]
+    assert version_row(w, "v2")["status"] == "live"
+
+
 def test_the_learning_anchor_is_passed_to_facts(world, monkeypatch):
     w = world
     seen = []
