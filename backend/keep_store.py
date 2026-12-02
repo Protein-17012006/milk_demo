@@ -147,29 +147,28 @@ def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
     )
 
 
+def kept_verdict(box: dict, kept: keep.BoxPlan, look_alikes) -> dict:
+    """The stored verdict of the answer `kept` gives `box`: stored as if a person had just picked that answer on this
+    box (keep.browser_verdict, blind_labels.normalise_answers), and naming where a person gave it (`kept_from`, set
+    after the normalising so it is there whatever that does). The system's close and a person's save store a kept
+    answer through this one function."""
+    nameless = bool(box.get("needs_flavour")) or look_alikes.hidden(box.get("sku_id"))
+    sent = keep.browser_verdict(box, kept.answer, nameless)
+    (verdict,) = blind_labels.normalise_answers([box], [sent], look_alikes)
+    return {**verdict, "kept_from": kept.source}
+
+
 def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str, now: str) -> bool:
     """Stores the frame as labelled by the system (keep.KEPT_BY) with its plan's kept answers and marks; True when it
-    did. Each kept answer is stored as if a person had just picked it on that box (keep.browser_verdict,
-    blind_labels.normalise_answers) and names where a person gave it (`kept_from`). It never sets misses_checked.
+    did. Each kept answer is stored as kept_verdict stores it (as if a person had just picked it on that box, naming
+    where a person gave it). It never sets misses_checked.
     A frame that may not close, a touched one among them, is left alone (it goes to a person). The write happens only
     if the row is still as it was read: pending, the same verdicts_json and missed_json texts, and none of MARKS on it;
     otherwise False and nothing is changed."""
     if not _may_close(frame, plan):
         return False
-    stored = frame["ai_boxes"]
     by_id = {b.box_id: b for b in plan.boxes}
-    sent = [
-        keep.browser_verdict(
-            box,
-            by_id[box["box_id"]].answer,
-            bool(box.get("needs_flavour")) or look_alikes.hidden(box.get("sku_id")),
-        )
-        for box in stored
-    ]
-    verdicts = [
-        {**verdict, "kept_from": by_id[verdict["box_id"]].source}
-        for verdict in blind_labels.normalise_answers(stored, sent, look_alikes)
-    ]
+    verdicts = [kept_verdict(box, by_id[box["box_id"]], look_alikes) for box in frame["ai_boxes"]]
     missed = list(plan.marks)
     new = {
         "verdicts_json": json.dumps(verdicts, separators=(",", ":")),
