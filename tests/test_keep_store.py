@@ -318,6 +318,31 @@ def test_a_close_that_lost_the_race_changes_nothing(table):  # Review Focus 2
     assert row(table, gone) == skipped
 
 
+def _holds_something(table, **stored):
+    """A pending hourly frame with nothing to ask whose row already holds `stored` (verdicts, missed), and one after
+    it: neither is closed, the first row stays as it was, and the walk stops there (Ruling R21)."""
+    _done(table, _id("TRN", "06:20"), "06:20")
+    holding = put(table, _id("AUD", "06:40"), "06:40", **stored)
+    after = put(table, _id("TRN", "07:10"), "07:10")
+    frames = _frames(table)
+    plan = keep_store.plan_for(frames, holding, CAT, RULE, lost_on=True)
+    assert plan is not None and keep.nothing_to_ask(plan)  # still planned: the studio shows its kept boxes
+    before = row(table, holding)
+    assert keep_store.close_frame(table, _in(frames, holding), plan, NONE, RULE, NOW) is False
+    assert row(table, holding) == before
+    assert keep_store.advance_day(table, frames, CAT, NONE, RULE, NOW, lost_on=True) == []
+    assert row(table, holding) == before
+    assert row(table, after)["status"] == "pending" and "labeled_by" not in row(table, after)
+
+
+def test_a_pending_frame_that_already_holds_answers_is_not_closed(table):  # R21
+    _holds_something(table, verdicts=[{"box_id": 1, "verdict": "correct"}])
+
+
+def test_a_pending_frame_that_already_holds_a_missed_mark_is_not_closed(table):  # R21
+    _holds_something(table, missed=[MARK])
+
+
 def test_day_frames_keeps_to_one_camera_and_one_day(table):
     ours = [
         put(table, _id("TRN", "06:20"), "06:20"),

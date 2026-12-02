@@ -105,12 +105,15 @@ def plan_for(
 
 
 def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
-    """A pending hourly frame with boxes, its display in view, whose plan (of these very boxes) has nothing to ask."""
+    """A pending hourly frame with boxes, its display in view, holding no answer and no missed mark yet (whatever was
+    stored before a person finished is theirs to decide), whose plan (of these very boxes) has nothing to ask."""
     boxes = frame.get("ai_boxes") or []
     return (
         is_hourly(frame)
         and frame.get("status") == "pending"
         and bool(boxes)
+        and not frame.get("verdicts")
+        and not frame.get("missed")
         and frame.get("display_visible") is not False
         and keep.nothing_to_ask(plan)
         and [b.get("box_id") for b in boxes] == [b.box_id for b in plan.boxes]
@@ -121,7 +124,8 @@ def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str
     """Stores the frame as labelled by the system (keep.KEPT_BY) with its plan's kept answers and marks, only if the
     row is still pending with the verdicts_json the frame was read with; True when it did. Each kept answer is stored
     as if a person had just picked it on that box (keep.browser_verdict, blind_labels.normalise_answers) and names
-    where a person gave it (`kept_from`). It never sets misses_checked. A frame that may not close is left alone."""
+    where a person gave it (`kept_from`). It never sets misses_checked. A frame that may not close is left alone, and
+    so is one whose row already holds an answer or a missed mark (Ruling R21: it goes to a person)."""
     if not _may_close(frame, plan):
         return False
     stored = frame["ai_boxes"]
@@ -198,8 +202,8 @@ def advance_day(
     table, frames: list[dict], catalog: set[str], look_alikes, rule: str, now: str, *, lost_on: bool
 ) -> list[str]:
     """Walks the pending hourly frames of `frames` (day_frames) in capture order and closes each one that has boxes,
-    its display in view and nothing to ask; a closed frame counts as done and as closed by the system for the next
-    one. The walk stops at the first frame it does not close; a frame that is not pending and hourly is passed over
+    its display in view, no stored answer or missed mark, and nothing to ask; a closed frame counts as done and as
+    closed by the system for the next one. The walk stops at the first frame it does not close; a frame that is not pending and hourly is passed over
     and never touched. Returns the audit ids closed, in order."""
     closed: list[str] = []
     for frame in frames:
