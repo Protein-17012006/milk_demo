@@ -17,6 +17,8 @@ import blind_labels
 import keep
 import keep_store
 
+from ops import close_frames
+
 REGION = "ap-southeast-1"
 STORE, CAM, DAY = "DEMO-S01", "CAM-S01-A", "2026-12-03"
 RULE, NOW = "B", "2026-12-03T09:30:00+07:00"
@@ -318,15 +320,23 @@ def test_a_close_that_lost_the_race_changes_nothing(table):  # Review Focus 2
     assert row(table, gone) == skipped
 
 
+def _hand_plan(frames, audit_id):
+    """The plan keep.plan_frame gives a frame from the done frames before it, built by hand (plan_for gives none)."""
+    i = next(i for i, f in enumerate(frames) if f["audit_id"] == audit_id)
+    done = [f for f in frames[:i] if f["status"] == "done"]
+    return keep.plan_frame(frames[i], [u for f in done for u in keep.units_of(f)], done[-1] if done else None, CAT)
+
+
 def _holds_something(table, **stored):
-    """A pending hourly frame with nothing to ask whose row already holds `stored` (verdicts, missed), and one after
-    it: neither is closed, the first row stays as it was, and the walk stops there (Ruling R21)."""
+    """A pending hourly frame with everything keepable whose row already holds `stored` (verdicts, missed), and one
+    after it: no plan, neither is closed, the first row stays as it was, and the walk stops there (R21, R22)."""
     _done(table, _id("TRN", "06:20"), "06:20")
     holding = put(table, _id("AUD", "06:40"), "06:40", **stored)
     after = put(table, _id("TRN", "07:10"), "07:10")
     frames = _frames(table)
-    plan = keep_store.plan_for(frames, holding, CAT, RULE, lost_on=True)
-    assert plan is not None and keep.nothing_to_ask(plan)  # still planned: the studio shows its kept boxes
+    assert keep_store.plan_for(frames, holding, CAT, RULE, lost_on=True) is None  # a person answers every box
+    plan = _hand_plan(frames, holding)
+    assert keep.nothing_to_ask(plan)
     before = row(table, holding)
     assert keep_store.close_frame(table, _in(frames, holding), plan, NONE, RULE, NOW) is False
     assert row(table, holding) == before
@@ -341,6 +351,101 @@ def test_a_pending_frame_that_already_holds_answers_is_not_closed(table):  # R21
 
 def test_a_pending_frame_that_already_holds_a_missed_mark_is_not_closed(table):  # R21
     _holds_something(table, missed=[MARK])
+
+
+def test_a_reopened_frame_a_person_already_labelled_is_never_closed(table):  # R22
+    _done(table, _id("AUD", "06:20"), "06:20")
+    # as rejudge.apply leaves a person's frame whose every answer it dropped: pending again, answers "[]", missed "[]"
+    reopened = put(
+        table,
+        _id("TRN", "06:40"),
+        "06:40",
+        labeled_by="ann@x",
+        labeled_at="2026-12-03T06:45:00+07:00",
+        misses_checked=True,
+        rejudge_requested_at="2026-12-03T09:00:00+07:00",
+        verdicts_before_blind_json=json.dumps(PERSON),
+    )
+    after = put(table, _id("AUD", "07:10"), "07:10")
+    frames = _frames(table)
+    assert keep_store.plan_for(frames, reopened, CAT, RULE, lost_on=True) is None
+    plan = _hand_plan(frames, reopened)
+    assert keep.nothing_to_ask(plan)
+    before = row(table, reopened)
+    assert (before["verdicts_json"], before["missed_json"]) == ("[]", "[]")
+    assert keep_store.close_frame(table, _in(frames, reopened), plan, NONE, RULE, NOW) is False
+    assert keep_store.advance_day(table, frames, CAT, NONE, RULE, NOW, lost_on=True) == []
+    assert row(table, reopened) == before
+    assert before["labeled_by"] == "ann@x" and before["misses_checked"] is True
+    assert row(table, after)["status"] == "pending" and "labeled_by" not in row(table, after)
+
+
+def test_a_mark_written_between_the_read_and_the_close_stops_the_close(table):  # R21, R22
+    cases = (
+        ("CAM-S01-A", "labeled_by", "bob@x"),
+        ("CAM-S01-B", "missed_json", json.dumps([MARK])),
+        ("CAM-S01-C", "rejudge_requested_at", NOW),
+    )
+    for camera, name, value in cases:
+        _done(table, _id("TRN", "06:20", camera), "06:20", camera=camera)
+        waiting = put(table, _id("AUD", "06:40", camera), "06:40", camera=camera)
+        frames = _frames(table, camera)
+        plan = keep_store.plan_for(frames, waiting, CAT, RULE, lost_on=True)
+        assert keep.nothing_to_ask(plan)
+        table.update_item(
+            Key={"store_id": STORE, "audit_id": waiting},
+            UpdateExpression="SET #n = :v",
+            ExpressionAttributeNames={"#n": name},
+            ExpressionAttributeValues={":v": value},
+        )
+        written = row(table, waiting)
+        assert written["status"] == "pending" and written["verdicts_json"] == "[]"
+        assert keep_store.close_frame(table, _in(frames, waiting), plan, NONE, RULE, NOW) is False, name
+        assert row(table, waiting) == written
+
+
+def test_a_mark_stored_as_json_text_is_read_onto_the_frame(table):  # R22: _frame_of keeps every mark
+    _done(table, _id("TRN", "06:20"), "06:20")
+    filled = put(table, _id("AUD", "06:40"), "06:40", fill_agent_answers_json='{"1":"hot160"}')
+    frames = _frames(table)
+    assert _in(frames, filled)["fill_agent_answers_json"] == '{"1":"hot160"}' and keep_store.touched(
+        _in(frames, filled)
+    )
+    assert keep_store.plan_for(frames, filled, CAT, RULE, lost_on=True) is None
+    assert _walk(table) == [] and row(table, filled)["status"] == "pending"
+
+
+def test_the_touched_marks_cover_the_loops_own_list():
+    assert set(close_frames.MARKS) <= set(keep_store.MARKS)
+
+
+@pytest.mark.parametrize("mark", (*close_frames.MARKS, "label_rule", "keep_closed"))
+def test_a_pending_frame_with_any_mark_gets_no_plan_and_is_not_closed(mark):  # R22, the key present whatever its value
+    def frame(audit_id, hhmm, status, verdicts, **fields):
+        return {
+            "store_id": STORE,
+            "audit_id": audit_id,
+            "camera_id": CAM,
+            "capture_timestamp": f"{DAY}T{hhmm}:00+07:00",
+            "status": status,
+            "display_visible": True,
+            "ai_boxes": TWO,
+            "verdicts": verdicts,
+            "missed": [],
+            "verdicts_json": json.dumps(verdicts),
+            "missed_json": "[]",
+            **fields,
+        }
+
+    source = frame(_id("TRN", "06:20"), "06:20", "done", PERSON)
+    for value in ("x", None):
+        marked = frame(_id("AUD", "06:40"), "06:40", "pending", [], **{mark: value})
+        assert keep_store.touched(marked)
+        assert keep_store.plan_for([source, marked], marked["audit_id"], CAT, RULE, lost_on=True) is None
+        plan = _hand_plan([source, marked], marked["audit_id"])
+        assert keep.nothing_to_ask(plan)
+        assert keep_store.close_frame(None, marked, plan, NONE, RULE, NOW) is False  # refused before any write
+    assert not keep_store.touched(frame(_id("AUD", "06:40"), "06:40", "pending", []))
 
 
 def test_day_frames_keeps_to_one_camera_and_one_day(table):
@@ -358,24 +463,30 @@ def test_day_frames_keeps_to_one_camera_and_one_day(table):
     put(table, "REV-CAM-S01-B-seg-20261203-001", "06:30", camera="CAM-S01-B", purpose="review")
     put(table, "CHK-1a2b3c4d", "06:20", check_of=ours[0], assigned_to="ann@x")  # a check sheet of the day
     table.put_item(Item={"store_id": "OTHER-S02", "audit_id": _id("AUD", "06:40"), "camera_id": CAM})  # another store
-    frames = _frames(table)
+    reads = _Reads(table)
+    frames = keep_store.day_frames(reads, STORE, CAM, DAY)
     assert [f["audit_id"] for f in frames] == [ours[1], ours[0], ours[2], ours[3], ours[4]]
+    # comparison frames are read by their day: one of another day is not even read
+    assert ours[3] in reads.ids and f"CMP-{CAM}-20261202-3" not in reads.ids
     last = frames[-1]
     assert (last["ai_boxes"], last["verdicts"], last["missed"]) == (TWO, PERSON, [])
-    assert last["verdicts_json"] == json.dumps(PERSON) and not {"ai_boxes_json", "missed_json"} & set(last)
+    assert (last["verdicts_json"], last["missed_json"]) == (json.dumps(PERSON), "[]") and "ai_boxes_json" not in last
     # a camera whose id starts another camera's id reads none of that camera's frames
     assert keep_store.day_frames(table, STORE, "CAM-S01", DAY) == []
 
 
-class _SmallPages:
-    """The table, but every query answers one item at a time, as a partition past 1 MB answers in pages."""
+class _Reads:
+    """The table, keeping the ids every query brings back; with `limit`, every query answers that many items at most,
+    as a partition past 1 MB answers in pages."""
 
-    def __init__(self, table):
-        self.table, self.queries = table, 0
+    def __init__(self, table, limit=None):
+        self.table, self.limit, self.queries, self.ids = table, limit, 0, []
 
     def query(self, **kwargs):
         self.queries += 1
-        return self.table.query(Limit=1, **kwargs)
+        resp = self.table.query(**kwargs, **({"Limit": self.limit} if self.limit else {}))
+        self.ids += [item["audit_id"] for item in resp.get("Items", [])]
+        return resp
 
 
 def test_day_frames_follows_pagination(table):
@@ -387,7 +498,7 @@ def test_day_frames_follows_pagination(table):
         put(table, f"CMP-{CAM}-20261203-2", "07:06"),
         put(table, _id("TRN", "07:10"), "07:10"),
     ]
-    small = _SmallPages(table)
+    small = _Reads(table, limit=1)
     assert [f["audit_id"] for f in keep_store.day_frames(small, STORE, CAM, DAY)] == ids
     assert small.queries > 4  # more than one page per prefix
 

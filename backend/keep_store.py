@@ -3,9 +3,9 @@ is keep.py): which frames of a camera's day take part and in which order, the pl
 system closes, and the walk that closes every frame with nothing to ask up to the first one that needs a person.
 
 A frame is a whole audit: the row with ai_boxes_json, verdicts_json and missed_json read into ai_boxes, verdicts and
-missed, plus the verdicts_json text it was read with. Its day is capture_timestamp[:10], its camera camera_id. Only an
-hourly frame (AUD-, TRN-) receives kept answers and closes by itself; a done frame of every other kind gives. A check
-sheet takes no part at all.
+missed, plus the verdicts_json and missed_json texts it was read with. Its day is capture_timestamp[:10], its camera
+camera_id. Only an hourly frame (AUD-, TRN-) that nobody has worked on receives kept answers and closes by itself; a
+done frame of every other kind gives. A check sheet takes no part at all.
 """
 
 from __future__ import annotations
@@ -21,6 +21,29 @@ from botocore.exceptions import ClientError
 from common import from_dynamodb
 
 _HOURLY = ("AUD-", "TRN-")
+# What a person, an agent, a re-judge or a label route leaves on a frame: a pending frame carrying any of them (the key
+# present, whatever its value) is touched and outside keeping (Ruling R22). Every name of ops/close_frames.py MARKS is
+# here (tests/test_keep_store.py checks it), plus what every label route writes beside them.
+MARKS = (
+    "labeled_by",
+    "labeled_at",
+    "agent_answers_json",
+    "verdicts_before_blind_json",
+    "verdicts_before_bbq_json",
+    "bbq_answered_at",
+    "misses_checked",
+    "answer_key",
+    "skip_reason",
+    "fill_agent_answers_json",
+    "fill_answered_at",
+    "bbq_agent_answers_json",
+    "agent_missed_json",
+    "labeled_by_before_blind",
+    "rejudge_requested_at",
+    "label_rule",
+    "keep_closed",
+)
+_TEXTS = ("verdicts_json", "missed_json")  # the answers as read: the close writes only over these very texts
 
 
 def is_hourly(frame: dict) -> bool:
@@ -33,16 +56,20 @@ def resolved(frame: dict) -> bool:
     return frame.get("status") in ("done", "skipped")
 
 
+def touched(frame: dict) -> bool:
+    """Somebody or something has worked on the frame: it holds an answer or a missed mark (Ruling R21), or carries any
+    of MARKS (Ruling R22). Keeping neither plans nor closes it: a person answers every box."""
+    return bool(frame.get("verdicts")) or bool(frame.get("missed")) or any(name in frame for name in MARKS)
+
+
 def _frame_of(item: dict[str, Any]) -> dict[str, Any]:
-    """A row as a frame: its JSON fields read, the verdicts_json text it was read with kept (close_frame writes only
-    over that text)."""
+    """A row as a frame: its JSON fields read, the answer texts it was read with and every mark kept (the other JSON
+    texts are left out)."""
     row = from_dynamodb(item)
-    frame = {k: v for k, v in row.items() if not k.endswith("_json")}
+    frame = {k: v for k, v in row.items() if not k.endswith("_json") or k in _TEXTS or k in MARKS}
     frame["ai_boxes"] = json.loads(row.get("ai_boxes_json") or "[]")
     frame["verdicts"] = json.loads(row.get("verdicts_json") or "[]")
     frame["missed"] = json.loads(row.get("missed_json") or "[]")
-    if "verdicts_json" in row:
-        frame["verdicts_json"] = row["verdicts_json"]
     return frame
 
 
@@ -63,10 +90,11 @@ def _order(frame: dict) -> tuple[str, str]:
 
 def day_frames(table, store_id: str, camera_id: str, day: str) -> list[dict]:
     """The camera's frames of that day (yyyy-mm-dd) of every kind but check sheets, by capture time then audit id. The
-    hourly ids carry camera and day; review and comparison rows are read for the camera and kept by their day. A row
-    counts only when its own camera_id and day are these (one camera's id may start another's)."""
+    hourly and comparison ids carry camera and day (CMP-<camera>-<yyyymmdd>-n); review rows are read for the camera and
+    kept by their day. A row counts only when its own camera_id and day are these (one camera's id may start
+    another's)."""
     ymd = day.replace("-", "")
-    prefixes = (f"AUD-{camera_id}-{ymd}", f"TRN-{camera_id}-{ymd}", f"REV-{camera_id}-", f"CMP-{camera_id}-")
+    prefixes = (f"AUD-{camera_id}-{ymd}", f"TRN-{camera_id}-{ymd}", f"CMP-{camera_id}-{ymd}-", f"REV-{camera_id}-")
     frames = [
         _frame_of(item)
         for prefix in prefixes
@@ -82,13 +110,13 @@ def plan_for(
     frames: list[dict], audit_id: str, catalog: set[str], rule: str, *, lost_on: bool
 ) -> keep.FramePlan | None:
     """The keep plan of one frame of `frames` (day_frames: one camera, one day, in order), or None when it gets none
-    and every box is asked: it is not among them, not hourly, not pending, labelled under another rule than `rule`,
-    or an hourly frame captured before it is not done or skipped yet."""
+    and every box is asked: it is not among them, not hourly, not pending, touched (a label rule, under `rule` or any
+    other, is one of the marks), or an hourly frame captured before it is not done or skipped yet."""
     index = next((i for i, f in enumerate(frames) if f.get("audit_id") == audit_id), None)
     if index is None:
         return None
     frame = frames[index]
-    if not is_hourly(frame) or frame.get("status") != "pending" or frame.get("label_rule") not in (None, rule):
+    if not is_hourly(frame) or frame.get("status") != "pending" or touched(frame):
         return None
     before = [f for f in frames[:index] if not label_checks.is_sheet(f)]
     hourly = [f for f in before if is_hourly(f)]
@@ -105,15 +133,14 @@ def plan_for(
 
 
 def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
-    """A pending hourly frame with boxes, its display in view, holding no answer and no missed mark yet (whatever was
-    stored before a person finished is theirs to decide), whose plan (of these very boxes) has nothing to ask."""
+    """A pending hourly frame nobody has worked on, with boxes and its display in view, whose plan (of these very
+    boxes) has nothing to ask."""
     boxes = frame.get("ai_boxes") or []
     return (
         is_hourly(frame)
         and frame.get("status") == "pending"
+        and not touched(frame)
         and bool(boxes)
-        and not frame.get("verdicts")
-        and not frame.get("missed")
         and frame.get("display_visible") is not False
         and keep.nothing_to_ask(plan)
         and [b.get("box_id") for b in boxes] == [b.box_id for b in plan.boxes]
@@ -121,11 +148,12 @@ def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
 
 
 def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str, now: str) -> bool:
-    """Stores the frame as labelled by the system (keep.KEPT_BY) with its plan's kept answers and marks, only if the
-    row is still pending with the verdicts_json the frame was read with; True when it did. Each kept answer is stored
-    as if a person had just picked it on that box (keep.browser_verdict, blind_labels.normalise_answers) and names
-    where a person gave it (`kept_from`). It never sets misses_checked. A frame that may not close is left alone, and
-    so is one whose row already holds an answer or a missed mark (Ruling R21: it goes to a person)."""
+    """Stores the frame as labelled by the system (keep.KEPT_BY) with its plan's kept answers and marks; True when it
+    did. Each kept answer is stored as if a person had just picked it on that box (keep.browser_verdict,
+    blind_labels.normalise_answers) and names where a person gave it (`kept_from`). It never sets misses_checked.
+    A frame that may not close, a touched one among them, is left alone (it goes to a person). The write happens only
+    if the row is still as it was read: pending, the same verdicts_json and missed_json texts, and none of MARKS on it;
+    otherwise False and nothing is changed."""
     if not _may_close(frame, plan):
         return False
     stored = frame["ai_boxes"]
@@ -142,47 +170,38 @@ def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str
         {**verdict, "kept_from": by_id[verdict["box_id"]].source}
         for verdict in blind_labels.normalise_answers(stored, sent, look_alikes)
     ]
-    verdicts_json = json.dumps(verdicts, separators=(",", ":"))
     missed = list(plan.marks)
-    was = frame.get("verdicts_json")
-    values = {
-        ":verdicts": verdicts_json,
-        ":missed": json.dumps(missed, separators=(",", ":")),
-        ":done": "done",
-        ":by": keep.KEPT_BY,
-        ":at": now,
-        ":rule": rule,
-        ":closed": True,
-        ":pending": "pending",
+    new = {
+        "verdicts_json": json.dumps(verdicts, separators=(",", ":")),
+        "missed_json": json.dumps(missed, separators=(",", ":")),
+        "status": "done",
+        "labeled_by": keep.KEPT_BY,
+        "labeled_at": now,
+        "label_rule": rule,
+        "keep_closed": True,
     }
-    if was is None:
-        unchanged = "attribute_not_exists(#verdicts)"
-    else:
-        unchanged = "#verdicts = :was"
-        values[":was"] = was
+    names = {f"#{name}": name for name in (*new, *MARKS)}
+    values: dict[str, Any] = {f":set_{name}": value for name, value in new.items()}
+    values[":pending"] = "pending"
+    conditions = ["#status = :pending"]
+    for name in _TEXTS:
+        if frame.get(name) is None:
+            conditions.append(f"attribute_not_exists(#{name})")
+        else:
+            values[f":read_{name}"] = frame[name]
+            conditions.append(f"#{name} = :read_{name}")
+    conditions += [f"attribute_not_exists(#{mark})" for mark in MARKS]  # none was there when read (not touched)
     try:
         table.update_item(
             Key={"store_id": frame["store_id"], "audit_id": frame["audit_id"]},
-            UpdateExpression=(
-                "SET #verdicts = :verdicts, #missed = :missed, #status = :done, #by = :by, #at = :at, #rule = :rule,"
-                " #closed = :closed REMOVE #checked"  # a frame the system closed never has misses_checked
-            ),
-            ConditionExpression=f"#status = :pending AND {unchanged}",
-            ExpressionAttributeNames={
-                "#verdicts": "verdicts_json",
-                "#missed": "missed_json",
-                "#status": "status",
-                "#by": "labeled_by",
-                "#at": "labeled_at",
-                "#rule": "label_rule",
-                "#closed": "keep_closed",
-                "#checked": "misses_checked",
-            },
+            UpdateExpression="SET " + ", ".join(f"#{name} = :set_{name}" for name in new),
+            ConditionExpression=" AND ".join(conditions),
+            ExpressionAttributeNames=names,
             ExpressionAttributeValues=values,
         )
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-            return False  # someone saved or changed the row since it was read: theirs stands
+            return False  # someone saved, marked or changed the row since it was read: theirs stands
         raise
     frame.update(
         status="done",
@@ -192,19 +211,19 @@ def close_frame(table, frame: dict, plan: keep.FramePlan, look_alikes, rule: str
         labeled_at=now,
         label_rule=rule,
         keep_closed=True,
-        verdicts_json=verdicts_json,
+        verdicts_json=new["verdicts_json"],
+        missed_json=new["missed_json"],
     )
-    frame.pop("misses_checked", None)
     return True
 
 
 def advance_day(
     table, frames: list[dict], catalog: set[str], look_alikes, rule: str, now: str, *, lost_on: bool
 ) -> list[str]:
-    """Walks the pending hourly frames of `frames` (day_frames) in capture order and closes each one that has boxes,
-    its display in view, no stored answer or missed mark, and nothing to ask; a closed frame counts as done and as
-    closed by the system for the next one. The walk stops at the first frame it does not close; a frame that is not pending and hourly is passed over
-    and never touched. Returns the audit ids closed, in order."""
+    """Walks the pending hourly frames of `frames` (day_frames) in capture order and closes each one that nobody has
+    worked on, with boxes, its display in view and nothing to ask; a closed frame counts as done and as closed by the
+    system for the next one. The walk stops at the first frame it does not close; a frame that is not pending and
+    hourly is passed over and never touched. Returns the audit ids closed, in order."""
     closed: list[str] = []
     for frame in frames:
         if not is_hourly(frame) or frame.get("status") != "pending":
