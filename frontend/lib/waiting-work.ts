@@ -1,5 +1,5 @@
 // The team's waiting work, gathered in one line of the Dashboard: readings to review (Category), frames to label
-// (Model) and shelf events nobody confirmed yet (Recent Shelf Activities). Each item is a link to where the work
+// (the label page) and shelf events nobody confirmed yet (Recent Shelf Activities). Each item is a link to where the work
 // is done; the three tools stay on their own pages.
 
 export interface WaitingItem {
@@ -24,7 +24,7 @@ export function waitingWork(counts: {
     items.push({ key: "readings", text: `${readings} ${plural(readings, "reading", "readings")} to review`, href: "/category" });
   }
   if (frames) {
-    items.push({ key: "frames", text: `${frames} ${plural(frames, "frame", "frames")} to label`, href: "/model" });
+    items.push({ key: "frames", text: `${frames} ${plural(frames, "frame", "frames")} to label`, href: "/label" });
   }
   if (events) {
     const shown = counts.moreEvents ? `${events}+` : String(events);

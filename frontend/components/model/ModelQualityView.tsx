@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Tag } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -38,10 +39,10 @@ import {
   type Tone,
 } from "@/lib/model-ui";
 import type { HealthMetric } from "@/lib/health-ui";
-import { labelQueueOrder, relabelQueue } from "@/lib/audit-labeling";
+import { relabelQueue } from "@/lib/audit-labeling";
 import { BADGE_COLORS, badgeLabel, reliabilityText } from "@/lib/reliability-ui";
 import { runStatus, type RunStatus } from "@/lib/model-status";
-import { AuditLabeler } from "./AuditLabeler";
+import { LabelStudio } from "@/components/label/LabelStudio";
 import { LabellerAgreement } from "./LabellerAgreement";
 import { LiveHealth } from "./LiveHealth";
 import { ModelVersions } from "./ModelVersions";
@@ -77,8 +78,6 @@ export function ModelQualityView() {
   const [flagThreshold, setFlagThreshold] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [labelling, setLabelling] = useState<string[] | null>(null);
-  // the labeller was opened on the pending queue (not on old frames to relabel): it follows new arrivals
-  const [followQueue, setFollowQueue] = useState(false);
   const [healthMetric, setHealthMetric] = useState<HealthMetric>("conf_median");
   const [reloadKey, setReloadKey] = useState(0); // bumped after a save or a skip
   const [findingOldFrames, setFindingOldFrames] = useState(false);
@@ -172,7 +171,6 @@ export function ModelQualityView() {
       .listAudits("done", days, { oldRule: true })
       .then((res) => {
         const ids = relabelQueue(res.items);
-        setFollowQueue(false); // a relabelling session keeps to its old frames
         if (ids.length > 0) setLabelling(ids);
         else setReloadKey((k) => k + 1); // relabelled meanwhile: reload, and the note goes
       })
@@ -180,8 +178,6 @@ export function ModelQualityView() {
       .finally(() => setFindingOldFrames(false));
   };
 
-  // scoring frames first, then training frames, then review frames; each group oldest first
-  const queueOrder = labelQueueOrder(pending);
   const versions = summary?.model_versions ?? [];
 
   return (
@@ -212,19 +208,14 @@ export function ModelQualityView() {
               </option>
             ))}
           </select>
-          <button
-            type="button"
+          <Link
+            href="/label"
             data-label-frames
-            disabled={pending.length === 0}
-            onClick={() => {
-              setFollowQueue(true);
-              setLabelling(queueOrder);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#EE730A] px-3 py-1.5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#EE730A] px-3 py-1.5 font-semibold text-white"
           >
             <Tag className="h-4 w-4" />
             Label frames ({pending.length} pending)
-          </button>
+          </Link>
         </div>
       </header>
 
@@ -433,12 +424,14 @@ export function ModelQualityView() {
       />
 
       {labelling && (
-        <AuditLabeler
+        <LabelStudio
           auditIds={labelling}
-          onClose={() => setLabelling(null)}
+          onClose={() => {
+            setLabelling(null);
+            setReloadKey((k) => k + 1); // the numbers follow what was saved
+          }}
           onChanged={() => setReloadKey((k) => k + 1)}
           isAdmin={hasGroup("team_admin")}
-          followQueue={followQueue}
         />
       )}
     </div>
