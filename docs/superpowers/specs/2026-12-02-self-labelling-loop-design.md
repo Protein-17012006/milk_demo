@@ -1,6 +1,6 @@
 # Vòng chậm tự chấm, không agent — thiết kế
 
-- Ngày 02/12/2026. Người yêu cầu: hoang. Trạng thái: bản 2, chờ hoang duyệt.
+- Ngày 02/12/2026. Người yêu cầu: hoang. Trạng thái: bản 2, chờ hoang duyệt, sau một lượt đọc độc lập của người sẽ xây.
 - Bản 1 (commit 984b702) còn để agent chấm một lần mỗi chu kỳ; hoang không duyệt phần đó. Bản này thay toàn bộ bản 1.
 - Nhánh `feat/self-labelling`, tách từ `feat/slide-barbecue` d19e65c. Worktree `C:\Users\huyho\milk_wt\self-label`.
 - Liên quan:
@@ -29,9 +29,11 @@ hoang chọn hướng (02/12): *"hướng 1 và 2 ổn để cho pipeline, còn 
 
 **Số đo ngày 02/12**, chỉ đọc, trên 1.216 box Slide đã có câu trả lời (1.193 lon biết vị), 22/11–02/12. Kho ảnh cho mỗi ngày dựng từ khung dạy của các ngày khác. Mã: `ops_loop_tools_20261127\queue_20261202\selflabel_spike.py`, `nolabel_spike.py`, `huyhoang\dino_spike.py`.
 
+Các số này đo trên từng box của một frame đơn, theo định nghĩa ở mục 5.3. Luật thật của vòng làm trên cả đoạn: mỗi frame kho ảnh gọi vị ở độ chắc từ 0,6, và một lon được nhận khi cả hai nguồn giữ cùng một vị trên ít nhất 80% số frame.
+
 | Câu hỏi | Kết quả |
 |---|---|
-| Luật của vòng: model và kho ảnh màu (độ chắc từ 0,8) cùng gọi một vị | gọi được 843/1.193 lon (71%), đúng 843/843 |
+| Model và kho ảnh màu (độ chắc từ 0,8) cùng gọi một vị, trên frame đơn | gọi được 843/1.193 lon (71%), đúng 843/843 |
 | Kho ảnh màu một mình, độ chắc từ 0,8 | gọi được 84%, đúng 98,1%; Hot chỉ 1/9 |
 | Model một mình | gọi được 96%, đúng 84,8% |
 | 120 lon sót agent tìm ra trên 20 khung REV nằm ở đâu trong sổ của vòng | 93 trên lon đang để chờ (đã che xám); 19 trên lon bị loại vì "ghost" (đang dạy thành nền); 5 không có trong sổ; 1 trên lon đã chấp nhận |
@@ -151,22 +153,36 @@ mỗi ngày: milk-ops đóng khung chờ quá hạn (5.8)
 ### 5.3 Lon "lạ" không được tự nhận
 
 - Thêm một điều kiện vào luật chấp nhận của máy: lon mà màu nằm xa mọi vị trong kho ảnh thì không được `accept`; nó thành `review` với lý do mới (ví dụ `far`), nên bị che xám nếu không ai quyết.
-- **"Xa" là:** độ giống trung bình của lon với 10 lon gần nhất trong kho ảnh thấp hơn ngưỡng. Ngưỡng tính từ chính kho ảnh của lượt: phân vị 5% của cùng con số ấy, tính cho từng lon trong kho so với các lon của ngày khác.
+- **Định nghĩa dùng chung cho mục này, 5.6 và 5.7** (đúng như các script đo ngày 02/12):
+  - **đặc trưng màu** của một ảnh cắt là `slide_gallery.colour`; **độ giống** là tích vô hướng của hai đặc trưng;
+  - **10 lon gần nhất** là 10 ảnh cắt trong kho có độ giống cao nhất, kể cả ảnh mang nhãn "none";
+  - **độ gần** của một ảnh cắt là trung bình độ giống với 10 ảnh đó;
+  - **ngưỡng "xa"** của một kho ảnh là phân vị 5% của độ gần, tính cho từng ảnh cắt mang nhãn vị trong kho so với các ảnh của ngày khác;
+  - một ảnh cắt là **lạ** khi độ gần của nó dưới ngưỡng;
+  - kho ảnh **gọi được** một ảnh cắt khi `slide_gallery.read` nêu một vị và phần phiếu của vị đó từ 0,8 trở lên.
+- **Trong luật chấp nhận, vốn làm theo đoạn:** một lon là lạ khi đặc trưng màu trung bình của nó trên đoạn là lạ.
 - Số đo 02/12: điều kiện này đưa số lon Barbecue bị gán nhầm từ 6/61 về 0/61, và bỏ 22 trong 843 lon vị cũ.
+- Phép đo 02/12 dùng một cách bầu gần như `read` (không có hai điều kiện số phiếu tối thiểu và số ảnh tối thiểu của `read`). Vì vậy các ngưỡng ở 5.6 được đo lại bằng đúng định nghĩa trên trước khi bật.
 - Cổng 1 chạy với luật mới như mọi lần. `coverage` tính cả lon `review`, nên không tụt vì điều kiện này.
 
 ### 5.4 Lon "ghost" được che xám
 
 - Khi viết nhãn, một lon bị `drop` vì lý do `ghost` được che xám: ở box của nó trên frame nào máy thấy nó, còn không thì ở box trung vị của nó.
+- **Phần che của lon ghost không bao giờ đè lên box của một lon có nhãn trên cùng frame.** Chỗ chồng lên nhau thì giữ nguyên ảnh, để lon có nhãn không bị xoá mất một phần.
 - `gallery_none` và `human_not_product` giữ nguyên là nền.
 - Quyết định, hàng chờ và các số của cổng 1 không đổi. Chỉ file nhãn đổi.
-- **Đo trước khi bật**, trên đề xuất đã lưu của các ngày 22/11–01/12: số lon ghost mỗi đoạn; phần vùng Slide bị che xám mỗi frame, trước và sau. Nếu sau thay đổi, frame trung vị bị che quá một phần ba vùng Slide thì dừng và báo hoang.
+- **Đo trước khi bật**, trên đề xuất đã lưu của các ngày 22/11–01/12:
+  - số lon ghost mỗi đoạn;
+  - phần vùng Slide bị che xám mỗi frame, trước và sau;
+  - số box trung vị của lon ghost chồng lên box của lon có nhãn.
+  - Nếu sau thay đổi, frame trung vị bị che quá một phần ba vùng Slide thì dừng và báo hoang.
 - Thước đo sau khi bật: box thừa trên S1 của cổng C (ngưỡng 0,3 mỗi frame đã có).
 - Chỗ hở còn lại: lon mà vòng không có trong sổ (5 trong 120) vẫn là nền.
 
 ### 5.5 Vài nhãn của người (hướng 2)
 
-- `review_cap` đổi từ 20 xuống 5. Hàng chờ ưu tiên đoạn có nhiều lon chưa quyết nhất như hiện nay; lon "lạ" của 5.3 là lon chưa quyết, nên đoạn có chúng lên đầu. Năm khung là khoảng 20–30 lon cần hỏi, 5–10 phút gán.
+- `review_cap` đổi từ 20 xuống 5. Năm khung là khoảng 20–30 lon cần hỏi, 5–10 phút gán.
+- **Thứ tự hàng chờ đổi:** đoạn có lon "lạ" (5.3) đứng trước, đoạn nhiều lon lạ hơn đứng trên; sau đó mới tới thứ tự hiện nay, theo số lon chưa quyết. Hiện nay hàng chờ chỉ xếp theo số lon chưa quyết, nên với 5 khung, lon của một sản phẩm mới có thể không bao giờ tới tay người.
 - Không ai chấm trước giờ chốt thì lon chưa quyết bị che xám và lượt đi tiếp, như hiện nay.
 - Câu trả lời của người trên khung review, khung dạy, khung so sánh được dùng đúng như hiện nay: quyết định lon, vào kho ảnh, đếm cho điều kiện 300 nhãn.
 - **Làm mới bộ đề:** người chấm khung AUD và TRN của ngày giữ riêng mới nhất thì ngày đó tự vào S2. Khung của ngày giữ riêng mới nhất được giữ trong hàng chờ cho tới khi ngày giữ riêng kế được rút (5.8).
@@ -205,9 +221,12 @@ Mục đích: đo bản mới trên một ngày nó chưa từng thấy, không 
 - Sau 3 ngày, milk-ops tính bốn con số của 5.6 cho bản live và bản mới trên các frame đã gom của những ngày đó, với cùng bốn luật.
   - Đạt: trang Model cho phép Put live. team_admin bấm; milk-ops thực hiện như hiện nay.
   - Không đạt: bản đó bị dừng, dòng "Stopped" ghi số.
-- Trước khi có kết quả đạt, yêu cầu Put live cho bản đó không được thực hiện.
-- **Nếu có người chấm khung trong thời gian đó,** kết luận theo câu trả lời của người vẫn được tính như hiện nay, và kết luận `worse` chặn Put live dù các chỉ số không cần nhãn đạt.
-- Không deploy backend. Cách làm để website mở nút Put live đúng lúc (tiêu chí vòng viết vào `release.json`, và việc milk-ops từ chối yêu cầu đến sớm) do người làm chọn trong khuôn khổ đó.
+- **Cách mở nút Put live mà không deploy backend:**
+  - bản được đăng ký với tiêu chí mặc định như hiện nay, nên trong 3 ngày đầu trang Model ghi nó đang chờ đủ ngày và đủ khung đã chấm;
+  - khi phép so không cần nhãn đạt, milk-ops ghi lại tiêu chí trên dòng của bản đó thành toàn số 0. Backend khi ấy cho trạng thái `no_difference`, và nút Put live mở;
+  - dòng đó giữ tiêu chí ban đầu và bốn con số của phép so, để về sau biết bản lên live nhờ đâu.
+- **Nếu có người chấm khung trong thời gian đó,** kết luận theo câu trả lời của người vẫn được tính như hiện nay: đủ khung thì có kết luận sớm, và kết luận `worse` chặn Put live dù các chỉ số không cần nhãn đạt.
+- **Bản đạt mà chưa ai bấm Put live** thì vòng chờ: không lượt train mới nào bắt đầu khi còn một bản đang chờ quyết định (luật hiện có). Vòng không tự đưa bản nào lên live và không tự bỏ bản nào đã đạt.
 - Bản do người tạo bằng tay (không qua vòng) giữ tiêu chí mặc định như hiện nay.
 
 ### 5.8 Đóng khung chờ quá hạn
@@ -216,18 +235,18 @@ Mục đích: đo bản mới trên một ngày nó chưa từng thấy, không 
 - **Khung AUD và TRN**, khi đủ cả bốn điều:
   1. frame của khung được chụp hơn 3 ngày trước (ngày theo giờ Việt Nam);
   2. ngày đó không phải ngày giữ riêng mới nhất;
-  3. khung không thuộc khoảng thời gian của một bản đang chạy song song hay đang chờ quyết định;
+  3. khung không thuộc khoảng thời gian của một bản đang chạy song song mà phép so ở 5.7 chưa có kết quả;
   4. chưa ai đụng tới khung: câu trả lời vẫn rỗng như lúc khung sinh ra, và không có dấu nào của người hay agent.
 - Khung của một ngày giữ riêng cũ (không còn là ngày mới nhất) theo đúng bốn điều trên, nên được đóng khi ngày giữ riêng kế được rút.
 - **Khung REV**, khi đủ cả hai điều:
   1. đã quá 3 ngày kể từ giờ chốt của lượt đã đẩy nó;
   2. chưa ai đụng tới khung: câu trả lời vẫn chỉ là các chữ "Right" máy điền sẵn.
-- Khung CMP không bao giờ bị đóng.
+- **Khung CMP** theo điều 1, 3 và 4 của khung AUD và TRN: chỉ đóng sau khi phép so của bản đó đã có kết quả.
 - Khung bị đóng ghi thêm ai đóng (`milk-ops`), lúc nào và lý do.
 - Lệnh ghi có điều kiện: trạng thái vẫn là chờ và câu trả lời không đổi từ lúc đọc.
 - Lần chạy đầu sẽ đóng số khung tồn. Trước lần đó phải có một bản chạy thử liệt kê các khung, và hoang OK.
 - Tắt được bằng một dòng cấu hình.
-- Kết quả: hàng chờ dừng ở khoảng 130 khung (ba ngày gần nhất và ngày giữ riêng mới nhất).
+- Kết quả: hàng chờ dừng ở khoảng 130 khung (ba ngày gần nhất và ngày giữ riêng mới nhất). Trong mấy ngày một bản chạy song song chưa có kết quả, hàng chờ cao hơn, thêm khoảng 40 khung mỗi ngày, rồi về lại mức đó.
 
 ### 5.9 Agent ở giai đoạn đầu
 
@@ -259,10 +278,15 @@ Mục đích: đo bản mới trên một ngày nó chưa từng thấy, không 
 - Bộ đề cố định là S1 cộng các ngày giữ riêng đã chấm, không gồm 259 lon trên khung AUD của ngày thường.
 - Điều kiện "lon lạ" tính bằng màu, ngưỡng ở phân vị 5% của kho ảnh; không dùng DINOv2.
 - Chỉ che xám kiểu loại `ghost`; ngưỡng dừng khi đo che xám là một phần ba vùng Slide ở frame trung vị.
-- `review_cap` 5.
+- Phần che của lon ghost không đè lên box của lon có nhãn.
+- `review_cap` 5; đoạn có lon lạ đứng đầu hàng chờ review.
 - Kiểm không cần nhãn: bốn con số, bốn luật; ngưỡng khởi đầu 100 box, 70%, 10%, 2 điểm; đo lại trên 22/11–03/12 trước khi bật.
-- Bản chạy song song: so không cần nhãn sau 3 ngày bằng cùng các luật; kết luận `worse` từ câu trả lời của người vẫn chặn.
-- Đóng khung chờ: 3 ngày; ngày giữ riêng mới nhất được giữ; khung REV tính từ giờ chốt; khung CMP không đóng; milk-ops làm, không sửa backend.
+- Bản chạy song song:
+  - so không cần nhãn sau 3 ngày bằng cùng các luật;
+  - nút Put live mở bằng cách milk-ops ghi lại tiêu chí của bản đó sau khi đạt;
+  - kết luận `worse` từ câu trả lời của người vẫn chặn;
+  - bản đạt mà chưa ai bấm thì vòng chờ, không tự lên live và không tự bỏ.
+- Đóng khung chờ: 3 ngày; ngày giữ riêng mới nhất được giữ; khung REV tính từ giờ chốt; khung của một bản chạy song song được giữ tới khi phép so có kết quả; milk-ops làm, không sửa backend.
 - Kho ảnh màu không nhận nhãn máy.
 - Cài sau khi lượt 5 vị kết thúc hẳn.
 - Không đưa script chấm của agent vào repo.
@@ -271,7 +295,7 @@ Mục đích: đo bản mới trên một ngày nó chưa từng thấy, không 
 
 - Tên lý do mới của lon "lạ"; chỗ tính và lưu ngưỡng của nó trong kho ảnh.
 - Bước 5.6 đứng ở đâu trong chặng 2 (gộp vào bước cổng hay tách riêng), cỡ mẫu frame, mã thoát nào cho ra dòng "Stopped".
-- Cách milk-ops lấy frame và tính các con số cho 5.7; cách mở và chặn Put live mà không deploy backend.
+- Cách milk-ops lấy frame và tính các con số cho 5.7; tên các trường giữ tiêu chí ban đầu và kết quả phép so trên dòng của bản.
 - Tên các trường ghi khi đóng khung; giờ chạy việc đóng khung; cách nhận ra một khung "chưa ai đụng tới" từ các trường đang có.
 - Câu chữ của các dòng "Stopped".
 - Cách viết test: pytest; moto cho AWS.
