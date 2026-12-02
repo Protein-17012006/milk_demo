@@ -7,6 +7,9 @@ starts a process but the start_child test."""
 
 from __future__ import annotations
 
+import argparse
+import dataclasses
+import importlib
 import json
 import logging
 import sys
@@ -33,6 +36,7 @@ from ops.runner import (
     captures_reader_for,
     start_child,
 )
+from training.store_view.label_free import LabelFreeSettings, settings_of
 
 DEFAULT = release.DEFAULT_CRITERIA["detector"]
 PASSED = {
@@ -171,6 +175,37 @@ def test_a_due_candidate_is_compared_then_its_criteria_are_rewritten(world, flag
     assert row["status"] == "parallel"
     w.runner.tick()
     assert len(flagged_candidate.calls) == 1
+
+
+def test_the_comparisons_command_line_is_read_by_the_childs_own_parser(world, flagged_candidate, monkeypatch):
+    """The seam between the runner and label_free_run: a flag or a settings key one side does not know fails here."""
+    w = world
+    every = {**dataclasses.asdict(LabelFreeSettings()), "frames": 7, "min_read_boxes": 50, "max_read_drop": 0.35}
+    w.layout.settings_file.write_text(json.dumps({"label_free": every}), encoding="utf-8")
+    w.runner.tick()
+    (argv,) = flagged_candidate.calls
+    at = argv.index("-m")
+    module, rest = argv[at + 1], argv[at + 2 :]
+
+    class Parsed(Exception):
+        pass
+
+    parse = argparse.ArgumentParser.parse_args
+
+    def parsed(self, args=None, namespace=None):
+        raise Parsed(parse(self, args, namespace))  # an unknown or missing flag exits in parse() first
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parsed)
+    with pytest.raises(Parsed) as caught:
+        importlib.import_module(module).main(rest)
+    args = caught.value.args[0]
+    assert (args.command, args.candidate, args.days, args.group) == ("parallel", "v2", 3, "slide")
+    assert args.started_at == _plain(version_row(w, "v2"))["parallel_started_at"]
+    assert args.out == w.layout.training / "label_free" / "v2.json" and args.frames == w.layout.frames
+    assert args.gallery == w.layout.runs / RUN / "gallery.npz" and args.config == w.layout.camera_config
+    assert args.captures == w.layout.training / "label_free" / "v2.captures.json"
+    got = settings_of(json.loads(args.settings))  # as the child's main reads it: an unknown key is a ValueError
+    assert got == LabelFreeSettings(**every) and got.max_read_drop == 0.35
 
 
 def test_put_live_opens_once_the_comparison_passed(world, flagged_candidate):
