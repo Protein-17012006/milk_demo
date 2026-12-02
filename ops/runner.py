@@ -41,8 +41,16 @@ from ops.close_frames import close_due, close_settings
 from ops.close_frames import plan as frames_to_close
 from ops.cycle_result import TRAINING_FIELDS, stopped_row
 from ops.cycle_state import Layout, RunState, list_runs, load_settings, read_run, write_run
-from ops.decide import LABEL_FREE_COUNTS, cycle_steps, labels_after, next_steps, night_rate, parallel_days
-from ops.decide import _needs_label_free as needs_label_free
+from ops.decide import (
+    LABEL_FREE_COUNTS,
+    cycle_steps,
+    labels_after,
+    needs_label_free,
+    next_steps,
+    night_rate,
+    parallel_days,
+    usable_result,
+)
 from training.store_view.clean_labels import group_classes, look_alikes_of
 from training.store_view.holdout_days import draw_day, read_days, read_entries
 from training.store_view.label_free import harvested_until, settings_of
@@ -236,14 +244,14 @@ class Runner:
         return self._layout.training / LABEL_FREE_DIR / f"{version}.json"
 
     def _read_result(self, version: str) -> dict | None:
-        """The comparison's result file of `version`; None when it is not there, not readable, or another version's."""
+        """The comparison's result file of `version` when it is usable (ops.decide.usable_result); None when it is not
+        there, not readable, or not usable. The one reading of the file: the facts for next_steps, whether a result is
+        already there, and whether an ended child left one all take it."""
         try:
             result = json.loads(self._result_path(version).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if not isinstance(result, dict) or result.get("version") not in (None, version):
-            return None
-        return result
+        return result if usable_result(result, version) else None
 
     def _label_free_facts(self, row: dict | None) -> tuple[dict | None, str | None]:
         """What next_steps needs about the comparison of the running candidate: its result file and the last day the
@@ -817,7 +825,7 @@ class Runner:
         call does not apply (next_steps asks for it again until the row has `label_free`). This is the one write that
         opens put-live, so it checks its own input: nothing is written (False) unless `passed` is True and the result
         is this version's (a result without a `version` key is taken as this version's, as next_steps takes it)."""
-        if result.get("passed") is not True or ("version" in result and result["version"] != version):
+        if not (usable_result(result, version) and result["passed"] is True):
             log.warning("label-free pass of %s not written: the result is not a pass of this version", version)
             return False
         row = _plain(self.table.get_item(Key=self._key(version)).get("Item") or {})

@@ -181,9 +181,20 @@ def _unmeasured(row: dict | None) -> bool:
     return bool(row.get("label_free_check")) and "label_free" not in row
 
 
-def _needs_label_free(row: dict | None) -> bool:
+def needs_label_free(row: dict | None) -> bool:
     """An unmeasured release that is in parallel now, so the comparison can be asked for."""
     return _unmeasured(row) and (row or {}).get("status") == "parallel"
+
+
+def usable_result(result: dict | None, version: str) -> bool:
+    """Whether the comparison's result file, as read, is a result for `version`: a dict whose `passed` is a bool and
+    whose `version` is absent or equal to `version`. Anything else is no result, for next_steps and for the runner
+    alike: it neither stops nor passes the candidate, and the comparison is asked for again when it is due."""
+    return (
+        isinstance(result, dict)
+        and isinstance(result.get("passed"), bool)
+        and ("version" not in result or result["version"] == version)
+    )
 
 
 def next_steps(
@@ -233,14 +244,14 @@ def next_steps(
             return [*steps, ("stop", candidate, why_stop)]
         if not _runs_what_is_named(worker_started, pointer):
             return [*steps, ("restart_worker",)]
-        if _needs_label_free(row):
-            if label_free and label_free.get("version") not in (None, candidate):
-                label_free = None  # the file of another release is no result for this one
-            if label_free and label_free.get("passed"):
-                steps.append(("label_free_pass", candidate, label_free))
-            elif label_free:
-                failures = "; ".join(label_free.get("failures") or [])
-                return [*steps, ("stop", candidate, f"label-free check: {failures}")]
+        if needs_label_free(row):
+            result = label_free if usable_result(label_free, candidate) else None  # e.g. another release's file
+            if result is not None and result["passed"]:
+                steps.append(("label_free_pass", candidate, result))
+            elif result is not None:
+                failures = result.get("failures") or []
+                said = "; ".join(str(f) for f in (failures if isinstance(failures, list) else [failures]))
+                return [*steps, ("stop", candidate, f"label-free check: {said}")]
             elif parallel_due(row.get("parallel_started_at"), now, harvested_until, parallel_days(row)):
                 steps.append(("label_free_compare", candidate))
         if worker_status and worker_status.get("candidate") == candidate:

@@ -352,6 +352,17 @@ def test_a_result_that_is_not_this_versions_is_overwritten(world, flagged_candid
     assert json.loads(out.read_text(encoding="utf-8"))["version"] == "v2"
 
 
+@pytest.mark.parametrize("found", [{}, {"failures": []}, {"passed": "true", "failures": []}])
+def test_a_result_file_that_is_not_usable_is_no_result_and_the_comparison_runs(world, flagged_candidate, found):
+    w = world
+    out = w.layout.training / "label_free" / "v2.json"
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps(found), encoding="utf-8")
+    assert w.runner.tick() == [("label_free_compare", "v2")]  # neither a stop nor "a result is already there"
+    assert len(flagged_candidate.calls) == 1 and version_row(w, "v2")["status"] == "parallel"
+    assert json.loads(out.read_text(encoding="utf-8")) == PASSED  # the child's result replaced it
+
+
 def test_a_result_already_there_is_not_compared_again(world, flagged_candidate):
     w = world
     out = w.layout.training / "label_free" / "v2.json"

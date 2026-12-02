@@ -17,8 +17,10 @@ from ops.decide import (
     LIVE_SHELF_CONF,
     NIGHT_FRAMES,
     NIGHT_LIMIT,
+    needs_label_free,
     next_steps,
     night_rate,
+    usable_result,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -433,3 +435,29 @@ def test_a_result_of_another_version_is_no_result():
     assert door(now, result={**PASSED, "version": "v2"}) == [("label_free_pass", "v2", {**PASSED, "version": "v2"})]
     failed_other = {"passed": False, "failures": ["x"], "version": "v1x"}
     assert door(now, result=failed_other) == []
+
+
+@pytest.mark.parametrize(
+    "result",
+    [{}, {"failures": []}, {"failures": ["x"]}, {"passed": "false", "failures": ["x"]}, {**PASSED, "version": None}],
+)
+def test_a_result_that_is_not_usable_is_no_result_and_the_comparison_is_asked_for_again(result):
+    now = at("2026-12-14T13:00")
+    assert door(now, result=result, harvested_until="2026-12-13") == [("label_free_compare", "v2")]
+    assert door(now, result=result) == []  # not due yet: neither a stop nor a pass
+
+
+def test_usable_result_is_a_bool_passed_of_this_version():
+    assert usable_result({"passed": True}, "v2") and usable_result({"passed": False, "version": "v2"}, "v2")
+    for result in (None, {}, {"failures": []}, {"passed": 1}, {"passed": "true"}, [True], "passed"):
+        assert not usable_result(result, "v2"), result
+    assert not usable_result({"passed": True, "version": "v1x"}, "v2")
+    assert not usable_result({"passed": True, "version": None}, "v2")
+
+
+def test_needs_label_free_is_a_flagged_unmeasured_release_in_parallel():
+    flagged = {"status": "parallel", "label_free_check": True}
+    assert needs_label_free(flagged)
+    assert not needs_label_free({**flagged, "label_free": {"passed": True}})
+    assert not needs_label_free({**flagged, "status": "candidate"}) and not needs_label_free(None)
+    assert not needs_label_free({"status": "parallel"})
