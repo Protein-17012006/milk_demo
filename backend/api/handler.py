@@ -1813,15 +1813,16 @@ def _log_bad_day(store_id: str, camera_id: str, day: str, exc: Exception) -> Non
 
 
 def _keep_plan(ddb, audit: dict[str, Any], masters: list[dict[str, Any]], lost_on: bool):
-    """(the keep plan of a pending hourly frame, its day's frames as read): keep_store.plan_for on the frame's camera-day.
-    (None, []) when it gets no plan: then every box is asked, as with keeping off; so also when a row of that day
-    cannot be read (logged)."""
+    """(the keep plan of a pending hourly frame, its day's frames as read): keep_store.plan_for on the frame's camera-day,
+    with the catalogue, the look-alikes and the rule a save uses. (None, []) when it gets no plan: then every box is
+    asked, as with keeping off; so also when a row of that day cannot be read (logged)."""
     if not keep_store.is_hourly(audit) or audit.get("status") != "pending":
         return None, []  # plan_for gives none: nothing to read
     store_id, camera_id, day = _day_of(audit)
     try:
         frames = keep_store.day_frames(ddb.Table(AUDITS_TABLE), store_id, camera_id, day)
-        plan = keep_store.plan_for(frames, audit["audit_id"], set(_choices_of(masters)), LABEL_RULE, lost_on=lost_on)
+        catalog, look = set(_choices_of(masters)), _look_alikes(masters)
+        plan = keep_store.plan_for(frames, audit["audit_id"], catalog, LABEL_RULE, lost_on=lost_on, look_alikes=look)
     except _BAD_ROW as exc:
         _log_bad_day(store_id, camera_id, day, exc)
         return None, []

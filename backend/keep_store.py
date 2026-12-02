@@ -109,11 +109,14 @@ def day_frames(table, store_id: str, camera_id: str, day: str) -> list[dict]:
 
 
 def plan_for(
-    frames: list[dict], audit_id: str, catalog: set[str], rule: str, *, lost_on: bool
+    frames: list[dict], audit_id: str, catalog: set[str], rule: str, *, lost_on: bool, look_alikes=None
 ) -> keep.FramePlan | None:
     """The keep plan of one frame of `frames` (day_frames: one camera, one day, in order), or None when it gets none
     and every box is asked: it is not among them, not hourly, not pending, touched (a label rule, under `rule` or any
-    other, is one of the marks), or an hourly frame captured before it is not done or skipped yet."""
+    other, is one of the marks), or an hourly frame captured before it is not done or skipped yet. `look_alikes`
+    (blind_labels.LookAlikes; None hides no name): a Right given seeing a hidden name is neither kept nor a lost spot
+    (Ruling R24)."""
+    hidden = None if look_alikes is None else look_alikes.hidden
     index = next((i for i, f in enumerate(frames) if f.get("audit_id") == audit_id), None)
     if index is None:
         return None
@@ -124,14 +127,14 @@ def plan_for(
     hourly = [f for f in before if is_hourly(f)]
     if not all(resolved(f) for f in hourly):
         return None
-    earlier = [unit for f in before if f.get("status") == "done" for unit in keep.units_of(f)]
+    earlier = [unit for f in before if f.get("status") == "done" for unit in keep.units_of(f, hidden)]
     previous = next((f for f in reversed(hourly) if f.get("status") == "done"), None)
     run = 0
     for f in reversed(hourly):  # the frames the system closed directly before this one; any other ends the run
         if f.get("keep_closed") is not True:
             break
         run += 1
-    return keep.plan_frame(frame, earlier, previous, catalog, lost_on=lost_on, run_before=run)
+    return keep.plan_frame(frame, earlier, previous, catalog, lost_on=lost_on, run_before=run, hidden=hidden)
 
 
 def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
@@ -229,7 +232,7 @@ def advance_day(
     for frame in frames:
         if not is_hourly(frame) or frame.get("status") != "pending":
             continue
-        plan = plan_for(frames, frame["audit_id"], catalog, rule, lost_on=lost_on)
+        plan = plan_for(frames, frame["audit_id"], catalog, rule, lost_on=lost_on, look_alikes=look_alikes)
         if plan is None or not close_frame(table, frame, plan, look_alikes, rule, now):
             break
         closed.append(frame["audit_id"])
@@ -376,7 +379,8 @@ def save_fields(plan: keep.FramePlan, given: dict[int, str], lost: list[dict], c
     """The records a save under the plan writes beside the answers, as JSON text: checks_json when the plan has a check
     ({"box_id", "earlier", "kept_from", "first", "same", "final"}: `first` the body's first answer when its check names
     that box, else the answer given; `final` the answer stored, `given[box id]`), lost_json when it has lost spots
-    ({"lost_id", "box", "answer", "result"} and "other": the product chosen). `lost` covers the plan."""
+    ({"lost_id", "box", "answer", "kept_from": where a person gave that answer, "result"} and "other": the product
+    chosen). Stored only: the browser never reads either. `lost` covers the plan."""
     fields = {}
     if plan.check is not None:
         box = next(b for b in plan.boxes if b.box_id == plan.check)
@@ -389,7 +393,8 @@ def save_fields(plan: keep.FramePlan, given: dict[int, str], lost: list[dict], c
         records = []
         for spot in plan.lost:
             item = results[spot.lost_id]
-            record = {"lost_id": spot.lost_id, "box": list(spot.box), "answer": spot.answer, "result": item["result"]}
+            record = {"lost_id": spot.lost_id, "box": list(spot.box), "answer": spot.answer, "kept_from": spot.source}
+            record["result"] = item["result"]
             records.append({**record, "other": item["answer"]} if item["result"] == "other" else record)
         fields["lost_json"] = _text(records)
     return fields

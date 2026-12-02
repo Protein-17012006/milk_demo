@@ -638,7 +638,9 @@ def test_the_marks_and_the_records_a_save_stores_under_a_plan():
         marks = keep_store.saved_marks(plan, [GROUP_MARK, moved], lost)
         assert marks == [{**GROUP_MARK, "kept_from": "AUD-CAM-S01-A-20261202-23#1"}, moved, *extra]
         fields = keep_store.save_fields(plan, given, lost, {"box_id": 2, "first": "hot160"})
-        entry = {"lost_id": f"{SRC}#5", "box": [500, 100, 40, 60], "answer": "cheese145", "result": result}
+        # the earlier answer and its source (the answer was itself kept, from OLDER) are on record
+        entry = {"lost_id": f"{SRC}#5", "box": [500, 100, 40, 60], "answer": "cheese145", "kept_from": f"{OLDER}#5"}
+        entry["result"] = result
         assert json.loads(fields["lost_json"]) == [{**entry, **({"other": "hot160"} if chosen else {})}]
         assert json.loads(fields["checks_json"]) == [
             {
@@ -655,6 +657,23 @@ def test_the_marks_and_the_records_a_save_stores_under_a_plan():
     assert (check["first"], check["same"], check["final"]) == ("cheese145", False, "cheese145")
     # a plan without a check or lost spots stores neither record
     assert keep_store.save_fields(keep.FramePlan(plan.boxes[:1]), {}, [], None) == {}
+
+
+def test_a_right_given_with_the_name_shown_on_a_look_alike_box_gives_nothing_to_keep(table):  # R24
+    # box 1: a Right given seeing the name "hot160" (a look-alike): a mask, nothing about the flavour; box 2: a Right
+    # picked blind
+    shown = [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "correct", "blind": True}]
+    person = _done(table, _id("TRN", "06:20"), "06:20", TWO, shown)
+    later = put(table, _id("AUD", "06:40"), "06:40")
+    frames = _frames(table)
+    plan = keep_store.plan_for(frames, later, CAT, RULE, lost_on=True, look_alikes=SLIDE)
+    assert [(b.state, b.reason, b.source) for b in plan.boxes] == [("ask", "new", None), ("kept", None, f"{person}#2")]
+    # with no name hidden (blind flavours off) both are kept, as before
+    plan = keep_store.plan_for(frames, later, CAT, RULE, lost_on=True, look_alikes=NONE)
+    assert [b.state for b in plan.boxes] == ["kept", "kept"]
+    # the walk reads the rules it is given: with them the frame waits for a person, without them it closes
+    assert _walk(table, SLIDE) == [] and row(table, later)["status"] == "pending"
+    assert _walk(table, NONE) == [later]
 
 
 def test_the_next_frame_is_the_first_pending_hourly_one_after(table):

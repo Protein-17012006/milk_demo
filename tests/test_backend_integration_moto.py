@@ -5377,8 +5377,8 @@ def test_a_lost_spot_answered_still_becomes_a_mark_with_the_old_product(monkeypa
     row = _audits()[frame]
     mark = {"sku_id": "TMP-MLK-TH-01", "x": 220, "y": 130, "kept_from": spot}  # the centre of the old box
     assert json.loads(row["missed_json"]) == [mark]
-    assert json.loads(row["lost_json"]) == [
-        {"lost_id": spot, "box": [200, 100, 40, 60], "answer": "TMP-MLK-TH-01", "result": "still"}
+    assert json.loads(row["lost_json"]) == [  # the earlier answer and where a person gave it, on record
+        {"lost_id": spot, "box": [200, 100, 40, 60], "answer": "TMP-MLK-TH-01", "kept_from": spot, "result": "still"}
     ]
     assert "checks_json" not in row
     # from there it is a kept mark: the next frame has nothing new and closes with it
@@ -5548,7 +5548,7 @@ def test_a_coverage_mismatch_is_409_and_a_content_error_is_400(monkeypatch: pyte
     row = _audits()[frame]
     assert json.loads(row["missed_json"]) == []  # gone: nothing stored for that can
     assert json.loads(row["lost_json"]) == [
-        {"lost_id": spot, "box": [200, 100, 40, 60], "answer": TH, "result": "gone"}
+        {"lost_id": spot, "box": [200, 100, 40, 60], "answer": TH, "kept_from": spot, "result": "gone"}
     ]
 
 
@@ -5594,9 +5594,30 @@ def test_a_lost_spot_answered_other_stores_the_chosen_product_without_a_source(m
     assert status == 200
     row = _audits()[frame]
     assert json.loads(row["missed_json"]) == [{"sku_id": "TMP-MLK-TH-02", "x": 220, "y": 130}]
-    assert json.loads(row["lost_json"]) == [
-        {"lost_id": spot, "box": [200, 100, 40, 60], "answer": TH, "result": "other", "other": "TMP-MLK-TH-02"}
-    ]
+    record = {"lost_id": spot, "box": [200, 100, 40, 60], "answer": TH, "kept_from": spot}
+    assert json.loads(row["lost_json"]) == [{**record, "result": "other", "other": "TMP-MLK-TH-02"}]
+
+
+@mock_aws
+def test_a_right_given_with_the_name_shown_on_a_look_alike_box_is_asked_again(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    # box 1: "Slide Hot & Spicy" called Right while its name was shown (the old audit route, or a machine): a mask,
+    # nothing about the flavour (Ruling R24); box 2: the same can picked blind; box 3: a TH pack, whose name is shown
+    shown = [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "correct", "blind": True}, *_rights(3)]
+    shelf = [_box(1, SPOTS[0]), _box(2, SPOTS[1], KEEP_B), _th(3, 2)]
+    _labelled(_hourly("TRN", "06:20"), "06:20", shelf, shown)
+    frame = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf)
+    view = _call(api, "GET", f"/v1/label/frames/{frame}")[1]
+    boxes = view["studio"]["boxes"]
+    assert boxes == [{"box_id": 1, "state": "ask", "reason": "new"}, _kept(2, "hot160"), _kept(3)]
+    served = next(b for b in view["ai_boxes"] if b["box_id"] == 1)
+    entries = [{k: v for k, v in served.items() if k != "look_alikes"}, boxes[0]]
+    entries += [v for v in view["verdicts"] if v["box_id"] == 1] + view["studio"]["marks"] + view["studio"]["lost"]
+    assert "hot160" not in json.dumps(entries)
+    # nor is the frame closed by the walk: it waits for a person to name that can
+    assert _call(api, "GET", "/v1/model/audits", query={"days": "0"})[0] == 200
+    assert _audits()[frame]["status"] == "pending"
 
 
 @mock_aws

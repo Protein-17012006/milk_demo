@@ -15,7 +15,7 @@ import base64
 import binascii
 import hashlib
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 NOT_OURS = "not_ours"
@@ -141,15 +141,30 @@ class Unit:
     time: str
 
 
-def units_of(frame: dict) -> list[Unit]:
-    """One Unit per stored box of `frame` whose stored verdict gives an answer (the caller picks the frames)."""
+def _right_seeing_the_name(box: dict, verdict: dict, hidden: Callable[[str | None], bool] | None) -> bool:
+    """A Right given while the name was shown on a box whose name the look-alike rules hide (`hidden`; none when it is
+    None): it says only that the can is what the model said, seen with that name, not which flavour it is, so it is a
+    mask and not an answer to keep (Ruling R24; as training/store_view/clean_labels.answer_kind and
+    blind_labels.serve_verdicts read it). A blind Right, any other verdict, or a box whose name is shown is not one."""
+    return (
+        hidden is not None
+        and verdict.get("verdict") == "correct"
+        and not verdict.get("blind")
+        and not box.get("needs_flavour")
+        and hidden(box.get("sku_id"))
+    )
+
+
+def units_of(frame: dict, hidden: Callable[[str | None], bool] | None = None) -> list[Unit]:
+    """One Unit per stored box of `frame` whose stored verdict gives an answer (the caller picks the frames). With
+    `hidden` (the look-alike rules: whether a name is shown hidden), a Right given seeing a hidden name gives none."""
     audit_id = frame.get("audit_id")
     time = (frame.get("capture_timestamp") or "")[11:16]
     verdicts = {v.get("box_id"): v for v in frame.get("verdicts") or []}
     units = []
     for box in frame.get("ai_boxes") or []:
         verdict = verdicts.get(box.get("box_id"))
-        if verdict is None:
+        if verdict is None or _right_seeing_the_name(box, verdict, hidden):
             continue
         answer = answer_of(box, verdict)
         if answer is None:
@@ -219,8 +234,11 @@ def _contains(box: Sequence[float], x: float, y: float) -> bool:
     return bx <= x <= bx + bw and by <= y <= by + bh
 
 
-def lost_spots(frame: dict, previous: dict | None) -> list[LostSpot]:
-    """One LostSpot per product box of `previous` that `frame` has no box at the same place or over the centre of."""
+def lost_spots(
+    frame: dict, previous: dict | None, hidden: Callable[[str | None], bool] | None = None
+) -> list[LostSpot]:
+    """One LostSpot per product box of `previous` that `frame` has no box at the same place or over the centre of. With
+    `hidden` (as units_of), a box whose answer is a Right given seeing a hidden name is none."""
     if previous is None:
         return []
     here = [b["box"] for b in frame.get("ai_boxes") or []]
@@ -229,7 +247,7 @@ def lost_spots(frame: dict, previous: dict | None) -> list[LostSpot]:
     spots = []
     for box in previous.get("ai_boxes") or []:
         verdict = verdicts.get(box.get("box_id"))
-        if verdict is None:
+        if verdict is None or _right_seeing_the_name(box, verdict, hidden):
             continue
         answer = answer_of(box, verdict)
         if answer is None or not is_product(answer):
@@ -271,11 +289,13 @@ def plan_frame(
     *,
     lost_on: bool = True,
     run_before: int = 0,
+    hidden: Callable[[str | None], bool] | None = None,
 ) -> FramePlan:
     """The plan for a whole frame; `previous` is the newest done hourly frame of the day before it (or None) and
-    `run_before` the number of frames closed by the system directly before this one."""
+    `run_before` the number of frames closed by the system directly before this one. `hidden` (the look-alike rules)
+    goes to lost_spots; `earlier` is expected to be read with the same rules (units_of)."""
     boxes = plan_boxes(frame, earlier, catalog)
-    lost = [s for s in lost_spots(frame, previous) if s.answer in catalog] if lost_on else []
+    lost = [s for s in lost_spots(frame, previous, hidden) if s.answer in catalog] if lost_on else []
     marks = [m for m in kept_marks(frame, previous) if m.get("sku_id") is None or m["sku_id"] in catalog]
     audit_id = frame["audit_id"]
 

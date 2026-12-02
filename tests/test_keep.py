@@ -409,3 +409,45 @@ def test_plan_frame_changes_none_of_its_arguments():
     before = copy.deepcopy((prev, frame, earlier, CAT))
     keep.plan_frame(frame, earlier, prev, CAT, run_before=4)
     assert (prev, frame, earlier, CAT) == before
+
+
+# --- Ruling R24: a Right given while the name was shown is not an answer about the flavour ---
+
+
+def _hidden(label):  # the look-alike rules: these names are shown hidden
+    return label in CAT
+
+
+def test_a_right_given_with_the_name_shown_on_a_look_alike_box_is_no_unit():
+    boxes = [_box(1, (100, 100, 40, 60)), _box(2, (300, 100, 40, 60), sku="TMP-MLK-TH-00")]  # hot160 hidden, TH not
+
+    def units(verdicts, *hidden):
+        frame = _frame("TRN-C-20261203-06", "06:20", boxes, verdicts)
+        return [(u.source, u.answer) for u in keep.units_of(frame, *hidden)]
+
+    shown = {"box_id": 1, "verdict": "correct"}  # the person (or a machine) saw "hot160" and said Right: a mask
+    one = "TRN-C-20261203-06#1"
+    assert units([shown], _hidden) == []
+    assert units([{**shown, "blind": True}], _hidden) == [(one, "hot160")]  # picked without seeing the name
+    assert units([{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145"}], _hidden) == [
+        (one, "original145")
+    ]
+    assert units([{"box_id": 1, "verdict": "not_product"}], _hidden) == [(one, keep.NOT_OURS)]
+    assert units([{"box_id": 1, "verdict": "out_of_scope"}], _hidden) == [(one, keep.CANT_TELL)]
+    assert units([{"box_id": 2, "verdict": "correct"}], _hidden) == [("TRN-C-20261203-06#2", "TMP-MLK-TH-00")]
+    # without the rules, as before
+    assert units([shown]) == units([shown], None) == [(one, "hot160")]
+
+
+def test_a_right_given_with_the_name_shown_on_a_look_alike_box_is_not_a_lost_spot():
+    prev = _frame(
+        "TRN-C-20261203-08",
+        "08:20",
+        [_box(1, (100, 100, 40, 60)), _box(2, (300, 100, 40, 60))],
+        [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "correct", "blind": True}],
+    )
+    assert [s.lost_id for s in keep.lost_spots(_now([]), prev, _hidden)] == ["TRN-C-20261203-08#2"]
+    assert [s.lost_id for s in keep.lost_spots(_now([]), prev)] == ["TRN-C-20261203-08#1", "TRN-C-20261203-08#2"]
+    # the plan of a whole frame passes the rules on to its lost spots
+    assert [s.lost_id for s in keep.plan_frame(_now([]), [], prev, CAT, hidden=_hidden).lost] == ["TRN-C-20261203-08#2"]
+    assert len(keep.plan_frame(_now([]), [], prev, CAT).lost) == 2
