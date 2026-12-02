@@ -8,6 +8,7 @@ import {
   PieChart,
   Box,
   Gauge,
+  Tag,
   Settings,
   ArrowUpDown,
   ArrowLeftToLine,
@@ -18,7 +19,7 @@ import {
 import { useAuth, type CognitoGroup } from "@/lib/auth";
 import { NARROW_QUERY, isCollapsed, isNavActive } from "@/lib/sidebar-ui";
 
-export type NavItemId = "dashboard" | "category" | "model" | "settings";
+export type NavItemId = "dashboard" | "category" | "model" | "label" | "settings";
 
 const PRIMARY_NAV_ITEMS: {
   id: NavItemId;
@@ -31,6 +32,7 @@ const PRIMARY_NAV_ITEMS: {
   { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: PieChart },
   { id: "category", label: "Category", href: "/category", icon: Box },
   { id: "model", label: "Model", href: "/model", icon: Gauge, groups: ["team_admin", "field_team"] },
+  { id: "label", label: "Label", href: "/label", icon: Tag, groups: ["team_admin", "field_team"] },
 ];
 
 function subscribeNarrow(onChange: () => void) {
