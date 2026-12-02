@@ -762,49 +762,57 @@ def restart_worker_task() -> None:
     subprocess.run(["powershell", "-NoProfile", "-Command", command], check=True, timeout=180)
 
 
+def _captures_since(captures_table, camera_id: str, store_code: str, since: str | None, filter_expr, projection: str):
+    """The captures of this camera from the day of `since` on (capture ids are CAP-<store code>-<YYYYMMDD>-<HHMMSS>)
+    that pass `filter_expr`, with the attributes of `projection`, all pages."""
+    day = (since or "")[:10].replace("-", "")
+    low, high = f"CAP-{store_code}-{day}", f"CAP-{store_code}-~"
+    kwargs = {
+        "KeyConditionExpression": Key("camera_id").eq(camera_id) & Key("capture_id").between(low, high),
+        "FilterExpression": filter_expr,
+        "ProjectionExpression": projection,
+    }
+    resp = captures_table.query(**kwargs)
+    items = resp.get("Items", [])
+    while "LastEvaluatedKey" in resp:
+        resp = captures_table.query(ExclusiveStartKey=resp["LastEvaluatedKey"], **kwargs)
+        items.extend(resp.get("Items", []))
+    return [_plain(item) for item in items]
+
+
 def night_reader_for(captures_table, camera_id: str, store_code: str) -> NightReader:
     """Reads, from the backend's captures table, the captures of this camera taken with the display away that a
-    candidate has read since its parallel run started (capture ids are CAP-<store code>-<YYYYMMDD>-<HHMMSS>), with
-    the live release's boxes of each, which the night rule holds the candidate to."""
+    candidate has read since its parallel run started, with the live release's boxes of each, which the night rule
+    holds the candidate to."""
 
     def read(version: str, since: str | None) -> list[dict]:
-        day = (since or "")[:10].replace("-", "")
-        low, high = f"CAP-{store_code}-{day}", f"CAP-{store_code}-~"
-        kwargs = {
-            "KeyConditionExpression": Key("camera_id").eq(camera_id) & Key("capture_id").between(low, high),
-            "FilterExpression": Attr("candidate_version").eq(version) & Attr("display_visible").eq(False),
-            "ProjectionExpression": "display_visible, candidate_version, candidate_detections_json, detections_json",
-        }
-        resp = captures_table.query(**kwargs)
-        items = resp.get("Items", [])
-        while "LastEvaluatedKey" in resp:
-            resp = captures_table.query(ExclusiveStartKey=resp["LastEvaluatedKey"], **kwargs)
-            items.extend(resp.get("Items", []))
-        return [_plain(item) for item in items]
+        return _captures_since(
+            captures_table,
+            camera_id,
+            store_code,
+            since,
+            Attr("candidate_version").eq(version) & Attr("display_visible").eq(False),
+            "display_visible, candidate_version, candidate_detections_json, detections_json",
+        )
 
     return read
 
 
 def captures_reader_for(captures_table, camera_id: str, store_code: str) -> CapturesReader:
     """Reads, from the backend's captures table, every capture of this camera that a candidate has read since the day
-    its parallel run started (capture ids are CAP-<store code>-<YYYYMMDD>-<HHMMSS>), with the live release's boxes
-    and the candidate's: what the label-free comparison reads."""
+    its parallel run started, with the live release's boxes and the candidate's: what the label-free comparison
+    reads."""
 
     def read(version: str, since: str | None) -> list[dict]:
-        day = (since or "")[:10].replace("-", "")
-        low, high = f"CAP-{store_code}-{day}", f"CAP-{store_code}-~"
-        kwargs = {
-            "KeyConditionExpression": Key("camera_id").eq(camera_id) & Key("capture_id").between(low, high),
-            "FilterExpression": Attr("candidate_version").eq(version),
-            "ProjectionExpression": "capture_id, capture_timestamp, display_visible, detections_json, "
-            "candidate_version, candidate_detections_json",
-        }
-        resp = captures_table.query(**kwargs)
-        items = resp.get("Items", [])
-        while "LastEvaluatedKey" in resp:
-            resp = captures_table.query(ExclusiveStartKey=resp["LastEvaluatedKey"], **kwargs)
-            items.extend(resp.get("Items", []))
-        return [_plain(item) for item in items]
+        return _captures_since(
+            captures_table,
+            camera_id,
+            store_code,
+            since,
+            Attr("candidate_version").eq(version),
+            "capture_id, capture_timestamp, display_visible, detections_json, candidate_version, "
+            "candidate_detections_json",
+        )
 
     return read
 

@@ -22,7 +22,7 @@ from test_release import write_release
 import ops.runner as runner_module
 from milk import release
 from ops.decide import LABEL_FREE_FIRST
-from ops.runner import COMPARE_RETRY_S, _plain, captures_reader_for, run_child
+from ops.runner import COMPARE_RETRY_S, _captures_since, _plain, captures_reader_for, run_child
 
 DEFAULT = release.DEFAULT_CRITERIA["detector"]
 PASSED = {
@@ -360,3 +360,41 @@ def test_main_hands_the_runner_a_captures_reader(monkeypatch, tmp_path):
     with pytest.raises(Stop):
         runner_module.main(["--root", str(tmp_path), "--camera", CAMERA, "--store-code", "S01", "--once"])
     assert callable(made["captures_reader"]) and callable(made["night_reader"])
+
+
+def test_the_shared_captures_query_returns_every_matching_row_of_every_page(tables):
+    from boto3.dynamodb.conditions import Attr
+
+    captures = boto3.resource("dynamodb", region_name=REGION).create_table(
+        TableName="test-captures-paged",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[
+            {"AttributeName": "camera_id", "KeyType": "HASH"},
+            {"AttributeName": "capture_id", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "camera_id", "AttributeType": "S"},
+            {"AttributeName": "capture_id", "AttributeType": "S"},
+        ],
+    )
+    for n in range(10):  # rows 0-1 and 8-9 match; rows 2-7 do not, so pages of 2 include empty ones after the filter
+        version = "v2" if n < 2 or n > 7 else "v3"
+        captures.put_item(
+            Item={"camera_id": CAMERA, "capture_id": f"CAP-S01-20261209-1000{n:02d}", "candidate_version": version}
+        )
+
+    class Paged:
+        """The table, but every query is limited to 2 rows per page."""
+
+        pages = 0
+
+        def query(self, **kwargs):
+            self.pages += 1
+            return captures.query(Limit=2, **kwargs)
+
+    table = Paged()
+    got = _captures_since(
+        table, CAMERA, "S01", "2026-12-09T00:00:00+07:00", Attr("candidate_version").eq("v2"), "capture_id"
+    )
+    assert [c["capture_id"] for c in got] == [f"CAP-S01-20261209-1000{n:02d}" for n in (0, 1, 8, 9)]
+    assert table.pages >= 5
