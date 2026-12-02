@@ -277,12 +277,13 @@ def _five_kept():
 
 def test_a_frame_with_five_kept_products_asks_one_of_them_again_the_same_one_each_time():
     prev, frame = _five_kept()
+    frame["ai_boxes"].append(_box(9, (900, 100, 40, 60)))  # new: a person opens the frame anyway
     earlier = keep.units_of(prev)
     plan = keep.plan_frame(frame, earlier, prev, CAT)
     index = int(hashlib.sha256(frame["audit_id"].encode()).hexdigest(), 16) % 5
     assert plan.check == index + 1
     assert keep.plan_frame(frame, earlier, prev, CAT).check == plan.check
-    asked = [b for b in plan.boxes if b.state == "ask"]
+    asked = [b for b in plan.boxes if b.reason == "check"]
     assert len(asked) == 1 and asked[0].box_id == plan.check and asked[0].reason == "check"
     assert (asked[0].answer, asked[0].source, asked[0].time) == (
         "original145",
@@ -290,24 +291,42 @@ def test_a_frame_with_five_kept_products_asks_one_of_them_again_the_same_one_eac
         "08:20",
     )
     assert sum(b.state == "kept" for b in plan.boxes) == 4
+    assert [b.reason for b in plan.boxes if b.box_id == 9] == ["new"]
     assert not plan.held and not keep.nothing_to_ask(plan)
 
 
-def test_with_four_kept_products_there_is_no_check():
+def test_with_four_kept_products_and_a_new_box_there_is_no_check():
     prev, frame = _five_kept()
     prev["ai_boxes"] = prev["ai_boxes"][:4]
     prev["verdicts"] = prev["verdicts"][:4]
-    frame["ai_boxes"] = frame["ai_boxes"][:4]
+    frame["ai_boxes"] = frame["ai_boxes"][:4] + [_box(9, (900, 100, 40, 60))]
     plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT)
-    assert plan.check is None and all(b.state == "kept" for b in plan.boxes)
-    assert keep.nothing_to_ask(plan)
+    assert plan.check is None and not plan.held
+    assert [b.state for b in plan.boxes] == ["kept"] * 4 + ["ask"]
+
+
+def test_a_frame_with_nothing_new_has_no_check_and_can_close():
+    for count in (5, 12):
+        boxes = [_box(i, (100 + 100 * i, 100, 40, 60)) for i in range(1, count + 1)]
+        prev = _frame(
+            "TRN-C-20261203-08",
+            "08:20",
+            boxes,
+            [{"box_id": i, "verdict": "wrong_sku", "true_sku_id": "original145"} for i in range(1, count + 1)],
+        )
+        frame = _frame("AUD-C-20261203-09", "09:10", boxes, status="pending")
+        plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT, run_before=0)
+        assert plan.check is None and not plan.held
+        assert all(b.state == "kept" for b in plan.boxes)
+        assert keep.nothing_to_ask(plan)
 
 
 def test_a_kept_cant_tell_answer_is_never_the_check():
     prev, frame = _five_kept()
+    frame["ai_boxes"].append(_box(9, (900, 100, 40, 60)))
     prev["verdicts"] = [{"box_id": i, "verdict": "out_of_scope"} for i in range(1, 6)]
     plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT)
-    assert plan.check is None and keep.nothing_to_ask(plan)
+    assert plan.check is None and not plan.held
 
 
 def _one_kept():
@@ -328,6 +347,17 @@ def test_the_fifth_frame_in_a_row_that_could_close_is_held():
     assert (held.boxes[0].state, held.boxes[0].reason, held.boxes[0].answer) == ("ask", "check", "original145")
     free = keep.plan_frame(frame, earlier, prev, CAT, run_before=3)
     assert not free.held and free.check is None and free.boxes[0].state == "kept"
+
+
+def test_run_before_four_on_a_frame_with_a_new_box_is_not_held_and_the_check_follows_the_five_kept_rule():
+    prev, frame = _five_kept()
+    frame["ai_boxes"].append(_box(9, (900, 100, 40, 60)))
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT, run_before=4)
+    assert not plan.held and plan.check is not None
+    one, one_frame = _one_kept()
+    one_frame["ai_boxes"].append(_box(9, (900, 100, 40, 60)))
+    plan = keep.plan_frame(one_frame, keep.units_of(one), one, CAT, run_before=4)
+    assert not plan.held and plan.check is None
 
 
 def test_a_frame_that_asks_something_is_not_held_and_a_held_frame_without_candidates_has_no_check():

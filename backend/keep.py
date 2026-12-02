@@ -279,12 +279,15 @@ def plan_frame(
     marks = [m for m in kept_marks(frame, previous) if m.get("sku_id") is None or m["sku_id"] in catalog]
     audit_id = frame["audit_id"]
 
-    check = None
     found = [b for b in boxes if b.state == "kept" and b.answer is not None and is_product(b.answer)]
-    if len(found) >= CHECK_MIN:
-        check = _ask_again(found, audit_id)
+    needs_person = bool(lost) or any(b.state == "ask" for b in boxes)
+    check = None
     held = False
-    if not any(b.state == "ask" for b in boxes) and not lost and run_before >= HOLD_EVERY - 1:
+    if needs_person:
+        # the check rides on a frame a person opens anyway
+        if len(found) >= CHECK_MIN:
+            check = _ask_again(found, audit_id)
+    elif run_before >= HOLD_EVERY - 1:
         held = True
         if found:
             check = _ask_again(found, audit_id)
