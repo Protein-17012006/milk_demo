@@ -31,6 +31,10 @@ MIN_IMAGES = 20
 K = 10
 MIN_SHARE = 0.6
 MIN_VOTES = 3
+NAMED_SHARE = 0.8  # a read "names" a can when it is sure and holds at least this share (spec 5.3)
+FAR_PERCENTILE = 5  # the far threshold: this percentile of the nearness of the flavour crops (spec 5.3)
+MIN_FAR_CROPS = 100  # fewer flavour crops with enough crops of other days and the gallery has no far threshold
+FAR_BLOCK = 1000
 AUDITS_TABLE = "milk-backend-development-audits"
 REGION_NAME = "ap-southeast-1"
 
@@ -52,6 +56,14 @@ def colour(crop: np.ndarray) -> np.ndarray:
     return hist / max(float(np.linalg.norm(hist)), 1e-9)
 
 
+def crop_day(source: str) -> str:
+    """The ICT day (YYYY-MM-DD) of the capture id a crop was cut from; "" when the id tells no time."""
+    from training.store_view.holdout_days import capture_time
+
+    t = capture_time(source, None)
+    return t.date().isoformat() if t is not None else ""
+
+
 def mean_colour(feats: list[np.ndarray]) -> np.ndarray | None:
     """The colour of a can seen in several crops: their mean, of unit length again; None when there is no crop."""
     if not feats:
@@ -68,6 +80,7 @@ class Gallery:
     built_at: str
     none_threshold: float | None = None
     objects: np.ndarray | None = None  # the can each crop shows: one truth box cut from many frames is one can
+    far_threshold: float | None = None  # nearness below it is "far" from every known flavour; None = not known
 
     def save(self, path: Path) -> None:
         np.savez(
@@ -78,6 +91,7 @@ class Gallery:
             built_at=np.array(self.built_at),
             none_threshold=np.array(np.nan if self.none_threshold is None else self.none_threshold),
             objects=(self.objects if self.objects is not None else self.sources).astype(str),
+            far_threshold=np.array(np.nan if self.far_threshold is None else self.far_threshold),
         )
 
     @classmethod
@@ -85,7 +99,29 @@ class Gallery:
         d = np.load(path, allow_pickle=False)
         nt = float(d["none_threshold"])
         objects = d["objects"] if "objects" in d.files else None
-        return cls(d["features"], d["labels"], d["sources"], str(d["built_at"]), None if np.isnan(nt) else nt, objects)
+        ft = float(d["far_threshold"]) if "far_threshold" in d.files else float("nan")
+        return cls(
+            d["features"],
+            d["labels"],
+            d["sources"],
+            str(d["built_at"]),
+            None if np.isnan(nt) else nt,
+            objects,
+            None if np.isnan(ft) else ft,
+        )
+
+    def without_day(self, day: str) -> Gallery:
+        """The gallery without the crops cut on that ICT day (YYYY-MM-DD); the far threshold stays as it was."""
+        keep = np.array([crop_day(s) != day for s in self.sources.tolist()], dtype=bool)
+        return Gallery(
+            self.features[keep],
+            self.labels[keep],
+            self.sources[keep],
+            self.built_at,
+            self.none_threshold,
+            None if self.objects is None else self.objects[keep],
+            self.far_threshold,
+        )
 
     def counts(self) -> dict[str, int]:
         """Cans per label (MIN_IMAGES counts cans, not crops); crops when the gallery does not know its cans."""
@@ -124,6 +160,53 @@ def read(gallery: Gallery, feature: np.ndarray, k: int = K) -> GalleryVote:
         and float(sims[first]) >= gallery.none_threshold
     )
     return GalleryVote(top if sure else None, share, count[top], bool(none_hit))
+
+
+def nearness(gallery: Gallery, feature: np.ndarray, k: int = K) -> float:
+    """The mean similarity with the k nearest crops, "none" crops included (all of them when there are fewer than k;
+    0.0 for an empty gallery)."""
+    if not len(gallery.labels):
+        return 0.0
+    sims = gallery.features @ feature
+    return float(np.sort(sims)[::-1][:k].mean())
+
+
+def _flavour_nearness(features: np.ndarray, labels: np.ndarray, sources: np.ndarray, k: int) -> np.ndarray:
+    """The nearness of each crop with a flavour label, against the crops of other days only, for the crops that have
+    at least k such crops (the crop itself and the crops of its own day never count)."""
+    out: list[np.ndarray] = []
+    flavour = np.flatnonzero(labels != "none")
+    if not len(flavour) or len(features) <= k:
+        return np.zeros(0)
+    day_codes = np.unique(np.array([crop_day(s) for s in sources.tolist()]), return_inverse=True)[1].ravel()
+    feats = features.astype(np.float32)
+    for start in range(0, len(flavour), FAR_BLOCK):
+        rows = flavour[start : start + FAR_BLOCK]
+        sims = feats[rows] @ feats.T
+        sims[day_codes[rows][:, None] == day_codes[None, :]] = -np.inf
+        top = -np.partition(-sims, k - 1, axis=1)[:, :k]
+        out.append(top[np.isfinite(top).all(axis=1)].mean(axis=1))
+    return np.concatenate(out)
+
+
+def far_threshold(features: np.ndarray, labels: np.ndarray, sources: np.ndarray, k: int = K) -> float | None:
+    """The FAR_PERCENTILE-th percentile of the nearness of every flavour crop to the crops of other days; None when
+    fewer than MIN_FAR_CROPS crops have a nearness (a gallery of one day, or too small)."""
+    values = _flavour_nearness(features, labels, sources, k)
+    return float(np.percentile(values, FAR_PERCENTILE)) if len(values) >= MIN_FAR_CROPS else None
+
+
+def is_far(gallery: Gallery, feature: np.ndarray | None) -> bool:
+    """Whether a can's colour is nearer to no known flavour than the gallery's far threshold; False when the colour or
+    the threshold is not known."""
+    if feature is None or gallery.far_threshold is None:
+        return False
+    return nearness(gallery, feature) < gallery.far_threshold
+
+
+def named(vote: GalleryVote) -> str | None:
+    """The flavour a read names: the sure flavour with at least NAMED_SHARE of the weight."""
+    return vote.sku if vote.sku is not None and vote.share >= NAMED_SHARE else None
 
 
 def trn_rows(audits: list[dict]) -> list[tuple[str, list[int], str]]:
@@ -211,13 +294,16 @@ def build(
             cache.clear()
             cache[cid] = cv2.imread(str(paths[cid]))
         add(cache[cid], box, label, cid, f"trn:{cid}@{box[0]},{box[1]}")
+    features = np.stack(feats) if feats else np.zeros((0, 144))
+    label_array, source_array = np.array(labels, dtype=str), np.array(sources, dtype=str)
     return Gallery(
-        np.stack(feats) if feats else np.zeros((0, 144)),
-        np.array(labels, dtype=str),
-        np.array(sources, dtype=str),
+        features,
+        label_array,
+        source_array,
         datetime.now().isoformat(timespec="seconds"),
         None,
         np.array(objects, dtype=str),
+        far_threshold(features, label_array, source_array),
     )
 
 
@@ -264,15 +350,22 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--rows", type=Path, required=True, help="clean labels (clean_labels --out-rows)")
     b.add_argument("--exclude-holdout", action="store_true")
     b.add_argument("--out", type=Path, required=True)
-    c = sub.add_parser("check", help="exit 5 when the gallery holds too few cans of a label")
+    c = sub.add_parser("check", help="exit 5 when the gallery holds too few cans of a label or has no far threshold")
     c.add_argument("--gallery", type=Path, required=True)
     c.add_argument("--min", type=_minimum, action="append", default=[], metavar="LABEL=N")
     args = ap.parse_args(argv)
     if args.command == "check":
-        short = short_of(Gallery.load(args.gallery).counts(), dict(args.min))
+        gallery = Gallery.load(args.gallery)
+        short = short_of(gallery.counts(), dict(args.min))
         for label, (have, need) in short.items():
             print(f"gallery has {have} {label} cans, needs {need}")
-        if short:
+        if gallery.far_threshold is None:
+            have = len(_flavour_nearness(gallery.features, gallery.labels, gallery.sources, K))
+            print(
+                f"gallery has no far threshold: {have} flavour crops with {K} crops of other days "
+                f"(needs {MIN_FAR_CROPS})"
+            )
+        if short or gallery.far_threshold is None:
             raise SystemExit(5)
         return
     if args.command == "export-trn":
@@ -287,6 +380,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     g.save(args.out)
     print(f"{len(g.labels)} crops -> {args.out}: {dict(sorted(g.counts().items()))}")
+    far = "none (too few crops of other days)" if g.far_threshold is None else f"{g.far_threshold:.4f}"
+    print(f"far threshold: {far}")
 
 
 if __name__ == "__main__":

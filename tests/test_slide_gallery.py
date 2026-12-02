@@ -8,12 +8,21 @@ import pytest
 
 from training.store_view.clean_labels import LabelRow, gallery_rows, label_rows, save_rows
 from training.store_view.slide_gallery import (
+    FAR_PERCENTILE,
+    MIN_FAR_CROPS,
     MIN_IMAGES,
+    NAMED_SHARE,
     Gallery,
+    GalleryVote,
     build,
     colour,
+    crop_day,
+    far_threshold,
+    is_far,
     main,
     mean_colour,
+    named,
+    nearness,
     read,
     short_of,
     trn_rows,
@@ -273,7 +282,7 @@ def _saved_bbq_gallery(tmp_path, cans):
     feats = near(axis(0), cans)
     objects = np.array([f"truth:K{i}#1" for i in range(cans)])
     path = tmp_path / "g.npz"
-    Gallery(feats, np.array(["bbq150"] * cans), np.array(["K"] * cans), "x", None, objects).save(path)
+    Gallery(feats, np.array(["bbq150"] * cans), np.array(["K"] * cans), "x", None, objects, 0.5).save(path)
     return path
 
 
@@ -289,3 +298,131 @@ def test_check_passes_without_a_minimum(tmp_path):
     path = _saved_bbq_gallery(tmp_path, 7)
     main(["check", "--gallery", str(path)])  # returns, no exit
     main(["check", "--gallery", str(path), "--min", "bbq150=7"])
+
+
+def cap(day, n):
+    return f"CAP-S01-{day}-120000-{n}"
+
+
+def test_crop_day_reads_the_capture_id():
+    assert crop_day("CAP-S01-20261124-120000-2") == "2026-11-24" and crop_day("S") == ""
+
+
+def test_nearness_is_the_mean_similarity_of_the_ten_nearest_crops_none_included():
+    g = gallery([(np.stack([axis(0)] * 5), "none"), (np.stack([axis(50)] * 25), "cheese145")])
+    assert nearness(g, axis(0)) == pytest.approx(0.5)  # 5 crops at 1.0, 5 at 0.0
+    assert nearness(g, axis(50)) == pytest.approx(1.0)
+
+
+def test_nearness_takes_all_crops_of_a_small_gallery_and_is_zero_for_an_empty_one():
+    small = gallery([(np.stack([axis(0)] * 2), "cheese145")])
+    assert nearness(small, axis(0)) == pytest.approx(1.0)
+    empty = Gallery(np.zeros((0, 144)), np.array([], dtype=str), np.array([], dtype=str), "x")
+    assert nearness(empty, axis(0)) == 0.0
+
+
+def test_named_needs_a_sure_read_with_at_least_80_percent():
+    assert NAMED_SHARE == 0.8
+    assert named(GalleryVote("cheese145", 0.8, 8, False)) == "cheese145"
+    assert named(GalleryVote("cheese145", 0.79, 8, False)) is None
+    assert named(GalleryVote(None, 0.95, 9, False)) is None
+
+
+def reference_threshold(feats, labels, sources):
+    """The spec's words, crop by crop."""
+    days, out = [crop_day(s) for s in sources], []
+    for i, label in enumerate(labels):
+        sims = sorted((float(feats[i] @ feats[j]) for j in range(len(feats)) if days[j] != days[i]), reverse=True)
+        if label != "none" and len(sims) >= 10:
+            out.append(np.mean(sims[:10]))
+    return float(np.percentile(out, 5))
+
+
+def test_far_threshold_is_the_5th_percentile_against_crops_of_other_days():
+    groups = [
+        (near(axis(a), 30, spread=0.3), label, day)
+        for a, label in ((0, "cheese145"), (50, "original145"), (90, "none"))
+        for day in ("20261124", "20261126")
+    ]
+    feats = np.concatenate([f for f, _, _ in groups])
+    labels = np.array([lab for f, lab, _ in groups for _ in f])
+    sources = np.array([cap(d, n) for k, (f, _, d) in enumerate(groups) for n in range(k * 100, k * 100 + len(f))])
+    assert FAR_PERCENTILE == 5
+    assert far_threshold(feats, labels, sources) == pytest.approx(reference_threshold(feats, labels, sources), abs=1e-4)
+
+
+def test_far_threshold_is_none_for_a_gallery_of_one_day():
+    assert MIN_FAR_CROPS == 100
+    one_day = np.array([cap("20261124", n) for n in range(150)])
+    assert far_threshold(near(axis(0), 150), np.array(["cheese145"] * 150), one_day) is None
+    two_days = np.array([cap("20261124", n) for n in range(30)] + [cap("20261126", n) for n in range(30)])
+    assert far_threshold(near(axis(0), 60), np.array(["cheese145"] * 60), two_days) is None
+
+
+def test_is_far_compares_the_nearness_with_the_gallerys_threshold():
+    g = gallery([(near(axis(0), 30), "cheese145")])
+    assert not is_far(g, axis(70))  # no threshold: nothing is far
+    g.far_threshold = 0.5  # near() crops sit at about 0.85 from their axis
+    assert is_far(g, axis(70)) and not is_far(g, axis(0)) and not is_far(g, None)
+
+
+def test_save_and_load_keep_the_far_threshold(tmp_path):
+    g = gallery([(near(axis(0), 3), "cheese145")])
+    g.far_threshold = 0.71
+    g.save(tmp_path / "g.npz")
+    assert Gallery.load(tmp_path / "g.npz").far_threshold == pytest.approx(0.71)
+    g.far_threshold = None
+    g.save(tmp_path / "none.npz")
+    assert Gallery.load(tmp_path / "none.npz").far_threshold is None
+    # a file saved before the field existed has no such key
+    np.savez(
+        tmp_path / "old.npz",
+        features=g.features,
+        labels=g.labels.astype(str),
+        sources=g.sources.astype(str),
+        built_at=np.array("x"),
+        none_threshold=np.array(np.nan),
+    )
+    assert Gallery.load(tmp_path / "old.npz").far_threshold is None
+
+
+def test_build_stores_its_far_threshold(tmp_path):
+    frames = tmp_path / "frames"
+    (frames / "2026-11-24").mkdir(parents=True)
+    img = RNG.integers(30, 220, size=(120, 200, 3)).astype(np.uint8)
+    for cid in ("K", "M1", "M2"):
+        cv2.imwrite(str(frames / "2026-11-24" / f"{cid}.jpg"), img)
+    rows = [{"capture_id": c, "audit_ids": []} for c in ("K", "M1", "M2")]
+    (frames / "manifest.jsonl").write_text("".join(json.dumps(r) + chr(10) for r in rows))
+    truth = {"K": [{"box": [20, 20, 30, 60], "sku": "cheese145", "kind": "face"}]}
+    segments = [{"id": "s", "kind": "day", "split": "train", "keyframe": "K", "members": ["K", "M1", "M2"]}]
+    g = build(truth, segments, frames, [], exclude_holdout=True)
+    assert g.far_threshold == far_threshold(g.features, g.labels, g.sources)
+    assert g.far_threshold is None  # three crops, none of them with ten crops of another day
+
+
+def test_without_day_leaves_out_that_days_crops():
+    feats = near(axis(0), 6)
+    sources = np.array([cap("20261124", n) for n in range(4)] + [cap("20261126", n) for n in range(2)])
+    labels = np.array(["cheese145"] * 6)
+    objects = np.array([f"o{n}" for n in range(6)])
+    g = Gallery(feats, labels, sources, "x", None, objects, 0.7)
+    out = g.without_day("2026-11-24")
+    assert out.sources.tolist() == [cap("20261126", n) for n in range(2)]
+    assert out.objects.tolist() == ["o4", "o5"] and np.allclose(out.features, feats[4:])
+    assert out.far_threshold == 0.7 and out.labels.tolist() == ["cheese145"] * 2
+    assert len(g.without_day("2026-12-01").labels) == 6  # a day with no crops leaves it whole
+
+
+def test_check_exits_5_without_a_far_threshold(tmp_path, capsys):
+    path = _saved_bbq_gallery(tmp_path, 7)
+    g = Gallery.load(path)
+    g.far_threshold = None
+    g.save(path)
+    with pytest.raises(SystemExit) as stop:
+        main(["check", "--gallery", str(path)])
+    assert stop.value.code == 5
+    assert (
+        "gallery has no far threshold: 0 flavour crops with 10 crops of other days (needs 100)"
+        in capsys.readouterr().out
+    )
