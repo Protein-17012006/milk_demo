@@ -383,6 +383,21 @@ def test_a_half_written_manifest_row_does_not_keep_the_door_steps_from_running(w
     assert w.runner.tick() and flagged_candidate.calls == []
 
 
+@pytest.mark.parametrize("last_row", ['{"capture_timestamp": null}', "[1, 2]"])
+def test_a_whole_but_odd_manifest_row_never_ends_the_turn(world, flagged_candidate, caplog, last_row):
+    w = world
+    manifest = w.layout.frames / "manifest.jsonl"
+    manifest.write_text(manifest.read_text(encoding="utf-8") + last_row + "\n", encoding="utf-8")
+    ask(w.tables.versions, "put_live", "v2")
+    with caplog.at_level(logging.WARNING, logger="ops.runner"):
+        steps = w.runner.tick()  # does not raise
+    assert [s[0] for s in steps] == ["fail"]  # the door's step ran
+    assert _plain(version_row(w, STATE))["last_result"]["message"] == LABEL_FREE_FIRST
+    assert any("harvest day not read" in r.getMessage() and "TypeError" in r.getMessage() for r in caplog.records)
+    w.runner.tick()
+    assert flagged_candidate.calls == []  # no harvest day this turn: no comparison
+
+
 def test_a_half_written_manifest_row_means_no_harvest_day_so_no_comparison(world, flagged_candidate):
     w = world
     manifest = w.layout.frames / "manifest.jsonl"

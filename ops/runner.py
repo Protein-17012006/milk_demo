@@ -248,14 +248,14 @@ class Runner:
     def _label_free_facts(self, row: dict | None) -> tuple[dict | None, str | None]:
         """What next_steps needs about the comparison of the running candidate: its result file and the last day the
         frames were harvested. Only read when the candidate is waiting for the comparison. The manifest is appended by
-        another task while this one runs, so a half-written last row is no day for this turn (R12): this fact must
-        never keep the door's own steps from running."""
+        another task while this one runs, so a last row that does not read (half-written, or whole but odd) is no day
+        for this turn (R12): this fact must never keep the door's own steps from running."""
         if self._layout is None or not needs_label_free(row):
             return None, None
         version = (row or {}).get("version_id") or ""
         try:
             harvested = harvested_until(self._layout.frames)
-        except (ValueError, KeyError, OSError) as exc:  # JSONDecodeError and a bad timestamp are ValueErrors
+        except Exception as exc:  # noqa: BLE001 - whatever the row holds, the door's turn goes on without the day
             log.warning("harvest day not read this turn: %s: %s", type(exc).__name__, exc)
             harvested = None
         return self._read_result(version), harvested
