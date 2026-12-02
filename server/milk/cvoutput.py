@@ -60,6 +60,7 @@ class Detection:
     confidence: float
     box: tuple[int, int, int, int]  # x, y, width, height in source pixels
     method: str = "Visual"
+    look: str | None = None
 
 
 @dataclass(frozen=True)

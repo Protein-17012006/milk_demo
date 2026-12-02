@@ -56,6 +56,13 @@ def colour(crop: np.ndarray) -> np.ndarray:
     return hist / max(float(np.linalg.norm(hist)), 1e-9)
 
 
+def look_text(crop: np.ndarray) -> str:
+    """The crop's colour as the worker sends it: each value x 255 rounded to a byte, base64 (192 characters)."""
+    import base64
+
+    return base64.b64encode(np.round(colour(crop) * 255).astype(np.uint8).tobytes()).decode("ascii")
+
+
 def crop_day(source: str) -> str:
     """The ICT day (YYYY-MM-DD) of the capture id a crop was cut from; "" when the id tells no time."""
     from training.store_view.holdout_days import capture_time
