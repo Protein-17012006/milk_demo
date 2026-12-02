@@ -27,6 +27,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import Protocol
 
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
@@ -53,9 +54,19 @@ RECONCILE_EVERY_S = 5 * 60  # a restart asked only because the worker runs somet
 NightReader = Callable[[str, str | None], list[dict]]
 Launch = Callable[[list[str], Path], None]
 CapturesReader = Callable[[str, str | None], list[dict]]
-Compute = Callable[[list[str], Path, float], int]
+
+
+class Child(Protocol):
+    """What the runner keeps of a child it started: subprocess.Popen, or a stand-in in tests."""
+
+    def poll(self) -> int | None: ...
+
+    def kill(self) -> None: ...
+
+
+LaunchChild = Callable[[list[str], Path, Path], Child]
 LABEL_FREE_DIR = "label_free"  # in the camera's training folder: <version>.json is the comparison's result
-COMPARE_TIMEOUT_S = 20 * 60
+COMPARE_TIMEOUT_S = 20 * 60  # a comparison child still running after this is killed
 COMPARE_RETRY_S = 60 * 60  # a comparison that wrote no result is not started again sooner than this
 CLOSE_FILE = "close_frames.json"  # in the camera's training folder: the day the close turn last ran, and what it did
 CLOSE_RETRY_S = 60 * 60  # a close turn that raised is not tried again sooner than this
@@ -97,7 +108,7 @@ class Runner:
         launch: Launch | None = None,
         now: Callable[[], datetime] | None = None,
         captures_reader: CapturesReader | None = None,
-        compute: Compute | None = None,
+        launch_child: LaunchChild | None = None,
         audits_table=None,
     ) -> None:
         self.root = Path(root)
@@ -126,8 +137,10 @@ class Runner:
         self._skipped_seen = 0
         # the label-free comparison of a loop-made parallel release (spec 5.7)
         self._captures_reader = captures_reader
-        self._compute: Compute = compute or run_child
+        self._launch_child: LaunchChild = launch_child or start_child
         self._compare_tried_at: dict[str, float] = {}
+        # the comparison children this process started and still follows: version -> (child, started on self._clock)
+        self._compare_children: dict[str, tuple[Child, float]] = {}
         # closing the frames nobody touched (spec 5.8): the table is written to, so it is asked for by name
         self._audits_table = audits_table
         self._close_failed_at: float | None = None
@@ -695,10 +708,17 @@ class Runner:
     # --- the label-free comparison of a loop-made parallel release (spec 5.7) --------------------------------------
 
     def _do_label_free_compare(self, version: str) -> bool | None:
-        """Reads the candidate's captures and runs the comparison with the live release as a child process of the
-        label venv (it needs numpy and cv2). The child writes <training>/label_free/<version>.json whole or not at all.
-        Returns False when it did nothing: a result is already there, or the last try was less than COMPARE_RETRY_S ago
-        (the child that wrote nothing is tried again later, not on every turn)."""
+        """Reads the candidate's captures and starts the comparison with the live release as a child process of the
+        label venv (it needs numpy and cv2), without waiting for it: the door never stands still for it, and a later
+        turn finds <training>/label_free/<version>.json, which the child writes whole or not at all.
+
+        Returns False when nothing was started: a child of this version still runs (one running longer than
+        COMPARE_TIMEOUT_S is killed), a child has just ended (the next turn reads what it wrote; an exit code that is
+        not 0, or no usable result, is said), a result is already there, or the last try began less than
+        COMPARE_RETRY_S ago. One milk-ops process never runs two children of one version; a restarted one forgets its
+        children, and an orphan may still finish and write its result."""
+        if self._follow_compare_child(version):
+            return False
         if self._read_result(version) is not None:
             return False
         if self._clock() - self._compare_tried_at.get(version, float("-inf")) < COMPARE_RETRY_S:
@@ -725,15 +745,46 @@ class Runner:
         argv += ["--config", str(layout.camera_config), "--group", settings.get("group", "slide")]
         argv += ["--candidate", version, "--started-at", started_at, "--days", str(days)]
         argv += ["--settings", json.dumps({"label_free": asdict(settings_of(settings))}), "--out", str(out)]
-        code = self._compute(argv, layout.repo, COMPARE_TIMEOUT_S)
-        if code != 0:
+        child = self._launch_child(argv, layout.repo, out.with_name(out.name + ".log"))
+        self._compare_children[version] = (child, self._clock())
+        log.info("label-free comparison of %s started", version)
+        return None
+
+    def _follow_compare_child(self, version: str) -> bool:
+        """Whether a comparison child of `version` was being followed this turn: still running (killed when it has run
+        longer than COMPARE_TIMEOUT_S, then forgotten) or just ended (forgotten; a bad end is said once)."""
+        followed = self._compare_children.get(version)
+        if followed is None:
+            return False
+        child, started = followed
+        code = child.poll()
+        if code is None:
+            if self._clock() - started <= COMPARE_TIMEOUT_S:
+                return True
+            try:
+                child.kill()
+            except OSError as exc:  # still followed: never a second child beside one that may be running
+                log.warning("label-free comparison of %s ran over its time and could not be killed: %s", version, exc)
+                return True
+            del self._compare_children[version]
             log.warning(
-                "label-free comparison of %s exited with %s; tried again in %d min",
+                "label-free comparison of %s ran longer than %d min: killed; tried again %d min after its start",
                 version,
-                code,
+                COMPARE_TIMEOUT_S // 60,
                 COMPARE_RETRY_S // 60,
             )
-        return None
+            return True
+        del self._compare_children[version]
+        usable = self._read_result(version) is not None
+        if code != 0 or not usable:
+            log.warning(
+                "label-free comparison of %s exited with %s%s; tried again %d min after its start",
+                version,
+                code,
+                "" if usable else " and left no usable result",
+                COMPARE_RETRY_S // 60,
+            )
+        return True
 
     def _do_label_free_pass(self, version: str, result: dict) -> None:
         """Writes that the comparison passed and opens put-live: the counts of the criteria that wait for days, frames
@@ -797,22 +848,15 @@ def launch_detached(argv: list[str], cwd: Path) -> None:
             return
 
 
-def run_child(argv: list[str], cwd: Path, timeout_s: float) -> int:
-    """Runs a child to its end at idle priority, so it never slows the counting worker. Its output goes to
-    <out>.log beside the file named by --out. A child that outlasts `timeout_s` is killed and counts as -1."""
-    out = Path(argv[argv.index("--out") + 1])
-    out.parent.mkdir(parents=True, exist_ok=True)
+def start_child(argv: list[str], cwd: Path, log: Path) -> subprocess.Popen:
+    """Starts a child at idle priority, so it never slows the counting worker, and returns it at once without waiting.
+    Its output is appended to `log`; the caller polls the child and kills it when it runs too long."""
+    log.parent.mkdir(parents=True, exist_ok=True)
     flags = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
-    with open(out.with_name(out.name + ".log"), "ab") as log_file:
-        proc = subprocess.Popen(
+    with open(log, "ab") as log_file:  # the child keeps its own handle: this one is closed when it has started
+        return subprocess.Popen(
             argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, creationflags=flags
         )
-        try:
-            return proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-            return -1
 
 
 def restart_worker_task() -> None:

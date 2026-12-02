@@ -1,13 +1,16 @@
 """milk-ops performs the label-free comparison of a loop-made parallel release (spec 5.7): it reads the captures,
-runs the comparison as a child process (here a recorder), and rewrites the counts of the release's criteria, so that
-"Put live" opens. The tables are moto's; nothing here starts a process but the two run_child tests."""
+starts the comparison as a child process (here a stand-in) without waiting for it, picks up its result on a later turn,
+and rewrites the counts of the release's criteria, so that "Put live" opens. The tables are moto's; nothing here
+starts a process but the start_child test."""
 
 # ruff: noqa: F811 - the fixtures come from test_ops_runner_cycle and are used by name
 
 from __future__ import annotations
 
 import json
+import logging
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,13 +19,20 @@ import boto3
 import pytest
 from test_ops_cycle import flags
 from test_ops_runner import CAMERA, ICT, REGION, STATE, ask
-from test_ops_runner_cycle import RUN, settle, tables, version_row, world  # noqa: F401
+from test_ops_runner_cycle import RUN, a_run, quiet, settle, tables, version_row, world  # noqa: F401
 from test_release import write_release
 
 import ops.runner as runner_module
 from milk import release
 from ops.decide import LABEL_FREE_FIRST
-from ops.runner import COMPARE_RETRY_S, _captures_since, _plain, captures_reader_for, run_child
+from ops.runner import (
+    COMPARE_RETRY_S,
+    COMPARE_TIMEOUT_S,
+    _captures_since,
+    _plain,
+    captures_reader_for,
+    start_child,
+)
 
 DEFAULT = release.DEFAULT_CRITERIA["detector"]
 PASSED = {
@@ -37,23 +47,51 @@ PASSED = {
 LINE = "possible new product: 14% of Slide boxes on 2026-12-10 to 2026-12-13 match no known flavour (limit 10%)"
 
 
-class Compute:
-    """Stands in for run_child: records the command line and, unless told to fail, writes the --out file."""
+class Child:
+    """Stands in for the comparison's process: it runs until told to end, or until it is killed."""
+
+    def __init__(self, argv: list[str]) -> None:
+        self.out = Path(flags(argv)["--out"])
+        self.code: int | None = None
+        self.killed = False
+
+    def end(self, code: int = 0, result: dict | None = None) -> None:
+        """Ends with `code`, having written `result` as the child's --out file (None: nothing written)."""
+        if result is not None:
+            self.out.write_text(json.dumps(result), encoding="utf-8")
+        self.code = code
+
+    def poll(self) -> int | None:
+        return self.code
+
+    def kill(self) -> None:
+        self.killed = True
+        self.code = 1
+
+
+class Launch:
+    """Stands in for start_child: records the command line, the folder and the log file and returns a Child. Unless
+    told to keep it running, the child has ended by the time it is returned: with the result written when `code` is
+    0, with nothing written otherwise."""
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
         self.cwds: list[Path] = []
-        self.timeouts: list[float] = []
+        self.logs: list[Path] = []
+        self.children: list[Child] = []
         self.code = 0
         self.result: dict = PASSED
+        self.keeps_running = False
 
-    def __call__(self, argv: list[str], cwd: Path, timeout_s: float) -> int:
+    def __call__(self, argv: list[str], cwd: Path, log: Path) -> Child:
         self.calls.append(argv)
         self.cwds.append(cwd)
-        self.timeouts.append(timeout_s)
-        if self.code == 0:
-            Path(flags(argv)["--out"]).write_text(json.dumps(self.result), encoding="utf-8")
-        return self.code
+        self.logs.append(log)
+        child = Child(argv)
+        if not self.keeps_running:
+            child.end(self.code, self.result if self.code == 0 else None)
+        self.children.append(child)
+        return child
 
 
 CAPTURES = [
@@ -73,7 +111,7 @@ CAPTURES = [
 @pytest.fixture
 def flagged_candidate(world):
     """v2, made by the loop (its row has label_free_check), runs in parallel since 5 days, with default criteria; the
-    manifest's last row is a day old; the comparison and the captures are stand-ins."""
+    manifest's last row is a day old; the comparison's launch and the captures are stand-ins."""
     w = world
     settle(w)
     write_release(w.releases, "v2", env={"MILK_PIPELINE": "null"}, kind="detector", parent="v1")
@@ -89,23 +127,23 @@ def flagged_candidate(world):
     last = (now - timedelta(days=1)).isoformat(timespec="seconds")
     manifest = {"capture_id": "CAP-S01-20261209-121500", "capture_timestamp": last}
     w.layout.frames.joinpath("manifest.jsonl").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
-    compute = Compute()
+    launch = Launch()
     reads: list[tuple] = []
 
     def read_captures(version, since):
         reads.append((version, since))
         return CAPTURES
 
-    w.runner._compute = compute
+    w.runner._launch_child = launch
     w.runner._captures_reader = read_captures
-    compute.reads = reads
-    compute.world = w
-    return compute
+    launch.reads = reads
+    launch.world = w
+    return launch
 
 
 def test_a_due_candidate_is_compared_then_its_criteria_are_rewritten(world, flagged_candidate):
     w = world
-    w.runner.tick()
+    assert w.runner.tick() == [("label_free_compare", "v2")]
     (argv,) = flagged_candidate.calls
     assert argv[0] == str(w.layout.python("label"))
     assert argv[argv.index("-m") + 1 : argv.index("-m") + 3] == ["training.store_view.label_free_run", "parallel"]
@@ -116,7 +154,8 @@ def test_a_due_candidate_is_compared_then_its_criteria_are_rewritten(world, flag
     assert Path(got["--out"]) == w.layout.training / "label_free" / "v2.json"
     assert got["--started-at"] == _plain(version_row(w, "v2"))["parallel_started_at"]
     assert json.loads(got["--settings"])["label_free"]["min_read_boxes"] == 100
-    assert flagged_candidate.cwds == [w.layout.repo] and flagged_candidate.timeouts == [runner_module.COMPARE_TIMEOUT_S]
+    assert flagged_candidate.cwds == [w.layout.repo]
+    assert flagged_candidate.logs == [w.layout.training / "label_free" / "v2.json.log"]  # beside the result
     # the captures it read went to the file the child is given
     assert json.loads(Path(got["--captures"]).read_text(encoding="utf-8")) == CAPTURES
     assert flagged_candidate.reads == [("v2", got["--started-at"])]
@@ -181,26 +220,99 @@ def test_a_pass_for_a_row_that_is_not_there_creates_nothing(world, flagged_candi
     assert version_row(w, "v9") is None
 
 
-def test_a_compute_that_fails_is_tried_again_after_an_hour(world, flagged_candidate):
-    w, compute = world, flagged_candidate
-    compute.code = 1
+def test_a_compute_that_fails_is_tried_again_after_an_hour(world, flagged_candidate, caplog):
+    w, launch = world, flagged_candidate
+    launch.code = 1
     w.runner.tick()
-    assert len(compute.calls) == 1 and not w.layout.training.joinpath("label_free", "v2.json").exists()
+    assert len(launch.calls) == 1 and not w.layout.training.joinpath("label_free", "v2.json").exists()
     w.clock.advance(minutes=30)
-    w.runner.tick()
-    assert len(compute.calls) == 1
+    with caplog.at_level(logging.WARNING, logger="ops.runner"):
+        assert quiet(w.runner.tick()) == []  # the ended child is forgotten and its exit code said; nothing is started
+    assert len(launch.calls) == 1
+    assert any("v2" in r.getMessage() and "exited with 1" in r.getMessage() for r in caplog.records)
     assert COMPARE_RETRY_S == 3600
     w.clock.advance(minutes=31)
     w.runner.tick()
-    assert len(compute.calls) == 2
+    assert len(launch.calls) == 2
 
 
-def test_the_wait_for_a_retry_does_not_hold_back_the_slow_loop(world, flagged_candidate):
-    w, compute = world, flagged_candidate
-    compute.code = 1
+def test_a_comparison_is_started_once_and_not_again_while_it_runs(world, flagged_candidate):
+    w, launch = world, flagged_candidate
+    launch.keeps_running = True
+    assert w.runner.tick() == [("label_free_compare", "v2")]  # started, and the turn did not wait for it
+    for _ in range(19):
+        w.clock.advance(minutes=1)
+        assert ("label_free_compare", "v2") not in w.runner.tick()
+    assert len(launch.calls) == 1 and not launch.children[0].killed  # 19 minutes: within its time
+
+
+def test_the_result_of_a_running_child_is_picked_up_on_a_later_turn(world, flagged_candidate):
+    w, launch = world, flagged_candidate
+    launch.keeps_running = True
     w.runner.tick()
-    done = w.runner.tick()  # the comparison is asked for again, but it is not due
-    assert ("label_free_compare", "v2") not in done and len(compute.calls) == 1
+    w.clock.advance(minutes=5)
+    w.runner.tick()
+    assert "label_free" not in version_row(w, "v2")
+    launch.children[0].end(0, PASSED)  # the child writes its result and ends between two turns
+    w.clock.advance(minutes=1)
+    assert w.runner.tick() == [("label_free_pass", "v2", PASSED)]
+    assert _plain(version_row(w, "v2"))["label_free"]["passed"] is True and len(launch.calls) == 1
+
+
+def test_a_child_that_outlasts_its_time_is_killed_and_retried_no_sooner_than_the_retry_time(
+    world, flagged_candidate, caplog
+):
+    w, launch = world, flagged_candidate
+    launch.keeps_running = True
+    w.runner.tick()
+    assert COMPARE_TIMEOUT_S == 20 * 60
+    w.clock.advance(minutes=20)
+    w.runner.tick()
+    assert not launch.children[0].killed  # exactly its time: not yet
+    w.clock.advance(minutes=1)
+    with caplog.at_level(logging.WARNING, logger="ops.runner"):
+        assert quiet(w.runner.tick()) == []
+    assert launch.children[0].killed and len(launch.calls) == 1
+    assert any("v2" in r.getMessage() and "killed" in r.getMessage() for r in caplog.records)
+    w.clock.advance(minutes=38)  # 59 minutes after the start
+    w.runner.tick()
+    assert len(launch.calls) == 1
+    w.clock.advance(minutes=2)  # 61 minutes after the start
+    assert w.runner.tick() == [("label_free_compare", "v2")]
+    assert len(launch.calls) == 2
+
+
+def test_an_ended_child_without_a_result_is_retried_after_the_retry_time(world, flagged_candidate, caplog):
+    w, launch = world, flagged_candidate
+    launch.keeps_running = True
+    w.runner.tick()
+    launch.children[0].end(0)  # exit 0, but nothing written
+    w.clock.advance(minutes=5)
+    with caplog.at_level(logging.WARNING, logger="ops.runner"):
+        assert quiet(w.runner.tick()) == []
+    assert any("v2" in r.getMessage() and "no usable result" in r.getMessage() for r in caplog.records)
+    w.clock.advance(minutes=54)  # 59 minutes after the start
+    w.runner.tick()
+    assert len(launch.calls) == 1
+    w.clock.advance(minutes=2)
+    w.runner.tick()
+    assert len(launch.calls) == 2
+
+
+@pytest.mark.parametrize("waiting_for", ["the retry time", "the running child"])
+def test_a_turn_that_only_waits_for_the_comparison_lets_the_slow_loop_run(world, flagged_candidate, waiting_for):
+    w, launch = world, flagged_candidate
+    if waiting_for == "the retry time":
+        launch.code = 1
+    else:
+        launch.keeps_running = True
+    a_run(w, id="train-20261205-2200", status="failed", ended_at="2026-12-05T23:00:00+07:00", error="x")
+    assert w.runner.tick() == [("label_free_compare", "v2")]  # the door did something: the slow loop waits a turn
+    assert version_row(w, "train-20261205-2200") is None
+    w.clock.advance(minutes=1)
+    done = w.runner.tick()  # the comparison is asked for again: nothing to do but wait
+    assert done == [("cycle_record", "train-20261205-2200")]  # the slow loop's step really ran
+    assert version_row(w, "train-20261205-2200")["status"] == "stopped" and len(launch.calls) == 1
 
 
 def test_a_result_that_is_not_this_versions_is_overwritten(world, flagged_candidate):
@@ -325,19 +437,22 @@ def test_captures_reader_reads_the_candidates_captures_since_its_start(tables):
     assert got[0]["detections_json"] == boxes and got[1]["display_visible"] is False
 
 
-def test_run_child_returns_the_exit_code_and_keeps_the_output_beside_the_result(tmp_path):
-    out = tmp_path / "label_free" / "v2.json"
-    argv = [sys.executable, "-c", "import sys; print('said this'); sys.exit(3)", "--out", str(out)]
-    assert run_child(argv, tmp_path, 60) == 3
-    assert "said this" in out.with_name("v2.json.log").read_text(encoding="utf-8")
-
-
-def test_run_child_kills_a_child_that_outlasts_its_time(tmp_path):
-    out = tmp_path / "v2.json"
-    argv = [sys.executable, "-c", "import time; time.sleep(60)", "--out", str(out)]
-    started = datetime.now()
-    assert run_child(argv, tmp_path, 0.5) == -1
-    assert datetime.now() - started < timedelta(seconds=30)
+def test_start_child_returns_at_once_writes_the_log_and_the_child_can_be_killed(tmp_path):
+    log_path = tmp_path / "label_free" / "v2.json.log"  # its folder is made
+    argv = [sys.executable, "-c", "import time; print('said this', flush=True); time.sleep(60)"]
+    began = time.monotonic()
+    child = start_child(argv, tmp_path, log_path)
+    try:
+        assert time.monotonic() - began < 10  # it did not wait for the child's 60 seconds
+        deadline = time.monotonic() + 30
+        while "said this" not in (log_path.read_text(encoding="utf-8") if log_path.exists() else ""):
+            assert time.monotonic() < deadline, "the child wrote nothing to its log"
+            time.sleep(0.05)
+        assert child.poll() is None  # still running
+    finally:
+        child.kill()
+    assert child.wait(timeout=30) is not None and child.poll() is not None
+    assert time.monotonic() - began < 45
 
 
 def test_main_hands_the_runner_a_captures_reader(monkeypatch, tmp_path):
