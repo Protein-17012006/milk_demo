@@ -1,6 +1,6 @@
 # Vòng chậm tự chấm, không agent — thiết kế
 
-- Ngày 02/12/2026. Người yêu cầu: hoang. Trạng thái: bản 2, chờ hoang duyệt, sau một lượt đọc độc lập của người sẽ xây.
+- Ngày 02/12/2026. Người yêu cầu: hoang. Trạng thái: bản 2, hoang duyệt ngày 02/12 (*"ok duyệt"*), sau một lượt đọc độc lập của người sẽ xây.
 - Bản 1 (commit 984b702) còn để agent chấm một lần mỗi chu kỳ; hoang không duyệt phần đó. Bản này thay toàn bộ bản 1.
 - Nhánh `feat/self-labelling`, tách từ `feat/slide-barbecue` d19e65c. Worktree `C:\Users\huyho\milk_wt\self-label`.
 - Liên quan:
