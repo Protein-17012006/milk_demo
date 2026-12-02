@@ -4254,6 +4254,111 @@ def test_my_labels_counts_only_my_frames_and_never_a_check(monkeypatch: pytest.M
     assert _my_labels(api, BINH)[1] == {"teaching": zero, "scoring": zero, "in_live_version": None}
 
 
+def _system_closed(audit_id: str, verdicts: list[dict], missed: list[dict]) -> None:
+    """Turns a pending frame into one the system closed: done, labelled by "keep", never looked at by a person."""
+    _table("test-audits").update_item(
+        Key={"store_id": "DEMO-S01", "audit_id": audit_id},
+        UpdateExpression="SET #s = :done, labeled_by = :by, labeled_at = :at, keep_closed = :t, "
+        "verdicts_json = :v, missed_json = :m",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={
+            ":done": "done",
+            ":by": "keep",
+            ":at": "2026-11-21T09:00:00+07:00",
+            ":t": True,
+            ":v": json.dumps(verdicts),
+            ":m": json.dumps(missed),
+        },
+    )
+
+
+SOURCE = "TRN-CAM-S01-A-20261121-08#1"
+KEPT_KEY_ANSWERS = {
+    "verdicts": [{**v, "kept_from": SOURCE} for v in KEY_ANSWERS["verdicts"]],
+    "missed": [{**m, "kept_from": SOURCE} for m in KEY_ANSWERS["missed"]],
+}
+
+
+@mock_aws
+def test_my_labels_count_only_answers_i_gave(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    frame = _frame_to_label(10)
+    mine = [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "correct", "kept_from": SOURCE}]
+    marks = [
+        {"sku_id": "hot160", "x": 900, "y": 500},
+        {"sku_id": "hot160", "x": 100, "y": 200, "kept_from": SOURCE},
+        {"sku_id": "hot160", "x": 300, "y": 200, "kept_from": SOURCE},
+    ]
+    _table("test-audits").update_item(
+        Key={"store_id": "DEMO-S01", "audit_id": frame},
+        UpdateExpression="SET #s = :done, labeled_by = :by, verdicts_json = :v, missed_json = :m",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":done": "done", ":by": ANN, ":v": json.dumps(mine), ":m": json.dumps(marks)},
+    )
+    zero = {"frames": 0, "boxes": 0, "missed": 0}
+    assert _my_labels(api, ANN)[1]["teaching"] == {"frames": 1, "boxes": 1, "missed": 1}
+    assert _my_labels(api, ANN)[1]["scoring"] == zero
+
+
+@mock_aws
+def test_the_system_is_not_a_labeller_on_the_website(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    assert _label(api, _frame_to_label(9), ANN)[0] == 200
+    closed = _frame_to_label(10)
+    _system_closed(closed, KEPT_KEY_ANSWERS["verdicts"], KEPT_KEY_ANSWERS["missed"])
+    zero = {"frames": 0, "boxes": 0, "missed": 0}
+    assert _my_labels(api, "keep")[1] == {"teaching": zero, "scoring": zero, "in_live_version": None}
+    assert _my_labels(api, ANN)[1]["teaching"] == {"frames": 1, "boxes": 2, "missed": 0}
+    assert _labellers(api)[1]["without_key"] == [ANN]  # "keep" is no labeller whose checks have stopped
+
+
+@mock_aws
+def test_the_summary_route_reports_how_much_was_kept(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    by_person = _frame_to_label(9, kind="AUD")
+    assert _label(api, by_person, ANN, KEY_ANSWERS)[0] == 200
+    status, alone = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
+    assert status == 200 and alone["kept"] == {"answers": 3, "kept": 0}
+    by_system = _frame_to_label(10, kind="AUD")
+    _system_closed(by_system, KEPT_KEY_ANSWERS["verdicts"], KEPT_KEY_ANSWERS["missed"])
+    status, both = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
+    assert status == 200 and both["n_audits"] == 2
+    assert both["kept"] == {"answers": 6, "kept": 3}
+    kpis, one = both["kpis"], alone["kpis"]
+    assert kpis["overall_identification_accuracy"]["n"] == 2 * one["overall_identification_accuracy"]["n"]  # names
+    for name in ("unit_count_mae", "missed_sku_rate", "exact_match_rate"):  # counts: the frame a person opened
+        assert kpis[name]["n"] == one[name]["n"] > 0, name
+    assert both["presence"]["agree"]["n"] == alone["presence"]["agree"]["n"]
+    assert "kept_from" not in json.dumps(both)
+
+
+@mock_aws
+def test_the_scored_view_keeps_what_scoring_needs(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    verdicts = [
+        {"box_id": 1, "verdict": "correct", "kept_from": SOURCE},
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": SOURCE},
+    ]
+    row = {
+        "audit_id": "AUD-CAM-S01-A-20261121-09",
+        "store_id": "DEMO-S01",
+        "status": "done",
+        "labeled_by": "keep",
+        "keep_closed": True,
+        "ai_boxes_json": json.dumps(TWO_BOXES),
+        "verdicts_json": json.dumps(verdicts),
+        "missed_json": json.dumps([{"sku_id": "hot160", "x": 900, "y": 500, "kept_from": SOURCE}]),
+    }
+    plain = api._scored_view(row)
+    assert plain["keep_closed"] is True
+    assert [v["kept_from"] for v in plain["verdicts"]] == [SOURCE, SOURCE] and plain["missed"][0]["kept_from"] == SOURCE
+    # a frame that shows two releases is split first: the live release's side keeps both too
+    both_drew = [{**b, "src": "both", "live_sku": b["sku_id"], "cand_sku": b["sku_id"]} for b in TWO_BOXES]
+    live = api._scored_view({**row, "candidate_version": "v4", "ai_boxes_json": json.dumps(both_drew)})
+    assert live["keep_closed"] is True
+    assert [v["kept_from"] for v in live["verdicts"]] == [SOURCE, SOURCE] and live["missed"][0]["kept_from"] == SOURCE
+
+
 @mock_aws
 def test_my_labels_name_the_live_version_once_it_was_trained_with_labels(monkeypatch: pytest.MonkeyPatch):
     api, _ = _backend(monkeypatch)

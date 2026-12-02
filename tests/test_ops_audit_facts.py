@@ -120,3 +120,17 @@ def test_scan_audits_reads_every_page(table, tmp_path):
     out = tmp_path / "audits.json"
     assert export(table, CAMERA, out) == 1200
     assert len(json.loads(out.read_text("utf-8"))) == 1200
+
+
+def test_the_count_behind_clean_new_counts_a_system_closed_frame_like_a_persons():
+    by_person = teaching("TRN-1", "cheese145", "2026-11-29T10:00:00+07:00")
+    kept = {"box_id": "b1", "verdict": "correct", "blind": True, "kept_from": "TRN-0#b1"}
+    by_system = {
+        **teaching("TRN-2", "cheese145", "2026-11-29T10:00:00+07:00"),
+        "labeled_by": "keep",
+        "keep_closed": True,
+        "verdicts_json": json.dumps([kept]),
+    }
+    assert facts([by_person], LOOK, None, []).clean_new == 1
+    assert facts([by_system], LOOK, None, []).clean_new == 1
+    assert facts([by_person, by_system], LOOK, "2026-11-28T00:00:00+07:00", []).clean_new == 2

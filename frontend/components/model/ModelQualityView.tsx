@@ -26,6 +26,7 @@ import {
   cellText,
   checkLevelText,
   ciText,
+  keptText,
   kpiCiText,
   kpiDisplay,
   missedNoFlavourLines,
@@ -189,6 +190,11 @@ export function ModelQualityView() {
             Datagent&apos;s Accuracy Report from frames the team labelled
             {summary ? ` · ${summary.n_audits} labelled ${summary.n_audits === 1 ? "frame" : "frames"}` : ""}
           </p>
+          {summary && keptText(summary.kept) && (
+            <p data-kept-answers className="mt-0.5 text-[12px] text-[#6B7280]">
+              {keptText(summary.kept)}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
           <select aria-label="Model version" value={version} onChange={(e) => setVersion(e.target.value)}

@@ -11,6 +11,7 @@ from label_checks import (  # noqa: E402
     due,
     eligible_keys,
     is_sheet,
+    labellers,
     newest_key,
     sheet_for,
     without_key,
@@ -173,3 +174,12 @@ def test_who_has_no_answer_key_left():
     assert without_key(audits) == [A, ADMIN]
     assert without_key([frame(10, A)]) == [A]  # no key at all
     assert without_key([]) == []
+
+
+def test_the_system_is_not_a_labeller():
+    closed = [frame(h, "keep", keep_closed=True) for h in range(12)]
+    audits = [*closed, frame(20, A), key(3)]
+    assert labellers(audits) == [A, ADMIN]
+    assert "keep" not in without_key(audits)
+    assert not due(closed, "keep")  # twelve frames saved by "keep" make no check due
+    assert eligible_keys(audits, "keep") == []

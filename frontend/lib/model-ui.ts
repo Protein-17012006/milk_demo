@@ -253,6 +253,12 @@ export function myLabelsText(res: ApiMyLabels): string[] {
   return lines;
 }
 
+/** How much of the labelled frames' answers were kept from an earlier answer the same day; null when none was. */
+export function keptText(kept: { answers: number; kept: number } | undefined): string | null {
+  if (!kept || kept.kept === 0) return null;
+  return `${kept.kept} of ${kept.answers} answers were kept from an earlier answer the same day.`;
+}
+
 /** For team admins: whose checks have stopped because no answer key is left for them; null when nobody's have. */
 export function noKeyLeftText(without: string[]): string | null {
   if (without.length === 0) return null;

@@ -677,6 +677,8 @@ export interface ApiDisplayCheck {
 
 export interface ApiModelSummary {
   n_audits: number;
+  /** Answers on these frames (verdicts and marks) and how many were kept from an earlier answer the same day; older backends leave it out. */
+  kept?: { answers: number; kept: number };
   old_rule_frames: number; // done frames not labelled under the current rule (B)
   out_of_scope_share: { value: number | null; n: number }; // out_of_scope boxes / all AI boxes; n = boxes
   kpis: Record<string, ApiKpiValue>;

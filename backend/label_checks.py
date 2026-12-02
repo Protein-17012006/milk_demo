@@ -16,6 +16,8 @@ Nothing here touches AWS.
 
 from __future__ import annotations
 
+from keep import KEPT_BY
+
 CHECK_EVERY = 10
 SHEET_PREFIX = "CHK-"
 # what a sheet takes from its key: the frame and the model's boxes, never an answer
@@ -57,6 +59,8 @@ def _sheets_of(audits: list[dict], email: str) -> list[dict]:
 def due(audits: list[dict], email: str) -> bool:
     """Whether the labeller's next frame is a check: they saved CHECK_EVERY - 1 frames since their newest sheet was
     made (ever, without one), and none of their sheets still waits. Sheets are not counted as frames."""
+    if email == KEPT_BY:  # the system is not a labeller: it is never checked
+        return False
     sheets = _sheets_of(audits, email)
     if any(s.get("status") == "pending" for s in sheets):
         return False
@@ -75,6 +79,8 @@ def due(audits: list[dict], email: str) -> bool:
 def eligible_keys(audits: list[dict], email: str) -> list[dict]:
     """The answer keys this labeller can be checked on: not one they labelled, not one they marked, not one they
     already got a sheet for."""
+    if email == KEPT_BY:
+        return []
     seen = {s.get("check_of") for s in _sheets_of(audits, email)}
     return [
         a
@@ -94,9 +100,14 @@ def newest_key(keys: list[dict]) -> dict:
 
 
 def labellers(audits: list[dict]) -> list[str]:
-    """Everyone who labelled a frame (check sheets aside), in name order."""
+    """Everyone who labelled a frame (check sheets aside), in name order. The system (keep.KEPT_BY) closes frames but is
+    not a labeller."""
     return sorted(
-        {a["labeled_by"] for a in audits if a.get("status") == "done" and a.get("labeled_by") and not is_sheet(a)}
+        {
+            a["labeled_by"]
+            for a in audits
+            if a.get("status") == "done" and a.get("labeled_by") not in (None, "", KEPT_BY) and not is_sheet(a)
+        }
     )
 
 

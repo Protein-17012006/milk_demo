@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 from datetime import datetime, timedelta, timezone
 
+from keep import KEPT_BY
+
 MATCH_PX = 40  # a lid on CAM-S01-A is 60 to 80 px wide on the 2560 x 1440 frame
 ICT = timezone(timedelta(hours=7))
 
@@ -81,6 +83,8 @@ def weekly(pairs: list[tuple[dict, dict]]) -> list[dict]:
     agree and agreement (None without a unit), newest week first, then by labeller."""
     totals: dict[tuple[str, str], dict[str, int]] = {}
     for key, sheet in pairs:
+        if sheet["labeled_by"] == KEPT_BY:  # the system is not a labeller
+            continue
         result = compare(key["key_verdicts"], key["key_missed"], sheet["verdicts"], sheet["missed"])
         row = totals.setdefault(
             (week_of(sheet["labeled_at"]), sheet["labeled_by"]), {"frames": 0, "units": 0, "agree": 0}

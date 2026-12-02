@@ -633,3 +633,105 @@ def test_a_missed_can_whose_flavour_is_not_visible_counts_for_no_flavour():
     assert comparison_rows(with_unseen) == comparison_rows(AUDIT_2311)
     assert s["missed_flavour_not_visible"] == [{"look_alikes": SLIDE_GROUP, "units": 1}]
     assert before["missed_flavour_not_visible"] == []
+
+
+# --- frames the system closed (spec 5.5): nobody opened them, so nobody looked for missed units ---------------------
+
+
+def _closed(audit: dict) -> dict:
+    """The same boxes and answers, but the system closed the frame: every answer was kept from earlier the same day."""
+    kept = "TRN-CAM-S01-A-20261130-08#1"
+    return {
+        **audit,
+        "status": "done",
+        "labeled_by": "keep",
+        "keep_closed": True,
+        "verdicts": [{**v, "kept_from": kept} for v in audit["verdicts"]],
+        "missed": [{**m, "kept_from": kept} for m in audit["missed"]],
+    }
+
+
+def test_a_frame_nobody_opened_counts_for_names_and_not_for_counts():
+    person, system = AUDIT_2311, _closed(AUDIT_2311)
+    one, two = summarize([person], [], EXPECTED), summarize([person, system], [], EXPECTED)
+    k1, k2 = one["kpis"], two["kpis"]
+    # names: the closed frame counts like any frame
+    for name in (
+        "sku_identification_accuracy",
+        "overall_identification_accuracy",
+        "false_detection_rate",
+        "avg_confidence_correct",
+        "avg_confidence_incorrect",
+        "unrecognized_product_rate",
+    ):
+        assert k2[name]["n"] == 2 * k1[name]["n"] > 0, name
+        assert k2[name]["value"] == pytest.approx(k1[name]["value"]), name
+    # counts: only the frame a person opened
+    for name in (
+        "unit_count_mae",
+        "unit_count_accuracy_avg",
+        "exact_match_rate",
+        "minor_error_rate",
+        "missed_sku_rate",
+    ):
+        assert k2[name] == k1[name] | {"ci": k2[name]["ci"]}, name
+        assert k2[name]["n"] == k1[name]["n"] > 0, name
+    assert k2["minor_error_rate"]["exact_or_minor"] == k1["minor_error_rate"]["exact_or_minor"]
+    assert two["presence"] == one["presence"]
+    assert two["missed_flavour_not_visible"] == one["missed_flavour_not_visible"]
+    assert two["confusion"]["cells"]["MISSED|hot160"] == one["confusion"]["cells"]["MISSED|hot160"] == 2
+    assert two["n_audits"] == 2 and two["out_of_scope_share"]["n"] == 2 * one["out_of_scope_share"]["n"]
+    by_sku = {r["sku_id"]: r for r in two["per_sku"]}
+    for row in one["per_sku"]:
+        mine = by_sku[row["sku_id"]]
+        assert (mine["true_units"], mine["missed_units"]) == (row["true_units"], row["missed_units"])
+        assert mine["model_units"] == 2 * row["model_units"]
+        assert mine["id_accuracy"] == row["id_accuracy"]
+        assert (mine["found_right"], mine["frames"]) == (row["found_right"], row["frames"])
+    day1, day2 = one["by_day"][0], two["by_day"][0]
+    assert (day2["audits"], day2["unit_count_mae"], day2["exact_or_minor_rate"]) == (
+        2,
+        day1["unit_count_mae"],
+        day1["exact_or_minor_rate"],
+    )
+
+
+def test_the_tallies_of_a_frame_nobody_opened():
+    t = frame_tallies(_closed(AUDIT_1744), EXPECTED)
+    base = frame_tallies(AUDIT_1744, EXPECTED)
+    for key in ("presence_agree", "false_empty", "missed_empty", "kpi:unit_count_mae", "kpi:missed_sku_rate"):
+        assert t[key] == (0, 0), key
+    assert all(pair == (0, 0) for key, pair in t.items() if key.startswith(("found_right:", "bias:")))
+    for key in ("named_right:cheese145", "kpi:overall_identification_accuracy", "kpi:false_detection_rate"):
+        assert t[key] == base[key], key
+
+
+def test_a_frame_the_system_closed_adds_nothing_to_the_check_against_the_shelf():
+    pairs = [(AUDIT_1744, {"cheese145": 4, "sourcream150": 3}), (AUDIT_2311, {"hot160": 2, "cheese145": 1})]
+    closed = [(_closed(AUDIT_2311), {"hot160": 5}), (_closed(AUDIT_1744), {"cheese145": 9, "sourcream150": 0})]
+    assert check_level(pairs + closed, EXPECTED) == check_level(pairs, EXPECTED)
+    assert check_level(closed, EXPECTED)["frames"] == 0
+
+
+def test_the_display_check_is_not_judged_on_a_frame_nobody_opened():
+    seen = {"status": "done", "display_visible": True, "display_score": 0.91}
+    closed = {**seen, "labeled_by": "keep", "keep_closed": True}
+    opened = [seen] * MIN_FRAMES
+    d = display_agreement(opened + [closed] * 5 + [{**closed, "display_visible": False, "display_score": 0.1}] * 5)
+    assert d == display_agreement(opened)
+    assert d["agree"]["n"] == MIN_FRAMES and d["false_not_visible"] == 0
+    assert display_agreement([closed] * 12)["agree"] == {"value": None, "ci": None, "n": 0}
+
+
+def test_summarize_reports_how_many_answers_were_kept():
+    assert summarize([AUDIT_2311], [])["kept"] == {"answers": 8, "kept": 0}  # 5 verdicts + 3 marks, none kept
+    half = {
+        **AUDIT_2311,
+        "verdicts": [{**v, "kept_from": "x#1"} for v in AUDIT_2311["verdicts"][:2]] + AUDIT_2311["verdicts"][2:],
+    }
+    marks = {**AUDIT_2311, "missed": [{**AUDIT_2311["missed"][0], "kept_from": "x#1"}, *AUDIT_2311["missed"][1:]]}
+    assert summarize([half, marks, _closed(AUDIT_1744)], [])["kept"] == {
+        "answers": 8 + 8 + len(AUDIT_1744["verdicts"]) + len(AUDIT_1744["missed"]),
+        "kept": 2 + 1 + len(AUDIT_1744["verdicts"]) + len(AUDIT_1744["missed"]),
+    }
+    assert summarize([], [])["kept"] == {"answers": 0, "kept": 0}

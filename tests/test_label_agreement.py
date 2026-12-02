@@ -150,3 +150,11 @@ def test_a_flavour_not_visible_matches_a_can_of_its_group_at_the_same_place():
     assert compare([], [{**UNSEEN, "x": 100, "y": 100}], [], [{**UNSEEN, "x": 100, "y": 100}])["marks_matched"] == 1
     th = {"sku_id": "TMP-MLK-TH-00", "x": 100, "y": 100}
     assert compare([], [{**UNSEEN, "x": 100, "y": 100}], [], [th])["marks_matched"] == 0
+
+
+def test_the_system_is_not_counted_in_the_weekly_agreement():
+    pairs = [
+        _pair("keep", "2026-11-24T09:00:00+07:00", KEY_V, KEY_M),
+        _pair("ann@team.vn", "2026-11-24T09:00:00+07:00", KEY_V, KEY_M),
+    ]
+    assert [row["labeller"] for row in weekly(pairs)] == ["ann@team.vn"]

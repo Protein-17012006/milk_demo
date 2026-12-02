@@ -2416,11 +2416,17 @@ def _handle_model_answer_key(audit_id: str, event: dict[str, Any], user: dict[st
     return _json_response(200, {"audit_id": audit_id, "answer_key": on}, event)
 
 
+def _given(answers_json: str | None) -> int:
+    """How many of the stored answers (verdicts or marks) a person gave: those kept from an earlier one are not."""
+    return sum(1 for x in json.loads(answers_json or "[]") if not x.get("kept_from"))
+
+
 def _label_tally(audits: list[dict[str, Any]]) -> dict[str, int]:
+    """Frames a person saved, and the answers they gave on them (a kept answer is not theirs)."""
     return {
         "frames": len(audits),
-        "boxes": sum(len(json.loads(a.get("verdicts_json") or "[]")) for a in audits),
-        "missed": sum(len(json.loads(a.get("missed_json") or "[]")) for a in audits),
+        "boxes": sum(_given(a.get("verdicts_json")) for a in audits),
+        "missed": sum(_given(a.get("missed_json")) for a in audits),
     }
 
 
@@ -2452,7 +2458,10 @@ def _handle_model_my_labels(event: dict[str, Any], user: dict[str, Any], ddb) ->
     mine = [
         a
         for a in _scan_all(ddb.Table(AUDITS_TABLE))
-        if a.get("status") == "done" and a.get("labeled_by") == user["email"] and not label_checks.is_sheet(a)
+        if a.get("status") == "done"
+        and a.get("labeled_by") == user["email"]
+        and a.get("labeled_by") != keep.KEPT_BY  # the system is not a labeller
+        and not label_checks.is_sheet(a)
     ]
     teaching = [a for a in mine if _purpose(a) in ("training", "review", "compare")]
     cameras = sorted({a["camera_id"] for a in teaching if a.get("camera_id")})

@@ -266,3 +266,48 @@ def test_is_holdout_receives_the_full_capture_timestamp():
 
     count_flavour_rows([_flavour("2026-11-30", "09")], None, is_holdout)
     assert seen == ["2026-11-30T09:00:00+07:00"]
+
+
+def test_a_training_frame_the_system_closed_gives_the_same_rows_as_one_a_person_saved():
+    boxes = [
+        {"box_id": 1, "sku_id": "cheese145", "box": [10, 20, 30, 40]},
+        {"box_id": 2, "sku_id": "hot160", "box": [50, 20, 30, 40]},
+        {"box_id": 3, "sku_id": "original145", "box": [90, 20, 30, 40]},
+        {"box_id": 4, "sku_id": "TMP-MLK-TH-00", "box": [130, 20, 30, 40]},
+    ]
+    source = "TRN-CAM-S01-A-20261130-08#1"
+    verdicts = [
+        {"box_id": 1, "verdict": "correct", "blind": True, "kept_from": source},  # a kept flavour, blind
+        {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": source},  # kept wrong SKU
+        {"box_id": 3, "verdict": "out_of_scope", "kept_from": source},  # kept out of scope
+        {"box_id": 4, "verdict": "not_product"},  # given by a person
+    ]
+    marks = [{"sku_id": None, "look_alikes": ["cheese145", "hot160"], "x": 5, "y": 6, "kept_from": source}]
+    by_person = {
+        **audit(missed=marks),
+        "ai_boxes_json": json.dumps(boxes),
+        "verdicts_json": json.dumps(verdicts),
+        "misses_checked": True,
+    }
+    by_system = {
+        **by_person,
+        "audit_id": "TRN-002",
+        "capture_id": "CAP-2",
+        "labeled_by": "keep",
+        "keep_closed": True,
+    }
+    del by_system["misses_checked"]
+
+    def plain(rows):
+        return [replace(r, audit_id="", capture_id="", labeled_by="") for r in rows]
+
+    person_rows, system_rows = label_rows([by_person], SLIDE), label_rows([by_system], SLIDE)
+    assert [r.kind for r in person_rows] == ["flavour", "flavour", "mask", "background"]  # the rows are really there
+    assert plain(system_rows) == plain(person_rows)
+    assert gallery_rows(plain(system_rows)) == gallery_rows(plain(person_rows))
+    assert len(gallery_rows(plain(system_rows))) == 3
+    person_points, system_points = missed_points([by_person]), missed_points([by_system])
+    assert len(person_points) == 1
+    assert [replace(p, audit_id="", capture_id="", labeled_by="") for p in system_points] == [
+        replace(p, audit_id="", capture_id="", labeled_by="") for p in person_points
+    ]

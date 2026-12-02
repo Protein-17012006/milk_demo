@@ -73,6 +73,28 @@ Tally = tuple[float, float]  # (numerator, denominator) of one frame
 Expected = set[str] | Mapping[str, set[str]] | None
 
 
+def nobody_opened(audit: dict) -> bool:
+    """Whether the system closed this frame and no person looked at it (keep_closed): its answers were all kept from an
+    earlier one, so nobody looked for missed units or saw whether the display was in view. A number about counts or about
+    a person's look skips such a frame; a number about names (each box and its verdict on its own) counts it."""
+    return audit.get("keep_closed") is True
+
+
+# the keys of frame_tallies about counts: a frame nobody opened has (0, 0) for each of them
+_COUNT_KEYS = ("found_right:", "bias:", "presence_agree", "false_empty", "missed_empty")
+_COUNT_KPIS = tuple(
+    f"kpi:{name}"
+    for name in (
+        "unit_count_mae",
+        "unit_count_accuracy_avg",
+        "exact_match_rate",
+        "minor_error_rate",
+        "exact_or_minor",
+        "missed_sku_rate",
+    )
+)
+
+
 def validate_labels(
     ai_boxes: list[dict],
     verdicts: list[dict],
@@ -282,6 +304,10 @@ def frame_tallies(audit: dict, expected: set[str] | None = None, top: set[str] |
         tallies[f"bias:{sku}"] = (model[sku] - truth[sku], 1)
     tallies.update(_presence(model, truth, expected))
     tallies.update({f"kpi:{name}": pair for name, pair in _kpi_tallies(audit, top).items()})
+    if nobody_opened(audit):
+        for key in tallies:
+            if key.startswith(_COUNT_KEYS) or key in _COUNT_KPIS:
+                tallies[key] = (0, 0)
     return tallies
 
 
@@ -396,8 +422,9 @@ def _per_sku(audits: list[dict], tallies: list[dict], days: list[str]) -> list[d
     confused: dict[str, Counter] = defaultdict(Counter)
     for a in audits:
         labels = _verdicts_by_box(a)
-        for r in comparison_rows(a):
-            true_units[r["sku_id"]] += r["human_unit_count"]
+        if not nobody_opened(a):
+            for r in comparison_rows(a):
+                true_units[r["sku_id"]] += r["human_unit_count"]
         for b in a.get("ai_boxes", []):
             if b["sku_id"] is None:
                 continue
@@ -407,7 +434,7 @@ def _per_sku(audits: list[dict], tallies: list[dict], days: list[str]) -> list[d
                 right[b["sku_id"]] += 1
             elif v and v["verdict"] == "wrong_sku":
                 confused[b["sku_id"]][v["true_sku_id"]] += 1
-        for m in a.get("missed", []):
+        for m in [] if nobody_opened(a) else a.get("missed", []):
             if m["sku_id"] is not None:
                 missed[m["sku_id"]] += 1
     out = []
@@ -518,7 +545,7 @@ def _confusion(audits: list[dict]) -> dict:
             else:
                 col = NOT_PRODUCT
             cells[f"{row}|{col}"] += 1
-        for m in a.get("missed", []):
+        for m in [] if nobody_opened(a) else a.get("missed", []):
             if m["sku_id"] is not None:
                 cells[f"{MISSED}|{m['sku_id']}"] += 1
     rows = sorted({k.split("|")[0] for k in cells} - {UNRECOGNIZED, MISSED})
@@ -610,8 +637,10 @@ def summarize(audits: list[dict], processing_ms: list[int], expected: Expected =
             kpi["ci"] = ratio_ci(_column(tallies, f"kpi:{name}"))
     n_boxes = sum(len(a.get("ai_boxes", [])) for a in audits)
     n_out = sum(v.get("verdict") == "out_of_scope" for a in audits for v in a.get("verdicts", []))
+    answers = [x for a in audits for x in (*a.get("verdicts", []), *a.get("missed", []))]
     return {
         "n_audits": len(audits),
+        "kept": {"answers": len(answers), "kept": sum(1 for x in answers if x.get("kept_from"))},
         "out_of_scope_share": {"value": _share(n_out, n_boxes), "n": n_boxes},
         "kpis": k,
         "per_sku": _per_sku(audits, tallies, days),
@@ -627,7 +656,11 @@ def missed_flavour_not_visible(audits: list[dict]) -> list[dict]:
     """Missed cans whose flavour the labeller could not see, counted apart by look-alike group: one entry per
     distinct group, most units first, then by label. They count for no flavour anywhere else."""
     units: Counter = Counter(
-        tuple(m.get("look_alikes") or ()) for a in audits for m in a.get("missed", []) if m.get("sku_id") is None
+        tuple(m.get("look_alikes") or ())
+        for a in audits
+        if not nobody_opened(a)
+        for m in a.get("missed", [])
+        if m.get("sku_id") is None
     )
     ordered = sorted(units.items(), key=lambda kv: (-kv[1], kv[0]))
     return [{"look_alikes": list(group), "units": n} for group, n in ordered]
@@ -647,6 +680,7 @@ def check_level(pairs: list[tuple[dict, dict[str, int]]], expected: Expected = N
     too many) and present-or-absent agreement over the frame's expected SKUs (as in summarize) plus those SKUs, each
     with its interval."""
     tallies = []
+    pairs = [(audit, counts) for audit, counts in pairs if not nobody_opened(audit)]
     for audit, counts in pairs:
         truth = _truth_counts(scoped(audit))
         tallies.append({**_off_by(counts, truth), **_presence(counts, truth, _expected_of(expected, audit))})
@@ -668,11 +702,12 @@ def judged_by_display_check(audit: dict) -> bool:
 @_frees_draws
 def display_agreement(audits: list[dict]) -> dict:
     """The worker's display check against the labellers on the scoring frames it judged: a labelled frame saw the
-    display, one skipped as display_away did not; frames skipped for other reasons say nothing about it. Below
+    display, one skipped as display_away did not; frames skipped for other reasons say nothing about it, and neither
+    does a frame the system closed (nobody opened it, so nobody saw whether the display was in view). Below
     MIN_FRAMES judged frames the agreement is None, with its n."""
     pairs = []  # (the labeller saw the display, the check said it was in view)
     for a in audits:
-        labelled = a.get("status") == "done"
+        labelled = a.get("status") == "done" and not nobody_opened(a)
         away = a.get("status") == "skipped" and a.get("skip_reason") == "display_away"
         if (labelled or away) and judged_by_display_check(a):
             pairs.append((labelled, a.get("display_visible", True) is not False))

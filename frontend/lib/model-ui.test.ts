@@ -7,6 +7,7 @@ import {
   ciText,
   displayCheckText,
   kpiCiText,
+  keptText,
   kpiDisplay,
   missedNoFlavourLines,
   myLabelsText,
@@ -213,4 +214,11 @@ test("missed cans whose flavour was not visible get their own line", () => {
     "Slide — flavour not visible: 1 missed unit, left out of the per-SKU numbers.",
   ]);
   assert.deepEqual(missedNoFlavourLines(undefined), []);
+});
+
+test("the Model page says how much was kept from earlier answers", () => {
+  assert.equal(keptText({ answers: 40, kept: 12 }), "12 of 40 answers were kept from an earlier answer the same day.");
+  assert.equal(keptText({ answers: 1, kept: 1 }), "1 of 1 answers were kept from an earlier answer the same day.");
+  assert.equal(keptText({ answers: 40, kept: 0 }), null);
+  assert.equal(keptText(undefined), null);
 });
