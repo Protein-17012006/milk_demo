@@ -21,7 +21,22 @@ interface KpiGridProps {
   sparklines: { osa: ApiTrendPoint[] | null; restock: ApiTrendPoint[] | null };
   days: number;
   storeName?: string;
-  loading?: boolean;
+  /** The product list for the current Category is on its way: the two "now" cards, its totals, wait for it. */
+  nowLoading?: boolean;
+  /** The numbers for the current Timeframe, Store and Category are on their way: availability and restock wait. */
+  periodLoading?: boolean;
+}
+
+/** One card's outline while its numbers are on their way; the availability and restock cards carry a sparkline. */
+function CardSkeleton({ sparkline = false }: { sparkline?: boolean }) {
+  return (
+    <div className={CARD} aria-label="Loading key metrics">
+      <Skeleton className="h-[14px] w-[72%]" />
+      <Skeleton className="mt-4 h-[26px] w-[52%]" />
+      <Skeleton className="mt-3 h-[12px] w-[85%]" />
+      {sparkline ? <Skeleton className="mt-auto h-[30px] w-full rounded-[8px]" /> : null}
+    </div>
+  );
 }
 
 function OrangeSparkline({ points, gradientId, scale = 1 }: { points: ApiTrendPoint[] | null; gradientId: string; scale?: number }) {
@@ -70,22 +85,16 @@ function Sub({ children, data }: { children: React.ReactNode; data?: string }) {
 
 /** Four numbers a viewer can read at a glance: what is on the shelf, what ran out, how often there was stock, and
  * how fast the store restocks. The model's own numbers (processing time, accuracy) live on the Model page. */
-export function KpiGrid({ summary, outNames, kpi, sparklines, days, storeName, loading = false }: KpiGridProps) {
-  if (loading) {
-    // The four cards' outline (2 × 2); the last two carry a sparkline.
-    return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Loading key metrics">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className={CARD}>
-            <Skeleton className="h-[14px] w-[72%]" />
-            <Skeleton className="mt-4 h-[26px] w-[52%]" />
-            <Skeleton className="mt-3 h-[12px] w-[85%]" />
-            {i === 2 || i === 3 ? <Skeleton className="mt-auto h-[30px] w-full rounded-[8px]" /> : null}
-          </div>
-        ))}
-      </div>
-    );
-  }
+export function KpiGrid({
+  summary,
+  outNames,
+  kpi,
+  sparklines,
+  days,
+  storeName,
+  nowLoading = false,
+  periodLoading = false,
+}: KpiGridProps) {
   const period = days === 1 ? "yesterday" : `the previous ${days} days`;
   const osa = kpi?.osa;
   const restock = kpi?.restock_rate;
@@ -96,66 +105,82 @@ export function KpiGrid({ summary, outNames, kpi, sparklines, days, storeName, l
 
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div data-kpi="on-shelf" className={CARD}>
-        <Title>On the shelf now</Title>
-        <Value unit={hasPlan ? (summary.units === 1 ? "unit" : "units") : undefined}>
-          {hasPlan ? summary.units.toLocaleString("en-US") : NO_VALUE}
-        </Value>
-        {hasPlan && (
-          <Sub data="on-shelf">
-            {summary.products} {summary.products === 1 ? "product" : "products"} on the shelf plan
+      {nowLoading ? (
+        <CardSkeleton />
+      ) : (
+        <div data-kpi="on-shelf" className={CARD}>
+          <Title>On the shelf now</Title>
+          <Value unit={hasPlan ? (summary.units === 1 ? "unit" : "units") : undefined}>
+            {hasPlan ? summary.units.toLocaleString("en-US") : NO_VALUE}
+          </Value>
+          {hasPlan && (
+            <Sub data="on-shelf">
+              {summary.products} {summary.products === 1 ? "product" : "products"} on the shelf plan
+            </Sub>
+          )}
+          {noPlan && <Sub data="on-shelf">{NO_PLAN}</Sub>}
+        </div>
+      )}
+
+      {nowLoading ? (
+        <CardSkeleton />
+      ) : (
+        <div data-kpi="oos-now" className={CARD}>
+          <Title>Out of stock now</Title>
+          <Value tone={hasPlan && summary.out > 0 ? "alert" : undefined} unit={hasPlan ? (summary.out === 1 ? "product" : "products") : undefined}>
+            {hasPlan ? summary.out : NO_VALUE}
+          </Value>
+          {hasPlan && <Sub data="oos-now">{outOfStockNowText(summary, outNames)}</Sub>}
+          {hasPlan && summary.low > 0 && <Sub data="low-now">Low: {summary.low}</Sub>}
+          {hasPlan && summary.notInView > 0 && <Sub data="not-in-view-now">Not in view: {summary.notInView}</Sub>}
+          {noPlan && <Sub data="oos-now">{NO_PLAN}</Sub>}
+        </div>
+      )}
+
+      {periodLoading ? (
+        <CardSkeleton sparkline />
+      ) : (
+        <div
+          data-kpi="osa"
+          className={CARD}
+          title={[
+            "Checks in opening hours where an expected SKU had at least 1 unit.",
+            kpi?.coverage ? coverageText(kpi.coverage) : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
+          <Title>On-Shelf Availability</Title>
+          <Value>{osaPercent === null ? NO_VALUE : `${osaPercent}%`}</Value>
+          <Sub data="osa">
+            {osa?.blocked_reason
+              ? blockedText(osa.blocked_reason, storeName)
+              : osaDelta
+                ? `${osaDelta} vs ${period}`
+                : "Share of opening-hours checks where a product had stock."}
           </Sub>
-        )}
-        {noPlan && <Sub data="on-shelf">{NO_PLAN}</Sub>}
-      </div>
+          <OrangeSparkline points={sparklines.osa} gradientId="kpiOsaSparkline" scale={100} />
+        </div>
+      )}
 
-      <div data-kpi="oos-now" className={CARD}>
-        <Title>Out of stock now</Title>
-        <Value tone={hasPlan && summary.out > 0 ? "alert" : undefined} unit={hasPlan ? (summary.out === 1 ? "product" : "products") : undefined}>
-          {hasPlan ? summary.out : NO_VALUE}
-        </Value>
-        {hasPlan && <Sub data="oos-now">{outOfStockNowText(summary, outNames)}</Sub>}
-        {hasPlan && summary.low > 0 && <Sub data="low-now">Low: {summary.low}</Sub>}
-        {hasPlan && summary.notInView > 0 && <Sub data="not-in-view-now">Not in view: {summary.notInView}</Sub>}
-        {noPlan && <Sub data="oos-now">{NO_PLAN}</Sub>}
-      </div>
-
-      <div
-        data-kpi="osa"
-        className={CARD}
-        title={[
-          "Checks in opening hours where an expected SKU had at least 1 unit.",
-          kpi?.coverage ? coverageText(kpi.coverage) : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      >
-        <Title>On-Shelf Availability</Title>
-        <Value>{osaPercent === null ? NO_VALUE : `${osaPercent}%`}</Value>
-        <Sub data="osa">
-          {osa?.blocked_reason
-            ? blockedText(osa.blocked_reason, storeName)
-            : osaDelta
-              ? `${osaDelta} vs ${period}`
-              : "Share of opening-hours checks where a product had stock."}
-        </Sub>
-        <OrangeSparkline points={sparklines.osa} gradientId="kpiOsaSparkline" scale={100} />
-      </div>
-
-      <div data-kpi="restock" className={CARD} title={restockDefinition(days, restock?.measured_days)}>
-        <Title>Restock rate</Title>
-        <Value unit={restock?.units_per_day != null ? "units/day" : undefined}>{restock?.units_per_day ?? NO_VALUE}</Value>
-        <Sub data="restock">
-          {restock?.units_per_day == null
-            ? restock?.blocked_reason
-              ? blockedText(restock.blocked_reason, storeName)
-              : NO_VALUE
-            : restock.previous_units_per_day != null
-              ? `vs ${restock.previous_units_per_day} units/day before`
-              : "No earlier period to compare"}
-        </Sub>
-        <OrangeSparkline points={sparklines.restock} gradientId="kpiRestockSparkline" />
-      </div>
+      {periodLoading ? (
+        <CardSkeleton sparkline />
+      ) : (
+        <div data-kpi="restock" className={CARD} title={restockDefinition(days, restock?.measured_days)}>
+          <Title>Restock rate</Title>
+          <Value unit={restock?.units_per_day != null ? "units/day" : undefined}>{restock?.units_per_day ?? NO_VALUE}</Value>
+          <Sub data="restock">
+            {restock?.units_per_day == null
+              ? restock?.blocked_reason
+                ? blockedText(restock.blocked_reason, storeName)
+                : NO_VALUE
+              : restock.previous_units_per_day != null
+                ? `vs ${restock.previous_units_per_day} units/day before`
+                : "No earlier period to compare"}
+          </Sub>
+          <OrangeSparkline points={sparklines.restock} gradientId="kpiRestockSparkline" />
+        </div>
+      )}
     </div>
   );
 }

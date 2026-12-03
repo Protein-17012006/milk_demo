@@ -73,7 +73,11 @@ export function SkeletonFrameCanvas() {
       aria-label="Loading frame"
       className="relative flex aspect-video w-full max-w-[920px] flex-col items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-white/[0.04] p-6"
     >
-      <Skeleton dark className="absolute inset-0 rounded-none opacity-40" />
+      {/* .skeleton-shimmer-dark sets position: relative outside Tailwind's layers, which beats `absolute` on the same
+          element (the shimmer was 0 x 0): the wrapper places it and the shimmer fills the wrapper. */}
+      <div className="absolute inset-0 opacity-40">
+        <Skeleton dark className="h-full w-full rounded-none" />
+      </div>
       <div className="relative z-10 grid w-3/4 grid-cols-3 gap-4 opacity-50">
         <div className="h-20 rounded-[6px] border border-dashed border-white/25" />
         <div className="h-24 rounded-[6px] border border-dashed border-white/25" />

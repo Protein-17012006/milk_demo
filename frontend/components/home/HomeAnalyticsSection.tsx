@@ -298,7 +298,7 @@ function MiniAnalyticsCard({
           </div>
         ) : (
           <EmptyWaveChart
-            pillText={isApproved ? "No data" : "Sign in to view"}
+            pillText={isApproved ? "No data" : "Appears once your account is approved"}
             hintText={
               isApproved && blockedReason === "no_hours"
                 ? blockedText("no_hours")

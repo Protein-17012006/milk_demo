@@ -1,7 +1,8 @@
 // Pure helpers and types for the Cloudflare-inspired Home page.
 // Zero runtime React/Next imports so Node can unit-test this module directly.
 
-import type { ApiDisplayStatus, ApiKpiResponse, ApiStore, TrendMetric } from "./api";
+import type { ApiDisplayStatus, ApiKpiResponse, ApiProduct, ApiStore, TrendMetric } from "./api";
+import { WAITING_TEXT } from "./shell-ui.ts";
 
 export interface HomeSearchProduct {
   id: string;
@@ -14,6 +15,8 @@ export interface HomeSearchProduct {
   units: number;
   /** The product's place is not in the camera's view: units is the last reading there, not today's stock. */
   notInView?: boolean;
+  /** How the backend says its stock stands (OOS, LOW, IN_STOCK, NOT_IN_VIEW); null off the shelf plan. */
+  stockStatus?: ApiProduct["stock_status"];
   confidence: number;
   isFlagged: boolean;
   storesActive: number;
@@ -27,6 +30,8 @@ export interface HomeSearchPageItem {
   subtitle: string;
   href: string;
   requiresTeamRole?: boolean;
+  /** The subtitle a viewer reads, when the page holds team tools a viewer does not see there. */
+  viewerSubtitle?: string;
 }
 
 export interface RecentPageItem {
@@ -60,6 +65,20 @@ export const HOME_SEARCH_TIPS: HomeSearchTip[] = [
   { prefix: "go", syntax: "go:", description: "Jump directly to Dashboard, Category, Model, Settings" },
 ];
 
+// SKU codes and the flagged/validated filter are the team's (Category shows them to field_team and team_admin only).
+const VIEWER_SEARCH_TIPS: HomeSearchTip[] = HOME_SEARCH_TIPS.map((tip) =>
+  tip.prefix === "sku"
+    ? { ...tip, description: "Search SKUs by name" }
+    : tip.prefix === "status"
+      ? { ...tip, description: "Filter by out-of-stock" }
+      : tip
+);
+
+/** The search tips for a team account (field_team/team_admin) or a viewer; the same list on every call. */
+export function homeSearchTips(isTeam: boolean): HomeSearchTip[] {
+  return isTeam ? HOME_SEARCH_TIPS : VIEWER_SEARCH_TIPS;
+}
+
 /** Pages offered by the search box. */
 export const HOME_SEARCH_PAGES: HomeSearchPageItem[] = [
   {
@@ -74,6 +93,7 @@ export const HOME_SEARCH_PAGES: HomeSearchPageItem[] = [
     section: "Category",
     title: "Products SKU List",
     subtitle: "Browse all monitored SKUs, frames & review queue",
+    viewerSubtitle: "Browse all monitored SKUs & frames",
     href: "/category",
   },
   {
@@ -138,7 +158,9 @@ export interface HomeSearchMatches {
   total: number;
 }
 
-/** Filters products, stores and pages for the Home Ctrl+K search box, honoring prefix tips and user role. */
+/** Filters products, stores and pages for the Home Ctrl+K search box, honoring prefix tips and user role.
+ * canAccessModel: a team account (field_team/team_admin). Only the team gets the Model and Label pages, SKU codes
+ * and the flagged/validated filter, as on Category. */
 export function filterHomeSearch(
   rawQuery: string,
   products: HomeSearchProduct[],
@@ -146,7 +168,9 @@ export function filterHomeSearch(
   canAccessModel: boolean
 ): HomeSearchMatches {
   const { prefix, term } = parseHomeSearch(rawQuery);
-  const allowedPages = HOME_SEARCH_PAGES.filter((p) => !p.requiresTeamRole || canAccessModel);
+  const allowedPages = HOME_SEARCH_PAGES.filter((p) => !p.requiresTeamRole || canAccessModel).map((p) =>
+    !canAccessModel && p.viewerSubtitle ? { ...p, subtitle: p.viewerSubtitle } : p
+  );
 
   const matchProduct = (p: HomeSearchProduct): boolean => {
     if (prefix === "brand") {
@@ -154,14 +178,19 @@ export function filterHomeSearch(
     }
     if (prefix === "status") {
       if (!term) return true;
-      if ("flagged".startsWith(term) || term === "flag" || term === "review") return p.isFlagged;
-      if ("validated".startsWith(term) || term === "ok") return !p.isFlagged;
-      // a product whose place is not in view is not out of stock
-      if (term === "oos" || "out-of-stock".includes(term) || term === "empty") return p.units === 0 && !p.notInView;
+      if (canAccessModel) {
+        if ("flagged".startsWith(term) || term === "flag" || term === "review") return p.isFlagged;
+        if ("validated".startsWith(term) || term === "ok") return !p.isFlagged;
+      }
+      // the backend says what is out of stock: not a product off the shelf plan, nor one whose place is not in view
+      if (term === "oos" || "out-of-stock".includes(term) || term === "empty") return p.stockStatus === "OOS";
       return false;
     }
     if (!term) return true;
-    return `${p.name} ${p.sku} ${p.brand} ${p.manufacturer} ${p.category}`.toLowerCase().includes(term);
+    const text = canAccessModel
+      ? `${p.name} ${p.sku} ${p.brand} ${p.manufacturer} ${p.category}`
+      : `${p.name} ${p.brand} ${p.manufacturer} ${p.category}`;
+    return text.toLowerCase().includes(term);
   };
 
   const matchStore = (s: ApiStore): boolean => {
@@ -202,6 +231,20 @@ export function upsertRecentEntry(
   return [entry, ...list.filter((item) => item.id !== entry.id)].slice(0, max);
 }
 
+// The team's pages, and the review queue and flags that Category shows to field_team and team_admin only.
+const TEAM_ONLY_RECENT_HREFS = new Set(["/model", "/label"]);
+const TEAM_ONLY_RECENT_IDS = new Set(["attn-review", "attn-flagged"]);
+
+/** The recents Home shows (at most max). Recents are kept per browser, not per account, so a viewer's list leaves
+ * out the team's entries a team account may have left there. */
+export function visibleRecents(list: HomeRecentEntry[], isTeam: boolean, max = 5): HomeRecentEntry[] {
+  return list
+    .filter(
+      (r) => isTeam || !(TEAM_ONLY_RECENT_IDS.has(r.id) || (r.href !== undefined && TEAM_ONLY_RECENT_HREFS.has(r.href)))
+    )
+    .slice(0, max);
+}
+
 /** Sorts stores with pinned ids first, preserving alphabetical order inside each group. */
 export function sortStoresWithPins(stores: ApiStore[], pinnedIds: Set<string>): ApiStore[] {
   return [...stores].sort((a, b) => {
@@ -218,7 +261,8 @@ export interface HomeStatusPill {
   href: string;
 }
 
-/** Chooses the single top status pill on Home: display warning > pending team work > live healthy > guest. */
+/** Chooses the single top status pill on Home: waiting for approval > products not loaded > display warning >
+ * pending team work > live healthy. */
 export function buildHomeStatusPill(params: {
   isApproved: boolean;
   canLabel: boolean;
@@ -226,12 +270,23 @@ export function buildHomeStatusPill(params: {
   displays: ApiDisplayStatus[];
   pendingReviewCount: number;
   pendingAuditCount: number;
+  /** The first read of the product list did not come back. */
+  productsFailed?: boolean;
 }): HomeStatusPill {
+  // Signed out, the page frame sends everyone to the login page: not approved here means signed in and waiting for
+  // an administrator. Settings shows the account.
   if (!params.isApproved) {
     return {
       tone: "neutral",
-      text: "Sign in with AWS Cognito to sync live shelf data",
-      href: "/login",
+      text: WAITING_TEXT,
+      href: "/settings",
+    };
+  }
+  if (params.productsFailed) {
+    return {
+      tone: "warning",
+      text: "Products could not be loaded. Reload the page to try again.",
+      href: "/dashboard",
     };
   }
   const hidden = params.displays.filter((d) => !d.visible);

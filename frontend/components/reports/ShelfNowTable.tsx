@@ -21,7 +21,8 @@ interface ShelfNowTableProps {
   photoReason?: string | null;
   /** The photo link is being renewed. */
   photoBusy?: boolean;
-  /** The session or the Dashboard's numbers for the current filters are still on their way. */
+  /** The session, or the product list for the current Category, is still on its way (a Timeframe or Store change
+   * keeps the rows: they do not depend on it). */
   loading?: boolean;
 }
 

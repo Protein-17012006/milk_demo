@@ -69,6 +69,7 @@ export function ReportsDashboard() {
   const [productsFailed, setProductsFailed] = useState(false);
   const [liveTrends, setLiveTrends] = useState<Trends>(NO_TRENDS);
   const [loadedQueryKey, setLoadedQueryKey] = useState<string>("");
+  const [loadedProductsKey, setLoadedProductsKey] = useState<string | null>(null);
   const [photoOpen, setPhotoOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -84,6 +85,8 @@ export function ReportsDashboard() {
   const categoryOptions = useMemo(() => categoryOptionsFrom(seenCategories), [seenCategories]);
   const query = useMemo(() => ({ days, storeId, category: categoryValue }), [days, storeId, categoryValue]);
   const queryKey = `${days}|${storeId ?? ""}|${categoryValue ?? ""}`;
+  // The product list (the table and the two "now" cards) is read with the Category only: Timeframe and Store keep it.
+  const productsKey = categoryValue ?? "";
 
   useEffect(() => {
     if (!isApproved) return;
@@ -130,13 +133,16 @@ export function ReportsDashboard() {
         ) as Trends
       );
       setLoadedQueryKey(queryKey);
+      setLoadedProductsKey(productsKey);
     });
     return () => {
       cancelled = true;
     };
-  }, [isApproved, api, query, queryKey]);
+  }, [isApproved, api, query, queryKey, productsKey]);
 
   const dashboardLoading = authLoading || (isApproved && loadedQueryKey !== queryKey);
+  // The table and the two "now" cards wait only for a product list they do not have yet (first load, new Category).
+  const productsLoading = authLoading || (isApproved && loadedProductsKey !== productsKey);
 
   // Signed out, nothing from the API is shown.
   const kpi = isApproved ? liveKpi : null;
@@ -315,7 +321,8 @@ export function ReportsDashboard() {
             sparklines={{ osa: trends.osa, restock: trends.restock_volume }}
             days={days}
             storeName={storeName}
-            loading={dashboardLoading}
+            nowLoading={productsLoading}
+            periodLoading={dashboardLoading}
           />
         </div>
         <div className="order-1 xl:order-2 xl:col-span-7">
@@ -326,7 +333,7 @@ export function ReportsDashboard() {
             onOpenPhoto={products ? () => void openPhoto() : undefined}
             photoReason={photoReason}
             photoBusy={photoBusy}
-            loading={dashboardLoading}
+            loading={productsLoading}
           />
         </div>
       </section>

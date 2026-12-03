@@ -24,11 +24,12 @@ import {
 import {
   DEFAULT_HOME_METRICS,
   DEFAULT_HOME_RECENTS,
-  HOME_SEARCH_TIPS,
   buildHomeStatusPill,
   filterHomeSearch,
+  homeSearchTips,
   sortStoresWithPins,
   upsertRecentEntry,
+  visibleRecents,
   type HomeAnalyticsMetric,
   type HomeRecentEntry,
   type HomeSearchPageItem,
@@ -148,6 +149,9 @@ export function HomePageView() {
   const [liveDisplays, setLiveDisplays] = useState<ApiDisplayStatus[]>([]);
   const [livePendingReviewCount, setLivePendingReviewCount] = useState<number>(0);
   const [livePendingAuditCount, setLivePendingAuditCount] = useState<number>(0);
+  // The first read of the products or the stores did not come back (a failed 15 s refresh keeps what is on show).
+  const [productsFailed, setProductsFailed] = useState(false);
+  const [storesFailed, setStoresFailed] = useState(false);
   const [loadedCoreFor, setLoadedCoreFor] = useState<string>("");
   const coreKey = isApproved ? `${user?.sub ?? "auth"}|${canLabel ? 1 : 0}` : "";
   const [selectedProduct, setSelectedProduct] =
@@ -194,7 +198,8 @@ export function HomePageView() {
   useEffect(() => {
     if (!isApproved) return;
     let cancelled = false;
-    const loadCore = () => {
+    // background = the 15 s refresh: a failed one keeps what is on show; a failed first read says so (as on Category)
+    const loadCore = (background: boolean) => {
       Promise.allSettled([
         api.getProducts(),
         api.getStores(),
@@ -218,6 +223,7 @@ export function HomePageView() {
               units: p.unit_count,
               // not in view: unit_count is the last reading there, not today's stock
               notInView: p.stock_status === "NOT_IN_VIEW",
+              stockStatus: p.stock_status ?? null,
               confidence: p.confidence_score,
               isFlagged: p.is_flagged,
               storesActive: p.stores_available,
@@ -225,9 +231,15 @@ export function HomePageView() {
             }))
           );
           setLiveDisplays(prodRes.value.displays ?? []);
+          setProductsFailed(false);
+        } else if (!background) {
+          setProductsFailed(true);
         }
         if (storeRes.status === "fulfilled") {
           setLiveStores(storeRes.value.items);
+          setStoresFailed(false);
+        } else if (!background) {
+          setStoresFailed(true);
         }
         if (queueRes.status === "fulfilled" && queueRes.value) {
           setLivePendingReviewCount(queueRes.value.total);
@@ -238,9 +250,9 @@ export function HomePageView() {
         setLoadedCoreFor(coreKey);
       });
     };
-    loadCore();
+    loadCore(false);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") loadCore();
+      if (document.visibilityState === "visible") loadCore(true);
     }, LIVE_REFRESH_MS);
     return () => {
       cancelled = true;
@@ -367,6 +379,7 @@ export function HomePageView() {
         displays,
         pendingReviewCount,
         pendingAuditCount,
+        productsFailed,
       }),
     [
       isApproved,
@@ -375,6 +388,7 @@ export function HomePageView() {
       displays,
       pendingReviewCount,
       pendingAuditCount,
+      productsFailed,
     ]
   );
 
@@ -389,12 +403,11 @@ export function HomePageView() {
   );
 
   const visibleRecentsInDropdown = useMemo(
-    () =>
-      recents
-        .filter((r) => !((r.href === "/model" || r.href === "/label") && !canLabel))
-        .slice(0, 5),
+    () => visibleRecents(recents, canLabel),
     [recents, canLabel]
   );
+  // SKU codes and the flagged/validated filter are offered to the team only, as on Category
+  const searchTips = homeSearchTips(canLabel);
 
   const flatDropdownItems = useMemo<SearchDropdownItem[]>(() => {
     if (isQueryEmpty) {
@@ -403,7 +416,7 @@ export function HomePageView() {
           kind: "recent" as const,
           data,
         })),
-        ...HOME_SEARCH_TIPS.map((data) => ({ kind: "tip" as const, data })),
+        ...searchTips.map((data) => ({ kind: "tip" as const, data })),
       ];
     }
     return [
@@ -414,7 +427,7 @@ export function HomePageView() {
       ...searchMatches.stores.map((data) => ({ kind: "store" as const, data })),
       ...searchMatches.pages.map((data) => ({ kind: "page" as const, data })),
     ];
-  }, [isQueryEmpty, visibleRecentsInDropdown, searchMatches]);
+  }, [isQueryEmpty, visibleRecentsInDropdown, searchTips, searchMatches]);
 
   const clampedActiveIndex =
     flatDropdownItems.length === 0
@@ -757,7 +770,7 @@ export function HomePageView() {
                       Search tips
                     </div>
                     <div className="flex flex-col gap-0.5">
-                      {HOME_SEARCH_TIPS.map((tip, tIdx) => {
+                      {searchTips.map((tip, tIdx) => {
                         const flatIdx = visibleRecentsInDropdown.length + tIdx;
                         const isActive = clampedActiveIndex === flatIdx;
                         return (
@@ -834,9 +847,10 @@ export function HomePageView() {
                                     {product.name}
                                   </p>
                                   <p className="truncate text-[11.5px] text-[#6B7280]">
-                                    {product.sku} ·{" "}
+                                    {/* the SKU code and the flag are the team's, as on Category */}
+                                    {canLabel ? `${product.sku} · ` : ""}
                                     {product.notInView ? "Not in view" : `${product.units} units`}
-                                    {product.isFlagged ? " · Flagged" : ""}
+                                    {canLabel && product.isFlagged ? " · Flagged" : ""}
                                   </p>
                                 </div>
                               </div>
@@ -1028,7 +1042,11 @@ export function HomePageView() {
               ))
             ) : !isApproved ? (
               <p className="py-3 text-[12px] text-[#9CA3AF]">
-                Sign in to view monitored stores.
+                Stores appear once your account is approved.
+              </p>
+            ) : storesFailed ? (
+              <p className="py-3 text-[12px] text-[#9CA3AF]">
+                Stores could not be loaded. Reload the page to try again.
               </p>
             ) : sortedStores.length === 0 ? (
               <p className="py-3 text-[12px] text-[#9CA3AF]">
@@ -1123,18 +1141,20 @@ export function HomePageView() {
         </div>
 
         {/* Column 2: Needs Attention > (Option A) */}
+        {/* The review queue is the team's (Category shows it to field_team and team_admin only); a viewer's one
+            item, Out of Stock Now, goes to the Dashboard, and so does the header. */}
         <div className="flex min-w-0 flex-col">
           <div className="flex items-center justify-between pb-2">
             <Link
-              href="/category"
+              href={canLabel ? "/category" : "/dashboard"}
               className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#111827] transition-colors"
             >
               <span>Needs Attention</span>
               <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF]" />
             </Link>
             <Link
-              href="/category"
-              aria-label="Open review queue"
+              href={canLabel ? "/category" : "/dashboard"}
+              aria-label={canLabel ? "Open review queue" : "Open Dashboard"}
               className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151]"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
@@ -1303,7 +1323,8 @@ export function HomePageView() {
                     {selectedProduct.name}
                   </h3>
                   <p className="text-[12px] text-[#6B7280]">
-                    {selectedProduct.sku} · {selectedProduct.manufacturer}
+                    {canLabel ? `${selectedProduct.sku} · ` : ""}
+                    {selectedProduct.manufacturer}
                   </p>
                 </div>
               </div>
@@ -1317,19 +1338,22 @@ export function HomePageView() {
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-3 gap-2.5">
+            {/* the model's confidence is the team's, as on Category */}
+            <div className={`mt-4 grid gap-2.5 ${canLabel ? "grid-cols-3" : "grid-cols-2"}`}>
               <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
                 <p className="text-[11px] text-[#6B7280]">On-Shelf Units</p>
                 <p className="mt-1 text-[16px] font-semibold text-[#111827]">
                   {selectedProduct.notInView ? "Not in view" : selectedProduct.units}
                 </p>
               </div>
-              <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                <p className="text-[11px] text-[#6B7280]">Confidence</p>
-                <p className="mt-1 text-[16px] font-semibold text-[#111827]">
-                  {selectedProduct.confidence.toFixed(2)}
-                </p>
-              </div>
+              {canLabel && (
+                <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
+                  <p className="text-[11px] text-[#6B7280]">Confidence</p>
+                  <p className="mt-1 text-[16px] font-semibold text-[#111827]">
+                    {selectedProduct.confidence.toFixed(2)}
+                  </p>
+                </div>
+              )}
               <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
                 <p className="text-[11px] text-[#6B7280]">Store Presence</p>
                 <p className="mt-1 text-[16px] font-semibold text-[#111827]">

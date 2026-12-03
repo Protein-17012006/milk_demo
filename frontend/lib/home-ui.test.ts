@@ -1,14 +1,19 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  HOME_SEARCH_TIPS,
   buildHomeStatusPill,
   filterHomeSearch,
   homeMetricHeadline,
+  homeSearchTips,
   parseHomeSearch,
   sortStoresWithPins,
   upsertRecentEntry,
+  visibleRecents,
+  type HomeRecentEntry,
   type HomeSearchProduct,
 } from "./home-ui.ts";
+import { WAITING_TEXT } from "./shell-ui.ts";
 import type { ApiKpiResponse, ApiStore } from "./api.ts";
 
 const PRODUCTS: HomeSearchProduct[] = [
@@ -21,6 +26,7 @@ const PRODUCTS: HomeSearchProduct[] = [
     category: "Milk",
     packType: "box",
     units: 12,
+    stockStatus: "IN_STOCK",
     confidence: 0.92,
     isFlagged: false,
     storesActive: 1,
@@ -35,6 +41,7 @@ const PRODUCTS: HomeSearchProduct[] = [
     category: "Milk",
     packType: "box",
     units: 0,
+    stockStatus: "OOS",
     confidence: 0.55,
     isFlagged: true,
     storesActive: 0,
@@ -199,7 +206,7 @@ describe("homeMetricHeadline", () => {
 
 describe("Home on the newer website", () => {
   it("does not call a product whose place is not in view out of stock", () => {
-    const hidden: HomeSearchProduct = { ...PRODUCTS[1], id: "sku-hidden", notInView: true };
+    const hidden: HomeSearchProduct = { ...PRODUCTS[1], id: "sku-hidden", notInView: true, stockStatus: "NOT_IN_VIEW" };
     const oos = filterHomeSearch("status:oos", [...PRODUCTS, hidden], STORES, true);
     assert.deepEqual(
       oos.products.map((p) => p.id),
@@ -228,5 +235,134 @@ describe("Home on the newer website", () => {
       goViewer.pages.map((p) => p.href),
       ["/dashboard", "/category", "/settings"]
     );
+  });
+
+  it("lists as out of stock only what the backend calls out of stock", () => {
+    // off the shelf plan the backend gives no stock status: 0 units there is not out of stock
+    const offPlan: HomeSearchProduct = {
+      ...PRODUCTS[0],
+      id: "sku-off-plan",
+      name: "Vinamilk 100% 180ml",
+      units: 0,
+      stockStatus: null,
+    };
+    const low: HomeSearchProduct = { ...PRODUCTS[0], id: "sku-low", units: 1, stockStatus: "LOW" };
+    const hidden: HomeSearchProduct = { ...PRODUCTS[1], id: "sku-hidden", notInView: true, stockStatus: "NOT_IN_VIEW" };
+    for (const team of [true, false]) {
+      for (const q of ["status:oos", "status:out-of-stock", "status:empty"]) {
+        const res = filterHomeSearch(q, [offPlan, ...PRODUCTS, low, hidden], STORES, team);
+        assert.deepEqual(
+          res.products.map((p) => p.id),
+          ["sku-th-1"],
+          `${q} (team: ${team})`
+        );
+      }
+    }
+  });
+});
+
+describe("Home keeps the team's tools to the team, as Category does", () => {
+  it("lets only the team filter by flagged or validated", () => {
+    for (const q of ["status:flagged", "status:flag", "status:review", "status:validated", "status:ok"]) {
+      assert.deepEqual(filterHomeSearch(q, PRODUCTS, STORES, false).products, [], q);
+    }
+    assert.deepEqual(
+      filterHomeSearch("status:flagged", PRODUCTS, STORES, true).products.map((p) => p.id),
+      ["sku-th-1"]
+    );
+    assert.deepEqual(
+      filterHomeSearch("status:validated", PRODUCTS, STORES, true).products.map((p) => p.id),
+      ["sku-vnm-1"]
+    );
+    // out of stock stays open to everyone
+    assert.deepEqual(
+      filterHomeSearch("status:oos", PRODUCTS, STORES, false).products.map((p) => p.id),
+      ["sku-th-1"]
+    );
+  });
+
+  it("finds a product by its SKU code for the team only; a viewer finds it by name", () => {
+    assert.deepEqual(
+      filterHomeSearch("TMP-MLK-TH", PRODUCTS, STORES, true).products.map((p) => p.id),
+      ["sku-th-1"]
+    );
+    assert.deepEqual(filterHomeSearch("TMP-MLK-TH", PRODUCTS, STORES, false).products, []);
+    assert.deepEqual(filterHomeSearch("sku:TMP-MLK", PRODUCTS, STORES, false).products, []);
+    assert.deepEqual(
+      filterHomeSearch("sku:TH true", PRODUCTS, STORES, false).products.map((p) => p.id),
+      ["sku-th-1"]
+    );
+  });
+
+  it("does not offer a viewer the flagged and validated filter or SKU codes in the search tips", () => {
+    assert.equal(homeSearchTips(true), HOME_SEARCH_TIPS);
+    const viewer = homeSearchTips(false);
+    assert.deepEqual(
+      viewer.map((t) => t.prefix),
+      HOME_SEARCH_TIPS.map((t) => t.prefix)
+    );
+    const status = viewer.find((t) => t.prefix === "status")?.description ?? "";
+    assert.doesNotMatch(status, /flagged|validated/i);
+    assert.match(status, /out-of-stock/);
+    assert.doesNotMatch(viewer.find((t) => t.prefix === "sku")?.description ?? "", /alias/i);
+    // the same list each time, so a page can keep it between renders
+    assert.equal(homeSearchTips(false), viewer);
+  });
+
+  it("offers a viewer the Category page without its review queue, which only the team sees", () => {
+    const viewerCategory = filterHomeSearch("go:category", PRODUCTS, STORES, false).pages.find(
+      (p) => p.href === "/category"
+    );
+    assert.ok(viewerCategory);
+    assert.doesNotMatch(viewerCategory.subtitle, /review/i);
+    assert.equal(
+      filterHomeSearch("go:review", PRODUCTS, STORES, false).pages.some((p) => p.href === "/category"),
+      false
+    );
+    const teamCategory = filterHomeSearch("go:category", PRODUCTS, STORES, true).pages.find(
+      (p) => p.href === "/category"
+    );
+    assert.match(teamCategory?.subtitle ?? "", /review queue/);
+  });
+
+  it("hides the team's recents from a viewer: Model, Label, the review queue and the flags", () => {
+    // recents are kept per browser, so a viewer can find ones a team account left there
+    const list: HomeRecentEntry[] = [
+      { id: "attn-review", kind: "page", section: "Attention", title: "Review Queue", href: "/category" },
+      { id: "attn-flagged", kind: "page", section: "Attention", title: "Flagged SKUs", href: "/category" },
+      { id: "attn-audits", kind: "page", section: "Attention", title: "Model Audits", href: "/model" },
+      { id: "page-label", kind: "page", section: "Label", title: "Label studio", href: "/label" },
+      { id: "attn-oos", kind: "page", section: "Attention", title: "Out of Stock Now", href: "/dashboard" },
+      { id: "page-category", kind: "page", section: "Category", title: "Products SKU List", href: "/category" },
+      { id: "sku:x", kind: "product", section: "Category", title: "Slide Cheese 145g", productId: "x" },
+    ];
+    assert.deepEqual(
+      visibleRecents(list, false).map((r) => r.id),
+      ["attn-oos", "page-category", "sku:x"]
+    );
+    assert.deepEqual(
+      visibleRecents(list, true).map((r) => r.id),
+      ["attn-review", "attn-flagged", "attn-audits", "page-label", "attn-oos"]
+    );
+  });
+});
+
+describe("Home's status pill in our shell states", () => {
+  const base = { canLabel: false, skuCount: 16, displays: [], pendingReviewCount: 0, pendingAuditCount: 0 };
+
+  it("tells an account waiting for approval that it waits, and does not send it to the login page", () => {
+    // signed out, the shell sends everyone to /login: Home only meets a not-approved account that is signed in
+    const pill = buildHomeStatusPill({ ...base, isApproved: false });
+    assert.equal(pill.text, WAITING_TEXT);
+    assert.notEqual(pill.href, "/login");
+    assert.equal(pill.href, "/settings");
+  });
+
+  it("says the product list could not be loaded instead of calling the system live", () => {
+    const failed = buildHomeStatusPill({ ...base, isApproved: true, skuCount: 0, productsFailed: true });
+    assert.equal(failed.tone, "warning");
+    assert.match(failed.text, /could not be loaded/);
+    assert.doesNotMatch(failed.text, /Live/);
+    assert.equal(buildHomeStatusPill({ ...base, isApproved: true }).tone, "live");
   });
 });
