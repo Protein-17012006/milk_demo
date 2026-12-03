@@ -2328,6 +2328,29 @@ def test_a_capture_without_the_display_leaves_the_shelf_numbers(monkeypatch: pyt
 
 
 @mock_aws
+def test_a_marginal_zone_score_without_boxes_leaves_the_shelf_numbers(monkeypatch: pytest.MonkeyPatch):
+    # 03/12 16:55: the snack table scored 0.61 in the zone with no box at all; it counted every product down to 0
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140000", [("cheese145", 5)], display_visible=True, display_score=0.91)
+    _ingest(ingest, "CAM-S01-A", "140500", [], display_visible=True, display_score=0.61)
+    assert _units(api)[CHEESE] == 5
+    status = _shelf("display#CAM-S01-A")
+    assert (status["visible"], status["since"]) == (False, "2026-11-21T14:05:00+07:00")
+
+
+@mock_aws
+def test_checks_with_a_marginal_zone_score_and_no_boxes_are_not_measured(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _shelf_plan()
+    for hhmmss, units, score in [("140010", 5, 0.91), ("140510", 5, 0.91), ("141010", 0, 0.61), ("141510", 0, 0.61)]:
+        rows = [("cheese145", units)] if units else []
+        _ingest(ingest, "CAM-S01-A", hhmmss, rows, display_visible=True, display_score=score)
+    _tick(ingest)
+    assert _event_keys() == [] and _shelf("hour#20261121-14")["unmeasured_checks"] == 2
+    assert _shelf("check#20261121-1410")["unmeasured_reason"] == "display_not_visible"
+
+
+@mock_aws
 def test_a_hidden_capture_with_rows_changes_no_stock_and_queues_nothing(monkeypatch: pytest.MonkeyPatch):
     # the night phantom boxes: with the display packed away the model still draws boxes on whatever is in the zone
     api, ingest = _backend(monkeypatch)
