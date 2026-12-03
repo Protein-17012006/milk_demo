@@ -26,6 +26,7 @@ from common import DEFAULT_ALIAS_MAP  # noqa: E402
 
 MIN_KEPT_SHARE = 0.75
 MAX_SAME_PERSON_SWAP = 0.02
+MIN_DAYS = 2
 _HOURLY = ("AUD-", "TRN-")
 _COLUMNS = (
     ("day", None),
@@ -34,6 +35,7 @@ _COLUMNS = (
     ("with look", "with_look"),
     ("kept", "kept"),
     ("kept share", "kept_share"),
+    ("compared", "compared"),
     ("kept same", "kept_same"),
     ("same share", "kept_same_share"),
     ("swapped", "flavour_swapped"),
@@ -65,7 +67,10 @@ def _own_answers(frame: dict, hidden) -> dict[str, str]:
 
 
 def _replay_day(frames: list[dict], look_alikes, catalog: set[str] | None, tally: dict) -> None:
-    """Adds the counts of one camera-day (`frames` in capture order) to `tally`."""
+    """Adds the counts of one camera-day (`frames` in capture order) to `tally`. `kept` counts every box the plan keeps,
+    the box asked again as a check (one kept product on a frame with at least keep.CHECK_MIN kept products) among them,
+    so it overstates what keeping saves by at most one box per such frame; `compared` the kept boxes that also have an
+    answer of a person's own to compare with."""
     hidden = look_alikes.hidden
     done = [f for f in frames if f.get("status") == "done" and not label_checks.is_sheet(f)]
     units = [keep.units_of(f, hidden) for f in done]
@@ -82,10 +87,13 @@ def _replay_day(frames: list[dict], look_alikes, catalog: set[str] | None, tally
         for box, plan in zip(frame.get("ai_boxes") or [], keep.plan_boxes(frame, earlier, catalog), strict=True):
             tally["boxes"] += 1
             tally["with_look"] += keep.decode_look(box.get("look")) is not None
-            mine = stored.get(f"{frame.get('audit_id')}#{box['box_id']}")
-            if plan.state != "kept" or mine is None:
+            if plan.state != "kept":
                 continue
             tally["kept"] += 1
+            mine = stored.get(f"{frame.get('audit_id')}#{box['box_id']}")
+            if mine is None:
+                continue
+            tally["compared"] += 1
             tally["kept_same"] += plan.answer == mine
             swapped = (
                 plan.answer != mine
@@ -100,17 +108,15 @@ def _replay_day(frames: list[dict], look_alikes, catalog: set[str] | None, tally
                 tally["same_person_swapped"] += swapped
 
 
-def measure(frames: list[dict], look_alikes=blind_labels.NONE, catalog: set[str] | None = None) -> dict:
-    """Replays keeping over `frames`: audits rows shaped as keep_store._frame_of shapes them (frame_of), of any cameras
-    and days; only the frames of a frame's own camera-day give to it. `look_alikes` (blind_labels.LookAlikes) says which
-    Rights are masks and which answers are look-alikes of each other; `catalog` is the labels a kept answer may name
-    (None: every product answer found in the frames). A share is None when nothing was measured for it."""
+def _counts(frames: list[dict], look_alikes, catalog: set[str] | None) -> dict:
+    """The counts of the replay over `frames` (see measure), with the days as a number."""
     tally = {
         "days": set(),
         "frames": 0,
         "boxes": 0,
         "with_look": 0,
         "kept": 0,
+        "compared": 0,
         "kept_same": 0,
         "flavour_swapped": 0,
         "same_person_pairs": 0,
@@ -123,20 +129,64 @@ def measure(frames: list[dict], look_alikes=blind_labels.NONE, catalog: set[str]
             groups.setdefault((frame.get("camera_id"), day), []).append(frame)
     for day_frames in groups.values():
         _replay_day(day_frames, look_alikes, catalog, tally)
+    return {**tally, "days": len(tally["days"])}
+
+
+def _result(c: dict) -> dict:
     return {
-        "days": len(tally["days"]),
-        "frames": tally["frames"],
-        "boxes": tally["boxes"],
-        "with_look": tally["with_look"],
-        "kept": tally["kept"],
-        "kept_share": _share(tally["kept"], tally["with_look"]),
-        "kept_same": tally["kept_same"],
-        "kept_same_share": _share(tally["kept_same"], tally["kept"]),
-        "flavour_swapped": tally["flavour_swapped"],
-        "flavour_swapped_share": _share(tally["flavour_swapped"], tally["kept"]),
-        "same_person_pairs": tally["same_person_pairs"],
-        "same_person_flavour_swapped_share": _share(tally["same_person_swapped"], tally["same_person_pairs"]),
+        "days": c["days"],
+        "frames": c["frames"],
+        "boxes": c["boxes"],
+        "with_look": c["with_look"],
+        "kept": c["kept"],
+        "kept_share": _share(c["kept"], c["with_look"]),
+        "compared": c["compared"],
+        "kept_same": c["kept_same"],
+        "kept_same_share": _share(c["kept_same"], c["compared"]),
+        "flavour_swapped": c["flavour_swapped"],
+        "flavour_swapped_share": _share(c["flavour_swapped"], c["compared"]),
+        "same_person_pairs": c["same_person_pairs"],
+        "same_person_flavour_swapped_share": _share(c["same_person_swapped"], c["same_person_pairs"]),
     }
+
+
+def measure(frames: list[dict], look_alikes=blind_labels.NONE, catalog: set[str] | None = None) -> dict:
+    """Replays keeping over `frames`: audits rows shaped as keep_store._frame_of shapes them (frame_of), of any cameras
+    and days; only the frames of a frame's own camera-day give to it. `look_alikes` (blind_labels.LookAlikes) says which
+    Rights are masks and which answers are look-alikes of each other; `catalog` is the labels a kept answer may name
+    (None: every product answer found in the frames). `kept` is every box of the targets the plan keeps, `compared`
+    those of them with a person's own answer; `kept_share` is kept / with_look, the other shares are over `compared`
+    (the same-person one over its pairs). A share is rounded to three decimals and None when nothing was measured."""
+    return _result(_counts(frames, look_alikes, catalog))
+
+
+def _judge(c: dict) -> tuple[list[str], bool]:
+    """The threshold lines and whether the counts meet the spec (5.9), read on the unrounded fractions."""
+    lines, passed = [], True
+    if c["days"] >= MIN_DAYS:
+        lines.append(f"days measured: {c['days']} (needs >= {MIN_DAYS}) ok")
+    else:
+        passed = False
+        lines.append(f"days measured: {c['days']}, {MIN_DAYS} are needed")
+    checks = (
+        ("kept share", c["kept"], c["with_look"], f">= {MIN_KEPT_SHARE}", lambda v: v >= MIN_KEPT_SHARE),
+        (
+            "same-person flavour swapped share",
+            c["same_person_swapped"],
+            c["same_person_pairs"],
+            f"<= {MAX_SAME_PERSON_SWAP}",
+            lambda v: v <= MAX_SAME_PERSON_SWAP,
+        ),
+    )
+    for name, part, whole, rule, holds in checks:
+        if not whole:
+            passed = False
+            lines.append(f"{name}: could not be measured (nothing to measure it on); needs {rule}")
+            continue
+        ok = holds(part / whole)
+        passed = passed and ok
+        lines.append(f"{name}: {part / whole:.3f} (needs {rule}) {'ok' if ok else 'below'}")
+    return lines, passed
 
 
 # --- rows, as the table export holds them -------------------------------------------------------------------------
@@ -175,11 +225,22 @@ def frame_of(row: dict) -> dict:
             raise ValueError("a box without four numbers")
     if not all(isinstance(v.get("box_id"), int) and not isinstance(v.get("box_id"), bool) for v in frame["verdicts"]):
         raise ValueError("a verdict without an integer box_id")
+    if not all(_is_number(m.get("x")) and _is_number(m.get("y")) for m in frame["missed"]):
+        raise ValueError("a missed mark without numbers x and y")
     return frame
 
 
-def _read_json(path: str):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+def _read_list(path: str) -> list:
+    """The JSON list in the file `path`; ValueError with one plain line when it cannot be read or is not a list."""
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"{path}: not readable as JSON ({type(exc).__name__}); a JSON list of rows is expected"
+        ) from exc
+    if not isinstance(value, list):
+        raise ValueError(f"{path}: a JSON list of rows is expected")
+    return value
 
 
 def _catalog_of(masters: list[dict]) -> set[str]:
@@ -212,8 +273,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from", dest="first_day", help="leave out days before this one (YYYY-MM-DD)")
     args = parser.parse_args(argv)
 
+    try:
+        rows = _read_list(args.audits)
+        masters = _read_list(args.masters) if args.masters else []
+    except ValueError as exc:
+        print(exc)
+        return 2
     frames, unreadable = [], 0
-    for row in _read_json(args.audits):
+    for row in rows:
         try:
             frames.append(frame_of(row))
         except (ValueError, TypeError):
@@ -222,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.camera is None and len(cameras) > 1:
         print(f"The rows are of several cameras ({', '.join(cameras)}): pass --camera ID.")
         return 2
+    if args.camera is not None and args.camera not in cameras:
+        print(f"No row of camera {args.camera} in {args.audits}.")
+        return 2
     frames = [
         f
         for f in frames
@@ -229,10 +299,7 @@ def main(argv: list[str] | None = None) -> int:
         and (args.first_day is None or str(f.get("capture_timestamp") or "")[:10] >= args.first_day)
     ]
 
-    if args.masters:
-        masters = _read_json(args.masters)
-    else:
-        masters = []
+    if not args.masters:
         print("No SKU Master given: built-in alias table only.")
     if unreadable:
         print(f"{unreadable} rows could not be read and are left out.")
@@ -247,28 +314,11 @@ def main(argv: list[str] | None = None) -> int:
         result = measure(by_day[day], look_alikes, catalog)
         if result["frames"]:
             rows.append((day, result))
-    total = measure(frames, look_alikes, catalog)
-    rows.append(("total", total))
+    counts = _counts(frames, look_alikes, catalog)
+    rows.append(("total", _result(counts)))
     print("\n".join(_table(rows)))
-
-    checks = [
-        ("kept share", total["kept_share"], f">= {MIN_KEPT_SHARE}", lambda v: v >= MIN_KEPT_SHARE),
-        (
-            "same-person flavour swapped share",
-            total["same_person_flavour_swapped_share"],
-            f"<= {MAX_SAME_PERSON_SWAP}",
-            lambda v: v <= MAX_SAME_PERSON_SWAP,
-        ),
-    ]
-    passed = True
-    for name, value, rule, holds in checks:
-        if value is None:
-            passed = False
-            print(f"{name}: could not be measured (nothing to measure it on); needs {rule}")
-        else:
-            ok = holds(value)
-            passed = passed and ok
-            print(f"{name}: {value} (needs {rule}) {'ok' if ok else 'below'}")
+    lines, passed = _judge(counts)
+    print("\n".join(lines))
     print("PASS" if passed else "BELOW")
     return 0
 

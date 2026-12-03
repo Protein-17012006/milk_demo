@@ -8,9 +8,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import blind_labels  # noqa: E402
 import keep_measure  # noqa: E402
-from test_keep import A, B, _box, _frame, _look  # noqa: E402
+from test_keep import A, B, _box, _frame  # noqa: E402
 
-C = _look(50, 51, 52)
 GROUP = ("cheese145", "hot160", "original145")
 ALIKE = blind_labels.LookAlikes(groups={label: GROUP for label in GROUP})
 DAY = "2026-12-03"
@@ -34,7 +33,7 @@ def _source(by="bob"):
     return _day("REV-C-0001", "06:20", _two_boxes(), [_wrong(1, "original145"), _wrong(2, "cheese145")], by=by)
 
 
-def test_a_day_with_one_kept_answer_that_is_another_flavour():
+def test_four_kept_boxes_all_compared_three_the_same_answer_and_one_another_flavour():
     frames = [
         _source(),
         _day("TRN-C-20261203-07", "07:10", _two_boxes(), [_wrong(1, "original145"), _wrong(2, "cheese145")]),
@@ -48,6 +47,7 @@ def test_a_day_with_one_kept_answer_that_is_another_flavour():
         "with_look": 4,
         "kept": 4,
         "kept_share": 1.0,
+        "compared": 4,
         "kept_same": 3,
         "kept_same_share": 0.75,
         "flavour_swapped": 1,
@@ -73,29 +73,40 @@ def test_a_right_given_seeing_a_hidden_name_is_neither_a_source_nor_compared():
     plain = _day("REV-C-0001", "06:20", boxes, [{"box_id": 1, "verdict": "correct"}])
     blind = _day("REV-C-0001", "06:20", boxes, [{"box_id": 1, "verdict": "correct", "blind": True}])
     assert keep_measure.measure([plain, target], ALIKE)["kept"] == 0
-    # the target's own plain Right is no answer to compare with either
-    assert keep_measure.measure([blind, target], ALIKE)["kept"] == 0
+    # the target's own plain Right is no answer to compare with: kept, not compared
+    probe = keep_measure.measure([blind, target], ALIKE)
+    assert (probe["with_look"], probe["kept"], probe["compared"]) == (1, 1, 0)
+    assert probe["kept_share"] == 1.0 and probe["kept_same_share"] is None
     target_blind = _day("TRN-C-20261203-07", "07:10", boxes, [{"box_id": 1, "verdict": "correct", "blind": True}])
     out = keep_measure.measure([blind, target_blind], ALIKE)
-    assert (out["kept"], out["kept_same"]) == (1, 1)
+    assert (out["kept"], out["compared"], out["kept_same"]) == (1, 1, 1)
     # with nothing hidden a plain Right is an answer
     assert keep_measure.measure([plain, target])["kept"] == 1
 
 
-def test_an_answer_that_was_itself_kept_is_not_compared():
+def test_a_kept_box_without_a_comparable_answer_counts_as_kept_and_is_not_compared():
     kept = {**_wrong(1, "original145"), "kept_from": "REV-C-0001#1"}
     target = _day("TRN-C-20261203-07", "07:10", [_box(1, (100, 100, 40, 60))], [kept])
     out = keep_measure.measure([_source(), target], ALIKE)
-    assert (out["frames"], out["boxes"], out["with_look"], out["kept"]) == (1, 1, 1, 0)
-    assert out["kept_same_share"] is None
+    assert (out["frames"], out["boxes"], out["with_look"], out["kept"], out["compared"]) == (1, 1, 1, 1, 0)
+    assert out["kept_share"] == 1.0 and out["kept_same_share"] is None and out["flavour_swapped_share"] is None
+    assert out["same_person_pairs"] == 0
+    # the same for a box the person left without a verdict
+    bare = _day("TRN-C-20261203-07", "07:10", [_box(1, (100, 100, 40, 60))], [])
+    out = keep_measure.measure([_source(), bare], ALIKE)
+    assert (out["with_look"], out["kept"], out["compared"], out["kept_share"]) == (1, 1, 0, 1.0)
 
 
 def test_a_frame_the_system_closed_is_not_a_target():
     one = [_box(1, (100, 100, 40, 60))]
-    closed = _day("TRN-C-20261203-07", "07:10", one, [_wrong(1, "original145")], by="keep", keep_closed=True)
+    flagged = _day("TRN-C-20261203-07", "07:10", one, [_wrong(1, "original145")], by="ann", keep_closed=True)
     by_keep = _day("TRN-C-20261203-08", "08:10", one, [_wrong(1, "original145")], by="keep")
-    out = keep_measure.measure([_source(), closed, by_keep], ALIKE)
-    assert (out["days"], out["frames"], out["boxes"]) == (0, 0, 0)
+    both = _day("TRN-C-20261203-09", "09:10", one, [_wrong(1, "original145")], by="keep", keep_closed=True)
+    for closed in (flagged, by_keep, both):
+        out = keep_measure.measure([_source(), closed], ALIKE)
+        assert (out["days"], out["frames"], out["boxes"]) == (0, 0, 0)
+    person = _day("TRN-C-20261203-10", "10:10", one, [_wrong(1, "original145")], by="ann")
+    assert keep_measure.measure([_source(), person], ALIKE)["frames"] == 1
 
 
 def test_a_check_sheet_is_neither_source_nor_target():
@@ -145,9 +156,34 @@ def test_a_kept_answer_that_differs_otherwise_is_neither_same_nor_swapped():
     assert (out["kept"], out["kept_same"], out["flavour_swapped"]) == (1, 0, 0)
 
 
+def _on_second_day(frames):
+    out = []
+    for f in frames:
+        g = dict(f)
+        g["audit_id"] = f["audit_id"].replace("20261203", "20261204").replace("REV-C-0001", "REV-C-0101")
+        g["capture_timestamp"] = f["capture_timestamp"].replace("2026-12-03", "2026-12-04")
+        out.append(g)
+    return out
+
+
+def test_targets_on_two_days_count_two_days():
+    first = [_source(), _day("TRN-C-20261203-07", "07:10", _two_boxes(), [_wrong(1, "original145")])]
+    out = keep_measure.measure(first + _on_second_day(first), ALIKE)
+    assert (out["days"], out["frames"]) == (2, 2)
+
+
+def test_two_frames_of_the_same_capture_time_are_ordered_by_audit_id():
+    one = [_box(1, (100, 100, 40, 60))]
+    a = _day("TRN-C-20261203-07a", "07:10", one, [_wrong(1, "original145")])
+    b = _day("TRN-C-20261203-07b", "07:10", one, [_wrong(1, "original145")])
+    out = keep_measure.measure([b, a], ALIKE)
+    assert (out["frames"], out["boxes"], out["kept"], out["compared"]) == (2, 2, 1, 1)
+
+
 def test_shares_are_none_when_nothing_was_measured():
     out = keep_measure.measure([])
     assert out["days"] == 0 and out["frames"] == 0 and out["boxes"] == 0
+    assert out["compared"] == 0
     for name in ("kept_share", "kept_same_share", "flavour_swapped_share", "same_person_flavour_swapped_share"):
         assert out[name] is None
 
@@ -168,11 +204,15 @@ def _write(tmp_path, rows, name="audits.json"):
     return str(path)
 
 
-def _good_day():
+def _one_good_day():
     return [
         _source(by="ann"),
         _day("TRN-C-20261203-07", "07:10", _two_boxes(), [_wrong(1, "original145"), _wrong(2, "cheese145")]),
     ]
+
+
+def _good_day():  # two days: the spec asks for at least two
+    return _one_good_day() + _on_second_day(_one_good_day())
 
 
 def test_the_last_line_is_pass_when_the_numbers_meet_the_spec(tmp_path, capsys):
@@ -180,7 +220,7 @@ def test_the_last_line_is_pass_when_the_numbers_meet_the_spec(tmp_path, capsys):
     assert keep_measure.main(["--audits", path]) == 0
     out = capsys.readouterr().out
     assert out.strip().splitlines()[-1] == "PASS"
-    assert DAY in out and "total" in out.lower()
+    assert DAY in out and "total" in out.lower() and "compared" in out
     assert "built-in alias table only" in out
 
 
@@ -191,7 +231,7 @@ def test_the_last_line_is_below_when_a_kept_answer_is_swapped_and_parsed_lists_a
         _day("TRN-C-20261203-08", "08:10", _two_boxes(), [_wrong(1, "original145"), _wrong(2, "hot160")], by="ann"),
     ]
     masters = [{"model_alias": label, "sku_id": label, "brand": "X", "category": "c"} for label in GROUP]
-    audits = _write(tmp_path, [_row(f, text=False) for f in frames])
+    audits = _write(tmp_path, [_row(f, text=False) for f in frames + _on_second_day(frames)])
     out_code = keep_measure.main(["--audits", audits, "--masters", _write(tmp_path, masters, "m.json")])
     out = capsys.readouterr().out
     assert out_code == 0
@@ -218,7 +258,8 @@ def test_from_leaves_out_earlier_days(tmp_path, capsys):
     path = _write(tmp_path, [_row(f) for f in _good_day()])
     keep_measure.main(["--audits", path, "--from", "2026-12-04"])
     out = capsys.readouterr().out
-    assert DAY not in out
+    assert DAY not in out and "2026-12-04" in out
+    assert "days measured: 1, 2 are needed" in out
     assert out.strip().splitlines()[-1] == "BELOW"
 
 
@@ -229,3 +270,62 @@ def test_rows_of_two_cameras_need_a_camera(tmp_path, capsys):
     assert "--camera" in capsys.readouterr().out
     assert keep_measure.main(["--audits", path, "--camera", "C"]) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1] == "PASS"
+
+
+def test_one_measured_day_is_below_whatever_its_shares_and_two_days_pass(tmp_path, capsys):
+    path = _write(tmp_path, [_row(f) for f in _one_good_day()])
+    assert keep_measure.main(["--audits", path]) == 0
+    out = capsys.readouterr().out
+    assert "kept share: 1.000 (needs >= 0.75) ok" in out
+    assert "days measured: 1, 2 are needed" in out
+    assert out.strip().splitlines()[-1] == "BELOW"
+    path = _write(tmp_path, [_row(f) for f in _good_day()], "two.json")
+    assert keep_measure.main(["--audits", path]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "PASS"
+
+
+def _counts(**over):
+    return {"days": 2, "kept": 3, "with_look": 4, "same_person_swapped": 0, "same_person_pairs": 5} | over
+
+
+def test_the_thresholds_are_read_on_the_unrounded_fractions():
+    lines, passed = keep_measure._judge(_counts(kept=7496, with_look=10000))
+    assert not passed and any("0.750 (needs >= 0.75) below" in line for line in lines)
+    assert keep_measure._judge(_counts(kept=3, with_look=4))[1]
+    assert keep_measure._judge(_counts(same_person_swapped=1, same_person_pairs=50))[1]
+    assert not keep_measure._judge(_counts(same_person_swapped=1, same_person_pairs=49))[1]
+    assert not keep_measure._judge(_counts(days=1))[1]
+
+
+def test_a_file_that_is_not_a_list_gives_one_line_and_exit_2(tmp_path, capsys):
+    obj = _write(tmp_path, {"a": 1}, "obj.json")
+    assert keep_measure.main(["--audits", obj]) == 2
+    out = capsys.readouterr().out.strip().splitlines()
+    assert len(out) == 1 and "obj.json" in out[0] and "list" in out[0]
+    num = _write(tmp_path, 5, "num.json")
+    good = _write(tmp_path, [_row(f) for f in _good_day()])
+    assert keep_measure.main(["--audits", good, "--masters", num]) == 2
+    assert "num.json" in capsys.readouterr().out
+    text = tmp_path / "text.json"
+    text.write_text("not json", encoding="utf-8")
+    assert keep_measure.main(["--audits", str(text)]) == 2
+    assert len(capsys.readouterr().out.strip().splitlines()) == 1
+
+
+def test_a_camera_without_rows_is_named_and_exits_2(tmp_path, capsys):
+    path = _write(tmp_path, [_row(f) for f in _good_day()])
+    assert keep_measure.main(["--audits", path, "--camera", "Z"]) == 2
+    out = capsys.readouterr().out
+    assert "Z" in out and len(out.strip().splitlines()) == 1
+
+
+def test_a_row_with_a_missed_mark_without_numbers_cannot_be_read():
+    frame = _one_good_day()[1]
+    bad = {**_row(frame), "missed_json": json.dumps([{"x": "left", "y": 3}])}
+    try:
+        keep_measure.frame_of(bad)
+    except ValueError as exc:
+        assert "missed mark" in str(exc)
+    else:
+        raise AssertionError("the row should be refused")
+    assert keep_measure.frame_of({**_row(frame), "missed_json": json.dumps([{"x": 1, "y": 3.5}])})["missed"]
