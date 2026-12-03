@@ -3,24 +3,31 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   afterConflict,
-  afterLookBack,
+  afterSave,
   answerForKey,
   answerSpot,
   cancelMark,
   canSave,
   clearDraft,
+  CLOSED_WITH_YOUR_WORK,
+  conflictNote,
   dayMarkOpens,
+  draftHeldWork,
   FINISHED_MEANWHILE,
+  FRAME_CHANGED_NOTE,
   finishedInDay,
   goToSpot,
   keepEarlier,
   loadDraft,
   lookBackNote,
+  lostWasText,
   moveSpot,
   nameMark,
   nextInList,
   nextStep,
+  NOT_SAVED_CHANGED,
   openFrame,
+  passedOver,
   placeMark,
   removeMark,
   reopenBox,
@@ -870,14 +877,95 @@ test("a look back says what the frame is", () => {
   assert.equal(lookBackNote("done"), "This frame is already saved. Change what is wrong and save.");
 });
 
-test("after a look back's save: back to the person's frame, unless the save closed it", () => {
+test("after a look back's save: back to the person's frame, unless the save closed it; then the next of the list", () => {
   const home = { id: "H", waiting: true };
-  assert.deepEqual(afterLookBack(home, [], "H"), { to: "home" });
-  assert.deepEqual(afterLookBack(home, ["X", "Y"], "H"), { to: "home" });
-  assert.deepEqual(afterLookBack(home, ["X", "H"], "Z"), { to: "next", next: "Z" });
-  assert.deepEqual(afterLookBack(home, ["H"], null), { to: "next", next: null });
+  const done = { waiting: false }; // a look back is always of a finished frame
+  assert.deepEqual(afterSave(done, home, [], "H"), { to: "home" });
+  assert.deepEqual(afterSave(done, home, ["X", "Y"], "H"), { to: "home" });
+  // closed by that save: on to the next of the person's own list, never to the frame the server names (M7)
+  assert.deepEqual(afterSave(done, home, ["X", "H"], "Z"), { to: "next", next: null });
+  assert.deepEqual(afterSave(done, home, ["H"], null), { to: "next", next: null });
   // a frame that was not waiting (relabelling a done frame) is gone back to
-  assert.deepEqual(afterLookBack({ id: "H", waiting: false }, ["H"], null), { to: "home" });
+  assert.deepEqual(afterSave(done, { id: "H", waiting: false }, ["H"], null), { to: "home" });
+});
+
+test("the frame the server names next is followed only after saving a frame that was waiting when it was opened", () => {
+  assert.deepEqual(afterSave({ waiting: true }, null, ["B"], "C"), { to: "next", next: "C" });
+  assert.deepEqual(afterSave({ waiting: true }, null, [], null), { to: "next", next: null });
+  // a finished frame of a relabel list: the walk goes to the next of its own list, whatever the server names
+  assert.deepEqual(afterSave({ waiting: false }, null, [], "C"), { to: "next", next: null });
+});
+
+test("the walk through a worklist job passes over the frames the day strip reports kept or done", () => {
+  const day = ["pending", "done", "kept", "skipped", "pending"].map((status, i) => ({
+    audit_id: `F${i}`,
+    time: "06:00",
+    purpose: "scoring" as const,
+    status,
+  }));
+  const f = frameOf({ keeping: true, day });
+  assert.deepEqual(passedOver(f, false), ["F1", "F2"]);
+  const ids = ["F0", "F1", "F2", "F3", "F4"];
+  assert.equal(nextInList(ids, 0, new Set(passedOver(f, false))), 3);
+  // a list opened to relabel finished frames is walked as given
+  assert.deepEqual(passedOver(f, true), []);
+  assert.equal(nextInList(ids, 0, new Set(passedOver(f, true))), 1);
+  // with keeping off the walk is as it was: nothing passed over
+  assert.deepEqual(passedOver(frameOf({ keeping: false, day }), false), []);
+});
+
+test("a save sends the version of the finished frame it was made for; a waiting frame has none", () => {
+  const s = answerSpot(openFrame(mixed()), "hot160");
+  assert.equal("version" in toSaveBody(s), false);
+  assert.equal("version" in toSaveBody(s, null), false);
+  assert.deepEqual(toSaveBody(s, "0123456789abcdef"), { ...toSaveBody(s), version: "0123456789abcdef" });
+});
+
+test("a refused save says what happened: a look back or a changed frame never says the plan changed", () => {
+  assert.equal(conflictNote("PLAN_CHANGED", false), NOT_SAVED_CHANGED);
+  assert.equal(conflictNote("FRAME_CHANGED", false), FRAME_CHANGED_NOTE);
+  assert.equal(conflictNote("FRAME_CHANGED", true), FRAME_CHANGED_NOTE);
+  assert.equal(conflictNote("PLAN_CHANGED", true), FRAME_CHANGED_NOTE);
+  assert.equal(conflictNote(undefined, true), FRAME_CHANGED_NOTE);
+  assert.match(FRAME_CHANGED_NOTE, /^Not saved: /);
+  assert.match(FRAME_CHANGED_NOTE, /changed while it was open/);
+  assert.match(FRAME_CHANGED_NOTE, /again/);
+  assert.equal(FRAME_CHANGED_NOTE.split(". ").length, 1); // one sentence
+});
+
+test("whether the draft of the frame a look back closed held work of the person's own", () => {
+  const store = new Store();
+  assert.equal(draftHeldWork(store, "H"), false); // no draft
+  const f = waiting();
+  saveDraft(store, "H", openFrame(f)); // opened, nothing done
+  assert.equal(draftHeldWork(store, "H"), false);
+  saveDraft(store, "H", answerSpot(openFrame(f), "hot160")); // an answer
+  assert.equal(draftHeldWork(store, "H"), true);
+  let s = openFrame(f);
+  s = goToSpot(s, 3);
+  saveDraft(store, "H", resolveLost(s, "gone")); // a lost result
+  assert.equal(draftHeldWork(store, "H"), true);
+  const kept = { ...openFrame(f), phase: "missed" as const, spots: [] };
+  saveDraft(store, "H", kept); // only the kept mark the server offers: not the person's
+  assert.equal(draftHeldWork(store, "H"), false);
+  saveDraft(store, "H", nameMark(placeMark(kept, 5, 6), "hot160")); // a mark of their own
+  assert.equal(draftHeldWork(store, "H"), true);
+  saveDraft(store, "H", removeMark(kept, 0)); // a kept mark removed only: no answer, result or mark of theirs
+  assert.equal(draftHeldWork(store, "H"), false);
+  store.setItem("label-studio:draft:v1:H", "{not json");
+  assert.equal(draftHeldWork(store, "H"), false);
+  // the words: one sentence, on the next frame or at the end of the list
+  assert.match(CLOSED_WITH_YOUR_WORK.on, /closed by itself/);
+  assert.match(CLOSED_WITH_YOUR_WORK.on, /not stored/);
+  assert.match(CLOSED_WITH_YOUR_WORK.on, /day strip/);
+  assert.match(CLOSED_WITH_YOUR_WORK.end, /not stored/);
+  assert.doesNotMatch(CLOSED_WITH_YOUR_WORK.end, /day strip/);
+  for (const text of Object.values(CLOSED_WITH_YOUR_WORK)) assert.equal(text.split(". ").length, 1);
+});
+
+test("a lost spot says what was there, and when", () => {
+  assert.equal(lostWasText("06:20", "Slide Hot & Spicy 160g"), "At 06:20 this was Slide Hot & Spicy 160g.");
+  assert.equal(lostWasText(null, "Slide Hot & Spicy 160g"), "This was Slide Hot & Spicy 160g.");
 });
 
 test("the session tally counts what the person gave, and nothing of a look back", () => {

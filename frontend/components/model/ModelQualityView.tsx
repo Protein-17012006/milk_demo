@@ -432,6 +432,7 @@ export function ModelQualityView() {
       {labelling && (
         <LabelStudio
           auditIds={labelling}
+          relabel // finished frames labelled under an older rule: walked as given
           onClose={() => {
             setLabelling(null);
             setReloadKey((k) => k + 1); // the numbers follow what was saved

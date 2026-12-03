@@ -3,7 +3,7 @@
 import React from "react";
 import type { ApiStudioFrame } from "@/lib/api";
 import { closeUpRegion, type Box } from "@/lib/frame-geometry";
-import { spotsLeft, type FrameState, type LostResult, type Reason, type Spot } from "@/lib/label-studio";
+import { lostWasText, spotsLeft, type FrameState, type LostResult, type Reason, type Spot } from "@/lib/label-studio";
 import { spotBox } from "./FrameCanvas";
 import { Kbd, ProductPicker, type Catalog } from "./ProductPicker";
 
@@ -149,12 +149,20 @@ function BoxSpot({ frame, fs, catalog, onAnswer }: Pick<SpotPanelProps, "frame" 
   );
 }
 
-function LostSpot({ fs, catalog, onAnswer, onLost }: Pick<SpotPanelProps, "fs" | "catalog" | "onAnswer" | "onLost">) {
+/** A unit that has no box here now: what it was answered as earlier (a person's answer: it names no model guess), and
+ * the three ways to answer. */
+function LostSpot({ frame, fs, catalog, onAnswer, onLost }: Pick<SpotPanelProps, "frame" | "fs" | "catalog" | "onAnswer" | "onLost">) {
   const spot = fs.spots[fs.active];
   if (spot?.kind !== "lost") return null;
+  const lost = frame.studio.lost.find((l) => l.lost_id === spot.lostId);
   return (
     <>
       <div className="text-[14px] font-bold">Is the unit still there?</div>
+      {lost && (
+        <p data-lost-was className="text-[13px] text-[#374151]">
+          {lostWasText(lost.from_time, catalog.name(lost.answer))}
+        </p>
+      )}
       {LOST_CHOICES.map((c) => (
         <button key={c.result} type="button" data-lost={c.result} onClick={() => onLost(c.result)} className={plain(spot.result === c.result)}>
           <Kbd>{c.key}</Kbd> {c.text}

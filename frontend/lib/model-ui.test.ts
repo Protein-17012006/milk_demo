@@ -218,7 +218,8 @@ test("missed cans whose flavour was not visible get their own line", () => {
 
 test("the Model page says how much was kept from earlier answers", () => {
   assert.equal(keptText({ answers: 40, kept: 12 }), "12 of 40 answers were kept from an earlier answer the same day.");
-  assert.equal(keptText({ answers: 1, kept: 1 }), "1 of 1 answers were kept from an earlier answer the same day.");
+  assert.equal(keptText({ answers: 1, kept: 1 }), "1 of 1 answer was kept from an earlier answer the same day.");
+  assert.equal(keptText({ answers: 2, kept: 1 }), "1 of 2 answers were kept from an earlier answer the same day.");
   assert.equal(keptText({ answers: 40, kept: 0 }), null);
   assert.equal(keptText(undefined), null);
 });

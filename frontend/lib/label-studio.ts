@@ -252,7 +252,9 @@ export function answerForKey(key: string, spot: Spot, frame: ApiStudioFrame): An
 
 // --- saving -------------------------------------------------------------------------------------------------------
 
-export function toSaveBody(s: FrameState): ApiStudioSave {
+/** What a save sends: only what the person did, and, for a finished frame, the `version` of its stored answers its GET
+ * served (the server refuses the save when they changed meanwhile); a waiting frame has none. */
+export function toSaveBody(s: FrameState, version: string | null = null): ApiStudioSave {
   const answers: ApiStudioSave["answers"] = [];
   const lost: ApiStudioSave["lost"] = [];
   for (const spot of s.spots) {
@@ -271,13 +273,14 @@ export function toSaveBody(s: FrameState): ApiStudioSave {
     return m.look_alikes ? { sku_id: m.sku_id, look_alikes: m.look_alikes, x: point.x, y: point.y } : point;
   });
   const check = s.check && s.check.first !== null ? { box_id: s.check.boxId, first: s.check.first } : null;
-  return { answers, lost, missed, check };
+  return version === null ? { answers, lost, missed, check } : { answers, lost, missed, check, version };
 }
 
 // --- the walk through a list of frames ----------------------------------------------------------------------------
 
 /** When the server names no next frame: the place in `auditIds` after `cursor` of the first frame not settled in this
- * session (closed by a save, saved or skipped), or null when none is left and the studio closes. */
+ * session (closed by a save, saved or skipped, or passed over: passedOver), or null when none is left and the studio
+ * closes. */
 export function nextInList(auditIds: readonly string[], cursor: number, settled: ReadonlySet<string>): number | null {
   for (let i = Math.max(0, cursor + 1); i < auditIds.length; i++) if (!settled.has(auditIds[i])) return i;
   return null;
@@ -299,6 +302,14 @@ export function walkOn(
   const at = nextInList(auditIds, cursor, settled);
   if (at !== null) return { to: "frame", id: auditIds[at], at, message };
   return note ? { to: "stay", message: note.end } : { to: "close" };
+}
+
+/** The frames a worklist job's walk passes over (I1): those the frame's day strip reports kept (closed by itself) or
+ * done, while keeping is on; nobody is given a frame with nothing to ask. A list opened to relabel finished frames (the
+ * Model page's "Relabel them") is walked as given, and with keeping off the walk is as it always was: none. */
+export function passedOver(frame: Pick<ApiStudioFrame, "studio">, relabel: boolean): string[] {
+  if (relabel || !frame.studio.keeping) return [];
+  return frame.studio.day.filter((d) => d.status === "kept" || d.status === "done").map((d) => d.audit_id);
 }
 
 // --- the draft kept in the browser --------------------------------------------------------------------------------
@@ -446,15 +457,42 @@ export function lookBackNote(status: string): string {
     : "This frame is already saved. Change what is wrong and save.";
 }
 
-/** After a look back's save: back to the frame the person was on, unless it was waiting and the save closed it by
- * itself; then on as after a normal save, to the frame the server names next (null: the next of the list). */
-export function afterLookBack(
-  home: { id: string; waiting: boolean },
+/** Where the studio goes after a save (or a skip) of the frame `saved` (waiting or not when it was opened). From a look
+ * back (`home`: the frame the person was on): back to that frame, unless it was waiting and the save closed it by
+ * itself; then on to the next of the list. Else on to the frame the server names next, but only when the frame saved
+ * was waiting when it was opened (M7): after saving a finished frame (a relabel list, a look back) the server's
+ * `next` is not followed and the walk goes to the next of its own list (`next` null). */
+export function afterSave(
+  saved: { waiting: boolean },
+  home: { id: string; waiting: boolean } | null,
   closed: readonly string[],
   next: string | null
 ): { to: "home" } | { to: "next"; next: string | null } {
-  return home.waiting && closed.includes(home.id) ? { to: "next", next } : { to: "home" };
+  if (home) return home.waiting && closed.includes(home.id) ? { to: "next", next: null } : { to: "home" };
+  return { to: "next", next: saved.waiting ? next : null };
 }
+
+/** Whether the draft of a frame held work of the person's own: an answer, a lost result or a mark they placed (a kept
+ * mark the server offered is not theirs). False without a readable draft. */
+export function draftHeldWork(store: Pick<Storage, "getItem">, auditId: string): boolean {
+  try {
+    const draft = JSON.parse(store.getItem(draftKey(auditId)) ?? "null") as Partial<FrameState> | null;
+    const spots = Array.isArray(draft?.spots) ? draft.spots : [];
+    const marks = Array.isArray(draft?.marks) ? draft.marks : [];
+    const answered = (p: Spot) =>
+      typeof p === "object" && p !== null && (p.kind === "box" ? p.answer != null : p.kind === "lost" && p.result != null);
+    return spots.some(answered) || marks.some((m) => typeof m === "object" && m !== null && !m.kept);
+  } catch {
+    return false;
+  }
+}
+
+/** What the person reads when a look back's save closed the frame they were on while its draft held work of their own
+ * (draftHeldWork, M2): on the next frame (`on`), or at the end of the list (`end`, walkOn). */
+export const CLOSED_WITH_YOUR_WORK = {
+  on: "The frame you were on had nothing new left after this save, so it closed by itself with what was kept, and what you had answered there was not stored; open it from the day strip to change it.",
+  end: "The frame you were on had nothing new left after this save, so it closed by itself with what was kept, and what you had answered there was not stored; no frame of this list is left.",
+};
 
 /** The frames a camera's day reports finished (saved, closed by itself or skipped): the walk passes them over. */
 export function finishedInDay(day: readonly ApiStudioDayFrame[]): string[] {
@@ -470,6 +508,22 @@ export function afterConflict(wasWaiting: boolean, status: string): "reopened" |
 /** What the person reads after a save refused with 409 when the frame still waits (afterConflict "reopened"). */
 export const NOT_SAVED_CHANGED =
   "Not saved: what this frame asks changed while you worked, so it was opened again with your answers that still apply; answer the rest and save.";
+
+/** What the person reads after a save of a finished frame refused because its answers changed while it was open
+ * (409 FRAME_CHANGED): it is opened again with its answers as they are now, the person's changes gone. */
+export const FRAME_CHANGED_NOTE =
+  "Not saved: this frame changed while it was open (someone corrected an answer it keeps), so it is shown again with its answers as they are now and your changes were not saved; make them again.";
+
+/** The words after a save refused with 409 (`code` the error's): a changed frame, or any refusal during a look back
+ * (it never asks a plan), says the frame changed; else the plan changed (NOT_SAVED_CHANGED). */
+export function conflictNote(code: string | undefined, lookBack: boolean): string {
+  return code === "FRAME_CHANGED" || lookBack ? FRAME_CHANGED_NOTE : NOT_SAVED_CHANGED;
+}
+
+/** The line above a lost spot's buttons: what the unit was answered as there, and when (without a time when none). */
+export function lostWasText(fromTime: string | null, name: string): string {
+  return fromTime ? `At ${fromTime} this was ${name}.` : `This was ${name}.`;
+}
 
 /** What the person reads when a frame that waited turned out finished (closed by itself or saved by someone): after a
  * refused save ("conflict") or on coming back from a look back ("return"); `on` on the next frame, `end` when it was

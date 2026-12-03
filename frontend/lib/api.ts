@@ -552,6 +552,8 @@ export interface ApiStudioFrame extends ApiAuditDetail {
     check: number | null; // box id of the box asked again; its earlier answer is on that box's entry in `boxes`
     day: ApiStudioDayFrame[];
     prefill: { box_id: number; answer: string }[];
+    /** A finished frame's (done or skipped) version of its stored answers, to send back with its save; none while it waits. */
+    version?: string;
   };
 }
 
@@ -561,6 +563,8 @@ export interface ApiStudioSave {
   lost: { lost_id: string; result: "still" | "gone" | "other"; answer?: string }[];
   missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
   check: { box_id: number; first: string } | null;
+  /** The version a finished frame was served with: the save is refused (409 FRAME_CHANGED) when its answers changed. */
+  version?: string;
 }
 
 export interface ApiStudioSaved {
@@ -568,6 +572,10 @@ export interface ApiStudioSaved {
   closed: unknown[]; // frames closed by the save (none while keeping is off)
   next: string | null; // the audit id to open next, or null
 }
+
+/** A skip's answer: the frame; with keeping on, for an hourly frame, also the frames the skip let close and the next
+ * frame that really waits (as a save's). */
+export type ApiSkipped = ApiAuditDetail & { closed?: unknown[]; next?: string | null };
 
 export interface ApiLabelJob {
   kind: "run" | "compare" | "test_day" | "shelf";
@@ -955,7 +963,7 @@ export function createApiClient(getIdToken: TokenGetter) {
       requestWithAuth(`/model/audits/${encodeURIComponent(auditId)}/skip`, getIdToken, {
         method: "POST",
         body: JSON.stringify({ reason, note: note ?? "" }),
-      }) as Promise<ApiAuditDetail>,
+      }) as Promise<ApiSkipped>,
 
     getModelSummary: (days: number, modelVersion?: string) => {
       const sp = new URLSearchParams({ days: String(days) });
