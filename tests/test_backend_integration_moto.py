@@ -5568,6 +5568,38 @@ def test_listing_pending_frames_first_closes_what_can_be_closed(monkeypatch: pyt
 
 
 @mock_aws
+def test_with_keeping_on_the_worklist_counts_only_what_will_be_asked(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    answers = [{"box_id": 1, "answer": "hot160"}, {"box_id": 2, "answer": "cheese145"}]
+    for hour in range(10, 19):
+        assert _save(api, _frame_to_label(hour), answers, email=ANN)[0] == 200
+    (sheet,) = _sheets()
+    sheet_boxes = len(json.loads(sheet["ai_boxes_json"]))
+    queue_day = sheet["sampled_at"][:10]
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
+    same = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf, sampled_at=f"{queue_day}T07:30:00+07:00")
+    new = _studio_frame(_hourly("TRN", "08:00"), "08:00", [*shelf, _th(3, 2)])
+    # keeping off: every box of both frames, and the sheet's
+    off = [j for j in _home(api, email=ANN)["jobs"] if sheet["audit_id"] in j["audit_ids"]]
+    assert [(j["boxes"], j["asks"], j["kept"], j["closed"]) for j in off] == [(2 + 3 + sheet_boxes,) * 2 + (0, 0)]
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    (job,) = [j for j in _home(api, email=ANN)["jobs"] if sheet["audit_id"] in j["audit_ids"]]
+    # the first frame closed by itself on the opening: only the third frame (one new box) waits, and the sheet
+    assert _audits()[same]["keep_closed"] is True and job["audit_ids"] == [new, sheet["audit_id"]]
+    assert (job["boxes"], job["kept"], job["asks"], job["closed"], job["about"]) == (
+        3 + sheet_boxes,
+        2,
+        1 + sheet_boxes,
+        0,
+        False,
+    )
+    assert job["asks"] < job["boxes"] and job["kept"] > 0 and job["minutes"] == 1
+    assert "look" not in json.dumps(job) and "kept_from" not in json.dumps(job) and key_id not in json.dumps(job)
+
+
+@mock_aws
 def test_with_label_keep_lost_0_no_lost_spot_is_served(monkeypatch: pytest.MonkeyPatch):
     api, _ = _backend(monkeypatch)
     monkeypatch.setenv("LABEL_KEEP", "1")

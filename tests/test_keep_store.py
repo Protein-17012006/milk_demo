@@ -1,6 +1,7 @@
 """Keeping applied to the audits table: a camera's day in order, a frame with nothing to ask closed, the walk."""
 
 import base64
+import copy
 import importlib.util
 import json
 import sys
@@ -948,3 +949,123 @@ def test_a_done_frame_saved_again_keeps_what_the_person_left_alone():
         "box 1 is asked and has no answer",
         "no lost spot is asked on this frame",
     ]
+
+
+# --- The estimate of a day's cost (plan 2026-12-03-label-studio, Task 19) --------------------------------------------
+
+SPOTS = [(100 + 200 * k, 100, 40, 60) for k in range(6)]  # places on the shelf, none overlapping another
+
+
+def _five(n):
+    return [_box(i + 1, SPOTS[i], A) for i in range(n)]
+
+
+def _estimate_day(frames, look=NONE, catalog=CAT, lost_on=True):
+    return keep_store.estimate_day(frames, catalog, look, RULE, lost_on=lost_on)
+
+
+def _a_five_frame_day(table):
+    """06:20 asked in full, 07:00 the same shelf (closes by itself), 08:00 one new box (and, with five kept products, a
+    check), 09:00 two boxes of the one before gone (lost spots), 10:00 the shelf of 09:00 again (closes by itself)."""
+    full, short = _five(5), _five(5)[:4]
+    ids = [_id("TRN", "06:20"), _id("AUD", "07:00"), _id("TRN", "08:00"), _id("AUD", "09:00"), _id("TRN", "10:00")]
+    put(table, ids[0], "06:20", full)
+    put(table, ids[1], "07:00", full)
+    put(table, ids[2], "08:00", [*full, _box(6, SPOTS[5], A)])
+    put(table, ids[3], "09:00", short)
+    put(table, ids[4], "10:00", short)
+    return ids
+
+
+def _person_answers(frame, plan):
+    """What a person answers on a frame planned as `plan`: a product for each asked box (its own name), the earlier
+    answer on the check, the kept ones as they were kept; returns (verdicts, asks counted)."""
+    kept = {b.box_id: b for b in plan.boxes if b.state == "kept"} if plan else {}
+    verdicts, asks = [], len(plan.lost) if plan else 0
+    for box in frame["ai_boxes"]:
+        if box["box_id"] in kept:
+            verdicts.append(keep_store.kept_verdict(box, kept[box["box_id"]], NONE))
+            continue
+        asks += 1
+        answer = (
+            next(b.answer for b in plan.boxes if b.box_id == box["box_id"])
+            if plan and plan.check == box["box_id"]
+            else box["sku_id"]
+        )
+        verdicts.append(keep.verdict_for(box, answer))
+    return verdicts, asks
+
+
+def _really_walk(table):
+    """The day for real: close what closes, plan the first frame still waiting, count what it asks, save a person's
+    answers for it, again; the same numbers as estimate_day."""
+    out = {"boxes": 0, "kept": 0, "closed": 0, "asks": 0}
+    while True:
+        for audit_id in _walk(table):
+            out["closed"] += 1
+            out["boxes"] += len(_in(_frames(table), audit_id)["ai_boxes"])
+            out["kept"] += len(_in(_frames(table), audit_id)["ai_boxes"])
+        frames = _frames(table)
+        waiting = next((f for f in frames if keep_store.is_hourly(f) and f["status"] == "pending"), None)
+        if waiting is None:
+            return out
+        plan = keep_store.plan_for(frames, waiting["audit_id"], CAT, RULE, lost_on=True, look_alikes=NONE)
+        verdicts, asks = _person_answers(waiting, plan)
+        out["boxes"] += len(waiting["ai_boxes"])
+        out["asks"] += asks
+        out["kept"] += len(waiting["ai_boxes"]) - (asks - (len(plan.lost) if plan else 0))
+        _person_saves(table, waiting["audit_id"], verdicts)
+        if plan and plan.marks:
+            table.update_item(
+                Key={"store_id": STORE, "audit_id": waiting["audit_id"]},
+                UpdateExpression="SET missed_json = :m",
+                ExpressionAttributeValues={":m": json.dumps(plan.marks)},
+            )
+
+
+def test_the_estimate_matches_what_the_walk_then_does_when_every_asked_box_turns_out_to_be_a_product(table):
+    _a_five_frame_day(table)
+    estimate = _estimate_day(_frames(table))
+    real = _really_walk(table)
+    assert {k: estimate[k] for k in real} == real
+    # the day is what it was built to be: asked in full (5), closed, a new box and a check (2), two lost spots (2), closed
+    assert estimate == {"boxes": 24, "kept": 17, "closed": 2, "asks": 9, "about": True}
+
+
+def test_the_estimate_changes_nothing_it_was_given(table):
+    _a_five_frame_day(table)
+    frames = _frames(table)
+    before = copy.deepcopy(frames)
+    stored = table.scan()["Items"]
+    _estimate_day(frames)
+    assert frames == before and table.scan()["Items"] == stored
+
+
+def test_about_is_set_only_when_a_lost_spot_was_counted(table):
+    put(table, _id("TRN", "06:20"), "06:20", _five(3), [keep.verdict_for(b, "hot160") for b in _five(3)], status="done")
+    put(table, _id("AUD", "07:00"), "07:00", _five(2))  # two boxes of the three are gone
+    with_lost = _estimate_day(_frames(table))
+    assert (with_lost["about"], with_lost["asks"], with_lost["closed"]) == (True, 1, 0)
+    assert _estimate_day(_frames(table), lost_on=False)["about"] is False
+    put(table, _id("AUD", "07:00"), "07:00", _five(3))  # all three still there
+    plain = _estimate_day(_frames(table))
+    assert (plain["about"], plain["asks"], plain["closed"], plain["kept"]) == (False, 0, 1, 3)
+
+
+def test_a_held_frame_costs_what_it_asks(table):
+    put(table, _id("TRN", "06:00"), "06:00", TWO, PERSON, status="done", labeled_by="ann@x")
+    for hour in range(7, 7 + keep.HOLD_EVERY):  # HOLD_EVERY - 1 frames close, the next one is held for a person
+        put(table, _id("AUD", f"{hour:02d}:00"), f"{hour:02d}:00", TWO)
+    estimate = _estimate_day(_frames(table))
+    assert estimate["closed"] == keep.HOLD_EVERY - 1
+    assert (estimate["boxes"], estimate["asks"], estimate["kept"]) == (2 * keep.HOLD_EVERY, 1, 2 * keep.HOLD_EVERY - 1)
+    assert estimate["about"] is False
+
+
+def test_the_estimate_of_a_touched_frame_asks_every_box_and_done_frames_count_in_nothing(table):
+    put(table, _id("TRN", "06:20"), "06:20", TWO, PERSON, status="done", labeled_by="ann@x")
+    put(table, _id("AUD", "07:00"), "07:00", TWO, status="skipped")
+    put(table, _id("TRN", "08:00"), "08:00", NEW, labeled_by="agent")  # a mark: nothing is kept on it
+    assert _estimate_day(_frames(table)) == {"boxes": 3, "kept": 0, "closed": 0, "asks": 3, "about": False}
+    assert _estimate_day([]) == {"boxes": 0, "kept": 0, "closed": 0, "asks": 0, "about": False}
+    assert _estimate_day(_frames(table), catalog=set())["asks"] == 3

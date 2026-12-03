@@ -138,8 +138,9 @@ def _source(kept_from: str) -> tuple[str, str | None]:
 def did(frames: list[dict], email: str, training: dict, since: str) -> dict:
     """What `email` did in the days since `since` (ISO text): `answers` are the verdicts and missed marks a person
     gave (not the ones the system kept: `kept_from`) on frames labelled by them; `boxes` and `frames` count the
-    hourly frames holding one of those answers or a verdict kept from such a frame; `checks` reads those frames'
-    `checks_json`. Check sheets are not counted."""
+    frames of any kind (hourly, review, comparison) the person saved holding one of those answers, and the frames
+    the system closed holding a verdict kept from such a frame; `checks` reads those frames' `checks_json`. Check
+    sheets are not counted."""
     recent = [
         f
         for f in frames
@@ -169,7 +170,7 @@ def did(frames: list[dict], email: str, training: dict, since: str) -> dict:
             or any(came_from_a_person(m, True) for m in f.get("missed", []))
         )
     ]
-    counted = [f for f in [*answered, *closed] if _hourly(f)]
+    counted = [*answered, *closed]
     checks = [c for f in answered for c in _checks_of(f)]
     return {
         "days": DAYS,

@@ -217,6 +217,14 @@ def test_did_counts_the_frames_the_system_closed_from_a_persons_answers():
     assert (out["answers"], out["frames"], out["boxes"]) == (1, 2, 6)
 
 
+def test_answers_on_a_review_frame_count_in_what_my_answers_did():
+    answers = [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "not_product"}]
+    review = done_frame("REV-CAM-S01-A-seg-20261203-001", ME, answers, boxes=3)
+    theirs = done_frame("REV-CAM-S01-A-seg-20261203-002", "b@x", answers)
+    out = label_home.did([review, theirs], ME, {}, SINCE)
+    assert (out["answers"], out["boxes"], out["frames"]) == (2, 3, 1)
+
+
 def test_did_reads_the_checks_and_leaves_check_sheets_out():
     asked = [{"same": True}, {"same": False}, {"same": True}]
     one = [{"box_id": 1, "verdict": "correct"}]

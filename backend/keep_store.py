@@ -13,6 +13,7 @@ done frame of every other kind gives. A check sheet takes no part at all.
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any
 
@@ -191,15 +192,21 @@ def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
     )
 
 
+def stored_verdict(box: dict, answer: str, look_alikes) -> dict:
+    """The verdict a save stores for `answer` on `box`, as if a person had just picked it there (keep.browser_verdict,
+    blind_labels.normalise_answers): the one place that turns an answer into a stored verdict, for a kept answer
+    (kept_verdict) and for the answer a person gives (estimate_day)."""
+    nameless = bool(box.get("needs_flavour")) or look_alikes.hidden(box.get("sku_id"))
+    sent = keep.browser_verdict(box, answer, nameless)
+    (verdict,) = blind_labels.normalise_answers([box], [sent], look_alikes)
+    return verdict
+
+
 def kept_verdict(box: dict, kept: keep.BoxPlan, look_alikes) -> dict:
     """The stored verdict of the answer `kept` gives `box`: stored as if a person had just picked that answer on this
-    box (keep.browser_verdict, blind_labels.normalise_answers), and naming where a person gave it (`kept_from`, set
-    after the normalising so it is there whatever that does). The system's close and a person's save store a kept
-    answer through this one function."""
-    nameless = bool(box.get("needs_flavour")) or look_alikes.hidden(box.get("sku_id"))
-    sent = keep.browser_verdict(box, kept.answer, nameless)
-    (verdict,) = blind_labels.normalise_answers([box], [sent], look_alikes)
-    return {**verdict, "kept_from": kept.source}
+    box (stored_verdict), and naming where a person gave it (`kept_from`, set after the normalising so it is there
+    whatever that does). The system's close and a person's save store a kept answer through this one function."""
+    return {**stored_verdict(box, kept.answer, look_alikes), "kept_from": kept.source}
 
 
 def _as_read(frame: dict, values: dict[str, Any]) -> list[str]:
@@ -283,6 +290,67 @@ def advance_day(
             break
         closed.append(frame["audit_id"])
     return closed
+
+
+def _product_for(box: dict, catalog: set[str]) -> str:
+    """The product the simulated person gives an asked box: its own name when that is in the catalogue, else the first
+    product of the catalogue; keep.CANT_TELL when there is none."""
+    if box.get("sku_id") in catalog:
+        return box["sku_id"]
+    return min(catalog) if catalog else keep.CANT_TELL
+
+
+def estimate_day(frames: list[dict], catalog: set[str], look_alikes, rule: str, *, lost_on: bool) -> dict:
+    """What the pending hourly frames of one camera-day (`frames`: day_frames) will ask of people, walking them as
+    advance_day and the studio would if every asked box were answered with a product: {"boxes", "kept", "closed",
+    "asks", "about"}. A frame that would close counts its boxes as kept and `closed`; any other is opened by a person:
+    its boxes count, the kept ones as `kept`, `asks` grows by the asked boxes (the check among them) and the lost spots,
+    and the simulated person answers it (a lost spot: gone) so the next frame is planned after it. A frame that gets no
+    plan (touched, for one) asks every box. `about` is true when a lost spot was counted: it depends on answers not
+    given yet. Done and skipped frames count in none; the table and `frames` are never changed (a copy is walked)."""
+    look = look_alikes or blind_labels.NONE
+    day = copy.deepcopy(frames)
+    out = {"boxes": 0, "kept": 0, "closed": 0, "asks": 0, "about": False}
+    for frame in day:
+        if not is_hourly(frame) or frame.get("status") != "pending":
+            continue
+        plan = plan_for(day, frame["audit_id"], catalog, rule, lost_on=lost_on, look_alikes=look)
+        boxes = frame.get("ai_boxes") or []
+        out["boxes"] += len(boxes)
+        if plan is not None and _may_close(frame, plan):
+            out["closed"] += 1
+            out["kept"] += len(boxes)
+            by_id = {b.box_id: b for b in plan.boxes}
+            frame.update(
+                status="done",
+                verdicts=[kept_verdict(box, by_id[box["box_id"]], look) for box in boxes],
+                missed=list(plan.marks),
+                labeled_by=keep.KEPT_BY,
+                label_rule=rule,
+                keep_closed=True,
+            )
+            continue
+        planned = {b.box_id: b for b in plan.boxes} if plan is not None else {}
+        verdicts = []
+        for box in boxes:
+            entry = planned.get(box["box_id"])
+            if entry is not None and entry.state == "kept":
+                out["kept"] += 1
+                verdicts.append(kept_verdict(box, entry, look))
+                continue
+            out["asks"] += 1
+            answer = entry.answer if entry is not None and entry.reason == "check" else _product_for(box, catalog)
+            verdicts.append(stored_verdict(box, answer, look))
+        if plan is not None and plan.lost:
+            out["asks"] += len(plan.lost)
+            out["about"] = True
+        frame.update(
+            status="done",
+            verdicts=verdicts,
+            missed=list(plan.marks) if plan is not None else frame.get("missed") or [],
+            labeled_by="estimate",
+        )
+    return out
 
 
 # A kept answer is a function of its source (spec 5.4, "Sửa một câu gốc về sau"): when a person changes the answer

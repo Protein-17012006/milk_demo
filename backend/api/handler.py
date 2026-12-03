@@ -1844,21 +1844,28 @@ def _walk_day(
     return closed, frames
 
 
-def _close_waiting_days(ddb, audits: list[dict[str, Any]]) -> list[str]:
+def _walk_waiting_days(ddb, audits: list[dict[str, Any]]) -> tuple[list[str], dict[tuple[str, str, str], list[dict]]]:
     """With keeping on: walks every camera-day that has a pending hourly frame among `audits` (rows already read), so
-    nobody is handed a frame the system can close; the audit ids closed. Nothing with keeping off."""
+    nobody is handed a frame the system can close: (the audit ids closed, each walked camera-day's frames as they are
+    after the walk, by (store, camera, day)). Nothing, and no frames, with keeping off."""
     keeping, lost_on = _keep_switches()
     days = sorted(
         {_day_of(a) for a in audits if a.get("status") == "pending" and keep_store.is_hourly(a)} if keeping else set()
     )
     if not days:
-        return []
+        return [], {}
     masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
-    return [
-        audit_id
-        for store_id, camera_id, day in days
-        for audit_id in _walk_day(ddb, store_id, camera_id, day, masters, lost_on)[0]
-    ]
+    closed: list[str] = []
+    read: dict[tuple[str, str, str], list[dict]] = {}
+    for day in days:
+        ids, read[day] = _walk_day(ddb, *day, masters, lost_on)
+        closed += ids
+    return closed, read
+
+
+def _close_waiting_days(ddb, audits: list[dict[str, Any]]) -> list[str]:
+    """_walk_waiting_days, the audit ids it closed."""
+    return _walk_waiting_days(ddb, audits)[0]
 
 
 def _handle_model_audits(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
@@ -2337,7 +2344,8 @@ def _handle_label_home(event: dict[str, Any], user: dict[str, Any], ddb) -> dict
     every other pending frame asks all its boxes. With keeping on, the frames the system can close (every camera's)
     are closed first and the audits read again."""
     audits = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if _in_my_queue(a, user)]
-    if _close_waiting_days(ddb, audits):
+    closed, walked = _walk_waiting_days(ddb, audits)
+    if closed:
         audits = [a for a in _scan_all(ddb.Table(AUDITS_TABLE)) if _in_my_queue(a, user)]
     cameras = sorted({a["camera_id"] for a in audits if a.get("camera_id")})
     camera_id = (event.get("queryStringParameters") or {}).get("camera_id") or (cameras[0] if cameras else None)
@@ -2358,9 +2366,34 @@ def _handle_label_home(event: dict[str, Any], user: dict[str, Any], ddb) -> dict
         boxes, _ = _studio_boxes(item, _audit_view(item, look))
         return sum(1 for b in boxes if b["state"] == "ask")
 
-    def estimate(day_frames: list[dict[str, Any]]) -> dict[str, Any]:  # every box of a pending frame is an ask
-        boxes = sum(len(f["ai_boxes"]) for f in day_frames)
+    def every_box(job_frames: list[dict[str, Any]]) -> dict[str, Any]:  # every box of a pending frame is an ask
+        boxes = sum(len(f["ai_boxes"]) for f in job_frames)
         return {"boxes": boxes, "kept": 0, "closed": 0, "asks": boxes, "about": False}
+
+    def added(one: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+        return {k: (one[k] or other[k]) if k == "about" else one[k] + other[k] for k in one}
+
+    def estimate(job_frames: list[dict[str, Any]]) -> dict[str, Any]:
+        """With keeping on, what a job will cost: its camera-day walked as the real walk will (keep_store.estimate_day),
+        plus every box of its check sheets (they neither give nor receive kept answers) and of a frame its day did not
+        read. A job whose day was not walked, and keeping off: every box."""
+        total = every_box([f for f in job_frames if not keep_store.is_hourly(f)])
+        by_day: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for f in job_frames:
+            if keep_store.is_hourly(f):
+                by_day.setdefault(_day_of(raw[f["audit_id"]]), []).append(f)
+        for key, group in by_day.items():
+            day_frames = walked.get(key)
+            read = {f["audit_id"] for f in day_frames or []}
+            total = added(total, every_box([f for f in group if f["audit_id"] not in read]))
+            if day_frames is not None:
+                masters = _scan_all(ddb.Table(SKU_MASTER_TABLE))
+                catalog, lost_on = set(_choices_of(masters)), _keep_switches()[1]
+                total = added(
+                    total,
+                    keep_store.estimate_day(day_frames, catalog, _look_alikes(masters), LABEL_RULE, lost_on=lost_on),
+                )
+        return total
 
     frames = []
     for a in mine:
