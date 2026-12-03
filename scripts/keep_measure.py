@@ -70,7 +70,8 @@ def _replay_day(frames: list[dict], look_alikes, catalog: set[str] | None, tally
     """Adds the counts of one camera-day (`frames` in capture order) to `tally`. `kept` counts every box the plan keeps,
     the box asked again as a check (one kept product on a frame with at least keep.CHECK_MIN kept products) among them,
     so it overstates what keeping saves by at most one box per such frame; `compared` the kept boxes that also have an
-    answer of a person's own to compare with."""
+    answer of a person's own to compare with. The day counts in `days` only when a box of its targets has a look: a
+    day from before the worker sent looks adds to frames and boxes, never to the days the spec asks for (5.9)."""
     hidden = look_alikes.hidden
     done = [f for f in frames if f.get("status") == "done" and not label_checks.is_sheet(f)]
     units = [keep.units_of(f, hidden) for f in done]
@@ -80,13 +81,14 @@ def _replay_day(frames: list[dict], look_alikes, catalog: set[str] | None, tally
     for index, frame in enumerate(done):
         if not _is_target(frame):
             continue
-        tally["days"].add((frame.get("camera_id"), str(frame.get("capture_timestamp"))[:10]))
         tally["frames"] += 1
         earlier = [u for each in units[:index] for u in each]
         stored = _own_answers(frame, hidden)
         for box, plan in zip(frame.get("ai_boxes") or [], keep.plan_boxes(frame, earlier, catalog), strict=True):
             tally["boxes"] += 1
-            tally["with_look"] += keep.decode_look(box.get("look")) is not None
+            if keep.decode_look(box.get("look")) is not None:
+                tally["with_look"] += 1
+                tally["days"].add((frame.get("camera_id"), str(frame.get("capture_timestamp"))[:10]))
             if plan.state != "kept":
                 continue
             tally["kept"] += 1
@@ -154,7 +156,8 @@ def measure(frames: list[dict], look_alikes=blind_labels.NONE, catalog: set[str]
     """Replays keeping over `frames`: audits rows shaped as keep_store._frame_of shapes them (frame_of), of any cameras
     and days; only the frames of a frame's own camera-day give to it. `look_alikes` (blind_labels.LookAlikes) says which
     Rights are masks and which answers are look-alikes of each other; `catalog` is the labels a kept answer may name
-    (None: every product answer found in the frames). `kept` is every box of the targets the plan keeps, `compared`
+    (None: every product answer found in the frames). `days` counts the camera-days whose targets have a box with a
+    look. `kept` is every box of the targets the plan keeps, `compared`
     those of them with a person's own answer; `kept_share` is kept / with_look, the other shares are over `compared`
     (the same-person one over its pairs). A share is rounded to three decimals and None when nothing was measured."""
     return _result(_counts(frames, look_alikes, catalog))
@@ -164,10 +167,10 @@ def _judge(c: dict) -> tuple[list[str], bool]:
     """The threshold lines and whether the counts meet the spec (5.9), read on the unrounded fractions."""
     lines, passed = [], True
     if c["days"] >= MIN_DAYS:
-        lines.append(f"days measured: {c['days']} (needs >= {MIN_DAYS}) ok")
+        lines.append(f"days with looks: {c['days']} (needs >= {MIN_DAYS}) ok")
     else:
         passed = False
-        lines.append(f"days measured: {c['days']}, {MIN_DAYS} are needed")
+        lines.append(f"days with looks: {c['days']} of {MIN_DAYS} needed")
     checks = (
         ("kept share", c["kept"], c["with_look"], f">= {MIN_KEPT_SHARE}", lambda v: v >= MIN_KEPT_SHARE),
         (

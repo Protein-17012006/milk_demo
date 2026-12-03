@@ -260,7 +260,7 @@ def test_from_leaves_out_earlier_days(tmp_path, capsys):
     keep_measure.main(["--audits", path, "--from", "2026-12-04"])
     out = capsys.readouterr().out
     assert DAY not in out and "2026-12-04" in out
-    assert "days measured: 1, 2 are needed" in out
+    assert "days with looks: 1 of 2 needed" in out
     assert out.strip().splitlines()[-1] == "BELOW"
 
 
@@ -278,11 +278,43 @@ def test_one_measured_day_is_below_whatever_its_shares_and_two_days_pass(tmp_pat
     assert keep_measure.main(["--audits", path]) == 0
     out = capsys.readouterr().out
     assert "kept share: 1.000 (needs >= 0.75) ok" in out
-    assert "days measured: 1, 2 are needed" in out
+    assert "days with looks: 1 of 2 needed" in out
     assert out.strip().splitlines()[-1] == "BELOW"
     path = _write(tmp_path, [_row(f) for f in _good_day()], "two.json")
     assert keep_measure.main(["--audits", path]) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1] == "PASS"
+
+
+def _on_day(frames, ymd, looks=True):
+    """The frames moved to another day (yyyymmdd), their boxes without a look unless `looks`."""
+    out = []
+    for f in frames:
+        g = dict(f)
+        g["audit_id"] = f["audit_id"].replace("20261203", ymd).replace("REV-C-0001", f"REV-C-{ymd}")
+        g["capture_timestamp"] = f["capture_timestamp"].replace(DAY, f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}")
+        if not looks:
+            g["ai_boxes"] = [{k: v for k, v in box.items() if k != "look"} for box in f["ai_boxes"]]
+        out.append(g)
+    return out
+
+
+def test_only_a_day_whose_targets_have_a_look_counts_towards_the_two_days(tmp_path, capsys):
+    # three older days from before the worker sent looks, and one day with looks: one day measured, not four
+    old = [frame for ymd in ("20261130", "20261201", "20261202") for frame in _on_day(_one_good_day(), ymd, False)]
+    frames = old + _one_good_day()
+    out = keep_measure.measure(frames, ALIKE)
+    assert (out["days"], out["frames"], out["boxes"], out["with_look"]) == (1, 4, 8, 2)
+    path = _write(tmp_path, [_row(f) for f in frames])
+    assert keep_measure.main(["--audits", path]) == 0
+    text = capsys.readouterr().out
+    lines = text.strip().splitlines()
+    assert "days with looks: 1 of 2 needed" in lines and lines[-1] == "BELOW"
+    assert "2026-11-30" in text and "days measured" not in text  # the day without looks is still in the table
+    # a second day with looks passes
+    path = _write(tmp_path, [_row(f) for f in frames + _on_day(_one_good_day(), "20261204")], "two.json")
+    assert keep_measure.main(["--audits", path]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert "days with looks: 2 (needs >= 2) ok" in lines and lines[-1] == "PASS"
 
 
 def _counts(**over):
