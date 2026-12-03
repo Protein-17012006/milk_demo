@@ -45,9 +45,13 @@ def next_release_id(live_id: str, day: str, existing: set[str]) -> str:
     return taken
 
 
+SYSTEM_LABELLER = "keep"  # the system's name on the frames it closed: backend/keep.KEPT_BY (a test keeps them equal)
+
+
 def label_counts(used_audits: dict[str, str]) -> tuple[int, int]:
-    """(frames the labellers answered, distinct labellers)."""
-    return len(used_audits), len({who for who in used_audits.values() if who})
+    """(frames answered, distinct people who labelled them). A frame the system closed counts as a frame; the system
+    is not a person."""
+    return len(used_audits), len({who for who in used_audits.values() if who and who != SYSTEM_LABELLER})
 
 
 def _round(value):

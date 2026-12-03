@@ -47,6 +47,8 @@ def can_be_key(audit: dict) -> str | None:
         return "This frame cannot be an answer key."
     if audit.get("status") != "done":
         return "Only a labelled frame can be an answer key."
+    if audit.get("keep_closed") is True:  # nobody opened it: a key must come from a person's look
+        return "Only a frame a person labelled can be an answer key."
     if audit.get("candidate_version"):
         return "A frame that shows two versions cannot be an answer key."
     return None

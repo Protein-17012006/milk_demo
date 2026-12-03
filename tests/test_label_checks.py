@@ -183,3 +183,12 @@ def test_the_system_is_not_a_labeller():
     assert "keep" not in without_key(audits)
     assert not due(closed, "keep")  # twelve frames saved by "keep" make no check due
     assert eligible_keys(audits, "keep") == []
+
+
+def test_a_frame_nobody_opened_cannot_be_an_answer_key():
+    closed = frame(5, "keep", keep_closed=True)
+    assert can_be_key(closed) == "Only a frame a person labelled can be an answer key."
+
+
+def test_the_same_frame_saved_by_a_person_can():
+    assert can_be_key(frame(5, A)) is None

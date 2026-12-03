@@ -332,3 +332,22 @@ def test_make_without_the_flag_leaves_the_key_out(tmp_path):
     layout, _ = passed_run(tmp_path)
     new_id = cycle_result.make(layout.root, "CAM-S01-A", RUN_ID)
     assert "label_free_check" not in json.loads((layout.releases / new_id / "release.json").read_text(encoding="utf-8"))
+
+
+def test_the_system_is_not_one_of_the_people_a_release_was_trained_by():
+    from ops.cycle_result import label_counts
+
+    assert label_counts({"TRN-1": "ann@x", "TRN-2": "ann@x", "TRN-3": "keep"}) == (3, 1)
+    assert label_counts({"TRN-1": "keep", "TRN-2": "keep"}) == (2, 0)
+
+
+def test_the_systems_name_is_the_one_the_backend_uses():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+    import keep
+
+    from ops.cycle_result import SYSTEM_LABELLER
+
+    assert SYSTEM_LABELLER == keep.KEPT_BY
