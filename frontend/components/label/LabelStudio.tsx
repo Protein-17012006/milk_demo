@@ -16,7 +16,7 @@ import {
   cancelMark,
   canSave,
   clearDraft,
-  FINISHED_WHILE_AWAY,
+  FINISHED_MEANWHILE,
   finishedInDay,
   goToSpot,
   keepEarlier,
@@ -24,9 +24,8 @@ import {
   lookBackNote,
   moveSpot,
   nameMark,
-  nextInList,
   nextStep,
-  NOT_SAVED,
+  NOT_SAVED_CHANGED,
   openFrame,
   placeMark,
   removeMark,
@@ -37,6 +36,7 @@ import {
   tallyAfterSave,
   toSaveBody,
   undo,
+  walkOn,
   type FrameState,
   type LostResult,
 } from "@/lib/label-studio";
@@ -44,7 +44,7 @@ import { DayStrip } from "./DayStrip";
 import { FrameCanvas, spotBox } from "./FrameCanvas";
 import { KeysPanel } from "./KeysPanel";
 import { LookBackLine } from "./LookBackLine";
-import { catalogOf } from "./ProductPicker";
+import { catalogOf, Kbd } from "./ProductPicker";
 import { SpotPanel } from "./SpotPanel";
 import { StudioFooter } from "./StudioFooter";
 
@@ -123,8 +123,15 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<{ id: string; text: string } | null>(null); // the frame or its picture
-  // a frame saved and kept on screen because marking it as an answer key failed: it is never sent again
-  const [held, setHeld] = useState<{ id: string; next: string | null; closed: string[] } | null>(null);
+  // a frame saved and kept on screen because marking it as an answer key failed: it is never sent again; `where` is
+  // where Enter goes then (the next frame, or from a look back the person's frame)
+  const [held, setHeld] = useState<{
+    id: string;
+    where: { to: "home" } | { to: "next"; next: string | null };
+    closed: string[];
+  } | null>(null);
+  // the end of the list reached with a word to read first (a frame finished meanwhile): the studio stays open on it
+  const [ended, setEnded] = useState<string | null>(null);
   const [closed, setClosed] = useState<string[]>([]); // frames the last save closed by themselves
   const [tally, setTally] = useState({ answers: 0, boxes: 0, frames: 0 });
   const [reloadTick, setReloadTick] = useState(0);
@@ -254,17 +261,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     }
   };
 
-  /** After a save or a skip: the frame the server names next, else the next of the list not settled in this session
-   * (lib nextInList); closes after the last. */
-  const goOn = (next: string | null) => {
-    if (!open.current) return; // closed by the person while the save ran: not "finished"
-    const at = next ? auditIds.indexOf(next) : nextInList(auditIds, cursor, settled.current);
-    const target = next ?? (at === null ? undefined : auditIds[at]);
-    if (!target) {
-      onClose(true);
-      return;
-    }
-    if (at !== null && at >= 0) setCursor(at);
+  /** Shows another frame: a frame of the walk, a look back, or the way back from one. */
+  const show = (id: string | undefined) => {
     linkRetried.current = null;
     setSkipping(false);
     setAsKey(false);
@@ -272,18 +270,28 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     setHeld(null);
     setLoadError(null);
     setMessage(null);
-    setBack(null);
-    setCurrentId(target);
+    setCurrentId(id);
   };
 
-  /** Shows another frame without walking on: a look back, or the way back from one. */
-  const show = (id: string) => {
-    linkRetried.current = null;
-    setSkipping(false);
-    setMoved(null);
-    setLoadError(null);
-    setMessage(null);
-    setCurrentId(id);
+  /** After a save or a skip: the frame the server names next, else the next of the list not settled in this session;
+   * closes after the last (lib walkOn). A note about the frame just left is read on the next frame, or, with none left,
+   * the studio stays open on it with Close. */
+  const goOn = (next: string | null, note: { on: string; end: string } | null = null) => {
+    if (!open.current) return; // closed by the person while the save ran: not "finished"
+    const where = walkOn(auditIds, cursor, settled.current, next, note);
+    if (where.to === "close") {
+      onClose(true);
+      return;
+    }
+    setBack(null);
+    if (where.to === "stay") {
+      show(undefined);
+      setEnded(where.message);
+      return;
+    }
+    if (where.at >= 0) setCursor(where.at);
+    show(where.id);
+    setMessage(where.message);
   };
 
   /** A finished frame of the day, from the day strip: shown as a look back (lib dayMarkOpens says which marks open). */
@@ -294,20 +302,21 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   };
 
   /** Back from a look back to the frame the person was on, read again: what it asks may have changed meanwhile. */
-  const goBack = () => {
-    if (!back || busy) return;
-    if (back.waiting) recheck.current = { id: back.id, why: "return" };
+  const toHome = (home: { id: string; waiting: boolean }) => {
+    if (home.waiting) recheck.current = { id: home.id, why: "return" };
     setBack(null);
-    show(back.id);
+    show(home.id);
+  };
+  const goBack = () => {
+    if (back && !busy) toHome(back);
   };
 
   /** A frame that waited is finished now (lib afterConflict): its draft goes, the frames its day reports finished are
-   * passed over, and the walk goes on as after a save. */
+   * passed over, and the walk goes on as after a save, with a word on what happened. */
   const onFinished = (id: string, f: ApiStudioFrame, why: "conflict" | "return") => {
     clearDraft(storage(), id);
     for (const done of [id, ...finishedInDay(f.studio.day)]) settled.current.add(done);
-    goOn(null);
-    setMessage(why === "conflict" ? NOT_SAVED.finished : FINISHED_WHILE_AWAY);
+    goOn(null, FINISHED_MEANWHILE[why]);
   };
 
   /** "Try again" on a frame that did not load: the frame again, or only a fresh picture link when it is open. */
@@ -328,38 +337,28 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
       for (const id of [work.id, ...closedIds(res)]) settled.current.add(id);
       setTally((t) => tallyAfterSave(t, fs, frame.ai_boxes.length, !!lookBack));
       onChanged();
-      if (lookBack) {
-        // back to the person's frame, unless the save closed it: then on as after a normal save
-        setClosed(closedTimes(res));
-        const where = afterLookBack(lookBack, closedIds(res), res.next);
-        if (where.to === "home") {
-          if (lookBack.waiting) recheck.current = { id: lookBack.id, why: "return" };
-          setBack(null);
-          show(lookBack.id);
-        } else {
-          clearDraft(storage(), lookBack.id);
-          goOn(where.next);
-        }
-        return;
-      }
+      // after a look back: back to the person's frame, unless the save closed it (then on as after a normal save)
+      const where = lookBack ? afterLookBack(lookBack, closedIds(res), res.next) : { to: "next" as const, next: res.next };
+      if (lookBack && where.to === "next") clearDraft(storage(), lookBack.id);
       if (isAdmin && asKey) {
         try {
           await api.setAnswerKey(work.id, true);
         } catch (err) {
           // the answers are saved; the frame stays on screen so the reason can be read, and is not saved again
           setAsKey(false);
-          setHeld({ id: work.id, next: res.next, closed: closedTimes(res) });
+          setHeld({ id: work.id, where, closed: closedTimes(res) });
           setMessage(`Saved, but not marked as an answer key: ${errText(err)}`);
           return;
         }
       }
       setClosed(closedTimes(res));
-      goOn(res.next);
+      if (lookBack && where.to === "home") toHome(lookBack);
+      else goOn(where.to === "next" ? where.next : null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         // what the frame asks changed meanwhile (an earlier frame of the day was saved), or the frame was finished: it
         // is read again; while it waits, with the answers that still apply (lib loadDraft), else the walk goes on
-        setMessage(NOT_SAVED.reopened);
+        setMessage(NOT_SAVED_CHANGED);
         if (!lookBack && frame.status === "pending") recheck.current = { id: work.id, why: "conflict" };
         keepAnswers.current = false;
         setReloadTick((t) => t + 1);
@@ -389,11 +388,12 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   };
 
   /** Enter and the big button: the missed step once every spot has its answer, then save; on a saved frame kept on
-   * screen, on to the next frame. */
+   * screen, on to the next frame (from a look back, back to the person's frame). */
   const go = () => {
     if (heldHere) {
       setClosed(heldHere.closed);
-      goOn(heldHere.next);
+      if (heldHere.where.to === "home" && back) toHome(back);
+      else goOn(heldHere.where.to === "next" ? heldHere.where.next : null);
       return;
     }
     if (!fs) return;
@@ -413,6 +413,11 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     check !== null && check.first !== null && check.same === false && checkSpot?.kind === "box" && checkSpot.answer !== check.earlier;
   const onKey = (e: KeyboardEvent) => {
     if (isTyping(e.target)) return;
+    if (ended !== null && (e.key === "Enter" || (e.key === "Escape" && !keysOpen))) {
+      e.preventDefault(); // the end of the list, kept open on a word to read: Enter and Esc close as its end does
+      onClose(true);
+      return;
+    }
     if (e.key === "Escape") {
       // one thing at a time: the Keys panel, the skip box, a pending mark; with nothing open, back from a look back
       // (not while its save runs), else the studio closes
@@ -519,7 +524,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
           </button>
           <button
             type="button"
-            onClick={() => onClose(false)}
+            onClick={() => onClose(ended !== null)}
             aria-label="Close the label studio"
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-white hover:bg-white/10"
           >
@@ -534,17 +539,22 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
           <>
             <b className="text-[14px] text-white">{frame.capture_timestamp.slice(11, 16)}</b>
             <span>{PURPOSE_TEXT[frame.purpose] ?? PURPOSE_TEXT.scoring}</span>
-            <span className="rounded-full bg-white/10 px-[9px] py-0.5 text-[12px] font-semibold text-[#D1D5DB]">
-              {kept.you} kept from earlier today
-            </span>
-            {kept.machine > 0 && (
-              <span className="rounded-full bg-white/10 px-[9px] py-0.5 text-[12px] font-semibold text-[#D1D5DB]">
-                {kept.machine} decided by the machine
-              </span>
+            {!back && (
+              // a look back asks every box again: "kept" and "for you" would say the opposite of what happened
+              <>
+                <span data-kept-pill className="rounded-full bg-white/10 px-[9px] py-0.5 text-[12px] font-semibold text-[#D1D5DB]">
+                  {kept.you} kept from earlier today
+                </span>
+                {kept.machine > 0 && (
+                  <span className="rounded-full bg-white/10 px-[9px] py-0.5 text-[12px] font-semibold text-[#D1D5DB]">
+                    {kept.machine} decided by the machine
+                  </span>
+                )}
+                <span data-for-you-pill className="rounded-full bg-[#EE730A] px-[9px] py-0.5 text-[12px] font-semibold text-white">
+                  {fs.spots.length} for you
+                </span>
+              </>
             )}
-            <span className="rounded-full bg-[#EE730A] px-[9px] py-0.5 text-[12px] font-semibold text-white">
-              {fs.spots.length} for you
-            </span>
             {closed.length > 0 && (
               <span data-closed-note className="rounded-full bg-[#22C55E]/15 px-[9px] py-0.5 text-[12px] text-[#86EFAC]">
                 {closedText}
@@ -576,7 +586,18 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
       )}
 
       <main className="flex min-h-0 flex-1">
-        {failed ? (
+        {ended !== null ? (
+          <div data-ended className="flex min-w-0 flex-1 flex-col items-center justify-center gap-4 px-8 text-center text-white/85">
+            <p className="max-w-[640px] text-[14px] leading-relaxed">{ended}</p>
+            <button type="button" data-close-ended onClick={() => onClose(true)}
+              className="cursor-pointer rounded-[9px] bg-[#EE730A] px-[22px] py-2 text-[14px] font-bold text-white">
+              Close
+              <span className="ml-2">
+                <Kbd light>Enter</Kbd>
+              </span>
+            </button>
+          </div>
+        ) : failed ? (
           <div data-load-error className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 text-[13px] text-white/80">
             <p>Could not open this frame: {failed}</p>
             <div className="flex gap-2">
@@ -612,7 +633,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
             {!currentId ? "No frame to label." : frame && !frame.frame_url ? "This frame has no picture." : "Loading…"}
           </div>
         )}
-        <aside data-spot-panel className="flex w-[392px] flex-none flex-col border-l border-black bg-white">
+        <aside data-spot-panel className={`${ended !== null ? "hidden" : "flex"} w-[392px] flex-none flex-col border-l border-black bg-white`}>
           {frame && fs && catalog && (
             <SpotPanel
               frame={frame}
@@ -620,14 +641,14 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
               size={frameSize}
               brightness={brightness}
               catalog={catalog}
-              saved={!!heldHere}
+              saved={heldHere ? (heldHere.where.to === "home" ? "your frame" : "next frame") : null}
               onAnswer={(answer) => apply(answerSpot(fs, answer))}
               onLost={(result) => apply(resolveLost(fs, result))}
               onMark={(sku, lookAlikes) => apply(nameMark(fs, sku, lookAlikes))}
             />
           )}
           <StudioFooter
-            step={heldHere ? "saved" : (fs?.phase ?? "spots")}
+            step={heldHere ? (heldHere.where.to === "home" ? "saved-back" : "saved") : (fs?.phase ?? "spots")}
             ready={goReady}
             busy={busy}
             canSkip={!!frame && !heldHere}

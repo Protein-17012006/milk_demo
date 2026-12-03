@@ -10,6 +10,7 @@ import {
   canSave,
   clearDraft,
   dayMarkOpens,
+  FINISHED_MEANWHILE,
   finishedInDay,
   goToSpot,
   keepEarlier,
@@ -29,6 +30,7 @@ import {
   tallyAfterSave,
   toSaveBody,
   undo,
+  walkOn,
 } from "./label-studio.ts";
 import type { ApiStudioFrame } from "./api.ts";
 
@@ -593,9 +595,10 @@ test("after a plan change the draft keeps the answers whose boxes are still aske
   changed.studio.marks = [{ sku_id: "hot160", x: 51, y: 61, kept: true, from_time: "07:20" }];
   const back = loadDraft(store, "AUD-1", changed);
   assert.ok(back);
+  // box 2's answer (not ours) differs from what the server now keeps (hot160): it stays, answered again (R32)
   assert.deepEqual(
     back.spots.map((p) => (p.kind === "box" ? `box${p.boxId}:${p.reason}:${p.answer}` : `lost:${p.lostId}:${p.result}`)),
-    ["box1:ask:hot160", "box3:diff:cheese160", "box4:new:null", "lost:L1:gone", "lost:L2:null"]
+    ["box1:ask:hot160", "box3:diff:cheese160", "box4:new:null", "lost:L1:gone", "lost:L2:null", "box2:again:not_ours"]
   );
   assert.deepEqual([back.phase, back.active, back.pending, back.check, back.undo], ["spots", 2, null, null, []]);
   // the server's kept marks now, then the person's own
@@ -606,8 +609,142 @@ test("after a plan change the draft keeps the answers whose boxes are still aske
       ["cheese160", 70, 80, false],
     ]
   );
-  // nothing of the old plan reaches the save: box 2 is not answered again, L2 waits for its result
+  // L2 and box 4 wait for an answer; box 2 is sent as the person's answer
   assert.equal(spotsLeft(back), 2);
+  assert.ok(toSaveBody(back).answers.some((a) => a.box_id === 2 && a.answer === "not_ours"));
+});
+
+test("after a plan change an answer to a box the server now keeps is answered again when it differs, dropped when it is the kept answer", () => {
+  const store = new Store();
+  let s = openFrame(waiting());
+  s = answerSpot(s, "hot160"); // box 1
+  s = answerSpot(s, "hot160"); // box 2
+  s = answerSpot(s, "cheese160"); // box 3
+  s = resolveLost(s, "gone"); // L1
+  saveDraft(store, "AUD-1", s);
+  const changed = waiting();
+  changed.studio.boxes = [
+    { box_id: 1, state: "ask", reason: "ask" },
+    { box_id: 2, state: "kept", answer: "hot160", from_time: "07:20", by: "you" }, // the person's answer: dropped
+    { box_id: 3, state: "kept", answer: "hot160", from_time: "07:20", by: "you" }, // cheese160 differs: answered again
+    { box_id: 4, state: "kept", answer: "hot160", from_time: "06:20", by: "you" },
+  ];
+  const back = loadDraft(store, "AUD-1", changed);
+  assert.ok(back);
+  assert.deepEqual(
+    back.spots.map((p) => (p.kind === "box" ? `box${p.boxId}:${p.reason}:${p.answer}` : `lost:${p.lostId}:${p.result}`)),
+    ["box1:ask:hot160", "lost:L1:gone", "box3:again:cheese160"]
+  );
+  assert.equal(spotsLeft(back), 0);
+  assert.deepEqual(toSaveBody(back).answers, [
+    { box_id: 1, answer: "hot160" },
+    { box_id: 3, answer: "cheese160" },
+  ]);
+});
+
+// --- kept marks in a draft: the server's as they are now, less those the person removed (by place), and their own --
+
+test("a draft takes the kept marks as the server keeps them now: a corrected product follows, the asked spots unchanged", () => {
+  const store = new Store();
+  let s = answerSpot(openFrame(waiting()), "hot160");
+  s = { ...s, phase: "missed" as const };
+  s = nameMark(placeMark(s, 70, 80), "cheese160");
+  saveDraft(store, "AUD-1", s);
+  // a source answer was corrected meanwhile: the kept mark at (50, 60) now says cheese160
+  const corrected = waiting();
+  corrected.studio.marks = [{ sku_id: "cheese160", x: 50, y: 60, kept: true, from_time: "06:20" }];
+  const back = loadDraft(store, "AUD-1", corrected);
+  assert.ok(back);
+  assert.deepEqual(
+    back.marks.map((m) => [m.sku_id, m.x, m.y, !!m.kept]),
+    [
+      ["cheese160", 50, 60, true],
+      ["cheese160", 70, 80, false],
+    ]
+  );
+  assert.deepEqual(toSaveBody(back).missed, [
+    { sku_id: "cheese160", x: 50, y: 60 },
+    { sku_id: "cheese160", x: 70, y: 80 },
+  ]);
+  assert.deepEqual(back.spots, s.spots); // the rest of the draft as it was
+});
+
+test("removing a kept mark remembers its place; removing the person's own mark does not; undo brings it back", () => {
+  let s = { ...openFrame(waiting()), phase: "missed" as const };
+  assert.deepEqual(s.removed, []);
+  s = nameMark(placeMark(s, 70, 80), "cheese160");
+  const own = removeMark(s, 1);
+  assert.deepEqual(own.removed, []);
+  const gone = removeMark(s, 0);
+  assert.deepEqual(gone.removed, [{ x: 50, y: 60 }]);
+  assert.deepEqual(gone.marks.map((m) => m.x), [70]);
+  assert.deepEqual(undo(gone).removed, []);
+  assert.equal(undo(gone).marks.length, 2);
+});
+
+test("a kept mark the person removed stays removed when the server offers a kept mark at the same place, whatever its product", () => {
+  const store = new Store();
+  const s = removeMark({ ...answerSpot(openFrame(waiting()), "hot160"), phase: "missed" as const }, 0);
+  saveDraft(store, "AUD-1", s);
+  const offer = (f: ApiStudioFrame) => {
+    f.studio.marks = [
+      { sku_id: "cheese160", x: 50, y: 60, kept: true, from_time: "06:20" }, // the removed place, another product
+      { sku_id: "hot160", x: 90, y: 95, kept: true, from_time: "07:20" }, // a place the person never saw a mark at
+    ];
+    return f;
+  };
+  // the asked spots unchanged
+  const own = loadDraft(store, "AUD-1", offer(waiting()));
+  assert.ok(own);
+  assert.deepEqual(own.marks.map((m) => [m.sku_id, m.x, m.y]), [["hot160", 90, 95]]);
+  assert.deepEqual(own.removed, [{ x: 50, y: 60 }]);
+  // a plan change (409): the same
+  const changed = offer(waiting());
+  changed.studio.lost = [];
+  const merged = loadDraft(store, "AUD-1", changed);
+  assert.ok(merged);
+  assert.deepEqual(merged.marks.map((m) => [m.sku_id, m.x, m.y]), [["hot160", 90, 95]]);
+  assert.deepEqual(merged.removed, [{ x: 50, y: 60 }]);
+  assert.deepEqual(toSaveBody(merged).missed, [{ sku_id: "hot160", x: 90, y: 95 }]);
+});
+
+test("a draft written before removed kept marks were remembered still loads", () => {
+  const store = new Store();
+  const s = answerSpot(openFrame(waiting()), "hot160");
+  const old = { ...s, undo: [] } as Record<string, unknown>;
+  delete old.removed;
+  store.setItem("label-studio:draft:v1:AUD-1", JSON.stringify(old));
+  const back = loadDraft(store, "AUD-1", waiting());
+  assert.ok(back);
+  assert.deepEqual(back.removed, []);
+  assert.deepEqual(back.marks.map((m) => [m.sku_id, m.x, m.y, !!m.kept]), [["hot160", 50, 60, true]]);
+  // a removed list that is not a list of places makes the draft unusable
+  store.setItem("label-studio:draft:v1:AUD-1", JSON.stringify({ ...old, removed: [{ x: "50" }] }));
+  assert.equal(loadDraft(store, "AUD-1", waiting()), null);
+});
+
+// --- where the walk goes ------------------------------------------------------------------------------------------
+
+test("the walk goes to the frame the server names, else the next of the list; at the end it closes, or stays on a message", () => {
+  const ids = ["A", "B", "C"];
+  const none = new Set<string>();
+  assert.deepEqual(walkOn(ids, 0, none, "C"), { to: "frame", id: "C", at: 2, message: null });
+  assert.deepEqual(walkOn(ids, 0, none, "X"), { to: "frame", id: "X", at: -1, message: null }); // not in the list
+  assert.deepEqual(walkOn(ids, 0, new Set(["B"]), null), { to: "frame", id: "C", at: 2, message: null });
+  assert.deepEqual(walkOn(ids, 2, none, null), { to: "close" });
+  assert.deepEqual(walkOn(ids, 2, none, null, null), { to: "close" });
+  // a note about the frame just left (it was finished meanwhile): read on the next frame, or, with none left, the
+  // studio stays open on its ending words instead of closing
+  const note = { on: "… so the studio went on …", end: "… it was the last frame …" };
+  assert.deepEqual(walkOn(ids, 1, none, null, note), { to: "frame", id: "C", at: 2, message: note.on });
+  assert.deepEqual(walkOn(ids, 2, none, null, note), { to: "stay", message: note.end });
+  // the words: a refused save says so; neither ending sends the person to a day strip they no longer have
+  assert.match(FINISHED_MEANWHILE.conflict.on, /^Not saved: /);
+  assert.match(FINISHED_MEANWHILE.conflict.end, /^Not saved: /);
+  for (const why of ["conflict", "return"] as const) {
+    assert.match(FINISHED_MEANWHILE[why].on, /day strip/);
+    assert.doesNotMatch(FINISHED_MEANWHILE[why].end, /day strip|went on/);
+  }
 });
 
 test("after a plan change that only dropped a question, a draft at the missed step stays there", () => {

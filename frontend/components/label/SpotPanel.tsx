@@ -29,8 +29,9 @@ interface SpotPanelProps {
   size: { w: number; h: number } | null;
   brightness: number;
   catalog: Catalog;
-  /** The frame is saved and kept on screen (its answer-key mark failed): Enter goes on, it does not save. */
-  saved?: boolean;
+  /** The frame is saved and kept on screen (its answer-key mark failed): Enter goes on to the next frame, or from a
+   * look back to the person's frame; it does not save. */
+  saved?: "next frame" | "your frame" | null;
   onAnswer(answer: string): void;
   onLost(result: LostResult): void;
   onMark(sku: string | null, lookAlikes?: string[]): void;
@@ -208,7 +209,7 @@ function MissedStep({ frame, fs, catalog, saved, onMark }: Pick<SpotPanelProps, 
         </>
       ) : saved ? (
         <div data-saved-note className="rounded-[8px] bg-[#DCFCE7] px-2.5 py-[7px] text-[12.5px] leading-snug text-[#166534]">
-          Saved. Press <Kbd>Enter</Kbd> for the next frame.
+          Saved. Press <Kbd>Enter</Kbd> {saved === "your frame" ? "to go back to your frame" : "for the next frame"}.
         </div>
       ) : (
         <div className="rounded-[8px] bg-[#E0F2FE] px-2.5 py-[7px] text-[12.5px] leading-snug text-[#075985]">

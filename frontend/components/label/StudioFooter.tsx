@@ -13,8 +13,8 @@ const SKIP_REASONS: { value: string; label: string }[] = [
 
 interface StudioFooterProps {
   /** What the big button does: "spots" goes to the missed step, "missed" saves, "saved" (a saved frame kept on screen
-   * to read a message) goes on to the next frame. */
-  step: "spots" | "missed" | "saved";
+   * to read a message) goes on to the next frame, "saved-back" (the same in a look back) back to the person's frame. */
+  step: "spots" | "missed" | "saved" | "saved-back";
   ready: boolean;
   busy: boolean;
   canSkip: boolean;
@@ -26,7 +26,7 @@ interface StudioFooterProps {
   asKey: boolean;
   onAsKey(on: boolean): void;
   tally: { answers: number; boxes: number; frames: number };
-  /** A finished frame opened from the day strip: no Skip, no answer key; saving it goes back to the person's frame. */
+  /** A finished frame opened from the day strip: no Skip; saving it goes back to the person's frame. */
   lookBack?: boolean;
 }
 
@@ -68,7 +68,17 @@ function SkipBox({ reason, onReason, busy, onSkip, onBack }: {
 export function StudioFooter(props: StudioFooterProps) {
   const { step, ready, busy, skipping, isAdmin, tally } = props;
   const [reason, setReason] = useState("blocked"); // remembered from one frame to the next
-  const label = step === "spots" ? "Next: anything missed?" : step === "saved" ? "Next frame" : busy ? "Saving…" : "Save frame";
+  const saved = step === "saved" || step === "saved-back";
+  const label =
+    step === "spots"
+      ? "Next: anything missed?"
+      : step === "saved"
+        ? "Next frame"
+        : step === "saved-back"
+          ? "Back to your frame"
+          : busy
+            ? "Saving…"
+            : "Save frame";
   return (
     <div data-footer className="mt-auto flex flex-col gap-2 border-t border-[#E5E7EB] px-3.5 pb-3 pt-2.5">
       {skipping ? (
@@ -87,21 +97,21 @@ export function StudioFooter(props: StudioFooterProps) {
               <Kbd light>Enter</Kbd>
             </span>
           </button>
-          {!props.lookBack && (
-            <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3">
+            {!props.lookBack && (
               <button type="button" data-skip disabled={!props.canSkip || busy} onClick={() => props.onSkipping(true)}
                 className="shrink-0 cursor-pointer rounded-[8px] border border-black/15 px-3 py-1 text-[12.5px] font-medium hover:bg-black/5 disabled:opacity-40">
                 Skip…
               </button>
-              {isAdmin && step !== "saved" && (
-                <label className="flex min-w-0 items-start gap-2 text-[12.5px] leading-snug">
-                  <input type="checkbox" data-answer-key checked={props.asKey} onChange={(e) => props.onAsKey(e.target.checked)}
-                    className="mt-0.5 cursor-pointer" />
-                  Use as answer key (I checked every unit)
-                </label>
-              )}
-            </div>
-          )}
+            )}
+            {isAdmin && !saved && (
+              <label className="flex min-w-0 items-start gap-2 text-[12.5px] leading-snug">
+                <input type="checkbox" data-answer-key checked={props.asKey} onChange={(e) => props.onAsKey(e.target.checked)}
+                  className="mt-0.5 cursor-pointer" />
+                Use as answer key (I checked every unit)
+              </label>
+            )}
+          </div>
         </>
       )}
       <p data-session-tally className="text-center text-[12px] text-[#6B7280]">

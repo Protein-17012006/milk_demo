@@ -42,6 +42,8 @@ export interface FrameState {
   pending: { x: number; y: number } | null;
   /** The box asked again: the earlier answer, the person's first answer and whether it matched. */
   check: { boxId: number; first: Answer | null; same: boolean | null; earlier: Answer | null } | null;
+  /** The places of the kept marks the person removed: a kept mark the server offers there again stays removed. */
+  removed: { x: number; y: number }[];
   /** JSON snapshots of this state without this list, oldest first. */
   undo: string[];
 }
@@ -77,6 +79,7 @@ export function openFrame(frame: ApiStudioFrame): FrameState {
     marks,
     pending: null,
     check: checkId === null ? null : { boxId: checkId, first: null, same: null, earlier },
+    removed: [],
     undo: [],
   };
   return { ...state, active: Math.max(0, firstUnanswered(state)) };
@@ -207,9 +210,12 @@ export function cancelMark(s: FrameState): FrameState {
   return commit(s, { ...s, pending: null });
 }
 
+/** Removes a mark; a kept one's place is remembered (FrameState.removed), so a reload does not bring it back. */
 export function removeMark(s: FrameState, index: number): FrameState {
   if (index < 0 || index >= s.marks.length) return s;
-  return commit(s, { ...s, marks: s.marks.filter((_, i) => i !== index) });
+  const mark = s.marks[index];
+  const removed = mark.kept ? [...s.removed, { x: mark.x, y: mark.y }] : s.removed;
+  return commit(s, { ...s, marks: s.marks.filter((_, i) => i !== index), removed });
 }
 
 /** On the box asked again, once the person answered it: puts the earlier answer back (what the person first said stays
@@ -277,6 +283,24 @@ export function nextInList(auditIds: readonly string[], cursor: number, settled:
   return null;
 }
 
+/** Where the walk goes once a frame is done with (saved, skipped, finished meanwhile): the frame the server names
+ * (`at` its place in `auditIds`, -1 when it is not in it), else the next of the list not settled (nextInList), with
+ * `note.on` to read there. With none left the studio closes, unless there is a note about the frame just left (it was
+ * finished meanwhile, so the person's answers on it were not saved): then it stays open on `note.end`, with Close. */
+export function walkOn(
+  auditIds: readonly string[],
+  cursor: number,
+  settled: ReadonlySet<string>,
+  next: string | null,
+  note: { on: string; end: string } | null = null
+): { to: "frame"; id: string; at: number; message: string | null } | { to: "close" } | { to: "stay"; message: string } {
+  const message = note?.on ?? null;
+  if (next) return { to: "frame", id: next, at: auditIds.indexOf(next), message };
+  const at = nextInList(auditIds, cursor, settled);
+  if (at !== null) return { to: "frame", id: auditIds[at], at, message };
+  return note ? { to: "stay", message: note.end } : { to: "close" };
+}
+
 // --- the draft kept in the browser --------------------------------------------------------------------------------
 
 const draftKey = (auditId: string) => `label-studio:draft:v1:${auditId}`;
@@ -317,11 +341,21 @@ function sameCheck(stored: unknown, now: FrameState["check"]): boolean {
   return c.boxId === now.boxId && c.earlier === now.earlier && isAnswer(c.first) && (c.same === null || typeof c.same === "boolean");
 }
 
+/** A draft's marks on the frame as the server shows it now (`opened`): the server's kept marks, less any at a place
+ * where the person removed a kept mark (whatever its product is now: a corrected source moves the product, not the
+ * place), then the person's own marks. */
+function marksNow(draft: FrameState, opened: FrameState, removed: FrameState["removed"]): Mark[] {
+  const gone = (m: Mark) => removed.some((r) => r.x === m.x && r.y === m.y);
+  return [...opened.marks.filter((m) => m.kept && !gone(m)), ...draft.marks.filter((m) => !m.kept)];
+}
+
 /** What a draft made for another plan of a waiting frame still gives the frame as the server asks it now (`opened`):
  * the answer of each box still asked (a new check excepted: it is asked fresh), the result of each lost spot still
- * asked, each kept box answered again that the server still keeps, the person's own marks after the server's kept
- * marks. The first spot left unanswered is active; with none left the draft's step stays. Nothing is pending. */
-function carryOver(draft: FrameState, opened: FrameState, frame: ApiStudioFrame): FrameState {
+ * asked; for each box the server now keeps, the person's answer when it differs from the kept one, as an answer given
+ * again (an equal one is dropped; a kept box opened to answer again and not answered yet stays open); the marks as
+ * marksNow gives them. The first spot left unanswered is active; with none left the draft's step stays. Nothing is
+ * pending. */
+function carryOver(draft: FrameState, opened: FrameState, frame: ApiStudioFrame, removed: FrameState["removed"]): FrameState {
   const given = new Map(draft.spots.flatMap((p) => (p.kind === "box" && p.answer !== null ? [[p.boxId, p.answer]] : [])));
   const lost = new Map(draft.spots.flatMap((p) => (p.kind === "lost" ? [[p.lostId, p]] : [])));
   const sameCheckNow = sameCheck(draft.check, opened.check);
@@ -334,15 +368,20 @@ function carryOver(draft: FrameState, opened: FrameState, frame: ApiStudioFrame)
     const answer = p.boxId === freshCheck ? undefined : given.get(p.boxId);
     return answer === undefined ? p : { ...p, answer };
   });
-  const keptNow = new Set(frame.studio.boxes.flatMap((b) => (b.state === "kept" ? [b.box_id] : [])));
-  for (const p of draft.spots) if (p.kind === "box" && p.reason === "again" && keptNow.has(p.boxId)) spots.push(p);
+  const keptNow = new Map(frame.studio.boxes.flatMap((b) => (b.state === "kept" ? [[b.box_id, b.answer]] : [])));
+  for (const p of draft.spots) {
+    if (p.kind !== "box" || !keptNow.has(p.boxId)) continue;
+    const stays = p.answer === null ? p.reason === "again" : p.answer !== keptNow.get(p.boxId);
+    if (stays) spots.push({ kind: "box", boxId: p.boxId, reason: "again", answer: p.answer });
+  }
   const state: FrameState = {
     phase: draft.phase,
     spots,
     active: 0,
-    marks: [...opened.marks, ...draft.marks.filter((m) => !m.kept)],
+    marks: marksNow(draft, opened, removed),
     pending: null,
     check: sameCheckNow ? (draft.check ?? null) : opened.check,
+    removed,
     undo: [],
   };
   const first = firstUnanswered(state);
@@ -350,10 +389,11 @@ function carryOver(draft: FrameState, opened: FrameState, frame: ApiStudioFrame)
 }
 
 /** The draft of a frame, or null when there is none, it is not readable, or it would leave the frame stuck (no such
- * step, no such spot, a pending point that is not a point). A draft made for the boxes, lost spots and check the
- * server asks now comes back as it was; one made for another plan comes back for a waiting frame with what still
- * applies (carryOver: what the frame asks changed while the person worked) and is dropped for any other. A draft
- * written without `pending` or `check` reads them as null. */
+ * step, no such spot, a pending point that is not a point, removed places that are not points). A draft made for the
+ * boxes, lost spots and check the server asks now comes back as it was, its marks as marksNow gives them (a kept mark
+ * follows a corrected source); one made for another plan comes back for a waiting frame with what still applies
+ * (carryOver: what the frame asks changed while the person worked) and is dropped for any other. A draft written
+ * without `pending`, `check` or `removed` reads them as null, null and none. */
 export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, frame: ApiStudioFrame): FrameState | null {
   try {
     const text = store.getItem(draftKey(auditId));
@@ -369,6 +409,8 @@ export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, fram
     if (draft.phase !== "spots" && draft.phase !== "missed") return null;
     if (!Number.isInteger(draft.active) || draft.active < 0 || draft.active >= Math.max(1, draft.spots.length)) return null;
     if (draft.pending !== undefined && draft.pending !== null && !isPoint(draft.pending)) return null;
+    const removed: unknown = draft.removed ?? [];
+    if (!Array.isArray(removed) || !removed.every(isPoint)) return null;
     const opened = openFrame(frame);
     const boxIds = (spots: Spot[], again: boolean) =>
       spots.flatMap((p) => (p.kind === "box" && (again || p.reason !== "again") ? [p.boxId] : []));
@@ -377,8 +419,11 @@ export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, fram
       sameCheck(draft.check, opened.check) &&
       sameSet(boxIds(draft.spots, false), boxIds(opened.spots, true)) &&
       sameSet(lostIds(draft.spots), lostIds(opened.spots));
-    if (own) return { ...draft, pending: draft.pending ?? null, check: draft.check ?? null, undo: [] };
-    return frame.status === "pending" ? carryOver(draft, opened, frame) : null;
+    if (own) {
+      const marks = marksNow(draft, opened, removed);
+      return { ...draft, marks, removed, pending: draft.pending ?? null, check: draft.check ?? null, undo: [] };
+    }
+    return frame.status === "pending" ? carryOver(draft, opened, frame, removed) : null;
   } catch {
     return null;
   }
@@ -422,17 +467,23 @@ export function afterConflict(wasWaiting: boolean, status: string): "reopened" |
   return wasWaiting && status !== "pending" ? "finished" : "reopened";
 }
 
-/** What the person reads after a save refused with 409, by afterConflict's outcome. */
-export const NOT_SAVED: Record<"reopened" | "finished", string> = {
-  reopened:
-    "Not saved: what this frame asks changed while you worked, so it was opened again with your answers that still apply; answer the rest and save.",
-  finished:
-    "Not saved: this frame was finished meanwhile (it closed by itself or someone saved it), so the studio went on; open it from the day strip to look at it or change it.",
-};
+/** What the person reads after a save refused with 409 when the frame still waits (afterConflict "reopened"). */
+export const NOT_SAVED_CHANGED =
+  "Not saved: what this frame asks changed while you worked, so it was opened again with your answers that still apply; answer the rest and save.";
 
-/** What the person reads when the frame a look back returns to was finished meanwhile. */
-export const FINISHED_WHILE_AWAY =
-  "The frame you were on was finished meanwhile (it closed by itself or someone saved it), so the studio went on; open it from the day strip to look at it.";
+/** What the person reads when a frame that waited turned out finished (closed by itself or saved by someone): after a
+ * refused save ("conflict") or on coming back from a look back ("return"); `on` on the next frame, `end` when it was
+ * the last of the list and the studio stays open on it (walkOn). */
+export const FINISHED_MEANWHILE: Record<"conflict" | "return", { on: string; end: string }> = {
+  conflict: {
+    on: "Not saved: this frame was finished meanwhile (it closed by itself or someone saved it), so the studio went on; open it from the day strip to look at it or change it.",
+    end: "Not saved: this frame was finished meanwhile (it closed by itself or someone saved it), and no frame of this list is left. Close the studio to see what waits now.",
+  },
+  return: {
+    on: "The frame you were on was finished meanwhile (it closed by itself or someone saved it), so the studio went on; open it from the day strip to look at it.",
+    end: "The frame you were on was finished meanwhile (it closed by itself or someone saved it), and no frame of this list is left. Close the studio to see what waits now.",
+  },
+};
 
 export interface Tally {
   answers: number;
