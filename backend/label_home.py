@@ -15,6 +15,7 @@ import label_checks
 
 SECONDS_PER_ANSWER = 12
 DAYS = 7
+ESTIMATE_DAYS = 3  # the newest job days of a camera that get the exact estimate; an older day costs every box
 _HOURLY = ("AUD-", "TRN-")
 _REVIEW_WAIT = ("review frame", "review frames")
 
@@ -80,13 +81,16 @@ def jobs(
     estimate: Callable[[list[dict]], dict],
     asks_of: Callable[[dict], int],
     email: str,
+    older: Callable[[list[dict]], dict] | None = None,
 ) -> list[dict]:
     """The worklist of one camera: `run` (pending review frames), `compare` (pending comparison frames), `test_day`
     (pending hourly frames of the loop's held-out day), then one `shelf` job per other day with pending hourly frames,
     newest day first; a job without a frame is left out. `estimate(day_frames)` gives a day's {"boxes", "kept",
-    "closed", "asks", "about"}; `asks_of(frame)` the boxes the studio asks on one review or comparison frame. A
-    pending check sheet assigned to `email` is the last frame of the shelf job of the day it entered the queue; any
-    other sheet is not in the list."""
+    "closed", "asks", "about"}; with `older`, only the ESTIMATE_DAYS newest days of the test_day and shelf jobs (the
+    held-out day among them when it is one of the newest) are estimated, and `older(day_frames)` gives the numbers of
+    every older day (Ruling R37: the estimate replans a day, and a backlog must not make the page slow). `asks_of(frame)`
+    the boxes the studio asks on one review or comparison frame. A pending check sheet assigned to `email` is the last
+    frame of the shelf job of the day it entered the queue; any other sheet is not in the list."""
     pending = sorted((f for f in frames if _pending(f)), key=_order)
     run = [f for f in pending if _id(f).startswith("REV-")]
     compare = [f for f in pending if _id(f).startswith("CMP-")]
@@ -103,15 +107,20 @@ def jobs(
         by_day.setdefault(str(sheet.get("sampled_at") or "")[:10], []).append(sheet)
     waiting = str(training.get("waiting_for") or "")
     due = training.get("until") if waiting.endswith(_REVIEW_WAIT) else None
+    newest = sorted({*by_day, *([holdout] if test_day else [])}, reverse=True)[:ESTIMATE_DAYS]
+
+    def cost(day: str, day_frames: list[dict]) -> dict:
+        return estimate(day_frames) if older is None or day in newest else older(day_frames)
+
     out = []
     if run:
         out.append(_job("run", None, run, _asked(run, asks_of), due))
     if compare:
         out.append(_job("compare", None, compare, _asked(compare, asks_of)))
     if test_day:
-        out.append(_job("test_day", holdout, test_day, estimate(test_day)))
+        out.append(_job("test_day", holdout, test_day, cost(holdout, test_day)))
     for day in sorted(by_day, reverse=True):
-        out.append(_job("shelf", day, by_day[day], estimate(by_day[day])))
+        out.append(_job("shelf", day, by_day[day], cost(day, by_day[day])))
     return out
 
 

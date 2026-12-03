@@ -124,6 +124,44 @@ def test_a_run_job_counts_the_boxes_the_studio_asks():
     ]
 
 
+def test_only_the_three_newest_job_days_get_the_exact_estimate_and_an_older_one_costs_every_box():  # R37
+    asked = []
+
+    def exact(day_frames):
+        asked.append(day_frames[0]["audit_id"])
+        return {"boxes": 4, "kept": 3, "closed": 1, "asks": 1, "about": False}
+
+    def every_box_about(day_frames):
+        boxes = sum(len(f["ai_boxes"]) for f in day_frames)
+        return {"boxes": boxes, "kept": 0, "closed": 0, "asks": boxes, "about": True}
+
+    assert label_home.ESTIMATE_DAYS == 3
+    days = ["2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]
+    frames = [frame(f"TRN-{i}", day=day, boxes=2) for i, day in enumerate(days)]
+    # the held-out day is one of the three newest: it counts as one of them
+    out = label_home.jobs(frames, {"holdout_day": "2026-12-02"}, exact, all_asked, ME, older=every_box_about)
+    assert [(j["kind"], j["day"], j["asks"], j["about"]) for j in out] == [
+        ("test_day", "2026-12-02", 1, False),
+        ("shelf", "2026-12-03", 1, False),
+        ("shelf", "2026-12-01", 1, False),
+        ("shelf", "2026-11-30", 2, True),
+        ("shelf", "2026-11-29", 2, True),
+    ]
+    assert sorted(asked) == ["TRN-2", "TRN-3", "TRN-4"]  # the older days were never estimated
+    assert out[3]["minutes"] == 1 and (out[3]["boxes"], out[3]["kept"], out[3]["closed"]) == (2, 0, 0)
+    # a held-out day older than the three newest shelf days costs every box too
+    old = label_home.jobs(frames, {"holdout_day": "2026-11-29"}, exact, all_asked, ME, older=every_box_about)
+    assert [(j["day"], j["about"]) for j in old] == [
+        ("2026-11-29", True),
+        ("2026-12-03", False),
+        ("2026-12-02", False),
+        ("2026-12-01", False),
+        ("2026-11-30", True),
+    ]
+    # without `older` (keeping off) every day is estimated as before
+    assert all(not j["about"] for j in label_home.jobs(frames, {}, exact, all_asked, ME))
+
+
 def test_the_estimate_gives_a_day_its_numbers_and_far_is_summed_when_any_frame_has_it():
     seen = []
 

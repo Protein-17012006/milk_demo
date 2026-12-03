@@ -5389,6 +5389,13 @@ def _labelled(audit_id: str, hhmm: str, boxes: list[dict], verdicts: list[dict],
     return _studio_frame(audit_id, hhmm, boxes, verdicts, **row)
 
 
+def _just_now() -> str:
+    """Now in Vietnam time, as the label routes write labeled_at."""
+    from datetime import datetime, timedelta, timezone
+
+    return datetime.now(timezone(timedelta(hours=7))).isoformat(timespec="seconds")
+
+
 def _studio(api, audit_id: str) -> dict:
     status, view = _call(api, "GET", f"/v1/label/frames/{audit_id}")
     assert status == 200
@@ -5634,19 +5641,41 @@ def test_a_save_against_an_old_plan_answers_409_and_stores_nothing(monkeypatch: 
 
 
 @mock_aws
-def test_skipping_a_frame_lets_the_next_one_close(monkeypatch: pytest.MonkeyPatch):
+def test_skipping_a_frame_lets_the_next_one_close_and_says_which_closed_and_what_waits(monkeypatch: pytest.MonkeyPatch):
     api, _ = _backend(monkeypatch)
     monkeypatch.setenv("LABEL_KEEP", "1")
     shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
     first = _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
     blurry = _studio_frame(_hourly("AUD", "07:00"), "07:00", [*shelf, _th(3, 2)])
     after = _studio_frame(_hourly("TRN", "07:20"), "07:20", shelf)
+    waits = _studio_frame(_hourly("AUD", "08:00"), "08:00", [*shelf, _th(3, 3)])  # something new: a person's
     status, body = _call(api, "POST", f"/v1/model/audits/{blurry}/skip", body={"reason": "blurry"})
     assert status == 200 and (body["audit_id"], body["status"], body["skip_reason"]) == (blurry, "skipped", "blurry")
-    assert not {"saved", "closed", "next"} & set(body)  # the skip's answer keeps its shape
+    # as a save answers them: the frames the skip let close, and the first one after it that really waits
+    assert (body["closed"], body["next"]) == ([after], waits) and "saved" not in body
     row = _audits()[after]
     assert (row["status"], row["labeled_by"], row["keep_closed"]) == ("done", "keep", True)
     assert [v["kept_from"] for v in json.loads(row["verdicts_json"])] == [f"{first}#1", f"{first}#2"]
+    # nothing waits after the last frame
+    status, body = _call(api, "POST", f"/v1/model/audits/{waits}/skip", body={"reason": "blocked"})
+    assert (status, body["closed"], body["next"]) == (200, [], None)
+
+
+@mock_aws
+def test_the_skips_answer_keeps_its_shape_with_keeping_off_and_for_a_frame_that_is_not_hourly(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    api, _ = _backend(monkeypatch)
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
+    blurry = _studio_frame(_hourly("AUD", "07:00"), "07:00", [*shelf, _th(3, 2)])
+    after = _studio_frame(_hourly("TRN", "07:20"), "07:20", shelf)
+    status, body = _call(api, "POST", f"/v1/model/audits/{blurry}/skip", body={"reason": "blurry"})
+    assert status == 200 and body["audit_id"] == blurry and not {"saved", "closed", "next"} & set(body)
+    assert _audits()[after]["status"] == "pending"  # keeping off: nothing closed
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    status, body = _call(api, "POST", f"/v1/model/audits/{_review_frame()}/skip", body={"reason": "blurry"})
+    assert status == 200 and not {"closed", "next"} & set(body)
 
 
 @mock_aws
@@ -5881,7 +5910,9 @@ def test_a_malformed_row_in_the_day_does_not_break_the_frame(monkeypatch: pytest
         "CAM-S01-C": ({"missed_json": json.dumps([{"sku_id": TH, "y": 130}])}, "done", 200),  # a mark without x
         "CAM-S01-D": ({"ai_boxes_json": no_place}, "done", 200),  # a box without a place
         "CAM-S01-E": ({"ai_boxes_json": no_place}, "pending", 200),  # unreadable and still waiting
-        "CAM-S01-F": ({"verdicts_json": "[{broken"}, "done", 400),  # JSON that does not parse
+        # JSON that does not parse, labelled just now: the opening page reads it (M9: it reads the frames labelled in
+        # its last days, whatever today's date)
+        "CAM-S01-F": ({"verdicts_json": "[{broken", "labeled_at": _just_now()}, "done", 400),
     }
     days = {}
     for cam, (bad, status, _) in bad_rows.items():
@@ -5919,7 +5950,8 @@ def test_a_malformed_row_in_the_day_does_not_break_the_frame(monkeypatch: pytest
             assert _but(on[1], "studio", "frame_url") == _but(off[1], "studio", "frame_url")
         else:
             assert on[1] == off[1]
-        assert home_on[0] == home_off[0] == (400 if cam == "CAM-S01-F" else 200), cam  # the home parses every row
+        # the home parses every waiting row and every row labelled in its last days
+        assert home_on[0] == home_off[0] == (400 if cam == "CAM-S01-F" else 200), cam
     logged = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
     named = [entry["keep_row_unreadable"] for entry in logged if "keep_row_unreadable" in entry]
     assert set(named) == {bad_id for bad_id, _, _ in days.values()}
@@ -6195,7 +6227,7 @@ def test_with_keeping_off_a_done_frame_saves_as_before(monkeypatch: pytest.Monke
     # an answer missing is the 400 it always was
     status, err = _put(api, first, answers=answers[1:])
     assert (status, err["error"]) == (400, "INVALID_ANSWERS") and "box 1" in err["message"]
-    # the correction is stored; nothing kept from it follows and nothing is walked
+    # the correction is stored and what was kept from it follows it (I6); nothing is closed and nothing is walked
     status, out = _put(api, first, answers=[{"box_id": 1, "answer": "original145"}, answers[1]])
     assert (status, out["closed"], out["next"]) == (200, [], None)
     assert _stored_verdicts(first)[0] == {
@@ -6204,13 +6236,18 @@ def test_with_keeping_off_a_done_frame_saves_as_before(monkeypatch: pytest.Monke
         "true_sku_id": "original145",
         "blind": True,
     }
-    assert _audits()[kept] == before and _audits()[could_close]["status"] == "pending"
+    one, two = _stored_verdicts(kept)
+    assert api.keep.answer_of(shelf[0], one) == "original145" and one["kept_from"] == f"{first}#1"
+    assert two == json.loads(before["verdicts_json"])[1]
+    assert _but(_audits()[kept], "verdicts_json") == _but(before, "verdicts_json")  # still the system's frame
+    assert _audits()[could_close]["status"] == "pending"
     # the frame the system closed, saved by a person: theirs, and what they left alone is still the kept answer
-    status, out = _put(api, kept, answers=answers)
+    followed = _audits()[kept]
+    status, out = _put(api, kept, answers=[{"box_id": 1, "answer": "original145"}, answers[1]])
     assert (status, out["closed"], out["next"]) == (200, [], None)
     row = _audits()[kept]
     assert "keep_closed" not in row and (row["labeled_by"], row["misses_checked"]) == ("tester@datagent.io", True)
-    assert row["verdicts_json"] == before["verdicts_json"]
+    assert row["verdicts_json"] == followed["verdicts_json"]
     assert _audits()[could_close]["status"] == "pending"
 
 
@@ -6229,3 +6266,313 @@ def test_correcting_a_review_frames_answer_moves_what_was_kept_from_it_without_a
     two = {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "TMP-MLK-TH-01", "kept_from": f"{review}#2"}
     assert _stored_verdicts(kept) == [{"box_id": 1, "verdict": "correct", "kept_from": f"{review}#1"}, two]
     assert _audits()[could_close]["status"] == "pending"
+
+
+# --- The whole-branch review's fix wave (final-findings.md) ------------------------------------------------------------
+
+TH1 = "TMP-MLK-TH-01"
+
+
+class _Watched:
+    """The DynamoDB resource, where the audits table keeps every get_item's arguments and the ids every query brings
+    back, and counts its scans."""
+
+    def __init__(self, ddb):
+        self.ddb, self.gets, self.queried, self.scans = ddb, [], [], 0
+
+    def Table(self, name):  # noqa: N802 - the boto3 name
+        table = self.ddb.Table(name)
+        if name != "test-audits":
+            return table
+        watch = self
+
+        class Audits:
+            def __getattr__(self, attr):
+                return getattr(table, attr)
+
+            def get_item(self, **kwargs):
+                watch.gets.append(kwargs)
+                return table.get_item(**kwargs)
+
+            def query(self, **kwargs):
+                resp = table.query(**kwargs)
+                watch.queried += [item["audit_id"] for item in resp.get("Items", [])]
+                return resp
+
+            def scan(self, **kwargs):
+                watch.scans += 1
+                return table.scan(**kwargs)
+
+        return Audits()
+
+
+def _watch(api, monkeypatch: pytest.MonkeyPatch) -> _Watched:
+    real = api._clients
+    watched: dict[str, _Watched] = {}
+
+    def clients():
+        s3, ddb = real()
+        watched.setdefault("w", _Watched(ddb))
+        watched["w"].ddb = ddb
+        return s3, watched["w"]
+
+    monkeypatch.setattr(api, "_clients", clients)
+    clients()
+    return watched["w"]
+
+
+@mock_aws
+def test_a_look_back_saved_after_its_frame_changed_is_refused_and_stores_nothing(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    first = _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
+    second = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf)
+    third = _studio_frame(_hourly("TRN", "07:20"), "07:20", [*shelf, _th(3, 2)])  # waits: something new
+    _home(api)  # the walk closes `second`
+    assert _audits()[second]["keep_closed"] is True
+    # Binh opens `second` from the day strip: a finished frame carries the version of its stored answers
+    opened = _studio(api, second)
+    version = opened["version"]
+    assert re.fullmatch(r"[0-9a-f]{16}", version) and _studio(api, second)["version"] == version
+    assert "verdicts_json" not in json.dumps(opened) and "kept_from" not in json.dumps(opened)
+    # meanwhile Ann corrects box 1 of `first`, and the kept answer follows into `second`
+    assert _put(api, first, answers=[{"box_id": 1, "answer": TH1}, {"box_id": 2, "answer": TH}])[0] == 200
+    before = _audits()[second]
+    # Binh saves the look back unchanged, with the answers read before the correction: refused, nothing stored
+    body = {"answers": opened["prefill"], **NOTHING_ELSE, "version": version}
+    status, err = _call(api, "PUT", f"/v1/label/frames/{second}", body=body, email=BINH)
+    assert (status, err["error"]) == (409, "FRAME_CHANGED")
+    assert _audits()[second] == before
+    assert _studio(api, third)["boxes"][0] == _kept(1, TH1)  # what waits keeps the corrected answer
+    # read again: the answers as they are now, under another version; saved with it, the frame is Binh's
+    again = _studio(api, second)
+    assert again["version"] != version and again["prefill"][0] == {"box_id": 1, "answer": TH1}
+    body = {"answers": again["prefill"], **NOTHING_ELSE, "version": again["version"]}
+    assert _call(api, "PUT", f"/v1/label/frames/{second}", body=body, email=BINH)[0] == 200
+    row = _audits()[second]
+    assert row["labeled_by"] == BINH and "keep_closed" not in row
+    one = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": TH1, "kept_from": f"{first}#1"}
+    assert _stored_verdicts(second)[0] == one  # left alone: still the answer kept from Ann's correction
+
+
+@mock_aws
+def test_only_a_finished_frame_has_a_version_and_a_body_without_one_saves_as_before(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)  # keeping off: the version is checked all the same
+    frame = _studio_frame(_hourly("AUD", "07:00"), "07:00", [_th(1, 0)])
+    assert "version" not in _studio(api, frame)
+    # a waiting frame has no version: one sent with its save is not looked at
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH}], version="0123456789abcdef")[0] == 200
+    version = _studio(api, frame)["version"]
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH1}], version=version)[0] == 200  # the current one
+    before = _audits()[frame]
+    status, err = _put(api, frame, answers=[{"box_id": 1, "answer": TH}], version=version)  # now an old one
+    assert (status, err["error"]) == (409, "FRAME_CHANGED") and _audits()[frame] == before
+    # a body without a version (the old website never calls this route) is saved as today
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH}])[0] == 200
+    assert _stored_verdicts(frame) == [{"box_id": 1, "verdict": "correct"}]
+    # a skipped frame is finished too
+    skipped = _studio_frame(_hourly("TRN", "07:20"), "07:20", [_th(1, 0)], status="skipped", skip_reason="blurry")
+    assert re.fullmatch(r"[0-9a-f]{16}", _studio(api, skipped)["version"])
+
+
+@mock_aws
+def test_the_studios_save_decides_on_the_row_read_strongly_consistent(monkeypatch: pytest.MonkeyPatch):  # M3
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
+    frame = _studio_frame(_hourly("AUD", "07:00"), "07:00", [*shelf, _th(3, 2)])  # box 3 is new: asked
+    ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+    stale = api._find_audit(ddb, frame)  # pending: what a scan made just before Ann's save can still return
+    assert _put(api, frame, answers=[{"box_id": 3, "answer": TH}])[0] == 200  # Ann's save
+    before = _audits()[frame]
+    find = api._find_audit
+    monkeypatch.setattr(api, "_find_audit", lambda d, audit_id: stale if audit_id == frame else find(d, audit_id))
+    watch = _watch(api, monkeypatch)
+    body = {"answers": [{"box_id": 3, "answer": TH1}], **NOTHING_ELSE}  # made for the frame while it waited
+    status, err = _call(api, "PUT", f"/v1/label/frames/{frame}", body=body, email=BINH)
+    # the row read by its key says the frame is done: a done frame is asked in full, so the body is for another state
+    assert (status, err["error"]) == (409, "PLAN_CHANGED") and _audits()[frame] == before
+    assert watch.gets[0] == {"Key": {"store_id": "DEMO-S01", "audit_id": frame}, "ConsistentRead": True}
+
+
+@mock_aws
+def test_a_correction_made_while_keeping_is_off_reaches_the_answers_kept_from_it(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    first = _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
+    second = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf)
+    could_close = _studio_frame(_hourly("TRN", "07:20"), "07:20", [*shelf, _th(3, 2)])
+    _home(api)
+    assert _audits()[second]["keep_closed"] is True
+    monkeypatch.setenv("LABEL_KEEP", "0")
+    status, out = _put(api, first, answers=[{"box_id": 1, "answer": TH1}, {"box_id": 2, "answer": TH}])
+    assert (status, out["closed"], out["next"]) == (200, [], None)
+    assert _stored_verdicts(second) == [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": TH1, "kept_from": f"{first}#1"},
+        {"box_id": 2, "verdict": "correct", "kept_from": f"{first}#2"},
+    ]
+    row = _audits()[second]
+    assert (row["labeled_by"], row["keep_closed"]) == ("keep", True)  # still the system's
+    assert _audits()[could_close]["status"] == "pending"  # nothing planned or closed
+
+
+@mock_aws
+def test_with_keeping_off_a_save_reads_the_day_only_to_follow_its_own_changed_answers(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    reads = []
+    day_frames = api.keep_store.day_frames
+    monkeypatch.setattr(api.keep_store, "day_frames", lambda table, *day: reads.append(day) or day_frames(table, *day))
+    frame = _studio_frame(_hourly("TRN", "06:20"), "06:20", [_th(1, 0)])
+    mark = {"sku_id": TH, "x": 900, "y": 500}
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH}], missed=[mark])[0] == 200  # a first save
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH}], missed=[mark])[0] == 200  # again, unchanged
+    assert reads == []
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH1}], missed=[mark])[0] == 200  # an answer changed
+    assert _put(api, frame, answers=[{"box_id": 1, "answer": TH1}], missed=[])[0] == 200  # a mark removed
+    assert reads == [("DEMO-S01", "CAM-S01-A", STUDIO_DAY)] * 2
+
+
+@mock_aws
+def test_a_mark_removed_or_changed_on_its_source_follows_on_the_frames_that_kept_it(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    mark, other = {"sku_id": TH, "x": 900, "y": 500}, {"sku_id": TH, "x": 950, "y": 500}
+    first = _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2), missed=[mark, other])
+    second = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf)
+    _home(api)
+    assert json.loads(_audits()[second]["missed_json"]) == [{**mark, "kept_from": first}, {**other, "kept_from": first}]
+    # on its source the first mark is removed and the second named another product
+    both = [{"box_id": 1, "answer": TH}, {"box_id": 2, "answer": TH}]
+    assert _put(api, first, answers=both, missed=[{**other, "sku_id": TH1}])[0] == 200
+    assert json.loads(_audits()[second]["missed_json"]) == [{**other, "sku_id": TH1, "kept_from": first}]
+    row = _audits()[second]
+    assert (row["labeled_by"], row["keep_closed"]) == ("keep", True)  # only its kept marks followed
+    # with keeping off a removed mark follows too
+    monkeypatch.setenv("LABEL_KEEP", "0")
+    assert _put(api, first, answers=both, missed=[])[0] == 200
+    assert json.loads(_audits()[second]["missed_json"]) == []
+
+
+@mock_aws
+def test_a_kept_group_mark_takes_the_current_group_and_the_frame_saves(monkeypatch: pytest.MonkeyPatch):  # I4
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    older = {"sku_id": None, "look_alikes": SLIDE[:3], "x": 900, "y": 500}  # marked before the group grew
+    first = _labelled(_hourly("TRN", "06:20"), "06:20", [_th(1, 0)], _rights(1), missed=[older])
+    frame = _studio_frame(_hourly("AUD", "07:00"), "07:00", [_th(1, 0), _th(2, 2)])  # a new pack: a person opens it
+    marks = _studio(api, frame)["marks"]
+    assert marks == [{"sku_id": None, "look_alikes": SLIDE, "x": 900, "y": 500, "kept": True, "from_time": "06:20"}]
+    sent = [{k: m[k] for k in ("sku_id", "look_alikes", "x", "y")} for m in marks]  # the browser leaves it
+    assert _put(api, frame, answers=[{"box_id": 2, "answer": TH}], missed=sent)[0] == 200
+    assert json.loads(_audits()[frame]["missed_json"]) == [{**sent[0], "kept_from": first}]
+
+
+@mock_aws
+def test_the_day_strip_reads_only_its_camera_and_day(monkeypatch: pytest.MonkeyPatch):  # M9
+    api, _ = _backend(monkeypatch)
+    shelf = [_th(1, 0)]
+    frame = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf)
+    review = _review_frame()
+    elsewhere = [
+        _studio_frame("AUD-CAM-S01-A-20261202-07", "07:00", shelf, capture_timestamp="2026-12-02T07:00:00+07:00"),
+        _studio_frame(_hourly("TRN", "08:00", "CAM-S01-B"), "08:00", shelf, camera_id="CAM-S01-B"),
+    ]
+    watch = _watch(api, monkeypatch)
+    for keeping in ("0", "1"):
+        monkeypatch.setenv("LABEL_KEEP", keeping)
+        watch.queried.clear()
+        day = _studio(api, frame)["day"]
+        assert [d["audit_id"] for d in day] == [review, frame]
+        assert set(watch.queried) == {review, frame}, keeping  # no row of another day or camera was read for it
+        watch.queried.clear()
+        status, out = _put(api, frame, answers=[{"box_id": 1, "answer": TH}])
+        assert status == 200 and [d["status"] for d in out["saved"]["studio"]["day"]] == ["pending", "done"]
+        assert not set(watch.queried) & set(elsewhere), keeping
+        _table("test-audits").update_item(
+            Key={"store_id": "DEMO-S01", "audit_id": frame},
+            UpdateExpression="SET #s = :p, verdicts_json = :v REMOVE labeled_by, labeled_at, misses_checked, label_rule",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":p": "pending", ":v": "[]"},
+        )
+
+
+@mock_aws
+def test_the_home_parses_only_waiting_frames_and_frames_labelled_in_its_days(monkeypatch: pytest.MonkeyPatch):  # M9
+    api, _ = _backend(monkeypatch)
+    _studio_frame(STUDIO_FRAME, "07:00", [HOT_BOX])
+    broken = {"verdicts_json": "[{broken"}
+    _labelled(_hourly("TRN", "06:20"), "06:20", [HOT_BOX], _rights(1), labeled_at="2026-01-05T08:00:00+07:00", **broken)
+    assert _call(api, "GET", "/v1/label/home")[0] == 200  # labelled long before the page's days: not read
+    _labelled(_hourly("TRN", "05:20"), "05:20", [HOT_BOX], _rights(1), labeled_at=_just_now(), **broken)
+    assert _call(api, "GET", "/v1/label/home")[0] == 400  # one labelled in them is read, as before
+
+
+@mock_aws
+def test_with_keeping_on_a_day_older_than_the_three_newest_costs_every_box(monkeypatch: pytest.MonkeyPatch):  # R37
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
+    for ymd in ("20261130", "20261201", "20261202", "20261203"):
+        day = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}"
+        _studio_frame(f"TRN-CAM-S01-A-{ymd}-06", "06:20", shelf, capture_timestamp=f"{day}T06:20:00+07:00")
+        boxes = [*shelf, _th(3, 2)]
+        _studio_frame(f"AUD-CAM-S01-A-{ymd}-07", "07:00", boxes, capture_timestamp=f"{day}T07:00:00+07:00")
+    jobs = _home(api)["jobs"]
+    assert [(j["day"], j["boxes"], j["asks"], j["kept"], j["about"], j["minutes"]) for j in jobs] == [
+        ("2026-12-03", 5, 3, 2, False, 1),
+        ("2026-12-02", 5, 3, 2, False, 1),
+        ("2026-12-01", 5, 3, 2, False, 1),
+        ("2026-11-30", 5, 5, 0, True, 1),
+    ]
+    monkeypatch.setenv("LABEL_KEEP", "0")
+    assert [(j["asks"], j["about"]) for j in _home(api)["jobs"]] == [(5, False)] * 4
+
+
+@mock_aws
+def test_with_hidden_names_the_worklist_estimate_is_what_the_real_saves_then_do(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", "1")
+    # every can a Slide hot160: a look-alike, so the studio shows each box without its name (the real catalogue)
+    slide = [_box(i + 1, SPOTS[i]) for i in range(5)]
+    _studio_frame(_hourly("TRN", "06:20"), "06:20", slide)  # asked in full
+    _studio_frame(_hourly("AUD", "07:00"), "07:00", slide)  # nothing new: closes
+    _studio_frame(_hourly("TRN", "08:00"), "08:00", [*slide, _box(6, SPOTS[5])])  # one new can, and a check
+    _studio_frame(_hourly("AUD", "09:00"), "09:00", slide[:4])  # one can has no box: a lost spot
+    _studio_frame(_hourly("TRN", "10:00"), "10:00", slide[:4])  # nothing new: closes
+    (job,) = _home(api)["jobs"]
+    real = {"boxes": 0, "kept": 0, "closed": 0, "asks": 0}
+    closed: list[str] = []
+    for audit_id in job["audit_ids"]:
+        boxes = json.loads(_audits()[audit_id]["ai_boxes_json"])
+        real["boxes"] += len(boxes)
+        if audit_id in closed:
+            real["kept"] += len(boxes)
+            continue
+        view = _call(api, "GET", f"/v1/label/frames/{audit_id}")[1]
+        studio = view["studio"]
+        assert all(b["sku_id"] is None for b in view["ai_boxes"])  # no name shown
+        named = {b["box_id"]: b["sku_id"] for b in boxes}
+        answers = [
+            {"box_id": b["box_id"], "answer": b["earlier"]["answer"] if b["reason"] == "check" else named[b["box_id"]]}
+            for b in studio["boxes"]
+            if b["state"] == "ask"
+        ]
+        lost = [{"lost_id": s["lost_id"], "result": "gone"} for s in studio["lost"]]
+        missed = [{k: m[k] for k in m if k in ("sku_id", "look_alikes", "x", "y")} for m in studio["marks"]]
+        check = None
+        if studio["check"] is not None:
+            check = next(
+                {"box_id": a["box_id"], "first": a["answer"]} for a in answers if a["box_id"] == studio["check"]
+            )
+        status, out = _put(api, audit_id, answers=answers, lost=lost, missed=missed, check=check)
+        assert status == 200, out
+        real["asks"] += len(answers) + len(lost)
+        real["kept"] += sum(1 for b in studio["boxes"] if b["state"] == "kept")
+        real["closed"] += len(out["closed"])
+        closed += out["closed"]
+    assert {k: job[k] for k in real} == real and job["about"] is True
+    assert real == {"boxes": 24, "kept": 17, "closed": 2, "asks": 9}  # the day as it was built
