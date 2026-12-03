@@ -5576,10 +5576,15 @@ def test_with_keeping_on_the_worklist_counts_only_what_will_be_asked(monkeypatch
         assert _save(api, _frame_to_label(hour), answers, email=ANN)[0] == 200
     (sheet,) = _sheets()
     sheet_boxes = len(json.loads(sheet["ai_boxes_json"]))
-    queue_day = sheet["sampled_at"][:10]
+    # the sheet joins the shelf job of the day it entered the queue: the day of the frames, not of the wall clock
+    _table("test-audits").update_item(
+        Key={"store_id": "DEMO-S01", "audit_id": sheet["audit_id"]},
+        UpdateExpression="SET sampled_at = :s",
+        ExpressionAttributeValues={":s": f"{STUDIO_DAY}T09:00:00+07:00"},
+    )
     shelf = [_th(1, 0), _th(2, 1, KEEP_B)]
     _labelled(_hourly("TRN", "06:20"), "06:20", shelf, _rights(1, 2))
-    same = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf, sampled_at=f"{queue_day}T07:30:00+07:00")
+    same = _studio_frame(_hourly("AUD", "07:00"), "07:00", shelf)
     new = _studio_frame(_hourly("TRN", "08:00"), "08:00", [*shelf, _th(3, 2)])
     # keeping off: every box of both frames, and the sheet's
     off = [j for j in _home(api, email=ANN)["jobs"] if sheet["audit_id"] in j["audit_ids"]]
