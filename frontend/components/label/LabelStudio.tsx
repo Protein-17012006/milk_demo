@@ -8,6 +8,7 @@ import { ApiError, createApiClient, type ApiStudioDayFrame, type ApiStudioFrame 
 import type { Box } from "@/lib/frame-geometry";
 import { dayView, reveal, type View } from "@/lib/frame-view";
 import { dayLabel } from "@/lib/label-home";
+import { SkeletonFrameCanvas } from "@/components/ui/Skeleton";
 import {
   afterConflict,
   afterSave,
@@ -655,7 +656,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
           />
         ) : (
           <div className="flex min-w-0 flex-1 items-center justify-center text-[13px] text-white/70">
-            {!currentId ? "No frame to label." : frame && !frame.frame_url ? "This frame has no picture." : "Loading…"}
+            {!currentId ? "No frame to label." : frame && !frame.frame_url ? "This frame has no picture." : <SkeletonFrameCanvas />}
           </div>
         )}
         <aside data-spot-panel className={`${ended !== null ? "hidden" : "flex"} w-[392px] flex-none flex-col border-l border-black bg-white`}>

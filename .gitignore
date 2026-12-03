@@ -33,6 +33,7 @@ data/
 # Website logo and product thumbnails ship with the static frontend
 !frontend/public/images/*.png
 !frontend/public/images/products/*.png
+!frontend/public/logos/*
 
 # Editors and OS
 .vscode/

@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Home,
   PieChart,
   Box,
   Gauge,
@@ -19,7 +20,7 @@ import {
 import { useAuth, type CognitoGroup } from "@/lib/auth";
 import { NARROW_QUERY, isCollapsed, isNavActive } from "@/lib/sidebar-ui";
 
-export type NavItemId = "dashboard" | "category" | "model" | "label" | "settings";
+export type NavItemId = "home" | "dashboard" | "category" | "model" | "label" | "settings";
 
 const PRIMARY_NAV_ITEMS: {
   id: NavItemId;
@@ -29,6 +30,7 @@ const PRIMARY_NAV_ITEMS: {
   /** Only these groups see the item; none means everyone. */
   groups?: CognitoGroup[];
 }[] = [
+  { id: "home", label: "Home", href: "/home", icon: Home },
   { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: PieChart },
   { id: "category", label: "Category", href: "/category", icon: Box },
   { id: "model", label: "Model", href: "/model", icon: Gauge, groups: ["team_admin", "field_team"] },
@@ -90,7 +92,7 @@ export function Sidebar() {
         ref={accountMenuRef}
         className="relative flex h-[61px] shrink-0 items-center border-b border-[#676767]/15 px-[14px]"
       >
-        <Link href="/" className="relative h-[28px] w-[28px] shrink-0">
+        <Link href="/home" className="relative h-[28px] w-[28px] shrink-0">
           <Image
             src="/images/logo-database.png"
             alt="Project A logo"

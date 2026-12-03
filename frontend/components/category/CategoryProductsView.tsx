@@ -28,6 +28,7 @@ import {
   emptyProductsText,
   showStoreFilter,
   sortOptions,
+  type CategoryColumns,
   type CategoryFilterOption,
   type SkuProduct,
   type SortOption,
@@ -43,6 +44,7 @@ import { cardFromQueueItem, correctionToast, queueKeyForReading } from "@/lib/re
 import { groupProducts, type ProductGroup } from "@/lib/product-groups";
 import { displayBanner } from "@/lib/shelf-ui";
 import { splitByPlan } from "@/lib/shelf-now";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface ToolbarDropdownProps<T extends string> {
   label: string;
@@ -122,6 +124,54 @@ function ToolbarDropdown<T extends string>({
           })}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** A row while the first read is on its way: skeleton cells on the columns the table header shows. */
+function ProductRowSkeleton({ columns }: { columns: CategoryColumns }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-[68px] items-center rounded-[10px] border border-[#EFF0F6] bg-white px-[16px]"
+    >
+      <div className="flex flex-[2.4] min-w-[240px] items-center gap-[12px] pr-[12px]">
+        <Skeleton className="h-[40px] w-[40px] shrink-0 rounded-[8px]" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Skeleton className="h-[13px] w-[65%]" />
+          <Skeleton className="h-[11px] w-[40%]" />
+        </div>
+      </div>
+      <div className="w-[126px] shrink-0 pr-[12px]">
+        <Skeleton className="h-[22px] w-[72px] rounded-full" />
+      </div>
+      <div className="w-[82px] shrink-0 pr-[12px]">
+        <Skeleton className="h-[12px] w-[52px]" />
+      </div>
+      {columns.skuCode && (
+        <div className="w-[152px] shrink-0 pr-[12px]">
+          <Skeleton className="h-[12px] w-[108px]" />
+        </div>
+      )}
+      <div className="w-[140px] shrink-0 pr-[12px]">
+        <div className="flex flex-col gap-1.5">
+          <Skeleton className="h-[12px] w-[56px]" />
+          <Skeleton className="h-[5px] w-[96px] rounded-full" />
+        </div>
+      </div>
+      {columns.confidence && (
+        <div className="w-[140px] shrink-0 pr-[12px]">
+          <Skeleton className="h-[22px] w-[64px] rounded-full" />
+        </div>
+      )}
+      {columns.stores && (
+        <div className="w-[128px] shrink-0 pr-[12px]">
+          <Skeleton className="h-[12px] w-[60px]" />
+        </div>
+      )}
+      <div className="flex w-[64px] shrink-0 justify-end">
+        <Skeleton className="h-[28px] w-[54px] rounded-[6px]" />
+      </div>
     </div>
   );
 }
@@ -207,7 +257,7 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
 }
 
 export function CategoryProductsView() {
-  const { isApproved, hasGroup, getIdToken } = useAuth();
+  const { isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();
   // The review queue, corrections and the model's own numbers are the team's tools; a viewer sees stock only.
   const canReview = hasGroup("field_team", "team_admin");
 
@@ -215,6 +265,7 @@ export function CategoryProductsView() {
   const [products, setProducts] = useState<SkuProduct[]>([]);
   const [liveMode, setLiveMode] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
   const [unrecognizedCount, setUnrecognizedCount] = useState<number | null>(null);
   const [liveStores, setLiveStores] = useState<ApiStore[] | null>(null);
   const [liveQueue, setLiveQueue] = useState<ApiReviewQueueItem[] | null>(null);
@@ -272,8 +323,12 @@ export function CategoryProductsView() {
     } catch {
       // a failed background refresh keeps the rows on show; a failed first read says so
       if (!background) setLoadFailed(true);
+    } finally {
+      setInitialFetchDone(true);
     }
   }, [isApproved, getIdToken, canReview]);
+
+  const tableLoading = authLoading || (isApproved && !initialFetchDone);
 
   useEffect(() => {
     void loadLiveData();
@@ -727,13 +782,18 @@ export function CategoryProductsView() {
         )}
 
         {/* Review queue: doubtful readings waiting for a person (the team only) */}
-        {canReview && liveQueue !== null && (
-          <ReviewBanner
-            items={liveQueue}
-            unrecognizedUnits={unrecognizedCount}
-            onOpen={() => setReviewQueueOpen(true)}
-          />
-        )}
+        {canReview &&
+          (tableLoading ? (
+            <Skeleton className="mt-[14px] h-[46px] w-full rounded-[10px]" />
+          ) : (
+            liveQueue !== null && (
+              <ReviewBanner
+                items={liveQueue}
+                unrecognizedUnits={unrecognizedCount}
+                onOpen={() => setReviewQueueOpen(true)}
+              />
+            )
+          ))}
 
         {/* SKU Table (Horizontal scroll wrapper for narrow viewports) */}
         <section aria-label="SKU product list" className="mt-[16px] overflow-x-auto pb-2">
@@ -786,7 +846,9 @@ export function CategoryProductsView() {
 
             {/* Table Rows */}
             <div className="mt-[8px] flex flex-col gap-[8px]">
-              {filteredProducts.length === 0 ? (
+              {tableLoading ? (
+                Array.from({ length: 5 }).map((_, i) => <ProductRowSkeleton key={i} columns={columns} />)
+              ) : filteredProducts.length === 0 ? (
                 <div className="flex h-[140px] items-center justify-center rounded-[10px] border border-[#EFF0F6] bg-white text-[13px] text-[#6B7280]">
                   {emptyText}
                 </div>

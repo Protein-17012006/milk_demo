@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import {
   Building2,
-  Loader2,
   Lock,
   Upload,
 } from "lucide-react";
@@ -13,12 +12,13 @@ import { createApiClient, type ApiStore } from "@/lib/api";
 import { parseImportFile } from "@/lib/import-parse";
 import { imageTimeText } from "@/lib/model-status";
 import { ShelfPlanSection } from "./ShelfPlanSection";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 // Stores come only from the live API; signed out, the list stays empty rather than claiming a status.
 const FALLBACK_STORES: ApiStore[] = [];
 
 export function SettingsView() {
-  const { user, isApproved, hasGroup, getIdToken } = useAuth();
+  const { user, isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();
 
   const [stores, setStores] = useState<ApiStore[]>(FALLBACK_STORES);
   const [timezoneLabel, setTimezoneLabel] = useState<string>(
@@ -131,13 +131,6 @@ export function SettingsView() {
             </p>
           </div>
         </header>
-
-        {loading && (
-          <div className="mt-5 flex items-center gap-2 text-[13px] text-[#6B7280]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#EE730A]" />
-            <span>Loading settings…</span>
-          </div>
-        )}
 
         <div className="mt-5 space-y-5">
           {/* Section 1: the account (read-only) */}
@@ -257,12 +250,22 @@ export function SettingsView() {
             </div>
 
             <div className="mt-4 divide-y divide-[#EFF0F6]">
-              {stores.length === 0 && !loading && (
+              {authLoading || loading ? (
+                Array.from({ length: 2 }).map((_, i) => (
+                  <div key={i} className="flex items-center justify-between gap-3 py-3">
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-[14px] w-[190px]" />
+                      <Skeleton className="h-[12px] w-[260px]" />
+                    </div>
+                    <Skeleton className="h-[22px] w-[62px] rounded-full" />
+                  </div>
+                ))
+              ) : stores.length === 0 ? (
                 <p className="py-3 text-[12.5px] text-[#6B7280]">
                   {isApproved ? "No stores to show." : "The stores appear once your account is approved."}
                 </p>
-              )}
-              {stores.map((st) => (
+              ) : (
+                stores.map((st) => (
                 <div
                   key={st.store_id}
                   className="flex flex-wrap items-center justify-between gap-3 py-3"
@@ -295,7 +298,8 @@ export function SettingsView() {
                     {st.has_recent_capture ? "Active" : st.status || "Standby"}
                   </span>
                 </div>
-              ))}
+                ))
+              )}
             </div>
           </section>
 

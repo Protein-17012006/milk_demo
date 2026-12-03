@@ -6,6 +6,7 @@ import { Camera, Loader2 } from "lucide-react";
 import { productThumbnail } from "@/lib/product-thumbnail";
 import { BADGE_COLORS, badgePillText } from "@/lib/reliability-ui";
 import { dataUnits, notInViewText, stockStatusLabel, type ShelfNowRow, type StockStatus } from "@/lib/shelf-now";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface ShelfNowTableProps {
   /** The plan's products at the latest reading; null until the product list has come back. */
@@ -20,6 +21,8 @@ interface ShelfNowTableProps {
   photoReason?: string | null;
   /** The photo link is being renewed. */
   photoBusy?: boolean;
+  /** The session or the Dashboard's numbers for the current filters are still on their way. */
+  loading?: boolean;
 }
 
 const STATUS_COLORS: Record<StockStatus, string> = {
@@ -30,16 +33,16 @@ const STATUS_COLORS: Record<StockStatus, string> = {
 };
 
 /** What is on the shelf now, product by product: the first thing a viewer opens the Dashboard for. */
-export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoReason = null, photoBusy = false }: ShelfNowTableProps) {
+export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoReason = null, photoBusy = false, loading = false }: ShelfNowTableProps) {
   const message =
     notice ??
     (failed
       ? "The product list could not be loaded."
-      : rows === null
-        ? "Loading…"
-        : rows.length === 0
-          ? "No shelf plan yet. An administrator sets it in Settings."
-          : null);
+      : rows !== null && rows.length === 0
+        ? "No shelf plan yet. An administrator sets it in Settings."
+        : null);
+  // Rows still on their way show as a skeleton, like the Dashboard's other cards.
+  const showSkeleton = loading || (message === null && rows === null);
 
   return (
     <div data-shelf-now className="flex h-full flex-col rounded-[18px] border border-[#EFF0F6] bg-white">
@@ -72,7 +75,23 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
         )}
       </div>
 
-      {message ? (
+      {showSkeleton ? (
+        <div aria-label="Loading products on the shelf" className="divide-y divide-[#EFF0F6] px-[20px]">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-x-[12px] gap-y-[6px] py-[10px]">
+              <Skeleton className="h-[36px] w-[36px] shrink-0 rounded-[8px]" />
+              <div className="flex min-w-0 flex-1 basis-[calc(100%-48px)] flex-col gap-[6px] sm:basis-0">
+                <Skeleton className="h-[13px] w-[60%]" />
+                <Skeleton className="h-[14px] w-[84px] rounded-full" />
+              </div>
+              <div className="ml-[48px] flex shrink-0 items-center gap-[12px] sm:ml-0">
+                <Skeleton className="h-[17px] w-[56px]" />
+                <Skeleton className="h-[20px] w-[92px] rounded-full" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : message ? (
         <p data-shelf-now-message className="px-[20px] py-[28px] text-center text-[13px] text-[#6B7280]">
           {message}
         </p>

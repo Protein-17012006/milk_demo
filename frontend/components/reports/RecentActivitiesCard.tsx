@@ -6,6 +6,7 @@ import type { ApiEventPhotos, ApiShelfEvent, ApiShelfEventsResponse, ShelfEventT
 import { focusRegion, type Box } from "@/lib/frame-geometry";
 import { BADGE_COLORS, badgePillText } from "@/lib/reliability-ui";
 import { earlierText, eventLabel, eventText, foldEvents, gapText, oosDurationText, timeAgo, type EventFold } from "@/lib/shelf-ui";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 export type ActivityKind = "all" | "alerts" | "restocked";
 
@@ -14,6 +15,8 @@ interface RecentActivitiesCardProps {
   load: ((kind: ActivityKind, cursor?: string) => Promise<ApiShelfEventsResponse>) | null;
   /** Changes whenever the Dashboard filters change, so the card loads again. */
   reloadKey: string;
+  /** True while Cognito session is still hydrating on first load. */
+  authLoading?: boolean;
   /** Shown instead of an empty list when the shelf numbers are blocked (for example, no opening hours). */
   blockedText: string | null;
   /** "Alerts confirmed right: 7 of 10", from the Dashboard's /kpi call; null when there is none. */
@@ -207,9 +210,11 @@ function PhotoSlot({ title, url, boxes, focus, onOpen }: PhotoSlotProps) {
             />
           )}
         </button>
+      ) : url === undefined ? (
+        <Skeleton className="aspect-video w-full rounded-[10px]" />
       ) : (
         <div className="flex aspect-video items-center justify-center rounded-[10px] border border-dashed border-[#E5E7EB] px-2 text-center text-[12px] text-[#9CA3AF]">
-          {url === undefined ? "Loading..." : "Photo no longer kept"}
+          Photo no longer kept
         </div>
       )}
       {url && focus.length > 0 && (
@@ -287,9 +292,11 @@ function PhotosDialog({ item, photos, onClose }: { item: ApiShelfEvent; photos: 
 }
 
 /** Shelf events of the Dashboard filters, newest first: out of stock, low stock, depleted, restocked. */
-export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLine, accuracyByType, canVerify, loadPhotos, saveVerdict, onFirstPage }: RecentActivitiesCardProps) {
+export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blockedText, accuracyLine, accuracyByType, canVerify, loadPhotos, saveVerdict, onFirstPage }: RecentActivitiesCardProps) {
   const [kind, setKind] = useState<ActivityKind>("all");
   const [items, setItems] = useState<ApiShelfEvent[] | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const currentLoadKey = `${reloadKey}|${kind}`;
   const [allOpen, setAllOpen] = useState(false);
   const [all, setAll] = useState<ApiShelfEvent[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -337,15 +344,21 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
       .then((res) => {
         if (cancelled) return;
         setItems(res.items);
+        setLoadedKey(currentLoadKey);
         if (kind === "all") onFirstPage?.(res.items, res.next_cursor !== null);
       })
       .catch(() => {
-        if (!cancelled) setItems(null);
+        if (!cancelled) {
+          setItems(null);
+          setLoadedKey(currentLoadKey);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [load, kind, reloadKey, onFirstPage]);
+  }, [load, kind, reloadKey, currentLoadKey, onFirstPage]);
+
+  const eventsLoading = authLoading || (Boolean(load) && loadedKey !== currentLoadKey);
 
   const loadMore = async (from?: string) => {
     if (!load) return;
@@ -393,7 +406,24 @@ export function RecentActivitiesCard({ load, reloadKey, blockedText, accuracyLin
       </div>
 
       <div data-shelf-events className="flex-1 overflow-y-auto px-[20px] py-[6px]">
-        {!items || items.length === 0 ? (
+        {eventsLoading ? (
+          <div className="divide-y divide-[#EFF0F6]" aria-label="Loading shelf activity">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="flex flex-col gap-2 py-[11px]">
+                <div className="flex items-center gap-2">
+                  <Skeleton className="h-[18px] w-[62px] rounded-full" />
+                  <Skeleton className="h-[14px] w-[60%]" />
+                </div>
+                <Skeleton className="h-[11px] w-[42%]" />
+                <Skeleton className="h-[12px] w-[54%]" />
+                <div className="flex gap-1.5 pt-0.5">
+                  <Skeleton className="h-[20px] w-[54px] rounded-full" />
+                  <Skeleton className="h-[20px] w-[48px] rounded-full" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : !items || items.length === 0 ? (
           <div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-[#9CA3AF]">
             {items === null && !blockedText ? "Shelf activity appears once your account is approved." : empty}
           </div>

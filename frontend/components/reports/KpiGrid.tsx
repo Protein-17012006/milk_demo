@@ -5,6 +5,7 @@ import { Area, AreaChart, ResponsiveContainer } from "recharts";
 import type { ApiKpiResponse, ApiTrendPoint } from "@/lib/api";
 import { outOfStockNowText, type ShelfNowSummary } from "@/lib/shelf-now";
 import { blockedText, coverageText, ptsChange, restockDefinition } from "@/lib/shelf-ui";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 // Shown wherever there is no value; the cards never show a number the backend did not return.
 const NO_VALUE = "—";
@@ -20,6 +21,7 @@ interface KpiGridProps {
   sparklines: { osa: ApiTrendPoint[] | null; restock: ApiTrendPoint[] | null };
   days: number;
   storeName?: string;
+  loading?: boolean;
 }
 
 function OrangeSparkline({ points, gradientId, scale = 1 }: { points: ApiTrendPoint[] | null; gradientId: string; scale?: number }) {
@@ -68,7 +70,22 @@ function Sub({ children, data }: { children: React.ReactNode; data?: string }) {
 
 /** Four numbers a viewer can read at a glance: what is on the shelf, what ran out, how often there was stock, and
  * how fast the store restocks. The model's own numbers (processing time, accuracy) live on the Model page. */
-export function KpiGrid({ summary, outNames, kpi, sparklines, days, storeName }: KpiGridProps) {
+export function KpiGrid({ summary, outNames, kpi, sparklines, days, storeName, loading = false }: KpiGridProps) {
+  if (loading) {
+    // The four cards' outline (2 × 2); the last two carry a sparkline.
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Loading key metrics">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className={CARD}>
+            <Skeleton className="h-[14px] w-[72%]" />
+            <Skeleton className="mt-4 h-[26px] w-[52%]" />
+            <Skeleton className="mt-3 h-[12px] w-[85%]" />
+            {i === 2 || i === 3 ? <Skeleton className="mt-auto h-[30px] w-full rounded-[8px]" /> : null}
+          </div>
+        ))}
+      </div>
+    );
+  }
   const period = days === 1 ? "yesterday" : `the previous ${days} days`;
   const osa = kpi?.osa;
   const restock = kpi?.restock_rate;

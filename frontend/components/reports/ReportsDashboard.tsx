@@ -57,7 +57,7 @@ interface LoadedProducts {
  * reading, the same numbers as the Category page; the cards and charts under it follow all the filters.
  */
 export function ReportsDashboard() {
-  const { isApproved, getIdToken, user } = useAuth();
+  const { isLoading: authLoading, isApproved, getIdToken, user } = useAuth();
   const [timeframe, setTimeframe] = useState<TimeframeOption>(DEFAULT_TIMEFRAME);
   const [store, setStore] = useState<string>(ALL_STORES_LABEL);
   const [category, setCategory] = useState<CategoryOption>(ALL_CATEGORIES);
@@ -68,6 +68,7 @@ export function ReportsDashboard() {
   const [liveProducts, setLiveProducts] = useState<LoadedProducts | null>(null);
   const [productsFailed, setProductsFailed] = useState(false);
   const [liveTrends, setLiveTrends] = useState<Trends>(NO_TRENDS);
+  const [loadedQueryKey, setLoadedQueryKey] = useState<string>("");
   const [photoOpen, setPhotoOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -82,6 +83,7 @@ export function ReportsDashboard() {
   const categoryValue = categoryParam(category);
   const categoryOptions = useMemo(() => categoryOptionsFrom(seenCategories), [seenCategories]);
   const query = useMemo(() => ({ days, storeId, category: categoryValue }), [days, storeId, categoryValue]);
+  const queryKey = `${days}|${storeId ?? ""}|${categoryValue ?? ""}`;
 
   useEffect(() => {
     if (!isApproved) return;
@@ -127,11 +129,14 @@ export function ReportsDashboard() {
           })
         ) as Trends
       );
+      setLoadedQueryKey(queryKey);
     });
     return () => {
       cancelled = true;
     };
-  }, [isApproved, api, query]);
+  }, [isApproved, api, query, queryKey]);
+
+  const dashboardLoading = authLoading || (isApproved && loadedQueryKey !== queryKey);
 
   // Signed out, nothing from the API is shown.
   const kpi = isApproved ? liveKpi : null;
@@ -310,6 +315,7 @@ export function ReportsDashboard() {
             sparklines={{ osa: trends.osa, restock: trends.restock_volume }}
             days={days}
             storeName={storeName}
+            loading={dashboardLoading}
           />
         </div>
         <div className="order-1 xl:order-2 xl:col-span-7">
@@ -320,6 +326,7 @@ export function ReportsDashboard() {
             onOpenPhoto={products ? () => void openPhoto() : undefined}
             photoReason={photoReason}
             photoBusy={photoBusy}
+            loading={dashboardLoading}
           />
         </div>
       </section>
@@ -333,12 +340,14 @@ export function ReportsDashboard() {
               restock_volume: trends.restock_volume,
             }}
             blockedText={shelfBlocked}
+            loading={dashboardLoading}
           />
         </div>
         <div className="xl:col-span-4">
           <RecentActivitiesCard
             load={isApproved ? loadEvents : null}
-            reloadKey={`${days}|${storeId ?? ""}|${categoryValue ?? ""}`}
+            reloadKey={queryKey}
+            authLoading={authLoading}
             blockedText={shelfBlocked}
             accuracyLine={alertAccuracyText(kpi?.alert_accuracy, canVerify)}
             accuracyByType={alertAccuracyByTypeText(kpi?.alert_accuracy?.by_type)}

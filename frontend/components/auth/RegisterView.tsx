@@ -325,7 +325,7 @@ export function RegisterView() {
             Log in
           </Link>
         </p>
-        <Link href="/" className="text-[12.5px] text-[#0051C3] hover:underline">
+        <Link href="/home" className="text-[12.5px] text-[#0051C3] hover:underline">
           Back to Workspace
         </Link>
       </div>

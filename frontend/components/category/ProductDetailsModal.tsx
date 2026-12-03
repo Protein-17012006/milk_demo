@@ -13,6 +13,7 @@ import { notInViewNote } from "@/lib/shelf-now";
 import { focusRegion } from "@/lib/frame-geometry";
 import { correctionButton, correctionChanged } from "@/lib/review-queue";
 import { FrameViewer } from "./FrameViewer";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface ProductDetailsModalProps {
   product: SkuProduct | null;
@@ -102,6 +103,8 @@ export function ProductDetailsModal({
   // the frame state of the link on show (a reloaded reading brings a new link)
   const shown = frame && frame.url === frameUrl ? frame : null;
   const loaded = shown && !("failed" in shown) ? shown : null;
+  // the frame is still on its way (the reading's link, then the image itself): a skeleton holds its place
+  const frameLoading = frameAvailable ? !shown : product.detailFetchedAt === null;
   const region = loaded ? focusRegion(boxes, loaded.w, loaded.h) : null;
   const labelSize = region ? region.w / 45 : 0;
 
@@ -352,6 +355,10 @@ export function ProductDetailsModal({
                   Open large
                 </span>
               </button>
+            ) : frameLoading ? (
+              <div data-card-frame-message className="flex justify-center bg-[#F9FAFB] px-4 py-8">
+                <Skeleton className="h-[14px] w-[124px]" />
+              </div>
             ) : (
               <p data-card-frame-message className="bg-[#F9FAFB] px-4 py-8 text-center text-[12.5px] text-[#6B7280]">
                 {!frameAvailable
