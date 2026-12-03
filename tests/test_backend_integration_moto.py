@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from datetime import UTC
 
 import common  # noqa: E402
+import label_checks  # noqa: E402
 
 
 def _load_module(name: str, file_path: Path):
@@ -5043,10 +5044,114 @@ def test_the_day_shows_a_pending_check_in_place_of_its_key_and_only_to_its_label
     assert _day(api, other, ANN) == own
     # another team member sees the key as it is and no sheet
     assert _day(api, other, BINH) == [key, *labelled]
-    # once answered, the sheet is gone and the key is itself again
+    # once answered, the sheet stays in the key's place, as a frame its labeller saved (Ruling R35)
     assert _save(api, sheet["audit_id"], answers, email=ANN)[0] == 200
-    assert _day(api, other, ANN) == [key, *labelled]
-    assert _day(api, sheet["audit_id"], ANN) == [key, *labelled]
+    answered = {**waiting, "status": "done"}
+    assert _day(api, other, ANN) == [answered, *labelled]
+    assert _day(api, sheet["audit_id"], ANN) == [answered, *labelled]
+    assert _day(api, other, BINH) == [key, *labelled]
+
+
+def _my_sheet(api) -> tuple[str, dict]:
+    """An answer key (KEY_ANSWERS, by the admin) and ANN's check sheet of it, after ANN saved nine frames in the studio:
+    (the key's audit id, the sheet's row)."""
+    key_id = _answer_key(api)
+    for hour in range(10, 19):
+        assert _save(api, _frame_to_label(hour), MY_SHEET_ANSWERS, email=ANN)[0] == 200
+    (sheet,) = _sheets()
+    return key_id, sheet
+
+
+# what ANN answers on her frames and her sheet: box 2 differs from the key's answer (original145)
+MY_SHEET_ANSWERS = [{"box_id": 1, "answer": "hot160"}, {"box_id": 2, "answer": "cheese145"}]
+OTHER = "TRN-CAM-S01-A-20261121-10"  # a frame of the key's camera and day
+
+
+def _slot(day: list[dict]) -> dict:
+    (entry,) = [e for e in day if e["time"] == "08:07"]  # the key's capture time
+    return entry
+
+
+@mock_aws
+def test_the_strip_keeps_showing_my_answered_check_sheet_in_its_keys_slot(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id, sheet = _my_sheet(api)
+    assert _save(api, sheet["audit_id"], MY_SHEET_ANSWERS, email=ANN)[0] == 200
+    slot = {"audit_id": sheet["audit_id"], "time": "08:07", "purpose": "training", "status": "done"}
+    assert _slot(_day(api, OTHER, ANN)) == slot and key_id not in [e["audit_id"] for e in _day(api, OTHER, ANN)]
+    # opened from that slot, the frame holds ANN's answers, not the key's
+    status, view = _call(api, "GET", f"/v1/label/frames/{sheet['audit_id']}", email=ANN)
+    assert status == 200 and view["status"] == "done"
+    assert view["studio"]["boxes"] == _asked(1, 2) and view["studio"]["prefill"] == MY_SHEET_ANSWERS
+    key_prefill = _call(api, "GET", f"/v1/label/frames/{key_id}", email=BINH)[1]["studio"]["prefill"]
+    assert {"box_id": 2, "answer": "original145"} in key_prefill  # the key says original145 where ANN said cheese145
+    assert not {"check_of", "assigned_to", "answer_key"} & set(view)
+
+
+@mock_aws
+def test_a_skipped_sheet_shows_as_skipped_in_its_slot(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id, sheet = _my_sheet(api)
+    path = f"/v1/model/audits/{sheet['audit_id']}/skip"
+    assert _call(api, "POST", path, body={"reason": "blocked"}, email=ANN)[0] == 200
+    slot = {"audit_id": sheet["audit_id"], "time": "08:07", "purpose": "training", "status": "skipped"}
+    assert _slot(_day(api, OTHER, ANN)) == slot
+    assert _slot(_day(api, OTHER, BINH))["audit_id"] == key_id
+
+
+@mock_aws
+def test_another_persons_strip_shows_the_key_itself(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id, sheet = _my_sheet(api)
+    key = {"audit_id": key_id, "time": "08:07", "purpose": "training", "status": "done"}
+    assert _slot(_day(api, OTHER, BINH)) == key  # ANN's sheet waits
+    assert _save(api, sheet["audit_id"], MY_SHEET_ANSWERS, email=ANN)[0] == 200
+    assert _slot(_day(api, OTHER, BINH)) == key  # ANN's sheet is answered
+    assert _slot(_day(api, OTHER, ADMIN)) == key
+
+
+@mock_aws
+def test_of_two_sheets_of_one_key_the_newest_stands_in_its_slot(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    key_id = _answer_key(api)
+    _frame_to_label(10)
+    key_row = _audits()[key_id]
+    older = label_checks.sheet_for(key_row, ANN, "2026-11-22T09:00:00+07:00", "older")
+    newer = label_checks.sheet_for(key_row, ANN, "2026-11-23T09:00:00+07:00", "newer")
+    for row in (older, {**newer, "status": "skipped"}):
+        _table("test-audits").put_item(Item=row)
+    assert _slot(_day(api, OTHER, ANN)) == {
+        "audit_id": newer["audit_id"],
+        "time": "08:07",
+        "purpose": "training",
+        "status": "skipped",
+    }
+    # the same time: the greater audit id
+    _table("test-audits").put_item(Item={**older, "sampled_at": newer["sampled_at"], "audit_id": "CHK-zz"})
+    assert _slot(_day(api, OTHER, ANN))["audit_id"] == "CHK-zz"
+
+
+@pytest.mark.parametrize("keeping", ["0", "1"])
+@mock_aws
+def test_a_done_check_sheet_opened_again_can_be_saved_and_stays_the_persons_sheet(
+    monkeypatch: pytest.MonkeyPatch, keeping: str
+):
+    api, _ = _backend(monkeypatch)
+    monkeypatch.setenv("LABEL_KEEP", keeping)
+    key_id, sheet = _my_sheet(api)
+    sheet_id = sheet["audit_id"]
+    assert _save(api, sheet_id, MY_SHEET_ANSWERS, email=ANN)[0] == 200
+    key_before = _audits()[key_id]
+    # the look back sends every box again, one of them changed, and no lost result
+    changed = [{"box_id": 1, "answer": "hot160"}, {"box_id": 2, "answer": "original145"}]
+    status, out = _save(api, sheet_id, changed, email=ANN)
+    assert status == 200 and (out["closed"], out["next"]) == ([], None)
+    row = _audits()[sheet_id]
+    assert (row["status"], row["labeled_by"], row["assigned_to"], row["check_of"]) == ("done", ANN, ANN, key_id)
+    assert _call(api, "GET", f"/v1/label/frames/{sheet_id}", email=ANN)[1]["studio"]["prefill"] == changed
+    assert _audits()[key_id] == key_before  # the key is untouched
+    assert len(_sheets()) == 1  # saving a sheet again makes no new one
+    assert _slot(_day(api, OTHER, ANN))["audit_id"] == sheet_id
 
 
 @mock_aws

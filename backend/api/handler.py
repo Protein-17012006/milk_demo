@@ -2092,14 +2092,17 @@ def _studio_boxes(audit: dict[str, Any], view: dict[str, Any]) -> tuple[list[dic
 def _studio_day(audits: list[dict[str, Any]], audit: dict[str, Any], user: dict[str, Any]) -> list[dict]:
     """The frames of this frame's camera and day (capture_timestamp[:10]) in capture order, for the studio's day
     strip. A check sheet is never listed as itself, so nothing tells a frame is a check or puts its key's answers
-    beside it: while the user has a pending sheet of one of these frames (its `check_of`), the sheet takes that
-    frame's place as a frame still waiting; a sheet answered or skipped, or anyone else's, leaves the key as it is."""
+    beside it: the user's own sheet of one of these frames (its `check_of`) takes that frame's place whatever the
+    sheet's status, with the sheet's audit id and the sheet's own status (pending, done or skipped; a sheet is never
+    `kept`), so the slot shows what the user did there and opens their own answers (Ruling R35). Of two sheets of one
+    key the newest stands in (sampled_at, then audit id). Anyone else's sheet leaves the key as it is."""
     day = str(audit.get("capture_timestamp") or "")[:10]
-    waiting = {
-        a.get("check_of"): a["audit_id"]
-        for a in audits
-        if label_checks.is_sheet(a) and a.get("assigned_to") == user["email"] and a.get("status") == "pending"
-    }
+    mine: dict[Any, dict[str, Any]] = {}
+    for a in sorted(
+        (a for a in audits if label_checks.is_sheet(a) and a.get("assigned_to") == user["email"]),
+        key=lambda a: (str(a.get("sampled_at") or ""), str(a["audit_id"])),
+    ):
+        mine[a.get("check_of")] = a  # the newest last: it stands in
     frames = sorted(
         (
             a
@@ -2112,13 +2115,13 @@ def _studio_day(audits: list[dict[str, Any]], audit: dict[str, Any], user: dict[
     )
     out = []
     for a in frames:
-        sheet = waiting.get(a["audit_id"])
+        sheet = mine.get(a["audit_id"])
         out.append(
             {
-                "audit_id": sheet or a["audit_id"],
+                "audit_id": sheet["audit_id"] if sheet else a["audit_id"],
                 "time": str(a.get("capture_timestamp") or "")[11:16],
                 "purpose": _purpose(a),
-                "status": "pending" if sheet else ("kept" if a.get("keep_closed") else a.get("status")),
+                "status": sheet.get("status") if sheet else ("kept" if a.get("keep_closed") else a.get("status")),
             }
         )
     return out
