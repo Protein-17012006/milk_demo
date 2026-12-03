@@ -402,6 +402,59 @@ def test_lost_spots_and_marks_of_a_product_outside_the_catalogue_are_dropped():
     assert all(m["kept_from"] == "TRN-C-20261203-08" for m in plan.marks)
 
 
+CURRENT = [["bbq150", "cheese145", "hot160", "original145"], ["TMP-MLK-TH-01", "TMP-MLK-TH-02"]]  # look-alike groups
+
+
+def test_a_kept_flavour_not_visible_mark_carries_its_whole_current_group():  # Ruling R39
+    prev, frame = _one_kept()
+    # marked when the group had three flavours; Barbecue joined it since
+    prev["missed"] = [{"sku_id": None, "look_alikes": ["cheese145", "hot160", "original145"], "x": 6, "y": 6}]
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT, groups=CURRENT)
+    assert plan.marks == [
+        {
+            "sku_id": None,
+            "look_alikes": ["bbq150", "cheese145", "hot160", "original145"],
+            "x": 6,
+            "y": 6,
+            "kept_from": "TRN-C-20261203-08",
+        }
+    ]
+    # a mark already of the whole group stays as it is; the groups' order is the order kept
+    prev["missed"] = [{"sku_id": None, "look_alikes": ["original145", "bbq150", "hot160", "cheese145"], "x": 6, "y": 6}]
+    assert keep.plan_frame(frame, [], prev, CAT, groups=CURRENT).marks[0]["look_alikes"] == CURRENT[0]
+
+
+def test_a_flavour_not_visible_mark_that_fits_no_current_group_is_not_kept():  # Ruling R39
+    prev, frame = _one_kept()
+    prev["missed"] = [
+        {"sku_id": None, "look_alikes": ["hot160", "TMP-MLK-TH-01"], "x": 1, "y": 1},  # spans two groups
+        {"sku_id": None, "look_alikes": ["gone100", "hot160"], "x": 2, "y": 2},  # a product no longer in any group
+        {"sku_id": None, "look_alikes": [], "x": 3, "y": 3},  # no labels
+        {"sku_id": None, "x": 4, "y": 4},  # no list
+        {"sku_id": "hot160", "x": 5, "y": 5},  # a product: the catalogue decides, as before
+    ]
+    plan = keep.plan_frame(frame, keep.units_of(prev), prev, CAT, groups=CURRENT)
+    assert [m["x"] for m in plan.marks] == [5]
+    assert keep.plan_frame(frame, [], prev, CAT, groups=[]).marks == [plan.marks[0]]  # no group at all: none kept
+    # without groups (callers that do not know them) a mark without a product is kept as it was
+    assert [m["x"] for m in keep.plan_frame(frame, [], prev, CAT).marks] == [1, 2, 3, 4, 5]
+
+
+def test_a_look_is_decoded_once_and_the_cache_gives_the_same_values():  # Ruling R37
+    raw = base64.b64decode(A)
+    norm = sum(b * b for b in raw) ** 0.5
+    keep._decoded.cache_clear()
+    first = keep.decode_look(A)
+    assert first == tuple(b / norm for b in raw)
+    assert keep.decode_look(A) == first and keep.decode_look(B) != first
+    info = keep._decoded.cache_info()
+    assert (info.misses, info.hits, info.maxsize) == (2, 1, keep.LOOK_CACHE)
+    # bad text and no text decode to nothing, cached or not; something that is not text never reaches the cache
+    for bad in ("not base64!", "QUJD", None, ["A"], 7):
+        assert keep.decode_look(bad) is None and keep.decode_look(bad) is None
+    assert keep._decoded.cache_info().currsize == 4
+
+
 def test_plan_frame_changes_none_of_its_arguments():
     prev, frame = _five_kept()
     prev["missed"] = [{"sku_id": "hot160", "x": 5, "y": 5}]

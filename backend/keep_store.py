@@ -106,16 +106,17 @@ def _frame_of(item: dict[str, Any]) -> dict[str, Any]:
     return frame
 
 
-def _query_prefix(table, store_id: str, prefix: str) -> list[dict[str, Any]]:
+def _query_prefix(table, store_id: str, prefix: str, **read: Any) -> list[dict[str, Any]]:
     """Every row of the store whose audit id starts with `prefix`, page after page, read strongly consistent: a save's
     plan, the walk after it and every close decide on this read, often made milliseconds after a write (a person's
-    save, a close), and an eventually consistent read could return a row as it was before that write."""
+    save, a close), and an eventually consistent read could return a row as it was before that write. `read`: more
+    arguments of the query (a projection)."""
     condition = Key("store_id").eq(store_id) & Key("audit_id").begins_with(prefix)
-    resp = table.query(KeyConditionExpression=condition, ConsistentRead=True)
+    resp = table.query(KeyConditionExpression=condition, ConsistentRead=True, **read)
     items = list(resp.get("Items", []))
     while "LastEvaluatedKey" in resp:
         start = resp["LastEvaluatedKey"]
-        resp = table.query(KeyConditionExpression=condition, ConsistentRead=True, ExclusiveStartKey=start)
+        resp = table.query(KeyConditionExpression=condition, ConsistentRead=True, ExclusiveStartKey=start, **read)
         items.extend(resp.get("Items", []))
     return items
 
@@ -124,28 +125,60 @@ def _order(frame: dict) -> tuple[str, str]:
     return str(frame.get("capture_timestamp") or ""), str(frame.get("audit_id", ""))
 
 
-def day_frames(table, store_id: str, camera_id: str, day: str) -> list[dict]:
-    """The camera's frames of that day (yyyy-mm-dd) of every kind but check sheets, by capture time then audit id. The
-    hourly and comparison ids carry camera and day (CMP-<camera>-<yyyymmdd>-n); review rows are read for the camera and
-    kept by their day. A row counts only when its own camera_id and day are these (one camera's id may start
-    another's). A row that cannot be a frame (_frame_of) is left out, with one JSON line logged naming it (Ruling
-    R25): it neither gives nor receives kept answers and holds no frame back; a person sees it as with keeping off."""
+def day_prefixes(camera_id: str, day: str) -> tuple[str, ...]:
+    """The audit-id prefixes a camera's frames of one day (yyyy-mm-dd) are read by: the hourly and comparison ids carry
+    camera and day (CMP-<camera>-<yyyymmdd>-n); review ids carry only the camera, so their rows are kept by their day."""
     ymd = day.replace("-", "")
-    prefixes = (f"AUD-{camera_id}-{ymd}", f"TRN-{camera_id}-{ymd}", f"CMP-{camera_id}-{ymd}-", f"REV-{camera_id}-")
-    frames = []
-    for prefix in prefixes:
-        for item in _query_prefix(table, store_id, prefix):
+    return (f"AUD-{camera_id}-{ymd}", f"TRN-{camera_id}-{ymd}", f"CMP-{camera_id}-{ymd}-", f"REV-{camera_id}-")
+
+
+_DAY_KEYS = ("audit_id", "camera_id", "capture_timestamp")  # what tells a row is of the day and not a check sheet
+
+
+def day_rows(table, store_id: str, camera_id: str, day: str, attributes: tuple[str, ...] | None = None) -> list[dict]:
+    """The rows of the camera's frames of that day (day_prefixes), check sheets left out, as read (strongly
+    consistent). A row counts only when its own camera_id and day are these (one camera's id may start another's).
+    With `attributes` only those are read, plus what tells the row's camera and day; without, every attribute."""
+    read: dict[str, Any] = {}
+    if attributes is not None:
+        names = list(dict.fromkeys((*_DAY_KEYS, *attributes)))
+        read["ProjectionExpression"] = ", ".join(f"#a{i}" for i in range(len(names)))
+        read["ExpressionAttributeNames"] = {f"#a{i}": name for i, name in enumerate(names)}
+    rows = []
+    for prefix in day_prefixes(camera_id, day):
+        for item in _query_prefix(table, store_id, prefix, **read):
             if (
                 item.get("camera_id") != camera_id
                 or str(item.get("capture_timestamp") or "")[:10] != day
                 or label_checks.is_sheet(item)
             ):
                 continue
-            try:
-                frames.append(_frame_of(item))
-            except ValueError as exc:
-                print(json.dumps({"keep_row_unreadable": item.get("audit_id"), "error": str(exc)}))
+            rows.append(item)
+    return rows
+
+
+def frames_of(rows: list[dict]) -> list[dict]:
+    """The rows (day_rows, every attribute) as frames, by capture time then audit id. A row that cannot be a frame
+    (_frame_of) is left out, with one JSON line logged naming it (Ruling R25): it neither gives nor receives kept
+    answers and holds no frame back; a person sees it as with keeping off."""
+    frames = []
+    for item in rows:
+        try:
+            frames.append(_frame_of(item))
+        except ValueError as exc:
+            print(json.dumps({"keep_row_unreadable": item.get("audit_id"), "error": str(exc)}))
     return sorted(frames, key=_order)
+
+
+def day_frames(table, store_id: str, camera_id: str, day: str) -> list[dict]:
+    """The camera's frames of that day (yyyy-mm-dd) of every kind but check sheets, by capture time then audit id
+    (day_rows read as frames_of reads them)."""
+    return frames_of(day_rows(table, store_id, camera_id, day))
+
+
+def _groups(look_alikes) -> list[list[str]] | None:
+    """The current look-alike groups a "flavour not visible" mark may name, as validate_labels reads them."""
+    return None if look_alikes is None else [g["look_alikes"] for g in blind_labels.missed_groups(look_alikes)]
 
 
 def plan_for(
@@ -155,7 +188,8 @@ def plan_for(
     and every box is asked: it is not among them, not hourly, not pending, touched (a label rule, under `rule` or any
     other, is one of the marks), or an hourly frame captured before it is not done or skipped yet. `look_alikes`
     (blind_labels.LookAlikes; None hides no name): a Right given seeing a hidden name is neither kept nor a lost spot
-    (Ruling R24)."""
+    (Ruling R24), and a kept "flavour not visible" mark takes its current group or is not kept (keep.current_mark,
+    Ruling R39), so what a close or a save stores of it passes validate_labels."""
     hidden = None if look_alikes is None else look_alikes.hidden
     index = next((i for i, f in enumerate(frames) if f.get("audit_id") == audit_id), None)
     if index is None:
@@ -174,7 +208,9 @@ def plan_for(
         if f.get("keep_closed") is not True:
             break
         run += 1
-    return keep.plan_frame(frame, earlier, previous, catalog, lost_on=lost_on, run_before=run, hidden=hidden)
+    return keep.plan_frame(
+        frame, earlier, previous, catalog, lost_on=lost_on, run_before=run, hidden=hidden, groups=_groups(look_alikes)
+    )
 
 
 def _may_close(frame: dict, plan: keep.FramePlan) -> bool:
@@ -355,35 +391,65 @@ def estimate_day(frames: list[dict], catalog: set[str], look_alikes, rule: str, 
 
 # A kept answer is a function of its source (spec 5.4, "Sửa một câu gốc về sau"): when a person changes the answer
 # a source gives, everything of the day kept from it is stored again for the new answer. It stays a kept answer: its
-# frame is not labelled anew.
+# frame is not labelled anew. A kept mark follows its source the same way (Ruling R40).
+
+Moved = tuple[Any, Any, dict | None]  # (x, y, the product of the mark there now, or None: removed)
 
 
-def _following(frame: dict, source: str, answer: str, look_alikes) -> tuple[list[dict], list[dict]] | None:
-    """(verdicts, missed) of `frame` with what it kept from `source` following `answer`, or None when nothing changes:
-    each verdict kept from it, stored again for `answer` on the frame's own box (kept_verdict; `kept_from` unchanged);
-    each mark made from a lost spot of it ("still there", `kept_from` the source) given `answer` as its product when
-    `answer` is a product, and left as it is when not. Every other verdict and mark is the very object it was."""
+def _product(mark: dict) -> dict:
+    """What a mark says is there: {"sku_id"}, or {"sku_id": None, "look_alikes"} for a "flavour not visible" mark."""
+    if mark.get("sku_id") is None:
+        return {"sku_id": None, "look_alikes": mark.get("look_alikes")}
+    return {"sku_id": mark["sku_id"]}
+
+
+def _renamed(mark: dict, product: dict) -> dict:
+    """`mark` at its place, with `kept_from` and everything else it holds, saying `product` is there."""
+    rest = {k: v for k, v in mark.items() if k not in ("sku_id", "look_alikes", "x", "y")}
+    return {**product, "x": mark["x"], "y": mark["y"], **rest}
+
+
+def _following(
+    frame: dict, answers: dict[str, str], source_frame: str, moved: dict[tuple, dict | None], look_alikes
+) -> tuple[list[dict], list[dict]] | None:
+    """(verdicts, missed) of `frame` following its sources, or None when nothing changes. `answers`: box source
+    ("<audit_id>#<box_id>") -> its new answer: each verdict kept from such a source is stored again for that answer on
+    the frame's own box (kept_verdict; `kept_from` unchanged), and each mark made from a lost spot of it ("still
+    there", `kept_from` the box source) takes the answer as its product when it is a product, and goes when it is not
+    (Ruling R40). `moved`: (x, y) -> the product now there (or None) of a mark a person placed on `source_frame`: each
+    mark kept from that frame (`kept_from` its audit id) at that very place takes that product, or goes. Every other
+    verdict and mark is the very object it was."""
     boxes = {box["box_id"]: box for box in frame.get("ai_boxes") or []}
-    verdicts = [
-        kept_verdict(boxes[v["box_id"]], keep.BoxPlan(v["box_id"], "kept", answer=answer, source=source), look_alikes)
-        if v.get("kept_from") == source and v.get("box_id") in boxes
-        else v
-        for v in frame.get("verdicts") or []
-    ]
-    product = keep.is_product(answer)
-    missed = [
-        {**m, "sku_id": answer} if product and m.get("kept_from") == source else m for m in frame.get("missed") or []
-    ]
+    verdicts = []
+    for v in frame.get("verdicts") or []:
+        source = v.get("kept_from")
+        if source in answers and v.get("box_id") in boxes:
+            plan = keep.BoxPlan(v["box_id"], "kept", answer=answers[source], source=source)
+            v = kept_verdict(boxes[v["box_id"]], plan, look_alikes)
+        verdicts.append(v)
+    missed = []
+    for m in frame.get("missed") or []:
+        source = m.get("kept_from")
+        if source in answers:
+            if not keep.is_product(answers[source]):
+                continue
+            m = {**m, "sku_id": answers[source]}
+        elif source == source_frame and (m.get("x"), m.get("y")) in moved:
+            product = moved[(m["x"], m["y"])]
+            if product is None:
+                continue
+            m = _renamed(m, product)
+        missed.append(m)
     if verdicts == (frame.get("verdicts") or []) and missed == (frame.get("missed") or []):
         return None
     return verdicts, missed
 
 
-def _follow(table, frame: dict, source: str, answer: str, look_alikes) -> bool | None:
-    """Stores what `frame` kept from `source` as following `answer` (_following), writing only the answer texts that
-    change and only if the row still holds the texts `frame` was read with; then `frame` follows the table. True when
-    written, False when nothing changes, None when the row changed since it was read (nothing written)."""
-    following = _following(frame, source, answer, look_alikes)
+def _follow(table, frame: dict, change) -> bool | None:
+    """Stores what `frame` kept as following its sources (`change(frame)`: _following), writing only the answer texts
+    that change and only if the row still holds the texts `frame` was read with; then `frame` follows the table. True
+    when written, False when nothing changes, None when the row changed since it was read (nothing written)."""
+    following = change(frame)
     if following is None:
         return False
     verdicts, missed = following
@@ -424,35 +490,57 @@ def _read_again(table, frame: dict) -> dict | None:
         return None
 
 
-def rederive(table, frames: list[dict], source: str, answer: str, look_alikes) -> list[str]:
-    """After a person changed what the source `source` ("<audit_id>#<box_id>") says to `answer`: on every frame of
-    `frames` (day_frames: one camera's day) but the source's own, each verdict kept from that source is stored again
-    for `answer` on that frame's own box (kept_verdict: right, wrong or blind as that box's name demands; `kept_from`
-    unchanged), and each mark made from a lost spot of it ("still there") takes `answer` as its product when `answer`
-    is a product; nothing else changes by a byte. Only the answer texts are written: status, labeled_by, labeled_at and
-    every other field stay, as a kept answer following its source is no new act of labelling.
+def follow(
+    table,
+    frames: list[dict],
+    source_frame: str,
+    *,
+    boxes: list[tuple[str, str]] | tuple = (),
+    marks: list[Moved] | tuple = (),
+    look_alikes=blind_labels.NONE,
+) -> list[str]:
+    """After a person saved the done frame `source_frame` again and changed answers given on it: `boxes` (box source,
+    new answer: corrected_sources) and `marks` (x, y, the product there now or None: corrected_marks). On every frame
+    of `frames` (day_frames: one camera's day) but `source_frame` itself, what was kept from those answers follows them
+    (_following): a kept verdict is stored again for the new answer on that frame's own box (kept_verdict: right, wrong
+    or blind as that box's name demands; `kept_from` unchanged), a "still there" mark takes the new product or goes
+    when the answer is no product, a kept mark of a corrected mark takes its new product or goes; nothing else changes
+    by a byte. Only the answer texts are written: status, labeled_by, labeled_at and every other field stay, as a kept
+    answer following its source is no new act of labelling (a frame the system closed stays the system's).
     Each frame is written only if its row still holds the answer texts it was read with. When it does not, the row is
     read again and the write tried once more; if that fails too, the frame is left as it is and one JSON line names
-    it. A frame written, or read again, follows the table in `frames`. Returns the audit ids changed, in order.
-    `answer` is the caller's to check (a product of the catalogue)."""
-    own = source.partition("#")[0]
+    it. A frame written, or read again, follows the table in `frames`. Returns the audit ids changed, in order. The
+    answers are the caller's to check (products of the catalogue)."""
+    answers = dict(boxes)
+    moved = {(x, y): product for x, y, product in marks}
+
+    def change(frame: dict):
+        return _following(frame, answers, source_frame, moved, look_alikes)
+
     changed = []
     for frame in frames:
-        if frame.get("audit_id") == own:
+        if frame.get("audit_id") == source_frame:
             continue
-        written = _follow(table, frame, source, answer, look_alikes)
+        written = _follow(table, frame, change)
         if written is None:  # the row changed since it was read: once more, on the row as it is now
             fresh = _read_again(table, frame)
             if fresh is not None:
                 frame.clear()
                 frame.update(fresh)
-                written = _follow(table, frame, source, answer, look_alikes)
+                written = _follow(table, frame, change)
             if written is None:
-                print(json.dumps({"keep_rederive_left": frame.get("audit_id"), "source": source}))
+                named = [source for source, _ in boxes] + ([f"{source_frame} marks"] if marks else [])
+                print(json.dumps({"keep_rederive_left": frame.get("audit_id"), "source": ", ".join(named)}))
                 continue
         if written:
             changed.append(frame["audit_id"])
     return changed
+
+
+def rederive(table, frames: list[dict], source: str, answer: str, look_alikes) -> list[str]:
+    """After a person changed what the source `source` ("<audit_id>#<box_id>") says to `answer`: follow, for that one
+    answer, on every frame of `frames` but the source's own. Returns the audit ids changed, in order."""
+    return follow(table, frames, source.partition("#")[0], boxes=[(source, answer)], look_alikes=look_alikes)
 
 
 def next_waiting(frames: list[dict], audit_id: str) -> str | None:
@@ -694,4 +782,23 @@ def corrected_sources(
         was = keep.answer_of(box, old)
         if was is not None and new != was:
             out.append((f"{audit_id}#{box['box_id']}", new))
+    return out
+
+
+def corrected_marks(stored: list[dict], marks: list[dict]) -> list[Moved]:
+    """(x, y, the product of the mark at that place now, or None) for each mark a person placed on a done frame (one of
+    `stored`, its stored marks, without `kept_from`) that the body's `marks` (as they are stored) no longer has as it
+    was: None when no mark of the body is at its place (removed), else what the body's first mark there says (another
+    product). A mark kept elsewhere from this frame sits at that very place and follows it (follow). A mark that was
+    itself kept, changed here, is only a new answer of this frame: what was kept elsewhere names its own source."""
+    out: list[Moved] = []
+    seen: set[tuple] = set()
+    for mark in stored:
+        place = (mark.get("x"), mark.get("y"))
+        if mark.get("kept_from") or place in seen:
+            continue
+        seen.add(place)
+        there = [_product(m) for m in marks if (m.get("x"), m.get("y")) == place]
+        if _product(mark) not in there:
+            out.append((*place, there[0] if there else None))
     return out

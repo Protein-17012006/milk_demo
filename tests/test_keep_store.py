@@ -14,6 +14,7 @@ from moto import mock_aws
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+import audit_scoring
 import blind_labels
 import keep
 import keep_store
@@ -803,7 +804,7 @@ def test_a_kept_answer_becomes_right_or_wrong_for_the_box_it_sits_on(table):
         assert keep.answer_of(renamed[0], right) == "original145"
 
 
-def test_a_still_there_mark_follows_a_corrected_product_and_is_left_alone_otherwise(table):
+def test_a_still_there_mark_follows_a_corrected_product_and_goes_when_it_is_no_product(table):  # Ruling R40
     person = _done(table, _id("TRN", "06:20"), "06:20")  # box 1 original145, box 2 hot160
     one = {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "kept_from": f"{person}#1"}
     two = {"box_id": 2, "verdict": "correct", "kept_from": f"{person}#2"}
@@ -819,11 +820,124 @@ def test_a_still_there_mark_follows_a_corrected_product_and_is_left_alone_otherw
     assert json.loads(row(table, gone)["missed_json"]) == [{**still, "sku_id": "cheese145"}, copied, mine]
     assert _in(frames, gone)["missed"] == [{**still, "sku_id": "cheese145"}, copied, mine]
     assert _verdicts(table, back) == [one, {**two, "verdict": "wrong_sku", "true_sku_id": "cheese145"}]
-    # corrected again, to "not ours": the kept verdict follows; a mark says a product is there, so it stays as it is
+    # corrected again, to "not ours": the kept verdict follows, and the mark that said a product still stands there
+    # goes; the frame stays the system's
     before = row(table, gone)
-    assert keep_store.rederive(table, frames, f"{person}#2", keep.NOT_OURS, NONE) == [back]
-    assert row(table, gone) == before
+    assert keep_store.rederive(table, frames, f"{person}#2", keep.NOT_OURS, NONE) == [gone, back]
+    assert json.loads(row(table, gone)["missed_json"]) == [copied, mine]
+    assert _but(row(table, gone), "missed_json") == _but(before, "missed_json")
     assert _verdicts(table, back) == [one, {"box_id": 2, "verdict": "not_product", "kept_from": f"{person}#2"}]
+
+
+def test_a_mark_removed_or_renamed_on_its_source_follows_on_the_frames_that_kept_it(table):  # M1, Ruling R40
+    # 06:20: a person marked three cans; 06:40 and 07:10 kept all three (06:40 closed by the system, 07:10 a person's
+    # own frame, with a mark of their own at the same place as one of 06:20's)
+    a = {"sku_id": "hot160", "x": 900, "y": 50}
+    b = {"sku_id": "cheese145", "x": 950, "y": 50}
+    c = {"sku_id": None, "look_alikes": list(_SLIDE), "x": 1000, "y": 50}
+    person = _done(table, _id("TRN", "06:20"), "06:20", missed=[a, b, c])
+    kept = [{**m, "kept_from": person} for m in (a, b, c)]
+    other = {"sku_id": "original145", "x": 900, "y": 50, "kept_from": "AUD-CAM-S01-A-20261202-23"}  # another source
+    closed = {"status": "done", "labeled_by": keep.KEPT_BY, "keep_closed": True, "label_rule": RULE}
+    system = put(table, _id("AUD", "06:40"), "06:40", TWO, PERSON, missed=kept, **closed)
+    own = _done(table, _id("TRN", "07:10"), "07:10", missed=[*kept, other, dict(a)])
+    rows = {audit_id: row(table, audit_id) for audit_id in (person, system, own)}
+    # the person saves 06:20 again: `a` removed, `b` now original145, `c` left as it was, and one new mark
+    new = {"sku_id": "hot160", "x": 10, "y": 10}
+    body = [{**b, "sku_id": "original145"}, c, new]
+    moved = keep_store.corrected_marks(json.loads(rows[person]["missed_json"]), body)
+    assert moved == [(900, 50, None), (950, 50, {"sku_id": "original145"})]
+    frames = _frames(table)
+    assert keep_store.follow(table, frames, person, marks=moved, look_alikes=NONE) == [system, own]
+    renamed = {**kept[1], "sku_id": "original145"}
+    assert json.loads(row(table, system)["missed_json"]) == [renamed, kept[2]]
+    assert json.loads(row(table, own)["missed_json"]) == [renamed, kept[2], other, a]  # theirs and others' stay
+    for audit_id in (system, own):  # only the marks moved: who labelled it, and when, did not
+        assert _but(row(table, audit_id), "missed_json") == _but(rows[audit_id], "missed_json")
+    assert row(table, person) == rows[person]  # the source's own frame is the caller's to store
+    assert _in(frames, system)["missed"] == [renamed, kept[2]]  # the caller's list follows the table
+    # a group mark renamed to a product, and a product mark to a group
+    body = [
+        {"sku_id": "cheese145", "x": 1000, "y": 50},
+        {"sku_id": None, "look_alikes": list(_SLIDE), "x": 950, "y": 50},
+    ]
+    assert keep_store.corrected_marks([c, b], body) == [
+        (1000, 50, {"sku_id": "cheese145"}),
+        (950, 50, {"sku_id": None, "look_alikes": list(_SLIDE)}),
+    ]
+    # marks that were themselves kept, and marks left as they were, are no correction
+    assert keep_store.corrected_marks(kept, []) == [] and keep_store.corrected_marks([a, c], [a, c]) == []
+
+
+def test_the_frame_whose_answer_was_corrected_is_never_followed_by_rederive(table):
+    # contrived: the source's own row holds a verdict and a mark naming that very source; the guard leaves the row to
+    # the save that corrected it
+    me = _id("TRN", "06:20")
+    person = _done(
+        table,
+        me,
+        "06:20",
+        verdicts=[PERSON[0], {**PERSON[1], "kept_from": f"{me}#2"}],
+        missed=[
+            {"sku_id": "hot160", "x": 320, "y": 130, "kept_from": f"{me}#2"},  # under box 2: not kept onward
+            {"sku_id": "hot160", "x": 330, "y": 135, "kept_from": me},
+        ],
+    )
+    kept = put(table, _id("AUD", "06:40"), "06:40")
+    assert _walk(table) == [kept]
+    before = row(table, person)
+    assert keep_store.rederive(table, _frames(table), f"{person}#2", keep.NOT_OURS, NONE) == [kept]
+    assert row(table, person) == before
+    moved = [(330, 135, None)]
+    assert keep_store.follow(table, _frames(table), person, marks=moved, look_alikes=NONE) == []
+    assert row(table, person) == before
+
+
+def test_a_kept_group_mark_is_stored_with_its_current_group_and_what_a_close_stores_validates(table):  # R39
+    blind = [
+        {"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "original145", "blind": True},
+        {"box_id": 2, "verdict": "correct", "blind": True},
+    ]
+    older = {"sku_id": None, "look_alikes": ["cheese145", "hot160"], "x": 900, "y": 50}  # before original145 joined
+    person = _done(table, _id("TRN", "06:20"), "06:20", verdicts=blind, missed=[older])
+    kept = put(table, _id("AUD", "06:40"), "06:40")
+    assert _walk(table, SLIDE) == [kept]
+    stored = json.loads(row(table, kept)["missed_json"])
+    assert stored == [{"sku_id": None, "look_alikes": list(_SLIDE), "x": 900, "y": 50, "kept_from": person}]
+    frame = _in(_frames(table), kept)
+    groups = [g["look_alikes"] for g in blind_labels.missed_groups(SLIDE)]
+    assert audit_scoring.validate_labels(frame["ai_boxes"], frame["verdicts"], frame["missed"], CAT, groups) == []
+    # a mark of a group that is gone from the catalogue is not kept: the next frame neither shows nor stores it
+    put(table, _id("TRN", "07:10"), "07:10", TWO, blind, status="done", missed=[{**older, "look_alikes": ["x", "y"]}])
+    after = put(table, _id("AUD", "07:40"), "07:40")
+    assert _walk(table, SLIDE) == [after]
+    assert json.loads(row(table, after)["missed_json"]) == []
+
+
+def test_the_day_is_read_by_the_same_prefixes_with_only_the_attributes_asked_for(table):  # M9
+    ids = [
+        put(table, _id("TRN", "06:20"), "06:20"),
+        put(table, f"REV-{CAM}-seg-20261203-001", "06:30", purpose="review"),
+        put(table, _id("AUD", "06:40"), "06:40", ai_boxes_json='{"a": 1}'),  # a row that cannot be a frame
+        put(table, f"CMP-{CAM}-20261203-1", "07:05"),
+    ]
+    put(table, "CHK-1a2b", "06:50", check_of=ids[0])  # a check sheet: not one of the day's frames
+    put(table, _id("TRN", "06:20", "CAM-S01-B"), "06:20", camera="CAM-S01-B")
+    put(table, f"REV-{CAM}-seg-20261202-001", "06:30", day="2026-12-02", purpose="review")
+    assert keep_store.day_prefixes(CAM, DAY) == (
+        f"AUD-{CAM}-20261203",
+        f"TRN-{CAM}-20261203",
+        f"CMP-{CAM}-20261203-",
+        f"REV-{CAM}-",
+    )
+    reads = _Reads(table)
+    rows = keep_store.day_rows(reads, STORE, CAM, DAY, attributes=("audit_id", "status"))
+    assert sorted(r["audit_id"] for r in rows) == sorted(ids)  # the unreadable one too: it is a row of the day
+    assert all(set(r) <= {"audit_id", "status", "camera_id", "capture_timestamp"} for r in rows)
+    assert all(call.get("ConsistentRead") is True for call in reads.calls)
+    assert [f["audit_id"] for f in keep_store.frames_of(keep_store.day_rows(table, STORE, CAM, DAY))] == [
+        f["audit_id"] for f in _frames(table)
+    ]
 
 
 class _Underneath:

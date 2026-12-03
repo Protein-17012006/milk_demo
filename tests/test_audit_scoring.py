@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+import audit_scoring  # noqa: E402
 from audit_scoring import (  # noqa: E402
     BOOTSTRAP_SAMPLES,
     BOOTSTRAP_SEED,
@@ -704,6 +705,31 @@ def test_the_tallies_of_a_frame_nobody_opened():
     assert all(pair == (0, 0) for key, pair in t.items() if key.startswith(("found_right:", "bias:")))
     for key in ("named_right:cheese145", "kpi:overall_identification_accuracy", "kpi:false_detection_rate"):
         assert t[key] == base[key], key
+
+
+# the KPIs about names: each box and its verdict on its own, so a frame nobody opened counts for them
+NAME_KPIS = {
+    "kpi:sku_identification_accuracy",
+    "kpi:overall_identification_accuracy",
+    "kpi:false_detection_rate",
+    "kpi:avg_confidence_correct",
+    "kpi:avg_confidence_incorrect",
+    "kpi:unrecognized_product_rate",
+}
+
+
+def test_every_kpi_of_a_frame_nobody_opened_is_classed_as_a_count_or_a_name():
+    # a KPI added later fails here until it is put in one of the two sets: about counts (nobody looked for missed
+    # units on such a frame) or about names
+    counts = set(audit_scoring._COUNT_KPIS)
+    assert not counts & NAME_KPIS
+    for audit in (AUDIT_1744, AUDIT_2311):
+        closed, base = frame_tallies(_closed(audit), EXPECTED), frame_tallies(audit, EXPECTED)
+        kpis = {key for key in closed if key.startswith("kpi:")}
+        assert kpis <= counts | NAME_KPIS, kpis - counts - NAME_KPIS
+        assert counts <= kpis and NAME_KPIS <= kpis
+        assert all(closed[key] == (0, 0) for key in counts), audit["capture_timestamp"]
+        assert all(closed[key] == base[key] for key in NAME_KPIS), audit["capture_timestamp"]
 
 
 def test_a_frame_the_system_closed_adds_nothing_to_the_check_against_the_shelf():

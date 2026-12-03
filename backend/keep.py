@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hashlib
 import math
 from collections.abc import Callable, Sequence
@@ -30,6 +31,9 @@ HOLD_EVERY = 5  # every this-many-th frame in a row that could close by itself i
 
 _NOT_PRODUCTS = (NOT_OURS, NOT_GOODS, CANT_TELL)
 _LOOK_BYTES = 144
+# looks decoded in this process, by their text: a plan reads every earlier look of the day again, and the opening page
+# plans each waiting frame of a day; about 4.6 kB each, so at most about 19 MB
+LOOK_CACHE = 4096
 
 
 def is_product(answer: str) -> bool:
@@ -95,9 +99,15 @@ def browser_verdict(box: dict, answer: str, nameless: bool) -> dict:
 
 
 def decode_look(text: str | None) -> tuple[float, ...] | None:
-    """The 144 values of a box's `look` scaled to unit length; None for no text, bad text or an all-zero vector."""
+    """The 144 values of a box's `look` scaled to unit length; None for no text, bad text or an all-zero vector. The
+    same text is decoded once per process (the last LOOK_CACHE texts are remembered)."""
     if not isinstance(text, str):
         return None
+    return _decoded(text)
+
+
+@functools.lru_cache(maxsize=LOOK_CACHE)
+def _decoded(text: str) -> tuple[float, ...] | None:
     try:
         raw = base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError):
@@ -273,6 +283,21 @@ def kept_marks(frame: dict, previous: dict | None) -> list[dict]:
     return marks
 
 
+def current_mark(mark: dict, groups: Sequence[Sequence[str]] | None) -> dict | None:
+    """A kept mark as the current look-alike groups (`groups`: each a list of two or more labels, as
+    blind_labels.missed_groups gives them) have it (Ruling R39). A "flavour not visible" mark (no product, its
+    `look_alikes` labels) whose labels all fall inside one current group carries that whole group, in the group's
+    order; one whose labels fit no group (they span two, or name a product no longer in any) is not kept: None. A mark
+    with a product, and any mark when `groups` is None (a caller that does not know them), is returned as it is."""
+    if mark.get("sku_id") is not None or groups is None:
+        return mark
+    labels = mark.get("look_alikes")
+    if not isinstance(labels, list) or not labels:
+        return None
+    group = next((g for g in groups if set(labels) <= set(g)), None)
+    return None if group is None else {**mark, "look_alikes": list(group)}
+
+
 def _ask_again(candidates: list[BoxPlan], audit_id: str) -> int:
     """Turn the candidate chosen by the audit id's hash into a "check" ask (keeping its answer); return its box id."""
     index = int(hashlib.sha256(audit_id.encode()).hexdigest(), 16) % len(candidates)
@@ -290,13 +315,20 @@ def plan_frame(
     lost_on: bool = True,
     run_before: int = 0,
     hidden: Callable[[str | None], bool] | None = None,
+    groups: Sequence[Sequence[str]] | None = None,
 ) -> FramePlan:
     """The plan for a whole frame; `previous` is the newest done hourly frame of the day before it (or None) and
     `run_before` the number of frames closed by the system directly before this one. `hidden` (the look-alike rules)
-    goes to lost_spots; `earlier` is expected to be read with the same rules (units_of)."""
+    goes to lost_spots; `earlier` is expected to be read with the same rules (units_of). A kept mark with a product
+    stays while the product is in the catalogue; one without, as the current look-alike `groups` have it
+    (current_mark)."""
     boxes = plan_boxes(frame, earlier, catalog)
     lost = [s for s in lost_spots(frame, previous, hidden) if s.answer in catalog] if lost_on else []
-    marks = [m for m in kept_marks(frame, previous) if m.get("sku_id") is None or m["sku_id"] in catalog]
+    marks = []
+    for mark in kept_marks(frame, previous):
+        kept = current_mark(mark, groups) if mark.get("sku_id") is None else mark
+        if kept is not None and (kept.get("sku_id") is None or kept["sku_id"] in catalog):
+            marks.append(kept)
     audit_id = frame["audit_id"]
 
     found = [b for b in boxes if b.state == "kept" and b.answer is not None and is_product(b.answer)]
