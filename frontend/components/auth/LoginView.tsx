@@ -597,7 +597,7 @@ export function LoginView() {
           </Link>
         </p>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
-          <Link href="/" className="text-[#0051C3] hover:underline">
+          <Link href="/home" className="text-[#0051C3] hover:underline">
             Back to Workspace
           </Link>
         </div>

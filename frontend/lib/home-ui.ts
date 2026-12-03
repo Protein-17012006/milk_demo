@@ -102,7 +102,7 @@ export const DEFAULT_HOME_RECENTS: HomeRecentEntry[] = [
 export const DEFAULT_RECENT_PAGES: RecentPageItem[] = [
   { id: "rec-dashboard", label: "Dashboard", href: "/dashboard" },
   { id: "rec-category", label: "Category", href: "/category" },
-  { id: "rec-home", label: "Home", href: "/" },
+  { id: "rec-home", label: "Home", href: "/home" },
   { id: "rec-settings", label: "Settings", href: "/settings" },
 ];
 

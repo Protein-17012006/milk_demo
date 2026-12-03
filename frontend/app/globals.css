@@ -100,3 +100,138 @@ body {
     animation: none;
   }
 }
+
+/* Aura-inspired Landing Page Animations */
+@keyframes aura-marquee-shift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes aura-pill-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes aura-dot-fill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes aura-node-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes aura-flow-down {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(220%);
+    opacity: 0;
+  }
+}
+
+.aura-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: aura-marquee-shift var(--marquee-duration, 28s) linear infinite;
+}
+
+.aura-marquee-track[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+.aura-pill-enter {
+  animation: aura-pill-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.aura-dot-progress {
+  transform-origin: left center;
+  animation: aura-dot-fill var(--dot-duration, 5.5s) linear forwards;
+}
+
+.aura-node-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: aura-node-pulse 2.4s ease-in-out infinite;
+}
+
+.aura-flow-dot {
+  animation: aura-flow-down 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.aura-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.aura-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.aura-nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 18px;
+  transition: color 200ms ease;
+}
+
+.aura-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 4px;
+  height: 2px;
+  background: #ffffff;
+  transform: scaleX(0);
+  transform-origin: right center;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.aura-nav-link:hover::after,
+.aura-nav-link:focus-visible::after {
+  transform: scaleX(1);
+  transform-origin: left center;
+}
+
+.aura-reduced-motion .aura-marquee-track,
+.aura-reduced-motion .aura-pill-enter,
+.aura-reduced-motion .aura-dot-progress,
+.aura-reduced-motion .aura-node-pulse,
+.aura-reduced-motion .aura-flow-dot,
+.aura-reduced-motion .aura-nav-link,
+.aura-reduced-motion .aura-nav-link::after {
+  animation: none !important;
+  transition: none !important;
+}
