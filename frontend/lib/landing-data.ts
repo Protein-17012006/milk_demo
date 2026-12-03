@@ -37,7 +37,7 @@ export const HERO_MARQUEE_LOGOS: HeroMarqueeLogo[] = [
     name: "Ultralytics YOLO",
     src: "/logos/YOLO.png",
     treatment: "light-bg",
-    heightClass: "h-[36px] sm:h-[42px]",
+    heightClass: "h-[60px] sm:h-[60px]",
   },
   {
     name: "Meta DINOv2",

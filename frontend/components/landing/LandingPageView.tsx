@@ -24,6 +24,7 @@ import {
   Tablet,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { ScrollReveal } from "./ScrollReveal";
 import {
   DATA_FLOW_STAGES,
   EDITORIAL_QUOTES,
@@ -108,8 +109,10 @@ export function LandingPageView() {
   // Global Reduced Motion switch (matches Aura footer switch)
   const [reducedMotion, setReducedMotion] = useState(false);
 
-  // Sticky frosted navbar state
+  // Sticky frosted navbar & continuous scroll-linked progress/parallax
   const [scrolled, setScrolled] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [heroScrollRatio, setHeroScrollRatio] = useState(0);
 
   // Hero cycling inline white pill
   const [heroWordIdx, setHeroWordIdx] = useState(0);
@@ -140,10 +143,25 @@ export function LandingPageView() {
   const [alertsRef, alertsVisible] = useInViewOnce(0.25);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 18);
-    onScroll();
+    let rafId = 0;
+    const updateScroll = () => {
+      rafId = 0;
+      const y = window.scrollY;
+      setScrolled(y > 18);
+      const maxScroll =
+        document.documentElement.scrollHeight - window.innerHeight;
+      setScrollProgress(maxScroll > 0 ? Math.min(1, Math.max(0, y / maxScroll)) : 0);
+      setHeroScrollRatio(Math.min(1, Math.max(0, y / 640)));
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(updateScroll);
+    };
+    updateScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   // Cycle hero inline pill smoothly
@@ -260,6 +278,20 @@ export function LandingPageView() {
             </Link>
           </div>
         </div>
+        {/* Subtle scroll progress bar along the bottom of the navbar */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-transparent"
+        >
+          <div
+            className="h-full origin-left bg-gradient-to-r from-[#3366FF] via-[#7CA8FF] to-white"
+            style={{
+              transform: `scaleX(${reducedMotion ? 0 : scrollProgress})`,
+              opacity: scrolled && !reducedMotion ? 0.9 : 0,
+              transition: "opacity 220ms ease",
+            }}
+          />
+        </div>
       </header>
 
       <main className="pt-[86px]">
@@ -267,7 +299,18 @@ export function LandingPageView() {
             SECTION 1: HERO CARD + BOTTOM PRESS/TECH MARQUEE (#161616)
            ===================================================================== */}
         <section className="bg-[#161616] px-4 pt-2 pb-6 sm:px-7">
-          <div className="relative mx-auto flex min-h-[600px] w-full max-w-[1380px] flex-col justify-between overflow-hidden rounded-[24px] border border-white/10 bg-[#1B1918] px-6 py-12 sm:min-h-[680px] sm:px-12 sm:py-14 lg:px-16">
+          <div
+            className="relative mx-auto flex min-h-[600px] w-full max-w-[1380px] flex-col justify-between overflow-hidden rounded-[24px] border border-white/10 bg-[#1B1918] px-6 py-12 sm:min-h-[680px] sm:px-12 sm:py-14 lg:px-16"
+            style={
+              reducedMotion
+                ? undefined
+                : {
+                    transform: `translate3d(0, ${heroScrollRatio * 18}px, 0) scale(${1 - heroScrollRatio * 0.035})`,
+                    opacity: 1 - heroScrollRatio * 0.22,
+                    willChange: "transform, opacity",
+                  }
+            }
+          >
             {/* Atmospheric photographic-feel dark gradient backdrop */}
             <div
               aria-hidden="true"
@@ -391,7 +434,11 @@ export function LandingPageView() {
         >
           <div className="mx-auto grid max-w-[1260px] grid-cols-1 items-center gap-12 px-5 py-20 sm:px-8 lg:grid-cols-12 lg:gap-16 lg:py-28">
             {/* Left Rounded Visual Card (matching Aura's tall portrait photo slot) */}
-            <div className="lg:col-span-6">
+            <ScrollReveal
+              variant="scale"
+              disabled={reducedMotion}
+              className="lg:col-span-6"
+            >
               <div className="relative flex min-h-[460px] flex-col justify-between overflow-hidden rounded-[24px] bg-[#161922] p-7 text-white shadow-[0_24px_60px_rgba(22,32,68,0.18)] sm:min-h-[560px] sm:p-9">
                 <div
                   aria-hidden="true"
@@ -450,28 +497,36 @@ export function LandingPageView() {
                   </span>
                 </div>
               </div>
-            </div>
+            </ScrollReveal>
 
             {/* Right Column: Eyebrow + H2 + 4 Hairline-Divided Promises */}
             <div className="lg:col-span-6">
-              <div className="flex items-center gap-2 text-[13px] font-medium text-[#374151]">
-                <span className="h-2 w-2 bg-[#161616]" />
-                <span>Our guarantees</span>
-              </div>
-              <h2 className="mt-3 text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-[#161616] sm:text-[46px]">
-                The Project A promise
-              </h2>
+              <ScrollReveal variant="up" disabled={reducedMotion}>
+                <div className="flex items-center gap-2 text-[13px] font-medium text-[#374151]">
+                  <span className="h-2 w-2 bg-[#161616]" />
+                  <span>Our guarantees</span>
+                </div>
+                <h2 className="mt-3 text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-[#161616] sm:text-[46px]">
+                  The Project A promise
+                </h2>
+              </ScrollReveal>
 
               <div className="mt-8 divide-y divide-[#B8C6E5] border-t border-b border-[#B8C6E5]">
-                {PROMISE_ITEMS.map((item) => (
-                  <div key={item.title} className="py-6">
+                {PROMISE_ITEMS.map((item, idx) => (
+                  <ScrollReveal
+                    key={item.title}
+                    variant="up"
+                    delayMs={idx * 90}
+                    disabled={reducedMotion}
+                    className="py-6"
+                  >
                     <h3 className="text-[20px] font-medium tracking-[-0.015em] text-[#161616] sm:text-[22px]">
                       {item.title}
                     </h3>
                     <p className="mt-2 text-[15px] leading-[1.55] text-[#4B5563]">
                       {item.body}
                     </p>
-                  </div>
+                  </ScrollReveal>
                 ))}
               </div>
             </div>
@@ -507,7 +562,11 @@ export function LandingPageView() {
 
           <div className="relative z-10 mx-auto grid max-w-[1260px] grid-cols-1 items-center gap-10 px-5 py-20 sm:px-8 lg:grid-cols-12 lg:py-24">
             {/* Left narrative + solid blue pill CTA */}
-            <div className="lg:col-span-5">
+            <ScrollReveal
+              variant="left"
+              disabled={reducedMotion}
+              className="lg:col-span-5"
+            >
               <h2 className="text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-white sm:text-[46px]">
                 Odds of missing an out-of-stock? 1 in 4.
               </h2>
@@ -527,11 +586,16 @@ export function LandingPageView() {
                   Start Now
                 </Link>
               </div>
-            </div>
+            </ScrollReveal>
 
             {/* Right: Periwinkle big stat + animated rising SVG curve */}
             <div className="relative lg:col-span-7">
-              <div className="mb-2 text-left sm:pl-12">
+              <ScrollReveal
+                variant="right"
+                delayMs={100}
+                disabled={reducedMotion}
+                className="mb-2 text-left sm:pl-12"
+              >
                 <p className="text-[48px] font-semibold leading-none tracking-[-0.03em] text-[#9AB8FF] sm:text-[64px]">
                   Every 5 min
                 </p>
@@ -539,7 +603,7 @@ export function LandingPageView() {
                   automated shelf checks run during store opening hours,
                   replacing manual spot checks with continuous OSA tracking.
                 </p>
-              </div>
+              </ScrollReveal>
 
               <svg
                 viewBox="0 0 640 240"
@@ -618,7 +682,11 @@ export function LandingPageView() {
         <section id="protection" className="bg-[#161616] py-20 lg:py-28">
           <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
             {/* 2-Column Header */}
-            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <ScrollReveal
+              variant="up"
+              disabled={reducedMotion}
+              className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12"
+            >
               <h2 className="text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-white sm:text-[48px] lg:col-span-6">
                 Shelf intelligence for everything that matters
               </h2>
@@ -627,38 +695,45 @@ export function LandingPageView() {
                 readings with human-in-the-loop tooling. Built serverless on AWS
                 Singapore for Datagent, field reviewers, and admins.
               </p>
-            </div>
+            </ScrollReveal>
 
             {/* Horizontal Scrollable Uppercase Pill-Tab Menu */}
-            <div
-              ref={tabBarRef}
-              role="tablist"
-              aria-label="Platform features"
-              className="aura-no-scrollbar mt-12 flex items-center gap-2 overflow-x-auto pb-2"
-            >
-              {FEATURE_TAB_SLIDES.map((slide, idx) => {
-                const active = idx === activeFeatureIdx;
-                return (
-                  <button
-                    key={slide.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveFeatureIdx(idx)}
-                    className={`shrink-0 rounded-full px-4 py-2 text-[11.5px] font-semibold tracking-[0.06em] uppercase transition-all cursor-pointer ${
-                      active
-                        ? "bg-white text-[#161616] shadow-sm"
-                        : "bg-transparent text-white/55 hover:bg-white/5 hover:text-white/85"
-                    }`}
-                  >
-                    {slide.tabLabel}
-                  </button>
-                );
-              })}
-            </div>
+            <ScrollReveal variant="up" delayMs={100} disabled={reducedMotion}>
+              <div
+                ref={tabBarRef}
+                role="tablist"
+                aria-label="Platform features"
+                className="aura-no-scrollbar mt-12 flex items-center gap-2 overflow-x-auto pb-2"
+              >
+                {FEATURE_TAB_SLIDES.map((slide, idx) => {
+                  const active = idx === activeFeatureIdx;
+                  return (
+                    <button
+                      key={slide.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveFeatureIdx(idx)}
+                      className={`shrink-0 rounded-full px-4 py-2 text-[11.5px] font-semibold tracking-[0.06em] uppercase transition-all cursor-pointer ${
+                        active
+                          ? "bg-white text-[#161616] shadow-sm"
+                          : "bg-transparent text-white/55 hover:bg-white/5 hover:text-white/85"
+                      }`}
+                    >
+                      {slide.tabLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </ScrollReveal>
 
             {/* Sliding 2-Column Dark Glass Cards */}
-            <div className="mt-7 overflow-hidden">
+            <ScrollReveal
+              variant="scale"
+              delayMs={160}
+              disabled={reducedMotion}
+              className="mt-7 overflow-hidden"
+            >
               <div
                 className="flex transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{
@@ -757,7 +832,7 @@ export function LandingPageView() {
                   </div>
                 ))}
               </div>
-            </div>
+            </ScrollReveal>
 
             {/* Bottom Carousel Controls: ← | Pagination Dots | → */}
             <div className="mt-7 flex items-center justify-between gap-4">
@@ -866,7 +941,11 @@ export function LandingPageView() {
            ===================================================================== */}
         <section id="monitor" className="bg-[#161616] py-20 lg:py-28">
           <div className="mx-auto max-w-[1260px] px-5 sm:px-8">
-            <div className="flex flex-wrap items-end justify-between gap-6">
+            <ScrollReveal
+              variant="up"
+              disabled={reducedMotion}
+              className="flex flex-wrap items-end justify-between gap-6"
+            >
               <h2 className="max-w-[560px] text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-white sm:text-[46px]">
                 What does Project A help monitor?
               </h2>
@@ -890,17 +969,21 @@ export function LandingPageView() {
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
-            </div>
+            </ScrollReveal>
 
             <div
               ref={monitorTrackRef}
               className="aura-no-scrollbar mt-10 flex gap-5 overflow-x-auto pb-4 snap-x snap-mandatory"
             >
-              {MONITOR_CARDS.map((card) => (
-                <article
+              {MONITOR_CARDS.map((card, idx) => (
+                <ScrollReveal
                   key={card.id}
-                  className="flex w-[310px] shrink-0 snap-start flex-col sm:w-[340px]"
+                  variant="up"
+                  delayMs={idx * 90}
+                  disabled={reducedMotion}
+                  className="w-[310px] shrink-0 snap-start sm:w-[340px]"
                 >
+                  <article className="flex w-full flex-col">
                   <div
                     className="relative flex h-[380px] flex-col justify-between overflow-hidden rounded-[22px] border border-white/10 p-6 transition-transform duration-300 hover:-translate-y-1"
                     style={{ background: card.gradient }}
@@ -932,7 +1015,8 @@ export function LandingPageView() {
                   <p className="mt-2 text-[14px] leading-[1.6] text-white/65">
                     {card.description}
                   </p>
-                </article>
+                  </article>
+                </ScrollReveal>
               ))}
             </div>
 
@@ -967,14 +1051,23 @@ export function LandingPageView() {
         >
           <div className="mx-auto max-w-[1260px] px-5 py-20 text-center sm:px-8 lg:py-28">
             <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
-              <div className="text-center lg:col-span-3 lg:text-right">
+              <ScrollReveal
+                variant="left"
+                disabled={reducedMotion}
+                className="text-center lg:col-span-3 lg:text-right"
+              >
                 <h2 className="text-[30px] font-semibold tracking-[-0.02em] text-[#161616] sm:text-[34px]">
                   Shelf visibility
                 </h2>
-              </div>
+              </ScrollReveal>
 
               {/* Centered Laptop + Tablet + Phone Composite */}
-              <div className="relative mx-auto flex w-full max-w-[640px] items-end justify-center lg:col-span-6">
+              <ScrollReveal
+                variant="scale"
+                delayMs={100}
+                disabled={reducedMotion}
+                className="relative mx-auto flex w-full max-w-[640px] items-end justify-center lg:col-span-6"
+              >
                 {/* Laptop */}
                 <div className="w-[82%] rounded-t-[16px] border-[6px] border-[#1E2025] bg-white p-4 text-left shadow-[0_24px_56px_rgba(22,32,68,0.18)]">
                   <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
@@ -1040,29 +1133,35 @@ export function LandingPageView() {
                     <p className="text-[9px] text-[#065F46]">Verified</p>
                   </div>
                 </div>
-              </div>
+              </ScrollReveal>
 
-              <div className="text-center lg:col-span-3 lg:text-left">
+              <ScrollReveal
+                variant="right"
+                disabled={reducedMotion}
+                className="text-center lg:col-span-3 lg:text-left"
+              >
                 <h2 className="text-[30px] font-semibold tracking-[-0.02em] text-[#161616] sm:text-[34px]">
                   across devices
                 </h2>
+              </ScrollReveal>
+            </div>
+
+            <ScrollReveal variant="up" delayMs={180} disabled={reducedMotion}>
+              <p className="mx-auto mt-10 max-w-[460px] text-[15px] leading-[1.55] text-[#4B5563]">
+                Works seamlessly across Windows, Mac, iOS, Android, and modern
+                browsers—served statically via AWS Amplify CDN.
+              </p>
+
+              {/* Monochrome Platform Icons matching Aura */}
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-6 text-[#374151]">
+                <Monitor className="h-5 w-5" aria-label="Windows" />
+                <Laptop className="h-5 w-5" aria-label="macOS" />
+                <Tablet className="h-5 w-5" aria-label="iPadOS" />
+                <Smartphone className="h-5 w-5" aria-label="iOS and Android" />
+                <Compass className="h-5 w-5" aria-label="Safari and browsers" />
+                <Globe className="h-5 w-5" aria-label="Web browsers" />
               </div>
-            </div>
-
-            <p className="mx-auto mt-10 max-w-[460px] text-[15px] leading-[1.55] text-[#4B5563]">
-              Works seamlessly across Windows, Mac, iOS, Android, and modern
-              browsers—served statically via AWS Amplify CDN.
-            </p>
-
-            {/* Monochrome Platform Icons matching Aura */}
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-6 text-[#374151]">
-              <Monitor className="h-5 w-5" aria-label="Windows" />
-              <Laptop className="h-5 w-5" aria-label="macOS" />
-              <Tablet className="h-5 w-5" aria-label="iPadOS" />
-              <Smartphone className="h-5 w-5" aria-label="iOS and Android" />
-              <Compass className="h-5 w-5" aria-label="Safari and browsers" />
-              <Globe className="h-5 w-5" aria-label="Web browsers" />
-            </div>
+            </ScrollReveal>
           </div>
         </section>
 
@@ -1079,7 +1178,11 @@ export function LandingPageView() {
               ref={alertsRef}
               className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12"
             >
-              <div className="lg:col-span-5">
+              <ScrollReveal
+                variant="left"
+                disabled={reducedMotion}
+                className="lg:col-span-5"
+              >
                 <h2 className="text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-white sm:text-[46px]">
                   Proven fastest, most reliable shelf alerts
                 </h2>
@@ -1089,7 +1192,7 @@ export function LandingPageView() {
                   Before &amp; After photos, and lets field teams verify every
                   alert in one click.
                 </p>
-              </div>
+              </ScrollReveal>
 
               <div className="lg:col-span-6 lg:col-start-7">
                 <div
@@ -1159,7 +1262,11 @@ export function LandingPageView() {
             </div>
 
             {/* 8b: Iridescent Periwinkle-to-Peach Editorial Quote Carousel */}
-            <div className="mt-20">
+            <ScrollReveal
+              variant="scale"
+              disabled={reducedMotion}
+              className="mt-20"
+            >
               <div
                 className="relative min-h-[300px] overflow-hidden rounded-[24px] p-8 text-[#161616] sm:min-h-[340px] sm:p-12 lg:p-14"
                 style={{
@@ -1226,7 +1333,7 @@ export function LandingPageView() {
                   );
                 })}
               </div>
-            </div>
+            </ScrollReveal>
 
             {/* 8c: Trust & Highlights Marquee */}
             <div className="mt-14 flex items-center gap-4">
@@ -1299,50 +1406,58 @@ export function LandingPageView() {
           <div className="mx-auto grid max-w-[1260px] grid-cols-1 items-center gap-12 px-5 py-20 sm:px-8 lg:grid-cols-12 lg:gap-16 lg:py-28">
             {/* Left: Heading + Interactive 4-Stage Pipeline Steps */}
             <div className="lg:col-span-6">
-              <div className="flex items-center gap-2 text-[13px] font-medium text-[#374151]">
-                <span className="h-2 w-2 bg-[#161616]" />
-                <span>End-to-end architecture</span>
-              </div>
-              <h2 className="mt-3 text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-[#161616] sm:text-[46px]">
-                How data flows from camera to dashboard
-              </h2>
+              <ScrollReveal variant="up" disabled={reducedMotion}>
+                <div className="flex items-center gap-2 text-[13px] font-medium text-[#374151]">
+                  <span className="h-2 w-2 bg-[#161616]" />
+                  <span>End-to-end architecture</span>
+                </div>
+                <h2 className="mt-3 text-[36px] font-semibold leading-[1.08] tracking-[-0.025em] text-[#161616] sm:text-[46px]">
+                  How data flows from camera to dashboard
+                </h2>
+              </ScrollReveal>
 
               <div className="mt-8 divide-y divide-[#B8C6E5] border-t border-b border-[#B8C6E5]">
                 {DATA_FLOW_STAGES.map((stage, idx) => {
                   const active = idx === flowIdx;
                   return (
-                    <button
+                    <ScrollReveal
                       key={stage.id}
-                      type="button"
-                      onClick={() => {
-                        setFlowIdx(idx);
-                        setFlowPaused(true);
-                      }}
-                      className={`group grid w-full grid-cols-1 gap-2 py-5 text-left transition-colors sm:grid-cols-12 sm:gap-3 cursor-pointer ${
-                        active ? "opacity-100" : "opacity-65 hover:opacity-95"
-                      }`}
+                      variant="up"
+                      delayMs={idx * 80}
+                      disabled={reducedMotion}
                     >
-                      <div className="flex items-center gap-2 text-[13px] font-semibold sm:col-span-3 sm:items-start sm:pt-1">
-                        <span
-                          className={`h-2 w-2 shrink-0 transition-colors ${
-                            active ? "bg-[#3366FF]" : "bg-[#161616]/50"
-                          }`}
-                        />
-                        <span
-                          className={active ? "text-[#3366FF]" : "text-[#161616]"}
-                        >
-                          {stage.step}
-                        </span>
-                      </div>
-                      <div className="sm:col-span-9">
-                        <h3 className="text-[19px] font-medium tracking-[-0.015em] text-[#161616]">
-                          {stage.title}
-                        </h3>
-                        <p className="mt-1.5 text-[14px] leading-[1.55] text-[#4B5563]">
-                          {stage.description}
-                        </p>
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFlowIdx(idx);
+                          setFlowPaused(true);
+                        }}
+                        className={`group grid w-full grid-cols-1 gap-2 py-5 text-left transition-colors sm:grid-cols-12 sm:gap-3 cursor-pointer ${
+                          active ? "opacity-100" : "opacity-65 hover:opacity-95"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 text-[13px] font-semibold sm:col-span-3 sm:items-start sm:pt-1">
+                          <span
+                            className={`h-2 w-2 shrink-0 transition-colors ${
+                              active ? "bg-[#3366FF]" : "bg-[#161616]/50"
+                            }`}
+                          />
+                          <span
+                            className={active ? "text-[#3366FF]" : "text-[#161616]"}
+                          >
+                            {stage.step}
+                          </span>
+                        </div>
+                        <div className="sm:col-span-9">
+                          <h3 className="text-[19px] font-medium tracking-[-0.015em] text-[#161616]">
+                            {stage.title}
+                          </h3>
+                          <p className="mt-1.5 text-[14px] leading-[1.55] text-[#4B5563]">
+                            {stage.description}
+                          </p>
+                        </div>
+                      </button>
+                    </ScrollReveal>
                   );
                 })}
               </div>
@@ -1375,7 +1490,12 @@ export function LandingPageView() {
             </div>
 
             {/* Right: Minimalist Monochrome Data Pipeline Card */}
-            <div className="lg:col-span-6">
+            <ScrollReveal
+              variant="scale"
+              delayMs={120}
+              disabled={reducedMotion}
+              className="lg:col-span-6"
+            >
               <div className="relative flex flex-col justify-between overflow-hidden rounded-[22px] border border-white/10 bg-[#161616] p-6 text-white shadow-[0_24px_60px_rgba(22,22,22,0.18)] sm:p-8">
                 {/* Card Top Header */}
                 <div className="flex items-center justify-between border-b border-white/10 pb-4">
@@ -1478,7 +1598,7 @@ export function LandingPageView() {
                   <span className="font-mono text-white/65">~2–5s end-to-end</span>
                 </div>
               </div>
-            </div>
+            </ScrollReveal>
           </div>
         </section>
       </main>
