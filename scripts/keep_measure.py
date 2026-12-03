@@ -233,7 +233,7 @@ def frame_of(row: dict) -> dict:
 def _read_list(path: str) -> list:
     """The JSON list in the file `path`; ValueError with one plain line when it cannot be read or is not a list."""
     try:
-        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        value = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         raise ValueError(
             f"{path}: not readable as JSON ({type(exc).__name__}); a JSON list of rows is expected"
@@ -276,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rows = _read_list(args.audits)
         masters = _read_list(args.masters) if args.masters else []
+        if not all(isinstance(m, dict) for m in masters):
+            raise ValueError(f"{args.masters}: a JSON list of rows (objects) is expected")
     except ValueError as exc:
         print(exc)
         return 2
@@ -295,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     frames = [
         f
         for f in frames
-        if (args.camera is None or f.get("camera_id") == args.camera)
+        if (args.camera is None or str(f.get("camera_id")) == args.camera)
         and (args.first_day is None or str(f.get("capture_timestamp") or "")[:10] >= args.first_day)
     ]
 

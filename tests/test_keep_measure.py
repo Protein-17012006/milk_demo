@@ -173,11 +173,12 @@ def test_targets_on_two_days_count_two_days():
 
 
 def test_two_frames_of_the_same_capture_time_are_ordered_by_audit_id():
+    # REV- sorts before TRN-: at the same time the review frame gives to the training frame, not the other way round
     one = [_box(1, (100, 100, 40, 60))]
-    a = _day("TRN-C-20261203-07a", "07:10", one, [_wrong(1, "original145")])
-    b = _day("TRN-C-20261203-07b", "07:10", one, [_wrong(1, "original145")])
-    out = keep_measure.measure([b, a], ALIKE)
-    assert (out["frames"], out["boxes"], out["kept"], out["compared"]) == (2, 2, 1, 1)
+    trn = _day("TRN-C-20261203-07", "07:10", one, [_wrong(1, "original145")])
+    rev = _day("REV-C-0002", "07:10", one, [_wrong(1, "original145")])
+    out = keep_measure.measure([trn, rev], ALIKE)
+    assert (out["frames"], out["boxes"], out["kept"], out["compared"]) == (1, 1, 1, 1)
 
 
 def test_shares_are_none_when_nothing_was_measured():
@@ -329,3 +330,17 @@ def test_a_row_with_a_missed_mark_without_numbers_cannot_be_read():
     else:
         raise AssertionError("the row should be refused")
     assert keep_measure.frame_of({**_row(frame), "missed_json": json.dumps([{"x": 1, "y": 3.5}])})["missed"]
+
+
+def test_a_byte_order_mark_in_front_of_the_list_is_read(tmp_path, capsys):
+    path = tmp_path / "bom.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps([_row(f) for f in _good_day()]).encode())
+    assert keep_measure.main(["--audits", str(path)]) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "PASS"
+
+
+def test_masters_that_are_not_all_objects_give_one_line_and_exit_2(tmp_path, capsys):
+    good = _write(tmp_path, [_row(f) for f in _good_day()])
+    assert keep_measure.main(["--audits", good, "--masters", _write(tmp_path, [1, 2], "m.json")]) == 2
+    out = capsys.readouterr().out.strip().splitlines()
+    assert len(out) == 1 and "m.json" in out[0]
