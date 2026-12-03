@@ -9,18 +9,24 @@ import type { Box } from "@/lib/frame-geometry";
 import { dayView, reveal, type View } from "@/lib/frame-view";
 import { dayLabel } from "@/lib/label-home";
 import {
+  afterConflict,
+  afterLookBack,
   answerForKey,
   answerSpot,
   cancelMark,
   canSave,
   clearDraft,
+  FINISHED_WHILE_AWAY,
+  finishedInDay,
   goToSpot,
   keepEarlier,
   loadDraft,
+  lookBackNote,
   moveSpot,
   nameMark,
   nextInList,
   nextStep,
+  NOT_SAVED,
   openFrame,
   placeMark,
   removeMark,
@@ -28,6 +34,7 @@ import {
   resolveLost,
   saveDraft,
   spotsLeft,
+  tallyAfterSave,
   toSaveBody,
   undo,
   type FrameState,
@@ -36,6 +43,7 @@ import {
 import { DayStrip } from "./DayStrip";
 import { FrameCanvas, spotBox } from "./FrameCanvas";
 import { KeysPanel } from "./KeysPanel";
+import { LookBackLine } from "./LookBackLine";
 import { catalogOf } from "./ProductPicker";
 import { SpotPanel } from "./SpotPanel";
 import { StudioFooter } from "./StudioFooter";
@@ -91,8 +99,10 @@ interface LabelStudioProps {
 
 /**
  * The label studio: one frame at a time, full window. The spots the server asks are answered one key each, then the
- * person looks for units the model missed and saves. Every rule is in lib/label-studio.ts; this file loads frames,
- * holds the state, reads the keys and saves (spec 2026-12-02-label-studio-design, 5.7).
+ * person looks for units the model missed and saves. A saved frame of the day, or one closed by itself, opens from the
+ * day strip as a look back, and saving or leaving it comes back to the person's frame. Every rule is in
+ * lib/label-studio.ts; this file loads frames, holds the state, reads the keys and saves (spec
+ * 2026-12-02-label-studio-design, 5.3, 5.4 and 5.7).
  */
 export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStudioProps) {
   const { getIdToken } = useAuth();
@@ -118,10 +128,17 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const [closed, setClosed] = useState<string[]>([]); // frames the last save closed by themselves
   const [tally, setTally] = useState({ answers: 0, boxes: 0, frames: 0 });
   const [reloadTick, setReloadTick] = useState(0);
+  // a look back: a finished frame of the day opened from the day strip is on screen; `id` is the frame the person was
+  // on (its unsaved answers stay in its draft) and `waiting` whether it waited then
+  const [back, setBack] = useState<{ id: string; waiting: boolean } | null>(null);
   const settled = useRef(new Set<string>()); // saved, skipped or closed in this session: the walk passes them over
   const open = useRef(false); // false once the studio is closed: a save still running then walks on no further
   const linkRetried = useRef<string | null>(null); // the frame whose picture link was already fetched again
   const keepAnswers = useRef(false); // the next load only brings a fresh picture link
+  // the next load of this frame, which waited when the person last had it, checks that it still waits
+  const recheck = useRef<{ id: string; why: "conflict" | "return" } | null>(null);
+  // what follows when that frame turns out finished; set after every render (it walks on from the current place)
+  const finishedRef = useRef<(id: string, f: ApiStudioFrame, why: "conflict" | "return") => void>(() => undefined);
   const keysRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -136,6 +153,9 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     };
   }, []);
 
+  // A look back's frame opens with its stored answers and has no draft; the person's own frame comes back with its
+  // draft (lib loadDraft keeps what still applies). A frame that waited and is finished now is not shown as waiting.
+  const lookingBack = back !== null;
   useEffect(() => {
     if (!currentId) return;
     let cancelled = false;
@@ -143,9 +163,15 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
       .getStudioFrame(currentId)
       .then((f) => {
         if (cancelled) return;
-        const linkOnly = keepAnswers.current;
+        const check = recheck.current?.id === currentId ? recheck.current : null;
+        recheck.current = null;
+        const linkOnly = keepAnswers.current && !check;
         keepAnswers.current = false;
-        const fs = loadDraft(storage(), currentId, f) ?? openFrame(f);
+        if (check && afterConflict(true, f.status) === "finished") {
+          finishedRef.current(currentId, f, check.why);
+          return;
+        }
+        const fs = lookingBack ? openFrame(f) : (loadDraft(storage(), currentId, f) ?? openFrame(f));
         setWork((prev) => (linkOnly && prev?.id === currentId ? { ...prev, frame: f } : { id: currentId, frame: f, fs }));
         const key = dayKey(f);
         setDayBoxes((prev) => ({ ...prev, [key]: { ...prev[key], [currentId]: f.ai_boxes.map((b) => b.box) } }));
@@ -156,7 +182,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     return () => {
       cancelled = true;
     };
-  }, [api, currentId, reloadTick]);
+  }, [api, currentId, reloadTick, lookingBack]);
 
   // The picture's size comes from the picture; a link that fails (it expires after 15 minutes) is asked for again once.
   // Keyed on the loaded frame object, new after every load, so "Try again" reloads the picture even if its link is the same.
@@ -213,10 +239,11 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const viewKey = base ? `${currentId}|${base.x}|${base.y}|${base.w}|${base.h}` : "";
   const view = moved && moved.key === viewKey ? moved.view : base;
 
-  /** Every change of the frame's state: kept in the draft, the active spot kept in sight. None once it is saved. */
+  /** Every change of the frame's state: kept in the draft (a look back has none), the active spot kept in sight. None
+   * once it is saved. */
   const apply = (next: FrameState) => {
     if (!work || !frame || next === work.fs || heldHere) return;
-    saveDraft(storage(), work.id, next);
+    if (!back) saveDraft(storage(), work.id, next);
     setWork({ ...work, fs: next });
     setMessage(null);
     const spotChanged = next.active !== work.fs.active || work.fs.phase !== "spots";
@@ -245,7 +272,42 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
     setHeld(null);
     setLoadError(null);
     setMessage(null);
+    setBack(null);
     setCurrentId(target);
+  };
+
+  /** Shows another frame without walking on: a look back, or the way back from one. */
+  const show = (id: string) => {
+    linkRetried.current = null;
+    setSkipping(false);
+    setMoved(null);
+    setLoadError(null);
+    setMessage(null);
+    setCurrentId(id);
+  };
+
+  /** A finished frame of the day, from the day strip: shown as a look back (lib dayMarkOpens says which marks open). */
+  const openDay = (id: string) => {
+    if (!work || !frame || busy || heldHere || id === currentId) return;
+    setBack(back ?? { id: work.id, waiting: frame.status === "pending" });
+    show(id);
+  };
+
+  /** Back from a look back to the frame the person was on, read again: what it asks may have changed meanwhile. */
+  const goBack = () => {
+    if (!back || busy) return;
+    if (back.waiting) recheck.current = { id: back.id, why: "return" };
+    setBack(null);
+    show(back.id);
+  };
+
+  /** A frame that waited is finished now (lib afterConflict): its draft goes, the frames its day reports finished are
+   * passed over, and the walk goes on as after a save. */
+  const onFinished = (id: string, f: ApiStudioFrame, why: "conflict" | "return") => {
+    clearDraft(storage(), id);
+    for (const done of [id, ...finishedInDay(f.studio.day)]) settled.current.add(done);
+    goOn(null);
+    setMessage(why === "conflict" ? NOT_SAVED.finished : FINISHED_WHILE_AWAY);
   };
 
   /** "Try again" on a frame that did not load: the frame again, or only a fresh picture link when it is open. */
@@ -258,17 +320,28 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const save = async () => {
     if (!work || !frame || !fs || !canSave(fs) || busy || heldHere) return;
     const body = toSaveBody(fs);
+    const lookBack = back; // the frame a look back returns to, as it was when the save began
     setBusy(true);
     try {
       const res = await api.saveStudioFrame(work.id, body);
-      clearDraft(storage(), work.id);
+      if (!lookBack) clearDraft(storage(), work.id);
       for (const id of [work.id, ...closedIds(res)]) settled.current.add(id);
-      setTally((t) => ({
-        answers: t.answers + body.answers.length + body.lost.length + fs.marks.filter((m) => !m.kept).length,
-        boxes: t.boxes + frame.ai_boxes.length,
-        frames: t.frames + 1,
-      }));
+      setTally((t) => tallyAfterSave(t, fs, frame.ai_boxes.length, !!lookBack));
       onChanged();
+      if (lookBack) {
+        // back to the person's frame, unless the save closed it: then on as after a normal save
+        setClosed(closedTimes(res));
+        const where = afterLookBack(lookBack, closedIds(res), res.next);
+        if (where.to === "home") {
+          if (lookBack.waiting) recheck.current = { id: lookBack.id, why: "return" };
+          setBack(null);
+          show(lookBack.id);
+        } else {
+          clearDraft(storage(), lookBack.id);
+          goOn(where.next);
+        }
+        return;
+      }
       if (isAdmin && asKey) {
         try {
           await api.setAnswerKey(work.id, true);
@@ -284,8 +357,11 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
       goOn(res.next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        // an earlier frame of the day was saved meanwhile: the frame is opened again with the answers that still apply
-        setMessage("Not saved: what this frame asks changed while you worked, so it was opened again.");
+        // what the frame asks changed meanwhile (an earlier frame of the day was saved), or the frame was finished: it
+        // is read again; while it waits, with the answers that still apply (lib loadDraft), else the walk goes on
+        setMessage(NOT_SAVED.reopened);
+        if (!lookBack && frame.status === "pending") recheck.current = { id: work.id, why: "conflict" };
+        keepAnswers.current = false;
         setReloadTick((t) => t + 1);
       } else {
         setMessage(`Not saved: ${errText(err)}`);
@@ -296,7 +372,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   };
 
   const skip = async (reason: string, note: string) => {
-    if (!work || busy || heldHere) return;
+    if (!work || busy || heldHere || back) return;
     setBusy(true);
     try {
       await api.skipAudit(work.id, reason, note);
@@ -338,10 +414,12 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const onKey = (e: KeyboardEvent) => {
     if (isTyping(e.target)) return;
     if (e.key === "Escape") {
-      // one thing at a time: the Keys panel, the skip box, a pending mark; with nothing open, the studio closes
+      // one thing at a time: the Keys panel, the skip box, a pending mark; with nothing open, back from a look back
+      // (not while its save runs), else the studio closes
       if (keysOpen) setKeysOpen(false);
       else if (skipping) setSkipping(false);
       else if (fs?.pending && !heldHere) apply(cancelMark(fs));
+      else if (back) goBack();
       else onClose(false);
       return;
     }
@@ -350,6 +428,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
       return;
     }
     const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey;
+    // Enter on a focused mark of the day strip opens that frame, like a click (the button's own Enter)
+    if (e.key === "Enter" && plainKey && (e.target as Element | null)?.closest?.("[data-day-open]")) return;
     if (e.key === "Enter" && plainKey) {
       e.preventDefault(); // a focused button must not also be pressed, also while a save runs or a frame loads
       if (frame && fs && !busy && !failed && !skipping) go();
@@ -383,6 +463,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
   const onKeyRef = useRef(onKey);
   useEffect(() => {
     onKeyRef.current = onKey;
+    finishedRef.current = onFinished;
   });
   useEffect(() => {
     const listener = (e: KeyboardEvent) => onKeyRef.current(e);
@@ -406,7 +487,14 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
             {frame.camera_id} · {dayLabel(frame.capture_timestamp)}
           </span>
         )}
-        {frame && currentId && <DayStrip day={frame.studio.day} currentId={currentId} />}
+        {frame && currentId && (
+          <DayStrip
+            day={frame.studio.day}
+            currentId={currentId}
+            homeId={back?.id ?? null}
+            onOpen={busy || heldHere ? null : openDay}
+          />
+        )}
         <div className="ml-auto flex items-center gap-3.5 text-[#C9CED6]">
           <label className="flex items-center gap-1.5 text-[12px]">
             Brightness
@@ -473,6 +561,14 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
         )}
       </div>
 
+      {back && (
+        <LookBackLine
+          text={frame ? lookBackNote(frame.studio.day.find((d) => d.audit_id === currentId)?.status ?? frame.status) : ""}
+          busy={busy}
+          onBack={goBack}
+        />
+      )}
+
       {message && (
         <p data-studio-message className="bg-[#FFF7ED] px-4 py-2 text-[12.5px] text-[#7C2D12]">
           {message}
@@ -488,9 +584,9 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
                 className="cursor-pointer rounded-[8px] bg-[#EE730A] px-3.5 py-1.5 font-semibold text-white">
                 Try again
               </button>
-              <button type="button" data-next-frame onClick={() => goOn(null)}
+              <button type="button" data-next-frame onClick={() => (back ? goBack() : goOn(null))}
                 className="cursor-pointer rounded-[8px] border border-white/30 px-3.5 py-1.5 font-semibold text-white hover:bg-white/10">
-                Next frame
+                {back ? "Back to your frame" : "Next frame"}
               </button>
             </div>
           </div>
@@ -543,6 +639,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin }: LabelStud
             asKey={asKey}
             onAsKey={setAsKey}
             tally={tally}
+            lookBack={!!back}
           />
         </aside>
       </main>

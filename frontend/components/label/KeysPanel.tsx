@@ -28,7 +28,8 @@ export function KeysPanel({ ref }: { ref: React.Ref<HTMLDivElement> }) {
       <br />
       <Kbd>F</Kbd> fit the shelf · <Kbd>H</Kbd> hide boxes
       <br />
-      <Kbd>Esc</Kbd> cancel a mark; with nothing to cancel, close the studio
+      <Kbd>Esc</Kbd> cancel a mark; with nothing to cancel, back to your frame from a frame opened on the day strip,
+      else close the studio
     </div>
   );
 }

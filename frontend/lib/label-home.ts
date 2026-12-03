@@ -49,12 +49,14 @@ export const WHAT_IT_DOES: Record<ApiLabelJob["kind"], string> = {
     "Keeps the accuracy numbers on the Model page current. Each flavour answer also adds a crop to the colour gallery.",
 };
 
-/** A job's facts line: the frames (shown first, in bold), then boxes, kept (when some) and closed (when some). */
+/** A job's facts line: the frames (shown first, in bold), then boxes, kept (when some) and closed (when some). The job's
+ * frames all wait; `closed` is how many of them the server expects to close by themselves (a frame already closed is
+ * no longer in the job). */
 export function jobFacts(job: Pick<ApiLabelJob, "frames" | "boxes" | "kept" | "closed">): { lead: string; rest: string[] } {
   const rest = [plural(job.boxes, "box", "boxes")];
   if (job.kept > 0) rest.push(`${num(job.kept)} kept`);
   if (job.closed > 0) {
-    rest.push(plural(job.closed, "frame with nothing new already closed", "frames with nothing new already closed"));
+    rest.push(`${num(job.closed)} with nothing new will close by ${job.closed === 1 ? "itself" : "themselves"}`);
   }
   return { lead: plural(job.frames, "frame", "frames"), rest };
 }

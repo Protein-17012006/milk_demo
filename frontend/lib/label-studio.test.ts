@@ -2,14 +2,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  afterConflict,
+  afterLookBack,
   answerForKey,
   answerSpot,
   cancelMark,
   canSave,
   clearDraft,
+  dayMarkOpens,
+  finishedInDay,
   goToSpot,
   keepEarlier,
   loadDraft,
+  lookBackNote,
   moveSpot,
   nameMark,
   nextInList,
@@ -21,6 +26,7 @@ import {
   resolveLost,
   saveDraft,
   spotsLeft,
+  tallyAfterSave,
   toSaveBody,
   undo,
 } from "./label-studio.ts";
@@ -370,7 +376,7 @@ test("a draft is removed after the frame is saved, and only that frame's", () =>
 });
 
 test("a draft comes back for the same frame and is dropped when the frame's boxes changed", () => {
-  const f = mixed();
+  const f = mixed(); // no status: not a waiting frame, so a draft made for other boxes is not its own
   const store = new Store();
   assert.equal(loadDraft(store, "AUD-1", f), null);
   let s = answerSpot(openFrame(f), "hot160");
@@ -550,4 +556,219 @@ test("reopening a box the frame does not have changes nothing", () => {
   const s = answerSpot(openFrame(f), "hot160");
   assert.equal(reopenBox(s, 99, f), s);
   assert.equal(reopenBox({ ...s, phase: "missed" }, 99, f).phase, "missed");
+});
+
+// --- a waiting frame whose plan changed while the person worked (a 409 PLAN_CHANGED, or coming back from a look back)
+
+/** mixed(), waiting, with a kept mark: boxes 1, 2, 3 asked, box 4 kept, lost unit L1. */
+const waiting = () => {
+  const f = mixed();
+  f.status = "pending";
+  f.studio.marks = [{ sku_id: "hot160", x: 50, y: 60, kept: true, from_time: "06:20" }];
+  return f;
+};
+
+test("after a plan change the draft keeps the answers whose boxes are still asked", () => {
+  const store = new Store();
+  let s = openFrame(waiting());
+  s = answerSpot(s, "hot160"); // box 1
+  s = answerSpot(s, "not_ours"); // box 2
+  s = answerSpot(s, "cheese160"); // box 3
+  s = resolveLost(s, "gone"); // L1
+  s = nameMark(placeMark(s, 70, 80), "cheese160"); // the person's own mark
+  assert.equal(s.phase, "missed");
+  saveDraft(store, "AUD-1", s);
+  // now box 2 is kept, box 4 asked as new, L1 still asked, L2 new; the kept mark moved
+  const changed = waiting();
+  changed.studio.boxes = [
+    { box_id: 1, state: "ask", reason: "ask" },
+    { box_id: 2, state: "kept", answer: "hot160", from_time: "07:20", by: "you" },
+    { box_id: 3, state: "ask", reason: "diff" },
+    { box_id: 4, state: "ask", reason: "new" },
+  ];
+  changed.studio.lost = [
+    { lost_id: "L1", box: [1, 2, 3, 4], answer: "hot160", from_time: "06:20" },
+    { lost_id: "L2", box: [5, 6, 7, 8], answer: "cheese160", from_time: "07:20" },
+  ];
+  changed.studio.marks = [{ sku_id: "hot160", x: 51, y: 61, kept: true, from_time: "07:20" }];
+  const back = loadDraft(store, "AUD-1", changed);
+  assert.ok(back);
+  assert.deepEqual(
+    back.spots.map((p) => (p.kind === "box" ? `box${p.boxId}:${p.reason}:${p.answer}` : `lost:${p.lostId}:${p.result}`)),
+    ["box1:ask:hot160", "box3:diff:cheese160", "box4:new:null", "lost:L1:gone", "lost:L2:null"]
+  );
+  assert.deepEqual([back.phase, back.active, back.pending, back.check, back.undo], ["spots", 2, null, null, []]);
+  // the server's kept marks now, then the person's own
+  assert.deepEqual(
+    back.marks.map((m) => [m.sku_id, m.x, m.y, !!m.kept]),
+    [
+      ["hot160", 51, 61, true],
+      ["cheese160", 70, 80, false],
+    ]
+  );
+  // nothing of the old plan reaches the save: box 2 is not answered again, L2 waits for its result
+  assert.equal(spotsLeft(back), 2);
+});
+
+test("after a plan change that only dropped a question, a draft at the missed step stays there", () => {
+  const store = new Store();
+  let s = openFrame(waiting());
+  s = resolveLost(answerSpot(answerSpot(answerSpot(s, "hot160"), "not_ours"), "cheese160"), "still");
+  saveDraft(store, "AUD-1", s);
+  const fewer = waiting();
+  fewer.studio.lost = [];
+  const back = loadDraft(store, "AUD-1", fewer);
+  assert.ok(back);
+  assert.equal(spotsLeft(back), 0);
+  assert.equal(back.phase, "missed");
+  assert.equal(canSave(back), true);
+  assert.deepEqual(toSaveBody(back).lost, []);
+  // a draft still in the spots step stays in it
+  saveDraft(store, "AUD-2", { ...s, phase: "spots", active: 0 });
+  assert.deepEqual([loadDraft(store, "AUD-2", fewer)?.phase, loadDraft(store, "AUD-2", fewer)?.active], ["spots", 0]);
+});
+
+test("after a plan change a new check is asked fresh; the same check keeps its first answer", () => {
+  const plan = (check: number, earlier: string) => {
+    const f = frameOf({
+      check,
+      boxes: [
+        check === 7
+          ? { box_id: 7, state: "ask", reason: "check", earlier: { answer: earlier, from_time: "06:20" } }
+          : { box_id: 7, state: "ask", reason: "ask" },
+        check === 8
+          ? { box_id: 8, state: "ask", reason: "check", earlier: { answer: earlier, from_time: "06:20" } }
+          : { box_id: 8, state: "ask", reason: "ask" },
+        { box_id: 9, state: "ask", reason: "new" },
+      ],
+    });
+    f.status = "pending";
+    return f;
+  };
+  const store = new Store();
+  const s = answerSpot(answerSpot(openFrame(plan(7, "hot160")), "cheese160"), "cheese160"); // box 7 (the check), box 8
+  saveDraft(store, "AUD-1", s);
+  // the check moved to box 8: box 7 keeps its answer as a plain one, box 8 is asked fresh, the old record goes
+  const moved = loadDraft(store, "AUD-1", plan(8, "hot160"));
+  assert.ok(moved);
+  assert.deepEqual(
+    moved.spots.map((p) => p.kind === "box" && p.answer),
+    ["cheese160", null, null]
+  );
+  assert.deepEqual(moved.check, { boxId: 8, first: null, same: null, earlier: "hot160" });
+  // the same check, another box added: the check keeps its first answer and box 7 its answer
+  const same = plan(7, "hot160");
+  same.studio.boxes.push({ box_id: 10, state: "ask", reason: "new" });
+  const kept = loadDraft(store, "AUD-1", same);
+  assert.ok(kept);
+  assert.deepEqual(kept.check, { boxId: 7, first: "cheese160", same: false, earlier: "hot160" });
+  assert.deepEqual(
+    kept.spots.map((p) => p.kind === "box" && p.answer),
+    ["cheese160", "cheese160", null, null]
+  );
+  // the earlier answer of the check changed: a new check
+  assert.deepEqual(loadDraft(store, "AUD-1", plan(7, "cheese160"))?.check, {
+    boxId: 7,
+    first: null,
+    same: null,
+    earlier: "cheese160",
+  });
+});
+
+test("after a plan change a kept box answered again stays answered again while the server keeps it", () => {
+  const store = new Store();
+  const f = waiting();
+  let s = reopenBox(openFrame(f), 4, f); // box 4 is kept: answer it again
+  s = answerSpot(s, "cheese160");
+  saveDraft(store, "AUD-1", s);
+  const changed = waiting();
+  changed.studio.lost = [];
+  const back = loadDraft(store, "AUD-1", changed);
+  assert.ok(back);
+  assert.deepEqual(back.spots.at(-1), { kind: "box", boxId: 4, reason: "again", answer: "cheese160" });
+  // once the server asks box 4 itself, the answer goes to its own spot and no "again" spot is left
+  const asked = waiting();
+  asked.studio.boxes[3] = { box_id: 4, state: "ask", reason: "diff" };
+  asked.studio.lost = [];
+  const own = loadDraft(store, "AUD-1", asked);
+  assert.ok(own);
+  assert.deepEqual(
+    own.spots.map((p) => (p.kind === "box" ? `${p.boxId}:${p.reason}:${p.answer}` : p.lostId)),
+    ["1:ask:null", "2:new:null", "3:diff:null", "4:diff:cheese160"]
+  );
+});
+
+test("a finished frame's draft comes back only when it is its own", () => {
+  const store = new Store();
+  saveDraft(store, "AUD-1", answerSpot(openFrame(waiting()), "hot160"));
+  const done = waiting();
+  done.status = "done";
+  assert.ok(loadDraft(store, "AUD-1", done)); // the same plan: its own
+  done.studio.boxes.push({ box_id: 9, state: "ask", reason: "ask" });
+  assert.equal(loadDraft(store, "AUD-1", done), null);
+  // a broken draft stays dropped on a waiting frame too
+  const changed = waiting();
+  changed.studio.lost = [];
+  store.setItem("label-studio:draft:v1:AUD-2", JSON.stringify({ ...openFrame(waiting()), spots: [{ kind: "box", boxId: 99, reason: "ask", answer: null }] }));
+  assert.equal(loadDraft(store, "AUD-2", changed), null);
+});
+
+// --- the day strip, the look back and the 409s ------------------------------------------------------------------------
+
+test("a day mark opens a frame saved or closed by itself, never the frame on screen or the person's own", () => {
+  const entry = (status: string, audit_id = "B") => ({ audit_id, time: "07:20", purpose: "scoring" as const, status });
+  assert.equal(dayMarkOpens(entry("done"), "A", null), true);
+  assert.equal(dayMarkOpens(entry("kept"), "A", null), true);
+  assert.equal(dayMarkOpens(entry("pending"), "A", null), false); // a waiting frame is reached in order
+  assert.equal(dayMarkOpens(entry("skipped"), "A", null), false);
+  assert.equal(dayMarkOpens(entry("done", "A"), "A", null), false); // on screen
+  assert.equal(dayMarkOpens(entry("done", "H"), "A", "H"), false); // the frame a look back returns to
+});
+
+test("a look back says what the frame is", () => {
+  assert.equal(
+    lookBackNote("kept"),
+    "Nothing was new on this frame, so it closed by itself. Change an answer and save to make it yours."
+  );
+  assert.equal(lookBackNote("done"), "This frame is already saved. Change what is wrong and save.");
+});
+
+test("after a look back's save: back to the person's frame, unless the save closed it", () => {
+  const home = { id: "H", waiting: true };
+  assert.deepEqual(afterLookBack(home, [], "H"), { to: "home" });
+  assert.deepEqual(afterLookBack(home, ["X", "Y"], "H"), { to: "home" });
+  assert.deepEqual(afterLookBack(home, ["X", "H"], "Z"), { to: "next", next: "Z" });
+  assert.deepEqual(afterLookBack(home, ["H"], null), { to: "next", next: null });
+  // a frame that was not waiting (relabelling a done frame) is gone back to
+  assert.deepEqual(afterLookBack({ id: "H", waiting: false }, ["H"], null), { to: "home" });
+});
+
+test("the session tally counts what the person gave, and nothing of a look back", () => {
+  const f = mixed();
+  f.studio.marks = [{ sku_id: "hot160", x: 1, y: 2, kept: true, from_time: "06:20" }];
+  let s = openFrame(f);
+  s = resolveLost(answerSpot(answerSpot(answerSpot(s, "hot160"), "not_ours"), "cheese160"), "gone");
+  s = nameMark(placeMark(s, 3, 4), "hot160");
+  const t0 = { answers: 2, boxes: 10, frames: 1 };
+  assert.deepEqual(tallyAfterSave(t0, s, 4, false), { answers: 2 + 3 + 1 + 1, boxes: 14, frames: 2 });
+  assert.deepEqual(tallyAfterSave(t0, s, 4, true), t0);
+});
+
+test("the frames a day reports finished", () => {
+  const day = ["pending", "done", "kept", "skipped", "pending"].map((status, i) => ({
+    audit_id: `F${i}`,
+    time: "06:00",
+    purpose: "scoring" as const,
+    status,
+  }));
+  assert.deepEqual(finishedInDay(day), ["F1", "F2", "F3"]);
+  assert.deepEqual(finishedInDay([]), []);
+});
+
+test("a refused save of a waiting frame: opened again while it waits, gone on from once it is finished", () => {
+  assert.equal(afterConflict(true, "pending"), "reopened");
+  assert.equal(afterConflict(true, "done"), "finished");
+  assert.equal(afterConflict(true, "skipped"), "finished");
+  // a frame that was already done when opened (relabelling) is opened again
+  assert.equal(afterConflict(false, "done"), "reopened");
 });

@@ -26,6 +26,8 @@ interface StudioFooterProps {
   asKey: boolean;
   onAsKey(on: boolean): void;
   tally: { answers: number; boxes: number; frames: number };
+  /** A finished frame opened from the day strip: no Skip, no answer key; saving it goes back to the person's frame. */
+  lookBack?: boolean;
 }
 
 /** The skip box: a reason and an optional note. The note is forgotten when the box closes. */
@@ -85,19 +87,21 @@ export function StudioFooter(props: StudioFooterProps) {
               <Kbd light>Enter</Kbd>
             </span>
           </button>
-          <div className="flex items-center gap-3">
-            <button type="button" data-skip disabled={!props.canSkip || busy} onClick={() => props.onSkipping(true)}
-              className="shrink-0 cursor-pointer rounded-[8px] border border-black/15 px-3 py-1 text-[12.5px] font-medium hover:bg-black/5 disabled:opacity-40">
-              Skip…
-            </button>
-            {isAdmin && step !== "saved" && (
-              <label className="flex min-w-0 items-start gap-2 text-[12.5px] leading-snug">
-                <input type="checkbox" data-answer-key checked={props.asKey} onChange={(e) => props.onAsKey(e.target.checked)}
-                  className="mt-0.5 cursor-pointer" />
-                Use as answer key (I checked every unit)
-              </label>
-            )}
-          </div>
+          {!props.lookBack && (
+            <div className="flex items-center gap-3">
+              <button type="button" data-skip disabled={!props.canSkip || busy} onClick={() => props.onSkipping(true)}
+                className="shrink-0 cursor-pointer rounded-[8px] border border-black/15 px-3 py-1 text-[12.5px] font-medium hover:bg-black/5 disabled:opacity-40">
+                Skip…
+              </button>
+              {isAdmin && step !== "saved" && (
+                <label className="flex min-w-0 items-start gap-2 text-[12.5px] leading-snug">
+                  <input type="checkbox" data-answer-key checked={props.asKey} onChange={(e) => props.onAsKey(e.target.checked)}
+                    className="mt-0.5 cursor-pointer" />
+                  Use as answer key (I checked every unit)
+                </label>
+              )}
+            </div>
+          )}
         </>
       )}
       <p data-session-tally className="text-center text-[12px] text-[#6B7280]">

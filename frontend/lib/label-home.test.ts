@@ -87,15 +87,17 @@ test("every kind of job says what it does", () => {
 });
 
 test("a job's facts: frames, boxes, then kept and closed only when there are some", () => {
+  // `closed` counts the job's waiting frames that will close by themselves (the server's estimate): a frame already
+  // closed is no longer in the job
   assert.deepEqual(jobFacts(job({ frames: 31, boxes: 402, kept: 364, closed: 12 })), {
     lead: "31 frames",
-    rest: ["402 boxes", "364 kept", "12 frames with nothing new already closed"],
+    rest: ["402 boxes", "364 kept", "12 with nothing new will close by themselves"],
   });
   assert.deepEqual(jobFacts(job({ frames: 1, boxes: 1, kept: 0, closed: 0 })), { lead: "1 frame", rest: ["1 box"] });
   assert.deepEqual(jobFacts(job({ frames: 2, boxes: 3940, kept: 1, closed: 1 })).rest, [
     "3,940 boxes",
     "1 kept",
-    "1 frame with nothing new already closed",
+    "1 with nothing new will close by itself",
   ]);
 });
 

@@ -7,7 +7,7 @@
  * filled in by the server (spec docs/superpowers/specs/2026-12-02-label-studio-design.md, 5.5 and 5.7).
  */
 
-import type { ApiStudioFrame, ApiStudioSave } from "./api";
+import type { ApiStudioDayFrame, ApiStudioFrame, ApiStudioSave } from "./api";
 import { FLAVOUR_KEYS } from "./audit-labeling.ts";
 
 /** A product label, or "not_ours", "not_goods", "cant_tell". */
@@ -317,9 +317,43 @@ function sameCheck(stored: unknown, now: FrameState["check"]): boolean {
   return c.boxId === now.boxId && c.earlier === now.earlier && isAnswer(c.first) && (c.same === null || typeof c.same === "boolean");
 }
 
-/** The draft of a frame, or null when there is none, it is not readable, it was made for other boxes or another check,
- * or it would leave the frame stuck (no such step, no such spot, a pending point that is not a point). A draft written
- * without `pending` or `check` reads them as null. */
+/** What a draft made for another plan of a waiting frame still gives the frame as the server asks it now (`opened`):
+ * the answer of each box still asked (a new check excepted: it is asked fresh), the result of each lost spot still
+ * asked, each kept box answered again that the server still keeps, the person's own marks after the server's kept
+ * marks. The first spot left unanswered is active; with none left the draft's step stays. Nothing is pending. */
+function carryOver(draft: FrameState, opened: FrameState, frame: ApiStudioFrame): FrameState {
+  const given = new Map(draft.spots.flatMap((p) => (p.kind === "box" && p.answer !== null ? [[p.boxId, p.answer]] : [])));
+  const lost = new Map(draft.spots.flatMap((p) => (p.kind === "lost" ? [[p.lostId, p]] : [])));
+  const sameCheckNow = sameCheck(draft.check, opened.check);
+  const freshCheck = sameCheckNow ? null : (opened.check?.boxId ?? null);
+  const spots: Spot[] = opened.spots.map((p) => {
+    if (p.kind === "lost") {
+      const was = lost.get(p.lostId);
+      return was?.kind === "lost" ? { ...p, result: was.result, answer: was.answer } : p;
+    }
+    const answer = p.boxId === freshCheck ? undefined : given.get(p.boxId);
+    return answer === undefined ? p : { ...p, answer };
+  });
+  const keptNow = new Set(frame.studio.boxes.flatMap((b) => (b.state === "kept" ? [b.box_id] : [])));
+  for (const p of draft.spots) if (p.kind === "box" && p.reason === "again" && keptNow.has(p.boxId)) spots.push(p);
+  const state: FrameState = {
+    phase: draft.phase,
+    spots,
+    active: 0,
+    marks: [...opened.marks, ...draft.marks.filter((m) => !m.kept)],
+    pending: null,
+    check: sameCheckNow ? (draft.check ?? null) : opened.check,
+    undo: [],
+  };
+  const first = firstUnanswered(state);
+  return first < 0 ? state : { ...state, phase: "spots", active: first };
+}
+
+/** The draft of a frame, or null when there is none, it is not readable, or it would leave the frame stuck (no such
+ * step, no such spot, a pending point that is not a point). A draft made for the boxes, lost spots and check the
+ * server asks now comes back as it was; one made for another plan comes back for a waiting frame with what still
+ * applies (carryOver: what the frame asks changed while the person worked) and is dropped for any other. A draft
+ * written without `pending` or `check` reads them as null. */
 export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, frame: ApiStudioFrame): FrameState | null {
   try {
     const text = store.getItem(draftKey(auditId));
@@ -336,14 +370,81 @@ export function loadDraft(store: Pick<Storage, "getItem">, auditId: string, fram
     if (!Number.isInteger(draft.active) || draft.active < 0 || draft.active >= Math.max(1, draft.spots.length)) return null;
     if (draft.pending !== undefined && draft.pending !== null && !isPoint(draft.pending)) return null;
     const opened = openFrame(frame);
-    if (!sameCheck(draft.check, opened.check)) return null;
     const boxIds = (spots: Spot[], again: boolean) =>
       spots.flatMap((p) => (p.kind === "box" && (again || p.reason !== "again") ? [p.boxId] : []));
     const lostIds = (spots: Spot[]) => spots.flatMap((p) => (p.kind === "lost" ? [p.lostId] : []));
-    if (!sameSet(boxIds(draft.spots, false), boxIds(opened.spots, true))) return null;
-    if (!sameSet(lostIds(draft.spots), lostIds(opened.spots))) return null;
-    return { ...draft, pending: draft.pending ?? null, check: draft.check ?? null, undo: [] };
+    const own =
+      sameCheck(draft.check, opened.check) &&
+      sameSet(boxIds(draft.spots, false), boxIds(opened.spots, true)) &&
+      sameSet(lostIds(draft.spots), lostIds(opened.spots));
+    if (own) return { ...draft, pending: draft.pending ?? null, check: draft.check ?? null, undo: [] };
+    return frame.status === "pending" ? carryOver(draft, opened, frame) : null;
   } catch {
     return null;
   }
+}
+
+// --- the day strip and the look back ------------------------------------------------------------------------------
+// A frame of the day that is saved, or closed by itself, opens from the day strip as a look back: every box is asked
+// with its stored answer; saving it stores the frame and goes back to the frame the person was on.
+
+/** Whether a frame's mark on the day strip opens it: saved or closed by itself, and neither the frame on screen nor
+ * the frame a look back returns to (`home`). A waiting frame is reached in order, through the worklist. */
+export function dayMarkOpens(entry: ApiStudioDayFrame, onScreen: string, home: string | null): boolean {
+  return (entry.status === "done" || entry.status === "kept") && entry.audit_id !== onScreen && entry.audit_id !== home;
+}
+
+/** The line a look back shows, by the frame's status on the day strip. */
+export function lookBackNote(status: string): string {
+  return status === "kept"
+    ? "Nothing was new on this frame, so it closed by itself. Change an answer and save to make it yours."
+    : "This frame is already saved. Change what is wrong and save.";
+}
+
+/** After a look back's save: back to the frame the person was on, unless it was waiting and the save closed it by
+ * itself; then on as after a normal save, to the frame the server names next (null: the next of the list). */
+export function afterLookBack(
+  home: { id: string; waiting: boolean },
+  closed: readonly string[],
+  next: string | null
+): { to: "home" } | { to: "next"; next: string | null } {
+  return home.waiting && closed.includes(home.id) ? { to: "next", next } : { to: "home" };
+}
+
+/** The frames a camera's day reports finished (saved, closed by itself or skipped): the walk passes them over. */
+export function finishedInDay(day: readonly ApiStudioDayFrame[]): string[] {
+  return day.filter((d) => d.status === "done" || d.status === "kept" || d.status === "skipped").map((d) => d.audit_id);
+}
+
+/** A save refused with 409, the frame read again: "finished" when it was waiting when opened and is not now (the system
+ * closed it, or someone saved it), else "reopened" with the answers that still apply. */
+export function afterConflict(wasWaiting: boolean, status: string): "reopened" | "finished" {
+  return wasWaiting && status !== "pending" ? "finished" : "reopened";
+}
+
+/** What the person reads after a save refused with 409, by afterConflict's outcome. */
+export const NOT_SAVED: Record<"reopened" | "finished", string> = {
+  reopened:
+    "Not saved: what this frame asks changed while you worked, so it was opened again with your answers that still apply; answer the rest and save.",
+  finished:
+    "Not saved: this frame was finished meanwhile (it closed by itself or someone saved it), so the studio went on; open it from the day strip to look at it or change it.",
+};
+
+/** What the person reads when the frame a look back returns to was finished meanwhile. */
+export const FINISHED_WHILE_AWAY =
+  "The frame you were on was finished meanwhile (it closed by itself or someone saved it), so the studio went on; open it from the day strip to look at it.";
+
+export interface Tally {
+  answers: number;
+  boxes: number;
+  frames: number;
+}
+
+/** The session line after a save of `fs` on a frame of `boxes` boxes: what the person gave (answers, lost results, own
+ * marks). A look back's save counts nothing: its body repeats answers given before. */
+export function tallyAfterSave(t: Tally, fs: FrameState, boxes: number, lookBack: boolean): Tally {
+  if (lookBack) return t;
+  const body = toSaveBody(fs);
+  const marks = fs.marks.filter((m) => !m.kept).length;
+  return { answers: t.answers + body.answers.length + body.lost.length + marks, boxes: t.boxes + boxes, frames: t.frames + 1 };
 }
