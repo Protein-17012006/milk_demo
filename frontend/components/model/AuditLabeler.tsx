@@ -6,6 +6,7 @@ import { Maximize2, X, ZoomIn } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiAuditDetail } from "@/lib/api";
 import { focusRegion, type Box } from "@/lib/frame-geometry";
+import { Skeleton, SkeletonFrameCanvas } from "@/components/ui/Skeleton";
 import {
   canSave,
   nextVerdict,
@@ -315,7 +316,7 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
               )}
             </svg>
           ) : (
-            <p className="text-[13px] text-white/70">{detail ? "Loading frame…" : "Loading…"}</p>
+            <SkeletonFrameCanvas />
           )}
         </div>
 
@@ -360,7 +361,25 @@ export function AuditLabeler({ auditIds, onClose, onChanged }: AuditLabelerProps
 
           <section>
             <h3 className="mb-1.5 text-[12px] font-semibold uppercase tracking-wide text-[#6B7280]">Model boxes</h3>
-            {boxes.length === 0 && <p className="text-[#6B7280]">The model drew no box on this frame.</p>}
+            {detail === null ? (
+              <div className="flex flex-col gap-2" aria-label="Loading model boxes">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="space-y-2 rounded-[8px] border border-black/10 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-[13px] w-[62%]" />
+                      <Skeleton className="h-[12px] w-[54px]" />
+                    </div>
+                    <div className="flex gap-1.5">
+                      <Skeleton className="h-[22px] flex-1 rounded-[6px]" />
+                      <Skeleton className="h-[22px] flex-1 rounded-[6px]" />
+                      <Skeleton className="h-[22px] flex-1 rounded-[6px]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : boxes.length === 0 ? (
+              <p className="text-[#6B7280]">The model drew no box on this frame.</p>
+            ) : null}
             <ul className="flex flex-col gap-1.5">
               {boxes.map((b) => {
                 const label = labels[b.box_id];

@@ -40,6 +40,7 @@ import { ReviewBanner, ReviewQueueDialog } from "./ReviewQueue";
 import { cardFromQueueItem, queueKeyForReading } from "@/lib/review-queue";
 import { groupProducts, groupSelection, type ProductGroup } from "@/lib/product-groups";
 import { displayBanner } from "@/lib/shelf-ui";
+import { Skeleton, SkeletonProductRow } from "@/components/ui/Skeleton";
 
 interface ToolbarDropdownProps<T extends string> {
   label: string;
@@ -207,11 +208,12 @@ function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
 
 export function CategoryProductsView() {
   const { searchQuery: sidebarSearch } = useSidebarSearch();
-  const { isApproved, hasGroup, getIdToken } = useAuth();
+  const { isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();
 
   // Rows exist only once the live API answers; signed out, the table stays empty (no sample rows).
   const [products, setProducts] = useState<SkuProduct[]>([]);
   const [liveMode, setLiveMode] = useState(false);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
   const [unrecognizedCount, setUnrecognizedCount] = useState<number | null>(null);
   const [liveStores, setLiveStores] = useState<ApiStore[] | null>(null);
   const [liveQueue, setLiveQueue] = useState<ApiReviewQueueItem[] | null>(null);
@@ -271,8 +273,12 @@ export function CategoryProductsView() {
       setLiveMode(true);
     } catch {
       // keep preview state on error
+    } finally {
+      setInitialFetchDone(true);
     }
   }, [isApproved, getIdToken]);
+
+  const tableLoading = authLoading || (isApproved && !initialFetchDone);
 
   useEffect(() => {
     void loadLiveData();
@@ -806,12 +812,16 @@ export function CategoryProductsView() {
         )}
 
         {/* Review queue: doubtful readings waiting for a person (live only) */}
-        {liveQueue !== null && (
-          <ReviewBanner
-            items={liveQueue}
-            unrecognizedUnits={unrecognizedCount}
-            onOpen={() => setReviewQueueOpen(true)}
-          />
+        {tableLoading ? (
+          <Skeleton className="mt-[14px] h-[46px] w-full rounded-[10px]" />
+        ) : (
+          liveQueue !== null && (
+            <ReviewBanner
+              items={liveQueue}
+              unrecognizedUnits={unrecognizedCount}
+              onOpen={() => setReviewQueueOpen(true)}
+            />
+          )
         )}
 
         {/* SKU Table (Horizontal scroll wrapper for narrow viewports) */}
@@ -883,7 +893,9 @@ export function CategoryProductsView() {
 
             {/* Table Rows */}
             <div className="mt-[8px] flex flex-col gap-[8px]">
-              {filteredProducts.length === 0 ? (
+              {tableLoading ? (
+                Array.from({ length: 5 }).map((_, i) => <SkeletonProductRow key={i} />)
+              ) : filteredProducts.length === 0 ? (
                 <div className="flex h-[140px] items-center justify-center rounded-[10px] border border-[#EFF0F6] bg-white text-[13px] text-[#6B7280]">
                   {liveMode
                     ? "No products match the current search and filter criteria."

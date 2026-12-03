@@ -1,223 +1,527 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Search,
-  History,
+  AlertTriangle,
+  ArrowRight,
+  Box,
   ChevronRight,
+  Cloud,
+  Flag,
+  Gauge,
+  History,
   List,
+  MoreHorizontal,
+  Radio,
+  Search,
+  Star,
+  Store,
+  Tag,
   X,
 } from "lucide-react";
 import {
-  DEFAULT_RECENT_PAGES,
-  HOME_SEARCH_PAGES,
+  DEFAULT_HOME_METRICS,
+  DEFAULT_HOME_RECENTS,
+  HOME_SEARCH_TIPS,
+  buildHomeStatusPill,
+  filterHomeSearch,
+  sortStoresWithPins,
+  upsertRecentEntry,
+  type HomeAnalyticsMetric,
+  type HomeRecentEntry,
   type HomeSearchPageItem,
   type HomeSearchProduct,
+  type HomeSearchTip,
 } from "@/lib/home-ui";
 import { useAuth } from "@/lib/auth";
-import { createApiClient } from "@/lib/api";
+import {
+  createApiClient,
+  type ApiDisplayStatus,
+  type ApiKpiResponse,
+  type ApiStore,
+  type ApiTrendPoint,
+} from "@/lib/api";
 import { LIVE_REFRESH_MS } from "@/lib/config";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { HomeAnalyticsSection } from "./HomeAnalyticsSection";
 
-function PackBoxIcon() {
-  return (
-    <svg
-      width="22"
-      height="22"
-      viewBox="0 0 22 22"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M7.33333 2.29169H14.6667L16.5 5.95835H5.5L7.33333 2.29169Z"
-        fill="#2F6FD6"
-      />
-      <path
-        d="M15.4 5.95831H6.6C5.99249 5.95831 5.5 6.4508 5.5 7.05831V18.6083C5.5 19.2158 5.99249 19.7083 6.6 19.7083H15.4C16.0075 19.7083 16.5 19.2158 16.5 18.6083V7.05831C16.5 6.4508 16.0075 5.95831 15.4 5.95831Z"
-        fill="#2F6FD6"
-      />
-      <path
-        d="M13.2917 10.0833H8.70841C8.20215 10.0833 7.79175 10.4937 7.79175 11V14.6666C7.79175 15.1729 8.20215 15.5833 8.70841 15.5833H13.2917C13.798 15.5833 14.2084 15.1729 14.2084 14.6666V11C14.2084 10.4937 13.798 10.0833 13.2917 10.0833Z"
-        fill="white"
-      />
-    </svg>
-  );
+const RECENTS_STORAGE_KEY = "milk_demo_home_recents_v1";
+const PINS_STORAGE_KEY = "milk_demo_pinned_stores_v1";
+const STORAGE_CHANGE_EVENT = "milk-demo-home-storage";
+
+const DEFAULT_RECENTS_RAW = JSON.stringify(DEFAULT_HOME_RECENTS);
+
+function subscribeHomeStorage(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(STORAGE_CHANGE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(STORAGE_CHANGE_EVENT, onStoreChange);
+  };
 }
 
-function PackBottleIcon() {
-  return (
-    <svg
-      width="22"
-      height="22"
-      viewBox="0 0 22 22"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M12.3749 1.83331H9.62492C9.11866 1.83331 8.70825 2.24372 8.70825 2.74998V3.66665C8.70825 4.17291 9.11866 4.58331 9.62492 4.58331H12.3749C12.8812 4.58331 13.2916 4.17291 13.2916 3.66665V2.74998C13.2916 2.24372 12.8812 1.83331 12.3749 1.83331Z"
-        fill="#D6336C"
-      />
-      <path
-        d="M8.25 4.58331H13.75V5.95831C15.4 6.87498 16.5 8.52498 16.5 10.5416V18.3333C16.5 18.8195 16.3068 19.2859 15.963 19.6297C15.6192 19.9735 15.1529 20.1666 14.6667 20.1666H7.33333C6.8471 20.1666 6.38079 19.9735 6.03697 19.6297C5.69315 19.2859 5.5 18.8195 5.5 18.3333V10.5416C5.5 8.52498 6.6 6.87498 8.25 5.95831V4.58331Z"
-        fill="#D6336C"
-      />
-      <path
-        d="M13.2917 11H8.70841C8.20215 11 7.79175 11.4104 7.79175 11.9167V14.6667C7.79175 15.1729 8.20215 15.5833 8.70841 15.5833H13.2917C13.798 15.5833 14.2084 15.1729 14.2084 14.6667V11.9167C14.2084 11.4104 13.798 11 13.2917 11Z"
-        fill="white"
-      />
-    </svg>
-  );
+function readRawStorage(key: string, fallback: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
 
-type FlatSearchItem =
+function writeRawStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new Event(STORAGE_CHANGE_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parseRecentsJson(raw: string): HomeRecentEntry[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as HomeRecentEntry[];
+  } catch {
+    // ignore malformed json
+  }
+  return DEFAULT_HOME_RECENTS;
+}
+
+function parsePinsJson(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.map(String);
+  } catch {
+    // ignore malformed json
+  }
+  return [];
+}
+
+type SearchDropdownItem =
+  | { kind: "recent"; data: HomeRecentEntry }
+  | { kind: "tip"; data: HomeSearchTip }
   | { kind: "product"; data: HomeSearchProduct }
+  | { kind: "store"; data: ApiStore }
   | { kind: "page"; data: HomeSearchPageItem };
+
+interface AttentionItem {
+  id: string;
+  label: string;
+  count: number | null;
+  href: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  tone: "danger" | "warning" | "neutral";
+}
 
 export function HomePageView() {
   const router = useRouter();
-  const { user, isApproved, getIdToken } = useAuth();
+  const { user, isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();
+  const canLabel = isApproved && hasGroup("team_admin", "field_team");
+  const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
+
+  // Search state
   const [query, setQuery] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [liveProducts, setLiveProducts] = useState<HomeSearchProduct[] | null>(
-    null
+
+  // Persisted UI state (recents + pinned stores) via hydration-safe external store
+  const recentsRaw = useSyncExternalStore(
+    subscribeHomeStorage,
+    () => readRawStorage(RECENTS_STORAGE_KEY, DEFAULT_RECENTS_RAW),
+    () => DEFAULT_RECENTS_RAW
   );
-  const [recentProducts, setRecentProducts] = useState<HomeSearchProduct[]>([]);
+  const pinsRaw = useSyncExternalStore(
+    subscribeHomeStorage,
+    () => readRawStorage(PINS_STORAGE_KEY, "[]"),
+    () => "[]"
+  );
+  const recents = useMemo(() => parseRecentsJson(recentsRaw), [recentsRaw]);
+  const pinnedStoreIds = useMemo(() => parsePinsJson(pinsRaw), [pinsRaw]);
+  const [recentsMenuOpen, setRecentsMenuOpen] = useState(false);
+
+  // Live API state
+  const [liveProducts, setLiveProducts] = useState<HomeSearchProduct[]>([]);
+  const [liveStores, setLiveStores] = useState<ApiStore[]>([]);
+  const [liveDisplays, setLiveDisplays] = useState<ApiDisplayStatus[]>([]);
+  const [livePendingReviewCount, setLivePendingReviewCount] = useState<number>(0);
+  const [livePendingAuditCount, setLivePendingAuditCount] = useState<number>(0);
+  const [loadedCoreFor, setLoadedCoreFor] = useState<string>("");
+  const coreKey = isApproved ? `${user?.sub ?? "auth"}|${canLabel ? 1 : 0}` : "";
   const [selectedProduct, setSelectedProduct] =
     useState<HomeSearchProduct | null>(null);
 
+  // Analytics state
+  const [analyticsDays, setAnalyticsDays] = useState<number>(1);
+  const [analyticsMetrics, setAnalyticsMetrics] =
+    useState<[HomeAnalyticsMetric, HomeAnalyticsMetric]>(DEFAULT_HOME_METRICS);
+  const [liveKpi, setLiveKpi] = useState<ApiKpiResponse | null>(null);
+  const [liveTrends, setLiveTrends] = useState<
+    Partial<Record<HomeAnalyticsMetric, ApiTrendPoint[] | null>>
+  >({});
+  const [analyticsTick, setAnalyticsTick] = useState(0);
+  const analyticsRequestKey = `${analyticsDays}|${analyticsMetrics.join(",")}|${analyticsTick}`;
+  const [loadedAnalyticsKey, setLoadedAnalyticsKey] = useState<string>("");
+
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const recentsMenuRef = useRef<HTMLDivElement>(null);
 
-  // Load real SKU catalog from AWS when authenticated & approved, and refresh its live unit counts
-  // every LIVE_REFRESH_MS while the tab is visible (HOANG-P10 Nextstep 9).
+  const recordRecent = useCallback((entry: HomeRecentEntry) => {
+    const current = parseRecentsJson(
+      readRawStorage(RECENTS_STORAGE_KEY, DEFAULT_RECENTS_RAW)
+    );
+    const next = upsertRecentEntry(current, entry, 5);
+    writeRawStorage(RECENTS_STORAGE_KEY, JSON.stringify(next));
+  }, []);
+
+  const clearRecents = () => {
+    setRecentsMenuOpen(false);
+    writeRawStorage(RECENTS_STORAGE_KEY, "[]");
+  };
+
+  const togglePinStore = (storeId: string) => {
+    const current = parsePinsJson(readRawStorage(PINS_STORAGE_KEY, "[]"));
+    const next = current.includes(storeId)
+      ? current.filter((id) => id !== storeId)
+      : [storeId, ...current];
+    writeRawStorage(PINS_STORAGE_KEY, JSON.stringify(next));
+  };
+
+  // Load core Home operational data (products, stores, review queue, and pending audits for team roles)
   useEffect(() => {
-    if (!isApproved) {
-      setLiveProducts(null);
-      return;
-    }
+    if (!isApproved) return;
     let cancelled = false;
-    const api = createApiClient(getIdToken);
-    const load = () => api
-      .getProducts()
-      .then((res) => {
+    const loadCore = () => {
+      Promise.allSettled([
+        api.getProducts(),
+        api.getStores(),
+        api.getReviewQueue("Chờ duyệt"),
+        canLabel ? api.listAudits("pending", 0) : Promise.resolve(null),
+      ]).then(([prodRes, storeRes, queueRes, auditRes]) => {
         if (cancelled) return;
-        setLiveProducts(
-          res.items.map((p) => ({
-            id: p.sku_id,
-            name: p.sku_name,
-            sku: p.model_alias || p.sku_id,
-            manufacturer: p.manufacturer || p.brand || "Unassigned",
-            category: p.category || "Milk",
-            packType: (p.pack_type || "").toLowerCase().includes("bottle")
-              ? "bottle"
-              : "box",
-            units: p.unit_count,
-            storesActive: p.stores_available,
-            storesTotal: p.stores_total,
-          }))
-        );
-      })
-      .catch(() => {
-        // keep the last live list (or none): never fill in sample products
+        if (prodRes.status === "fulfilled") {
+          setLiveProducts(
+            prodRes.value.items.map((p) => ({
+              id: p.sku_id,
+              name: p.sku_name,
+              sku: p.model_alias || p.sku_id,
+              manufacturer: p.manufacturer || p.brand || "Unassigned",
+              brand: p.brand || "",
+              category: p.category || "Milk",
+              packType: (p.pack_type || "").toLowerCase().includes("bottle")
+                ? "bottle"
+                : "box",
+              units: p.unit_count,
+              confidence: p.confidence_score,
+              isFlagged: p.is_flagged,
+              storesActive: p.stores_available,
+              storesTotal: p.stores_total,
+            }))
+          );
+          setLiveDisplays(prodRes.value.displays ?? []);
+        }
+        if (storeRes.status === "fulfilled") {
+          setLiveStores(storeRes.value.items);
+        }
+        if (queueRes.status === "fulfilled") {
+          setLivePendingReviewCount(queueRes.value.total);
+        }
+        if (auditRes.status === "fulfilled" && auditRes.value) {
+          setLivePendingAuditCount(auditRes.value.items.length);
+        }
+        setLoadedCoreFor(coreKey);
       });
-    void load();
+    };
+    loadCore();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
+      if (document.visibilityState === "visible") loadCore();
     }, LIVE_REFRESH_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isApproved, getIdToken]);
+  }, [isApproved, canLabel, api, coreKey]);
 
-  const catalogProducts = useMemo(() => liveProducts ?? [], [liveProducts]);
-
-  // Filter products & pages based on query; default matches exact Figma suggestions
-  const { visibleProducts, visiblePages, totalResultCount } = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return {
-        visibleProducts: catalogProducts.slice(0, 3),
-        visiblePages: HOME_SEARCH_PAGES.slice(0, 1),
-        totalResultCount: catalogProducts.length + HOME_SEARCH_PAGES.length,
-      };
-    }
-
-    const matchedProducts = catalogProducts.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.manufacturer.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-    );
-
-    const matchedPages = HOME_SEARCH_PAGES.filter(
-      (pg) =>
-        pg.title.toLowerCase().includes(q) ||
-        pg.subtitle.toLowerCase().includes(q)
-    );
-
-    return {
-      visibleProducts: matchedProducts.slice(0, 4),
-      visiblePages: matchedPages.slice(0, 3),
-      totalResultCount: matchedProducts.length + matchedPages.length,
+  // Load Analytics block (KPI + the 2 selected trend series; keeps concurrency low)
+  useEffect(() => {
+    if (!isApproved) return;
+    let cancelled = false;
+    const uniqueMetrics = Array.from(new Set(analyticsMetrics));
+    Promise.allSettled([
+      api.getKpi({ days: analyticsDays }),
+      ...uniqueMetrics.map((m) => api.getTrends(m, { days: analyticsDays })),
+    ]).then(([kpiRes, ...trendResults]) => {
+      if (cancelled) return;
+      setLiveKpi(kpiRes.status === "fulfilled" ? kpiRes.value : null);
+      const nextTrends: Partial<
+        Record<HomeAnalyticsMetric, ApiTrendPoint[] | null>
+      > = {};
+      uniqueMetrics.forEach((m, idx) => {
+        const res = trendResults[idx];
+        nextTrends[m] =
+          res && res.status === "fulfilled" ? res.value.points : null;
+      });
+      setLiveTrends(nextTrends);
+      setLoadedAnalyticsKey(analyticsRequestKey);
+    });
+    return () => {
+      cancelled = true;
     };
-  }, [query, catalogProducts]);
+  }, [isApproved, api, analyticsDays, analyticsMetrics, analyticsRequestKey]);
 
-  const flatItems: FlatSearchItem[] = useMemo(
-    () => [
-      ...visibleProducts.map((data) => ({ kind: "product" as const, data })),
-      ...visiblePages.map((data) => ({ kind: "page" as const, data })),
-    ],
-    [visibleProducts, visiblePages]
+  // Signed out, nothing from the API is shown.
+  const products = useMemo(() => (isApproved ? liveProducts : []), [isApproved, liveProducts]);
+  const stores = useMemo(() => (isApproved ? liveStores : []), [isApproved, liveStores]);
+  const displays = useMemo(() => (isApproved ? liveDisplays : []), [isApproved, liveDisplays]);
+  const pendingReviewCount = isApproved ? livePendingReviewCount : 0;
+  const pendingAuditCount = isApproved && canLabel ? livePendingAuditCount : 0;
+  const kpi = isApproved ? liveKpi : null;
+  const trends = useMemo(() => (isApproved ? liveTrends : {}), [isApproved, liveTrends]);
+  const coreLoading = authLoading || (isApproved && loadedCoreFor !== coreKey);
+  const analyticsLoading = authLoading || (isApproved && loadedAnalyticsKey !== analyticsRequestKey);
+
+  // Derived lists
+  const pinnedSet = useMemo(() => new Set(pinnedStoreIds), [pinnedStoreIds]);
+  const sortedStores = useMemo(
+    () => sortStoresWithPins(stores, pinnedSet),
+    [stores, pinnedSet]
   );
 
+  const displayByStore = useMemo(() => {
+    const map = new Map<string, ApiDisplayStatus[]>();
+    for (const d of displays) {
+      const list = map.get(d.store_id) ?? [];
+      list.push(d);
+      map.set(d.store_id, list);
+    }
+    return map;
+  }, [displays]);
+
+  const flaggedSkuCount = useMemo(
+    () => products.filter((p) => p.isFlagged).length,
+    [products]
+  );
+
+  const attentionItems = useMemo<AttentionItem[]>(() => {
+    const oosCount =
+      typeof kpi?.oos_now?.count === "number" ? kpi.oos_now.count : null;
+    const items: AttentionItem[] = [
+      {
+        id: "attn-review",
+        label: "Review Queue",
+        count: isApproved ? pendingReviewCount : null,
+        href: "/category",
+        icon: Flag,
+        tone: pendingReviewCount > 0 ? "warning" : "neutral",
+      },
+      {
+        id: "attn-oos",
+        label: "Out of Stock Now",
+        count: isApproved ? oosCount : null,
+        href: "/dashboard",
+        icon: AlertTriangle,
+        tone: oosCount !== null && oosCount > 0 ? "danger" : "neutral",
+      },
+      {
+        id: "attn-flagged",
+        label: "Flagged SKUs",
+        count: isApproved ? flaggedSkuCount : null,
+        href: "/category",
+        icon: Box,
+        tone: flaggedSkuCount > 0 ? "warning" : "neutral",
+      },
+    ];
+    if (canLabel) {
+      items.push({
+        id: "attn-audits",
+        label: "Model Audits",
+        count: pendingAuditCount,
+        href: "/model",
+        icon: Gauge,
+        tone: pendingAuditCount > 0 ? "warning" : "neutral",
+      });
+    }
+    return items;
+  }, [
+    isApproved,
+    canLabel,
+    pendingReviewCount,
+    pendingAuditCount,
+    flaggedSkuCount,
+    kpi,
+  ]);
+
+  const statusPill = useMemo(
+    () =>
+      buildHomeStatusPill({
+        isApproved,
+        canLabel,
+        skuCount: products.length,
+        displays,
+        pendingReviewCount,
+        pendingAuditCount,
+      }),
+    [
+      isApproved,
+      canLabel,
+      products.length,
+      displays,
+      pendingReviewCount,
+      pendingAuditCount,
+    ]
+  );
+
+  // Search results (empty query shows Recents + Search tips like Cloudflare Screenshot 2)
+  const isQueryEmpty = query.trim().length === 0;
+  const searchMatches = useMemo(
+    () =>
+      isQueryEmpty
+        ? { products: [], stores: [], pages: [], total: 0 }
+        : filterHomeSearch(query, products, stores, canLabel),
+    [isQueryEmpty, query, products, stores, canLabel]
+  );
+
+  const visibleRecentsInDropdown = useMemo(
+    () =>
+      recents.filter((r) => !(r.href === "/model" && !canLabel)).slice(0, 5),
+    [recents, canLabel]
+  );
+
+  const flatDropdownItems = useMemo<SearchDropdownItem[]>(() => {
+    if (isQueryEmpty) {
+      return [
+        ...visibleRecentsInDropdown.map((data) => ({
+          kind: "recent" as const,
+          data,
+        })),
+        ...HOME_SEARCH_TIPS.map((data) => ({ kind: "tip" as const, data })),
+      ];
+    }
+    return [
+      ...searchMatches.products.map((data) => ({
+        kind: "product" as const,
+        data,
+      })),
+      ...searchMatches.stores.map((data) => ({ kind: "store" as const, data })),
+      ...searchMatches.pages.map((data) => ({ kind: "page" as const, data })),
+    ];
+  }, [isQueryEmpty, visibleRecentsInDropdown, searchMatches]);
+
   const clampedActiveIndex =
-    flatItems.length === 0 ? -1 : Math.min(activeIndex, flatItems.length - 1);
+    flatDropdownItems.length === 0
+      ? -1
+      : Math.min(activeIndex, flatDropdownItems.length - 1);
 
   // Global Ctrl+K / Cmd+K shortcut
   useEffect(() => {
-    function handleGlobalKeyDown(e: KeyboardEvent) {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         inputRef.current?.focus();
         setSuggestionsOpen(true);
         setActiveIndex(0);
       }
-    }
+    };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, []);
 
-  // Close suggestions on outside click
+  // Outside-click dismissal for Search popover & Recents menu
   useEffect(() => {
-    function handleOutsideClick(e: MouseEvent) {
+    if (!suggestionsOpen && !recentsMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
       if (
         searchContainerRef.current &&
         !searchContainerRef.current.contains(e.target as Node)
       ) {
         setSuggestionsOpen(false);
       }
-    }
-    if (suggestionsOpen) {
-      document.addEventListener("mousedown", handleOutsideClick);
-    }
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [suggestionsOpen]);
+      if (
+        recentsMenuRef.current &&
+        !recentsMenuRef.current.contains(e.target as Node)
+      ) {
+        setRecentsMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [suggestionsOpen, recentsMenuOpen]);
 
-  const handleOpenItem = (item: FlatSearchItem) => {
-    setSuggestionsOpen(false);
-    if (item.kind === "page") {
-      router.push(item.data.href);
+  const openProductPreview = useCallback(
+    (product: HomeSearchProduct) => {
+      setSelectedProduct(product);
+      recordRecent({
+        id: `sku:${product.id}`,
+        kind: "product",
+        section: "Category",
+        title: product.name,
+        productId: product.id,
+      });
+    },
+    [recordRecent]
+  );
+
+  const navigateWithRecent = useCallback(
+    (entry: HomeRecentEntry, href: string) => {
+      recordRecent(entry);
+      router.push(href);
+    },
+    [recordRecent, router]
+  );
+
+  const handleSelectDropdownItem = (item: SearchDropdownItem) => {
+    if (item.kind === "tip") {
+      setQuery(item.data.syntax);
+      setActiveIndex(0);
+      inputRef.current?.focus();
       return;
     }
-    setSelectedProduct(item.data);
-    setRecentProducts((prev) => [
-      item.data,
-      ...prev.filter((p) => p.id !== item.data.id).slice(0, 4),
-    ]);
+    setSuggestionsOpen(false);
+    if (item.kind === "page") {
+      navigateWithRecent(
+        {
+          id: item.data.id,
+          kind: "page",
+          section: item.data.section,
+          title: item.data.title,
+          href: item.data.href,
+        },
+        item.data.href
+      );
+      return;
+    }
+    if (item.kind === "store") {
+      navigateWithRecent(
+        {
+          id: `store:${item.data.store_id}`,
+          kind: "store",
+          section: "Stores",
+          title: item.data.store_id,
+          href: "/dashboard",
+        },
+        "/dashboard"
+      );
+      return;
+    }
+    if (item.kind === "product") {
+      openProductPreview(item.data);
+      return;
+    }
+    // kind === "recent"
+    if (item.data.kind === "product" && item.data.productId) {
+      const found = products.find((p) => p.id === item.data.productId);
+      if (found) {
+        openProductPreview(found);
+        return;
+      }
+      router.push("/category");
+      return;
+    }
+    if (item.data.href) {
+      navigateWithRecent(item.data, item.data.href);
+    }
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -227,69 +531,110 @@ export function HomePageView() {
       inputRef.current?.blur();
       return;
     }
-
     if (!suggestionsOpen) {
       if (e.key === "ArrowDown" || e.key === "Enter") {
         setSuggestionsOpen(true);
       }
       return;
     }
-
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (flatItems.length > 0) {
-        setActiveIndex((prev) => (prev + 1) % flatItems.length);
+      if (flatDropdownItems.length > 0) {
+        setActiveIndex((prev) => (prev + 1) % flatDropdownItems.length);
       }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (flatItems.length > 0) {
+      if (flatDropdownItems.length > 0) {
         setActiveIndex(
-          (prev) => (prev - 1 + flatItems.length) % flatItems.length
+          (prev) =>
+            (prev - 1 + flatDropdownItems.length) % flatDropdownItems.length
         );
       }
     } else if (e.key === "Enter" && clampedActiveIndex >= 0) {
       e.preventDefault();
-      handleOpenItem(flatItems[clampedActiveIndex]);
+      handleSelectDropdownItem(flatDropdownItems[clampedActiveIndex]);
     }
   };
 
-  return (
-    <div className="flex min-h-full w-full flex-col items-center px-5 pt-[120px] pb-16 lg:pt-[200px]">
-      {/* Hero Heading & Status Line */}
-      <div className="flex flex-col items-center text-center">
-        <h1 className="text-[30px] leading-tight tracking-[-0.015em] text-black sm:text-[40px]">
-          <span className="font-normal">Let&rsquo;s get back to work </span>
-          <span className="font-medium">
-            {user?.email ? user.email.split("@")[0] : "Datagent"}
-          </span>
-          <span className="font-normal">!</span>
-        </h1>
-        <p className="mt-[10px] text-[13px] font-normal text-black/60">
-          {liveProducts
-            ? `Connected to live AWS Singapore backend · ${liveProducts.length} SKUs synced (UTC+7)`
-            : "Look back your previous work · Sign in to sync live shelf data (UTC+7)"}
-        </p>
-      </div>
+  const handleMetricChange = (slot: 0 | 1, next: HomeAnalyticsMetric) => {
+    setAnalyticsMetrics((prev) => {
+      const copy: [HomeAnalyticsMetric, HomeAnalyticsMetric] = [
+        prev[0],
+        prev[1],
+      ];
+      copy[slot] = next;
+      return copy;
+    });
+  };
 
-      {/* Centered Search Bar + Suggestions Dropdown */}
+  const displayName = user?.email ? user.email.split("@")[0] : null;
+
+  return (
+    <div className="flex min-h-full w-full flex-col items-center bg-white px-5 pt-10 pb-14 lg:pt-14">
+      {/* Top Status Pill (Cloudflare-style pill) */}
+      {coreLoading ? (
+        <Skeleton className="h-[32px] w-[280px] rounded-full" />
+      ) : (
+        <Link
+          href={statusPill.href}
+          className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12px] font-medium transition-colors shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
+            statusPill.tone === "warning"
+              ? "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7]"
+              : statusPill.tone === "attention"
+                ? "border-[#FED7AA] bg-[#FFF7ED] text-[#9A3412] hover:bg-[#FFEDD5]"
+                : "border-[#E5E7EB] bg-white text-[#374151] hover:border-[#D1D5DB] hover:bg-[#F9FAFB]"
+          }`}
+        >
+          {statusPill.tone === "warning" ? (
+            <AlertTriangle
+              className="h-3.5 w-3.5 shrink-0 text-[#D97706]"
+              strokeWidth={2}
+            />
+          ) : statusPill.tone === "attention" ? (
+            <Flag
+              className="h-3.5 w-3.5 shrink-0 text-[#EE730A]"
+              strokeWidth={2}
+            />
+          ) : statusPill.tone === "live" ? (
+            <Radio
+              className="h-3.5 w-3.5 shrink-0 text-[#16A34A]"
+              strokeWidth={2}
+            />
+          ) : (
+            <Cloud
+              className="h-3.5 w-3.5 shrink-0 text-[#6B7280]"
+              strokeWidth={2}
+            />
+          )}
+          <span className="truncate">{statusPill.text}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+        </Link>
+      )}
+
+      {/* Hero Heading */}
+      <h1 className="mt-5 text-center text-[30px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[34px]">
+        {displayName ? `Ready when you are, ${displayName}.` : "Ready when you are."}
+      </h1>
+
+      {/* Centered Search Bar + Cloudflare-style Dropdown */}
       <div
         ref={searchContainerRef}
-        className="relative mt-[28px] w-full max-w-[720px]"
+        className="relative mt-6 w-full max-w-[780px]"
       >
         <div
           onClick={() => {
             inputRef.current?.focus();
             setSuggestionsOpen(true);
           }}
-          className={`flex h-[60px] w-full items-center gap-[14px] rounded-full bg-[#F7F7F7] pl-[20px] pr-[16px] shadow-[0_4px_16px_rgba(0,0,0,0.05)] transition-colors ${
+          className={`flex h-[46px] w-full items-center gap-2.5 rounded-[10px] border bg-white px-3.5 transition-all ${
             suggestionsOpen
-              ? "border border-black/60"
-              : "border border-black/20 hover:border-black/35"
+              ? "border-[#9CA3AF] shadow-[0_2px_10px_rgba(0,0,0,0.06)] ring-2 ring-[#EE730A]/10"
+              : "border-[#D1D5DB] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[#9CA3AF]"
           }`}
         >
           <Search
-            className="h-[22px] w-[22px] shrink-0 text-black/70"
-            strokeWidth={1.75}
+            className="h-[16px] w-[16px] shrink-0 text-[#6B7280]"
+            strokeWidth={1.9}
           />
           <input
             ref={inputRef}
@@ -305,41 +650,158 @@ export function HomePageView() {
               setActiveIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="Search products, pages, and features..."
-            aria-label="Search products, pages, and features"
+            placeholder="Search products, stores, or pages..."
+            aria-label="Search products, stores, or pages"
             aria-expanded={suggestionsOpen}
-            aria-controls="home-search-suggestions"
+            aria-controls="home-search-popover"
             role="combobox"
             aria-autocomplete="list"
-            className="min-w-0 flex-1 bg-transparent text-[16px] font-light text-black placeholder:text-black/70 outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#111827] placeholder:text-[#9CA3AF] outline-none"
           />
-          <kbd className="shrink-0 rounded-[3px] border border-black/30 bg-[#E5E5E5] px-[6px] py-[2px] font-sans text-[10px] font-normal text-black/70">
-            Ctrl K
-          </kbd>
+          {query && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setQuery("");
+                setActiveIndex(0);
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear search"
+              className="rounded p-0.5 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <div className="hidden shrink-0 items-center gap-1 sm:flex">
+            <kbd className="rounded-[4px] border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[#6B7280]">
+              Ctrl
+            </kbd>
+            <kbd className="rounded-[4px] border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[#6B7280]">
+              K
+            </kbd>
+          </div>
         </div>
 
-        {/* Search Suggestions Popover — matches Figma #201:736 */}
+        {/* Search Popover (Recents + Search tips when empty; Matches when typing) */}
         {suggestionsOpen && (
           <div
-            id="home-search-suggestions"
+            id="home-search-popover"
             role="listbox"
-            className="absolute left-0 right-0 top-[67px] z-30 overflow-hidden rounded-[10px] border border-black/[0.12] bg-white pt-[8px] shadow-[0_10px_28px_rgba(0,0,0,0.12)]"
+            className="absolute left-0 right-0 top-[54px] z-30 overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_12px_32px_rgba(0,0,0,0.12)]"
           >
-            <div className="px-[8px] pb-[4px]">
-              {flatItems.length === 0 ? (
-                <div className="px-3 py-6 text-center text-[13px] text-black/50">
-                  No matching products or pages for &ldquo;{query}&rdquo;
+            <div className="max-h-[380px] overflow-y-auto p-2">
+              {isQueryEmpty ? (
+                <>
+                  {visibleRecentsInDropdown.length > 0 && (
+                    <div>
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                        Recents
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        {visibleRecentsInDropdown.map((item, idx) => {
+                          const isActive = clampedActiveIndex === idx;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isActive}
+                              onMouseEnter={() => setActiveIndex(idx)}
+                              onClick={() =>
+                                handleSelectDropdownItem({
+                                  kind: "recent",
+                                  data: item,
+                                })
+                              }
+                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                {item.kind === "product" ? (
+                                  <Box className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                ) : item.kind === "store" ? (
+                                  <Store className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                ) : (
+                                  <History className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                )}
+                                <span className="truncate font-medium text-[#111827]">
+                                  {item.title}
+                                </span>
+                                <span className="shrink-0 text-[#9CA3AF]">—</span>
+                                <span className="truncate text-[12.5px] text-[#6B7280]">
+                                  {item.section}
+                                </span>
+                              </span>
+                              {isActive && (
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Search Tips (Cloudflare-style prefix hints) */}
+                  <div className={visibleRecentsInDropdown.length > 0 ? "mt-2" : ""}>
+                    <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                      Search tips
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      {HOME_SEARCH_TIPS.map((tip, tIdx) => {
+                        const flatIdx = visibleRecentsInDropdown.length + tIdx;
+                        const isActive = clampedActiveIndex === flatIdx;
+                        return (
+                          <button
+                            key={tip.prefix}
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            onMouseEnter={() => setActiveIndex(flatIdx)}
+                            onClick={() =>
+                              handleSelectDropdownItem({
+                                kind: "tip",
+                                data: tip,
+                              })
+                            }
+                            className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
+                              isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <Tag className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
+                              <span className="font-mono text-[12px] font-semibold text-[#111827]">
+                                {tip.syntax}
+                              </span>
+                              <span className="text-[#9CA3AF]">—</span>
+                              <span className="truncate text-[#6B7280]">
+                                {tip.description}
+                              </span>
+                            </span>
+                            {isActive && (
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              ) : flatDropdownItems.length === 0 ? (
+                <div className="px-3 py-8 text-center text-[13px] text-[#6B7280]">
+                  No matching products, stores, or pages for &ldquo;{query}&rdquo;
                 </div>
               ) : (
                 <>
-                  {/* Products Group */}
-                  {visibleProducts.length > 0 && (
+                  {searchMatches.products.length > 0 && (
                     <div>
-                      <div className="px-[10px] pt-[6px] pb-[4px] text-[12px] font-medium text-black/55">
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
                         Products
                       </div>
-                      <div className="flex flex-col gap-[2px]">
-                        {visibleProducts.map((product, idx) => {
+                      <div className="flex flex-col gap-0.5">
+                        {searchMatches.products.map((product, idx) => {
                           const isActive = clampedActiveIndex === idx;
                           return (
                             <button
@@ -349,38 +811,29 @@ export function HomePageView() {
                               aria-selected={isActive}
                               onMouseEnter={() => setActiveIndex(idx)}
                               onClick={() =>
-                                handleOpenItem({ kind: "product", data: product })
+                                handleSelectDropdownItem({
+                                  kind: "product",
+                                  data: product,
+                                })
                               }
-                              className={`flex w-full items-center gap-[12px] rounded-[8px] px-[10px] py-[8px] pr-[12px] text-left transition-colors cursor-pointer ${
-                                isActive ? "bg-[#F3F4F6]" : "bg-transparent hover:bg-[#F9FAFB]"
+                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
                               }`}
                             >
-                              <span
-                                className={`flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[8px] ${
-                                  product.packType === "bottle"
-                                    ? "bg-[#FDEDF3]"
-                                    : "bg-[#E8F1FD]"
-                                }`}
-                              >
-                                {product.packType === "bottle" ? (
-                                  <PackBottleIcon />
-                                ) : (
-                                  <PackBoxIcon />
-                                )}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-[13px] font-medium leading-[1.3] text-black">
-                                  {product.name}
-                                </p>
-                                <p className="mt-[2px] truncate text-[12px] font-normal leading-[1.3] text-black/60">
-                                  {product.sku} &middot; {product.units} units &middot;{" "}
-                                  {product.storesActive}/{product.storesTotal} stores
-                                </p>
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <Box className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-[13px] font-medium text-[#111827]">
+                                    {product.name}
+                                  </p>
+                                  <p className="truncate text-[11.5px] text-[#6B7280]">
+                                    {product.sku} · {product.units} units
+                                    {product.isFlagged ? " · Flagged" : ""}
+                                  </p>
+                                </div>
                               </div>
                               {isActive && (
-                                <span className="shrink-0 text-[11px] font-medium text-black/45">
-                                  &crarr; Open
-                                </span>
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
                               )}
                             </button>
                           );
@@ -389,45 +842,100 @@ export function HomePageView() {
                     </div>
                   )}
 
-                  {/* Pages Group */}
-                  {visiblePages.length > 0 && (
-                    <div className={visibleProducts.length > 0 ? "mt-[4px]" : ""}>
-                      <div className="px-[10px] pt-[8px] pb-[4px] text-[12px] font-medium text-black/55">
-                        Pages
+                  {searchMatches.stores.length > 0 && (
+                    <div className={searchMatches.products.length > 0 ? "mt-2" : ""}>
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                        Stores
                       </div>
-                      <div className="flex flex-col gap-[2px]">
-                        {visiblePages.map((pageItem, pIdx) => {
-                          const flatIdx = visibleProducts.length + pIdx;
+                      <div className="flex flex-col gap-0.5">
+                        {searchMatches.stores.map((st, sIdx) => {
+                          const flatIdx = searchMatches.products.length + sIdx;
                           const isActive = clampedActiveIndex === flatIdx;
                           return (
                             <button
-                              key={pageItem.id}
+                              key={st.store_id}
                               type="button"
                               role="option"
                               aria-selected={isActive}
                               onMouseEnter={() => setActiveIndex(flatIdx)}
                               onClick={() =>
-                                handleOpenItem({ kind: "page", data: pageItem })
+                                handleSelectDropdownItem({
+                                  kind: "store",
+                                  data: st,
+                                })
                               }
-                              className={`flex w-full items-center gap-[12px] rounded-[8px] px-[10px] py-[8px] pr-[12px] text-left transition-colors cursor-pointer ${
-                                isActive ? "bg-[#F3F4F6]" : "bg-transparent hover:bg-[#F9FAFB]"
+                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
                               }`}
                             >
-                              <span className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[8px] bg-[#F3F4F6] text-[#374151]">
-                                <List className="h-[18px] w-[18px]" strokeWidth={1.75} />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-[13px] font-medium leading-[1.3] text-black">
-                                  {pageItem.title}
-                                </p>
-                                <p className="mt-[2px] truncate text-[12px] font-normal leading-[1.3] text-black/60">
-                                  {pageItem.subtitle}
-                                </p>
-                              </div>
-                              {isActive && (
-                                <span className="shrink-0 text-[11px] font-medium text-black/45">
-                                  &crarr; Open
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <Store className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                <span className="truncate font-medium text-[#111827]">
+                                  {st.store_id}
                                 </span>
+                                <span className="text-[#9CA3AF]">—</span>
+                                <span className="truncate text-[12px] text-[#6B7280]">
+                                  {st.store_name}
+                                  {st.camera_id ? ` · ${st.camera_id}` : ""}
+                                </span>
+                              </span>
+                              {isActive && (
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {searchMatches.pages.length > 0 && (
+                    <div
+                      className={
+                        searchMatches.products.length > 0 ||
+                        searchMatches.stores.length > 0
+                          ? "mt-2"
+                          : ""
+                      }
+                    >
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                        Pages
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        {searchMatches.pages.map((pg, pIdx) => {
+                          const flatIdx =
+                            searchMatches.products.length +
+                            searchMatches.stores.length +
+                            pIdx;
+                          const isActive = clampedActiveIndex === flatIdx;
+                          return (
+                            <button
+                              key={pg.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isActive}
+                              onMouseEnter={() => setActiveIndex(flatIdx)}
+                              onClick={() =>
+                                handleSelectDropdownItem({
+                                  kind: "page",
+                                  data: pg,
+                                })
+                              }
+                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <List className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                <span className="truncate font-medium text-[#111827]">
+                                  {pg.section} / {pg.title}
+                                </span>
+                                <span className="truncate text-[12px] text-[#6B7280]">
+                                  — {pg.subtitle}
+                                </span>
+                              </span>
+                              {isActive && (
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
                               )}
                             </button>
                           );
@@ -439,116 +947,335 @@ export function HomePageView() {
               )}
             </div>
 
-            {/* Suggestions Footer */}
-            <div className="mt-[4px] flex items-center justify-between border-t border-black/[0.08] px-[14px] py-[10px]">
-              <span className="text-[11px] font-normal text-black/50">
-                &uarr;&darr; to move &middot; &crarr; to open &middot; Esc to close
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSuggestionsOpen(false);
-                  router.push("/category");
-                }}
-                className="text-[12px] font-medium text-[#C2560A] hover:underline cursor-pointer"
-              >
-                See all {totalResultCount} results
-              </button>
+            {/* Popover Footer matching Cloudflare Screenshot 2 */}
+            <div className="flex items-center justify-between border-t border-[#F3F4F6] bg-[#FAFAFA] px-3.5 py-2 text-[11px] text-[#6B7280]">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <kbd className="rounded border border-[#E5E7EB] bg-white px-1 py-0.5 font-sans text-[10px]">
+                    ↑
+                  </kbd>
+                  <kbd className="rounded border border-[#E5E7EB] bg-white px-1 py-0.5 font-sans text-[10px]">
+                    ↓
+                  </kbd>
+                  <span>to navigate</span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <kbd className="rounded border border-[#E5E7EB] bg-white px-1 py-0.5 font-sans text-[10px]">
+                    ↵
+                  </kbd>
+                  <span>to select</span>
+                </span>
+              </div>
+              {!isQueryEmpty && searchMatches.total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSuggestionsOpen(false);
+                    router.push("/category");
+                  }}
+                  className="font-medium text-[#C2560A] hover:underline cursor-pointer"
+                >
+                  Browse all in Category ›
+                </button>
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Recents 2-Column Grid — matches Figma #138:2163 */}
+      {/* 3-Column Quick Access Grid (Stores | Needs Attention | Recents) */}
       <section
-        aria-label="Recent items"
-        className="mt-[56px] grid w-full max-w-[720px] grid-cols-1 gap-x-[12px] gap-y-8 md:grid-cols-2"
+        aria-label="Quick access"
+        className="mt-8 grid w-full max-w-[780px] grid-cols-1 gap-x-7 gap-y-7 md:grid-cols-3"
       >
-        {/* Left Recents Column (Recently visited pages) */}
-        <div className="flex flex-col">
-          <div className="flex items-center justify-between pb-[12px]">
-            <h2 className="text-[12px] font-medium text-black/60">Recents</h2>
-            <button
-              type="button"
-              aria-label="Recent pages options"
-              className="rounded-[6px] px-[6px] py-[3px] text-[11px] font-medium leading-none text-[#374151] hover:bg-black/[0.05] transition-colors cursor-pointer"
+        {/* Column 1: Stores > */}
+        <div className="flex min-w-0 flex-col">
+          <div className="flex items-center justify-between pb-2">
+            <Link
+              href="/settings"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#111827] transition-colors"
             >
-              ...
-            </button>
+              <span>Stores</span>
+              <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF]" />
+            </Link>
+            <Link
+              href="/settings"
+              aria-label="Manage stores"
+              className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151]"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </Link>
           </div>
 
-          <div className="max-h-[200px] overflow-y-auto pr-1">
-            {DEFAULT_RECENT_PAGES.map((item) => (
-              <Link
-                key={item.id}
-                href={item.href}
-                className="group flex h-[47px] items-center justify-between border-b border-black/40 px-[2px] transition-colors hover:bg-black/[0.02]"
-              >
-                <span className="flex items-center gap-[13px]">
-                  <History
-                    className="h-[14px] w-[14px] shrink-0 text-black/70"
-                    strokeWidth={1.75}
-                  />
-                  <span className="text-[12px] font-medium text-black/70 group-hover:text-black">
-                    {item.label}
-                  </span>
-                </span>
-                <ChevronRight
-                  className="h-[14px] w-[14px] shrink-0 text-black/60 transition-transform group-hover:translate-x-0.5 group-hover:text-black"
-                  strokeWidth={1.8}
-                />
-              </Link>
-            ))}
+          <div className="divide-y divide-[#F3F4F6]">
+            {coreLoading ? (
+              Array.from({ length: 2 }).map((_, i) => (
+                <div key={i} className="flex h-[42px] items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3.5 w-3.5 rounded-[4px]" />
+                    <Skeleton className="h-3.5 w-[92px]" />
+                  </div>
+                  <Skeleton className="h-3.5 w-3.5 rounded-[4px]" />
+                </div>
+              ))
+            ) : !isApproved ? (
+              <p className="py-3 text-[12px] text-[#9CA3AF]">
+                Sign in to view monitored stores.
+              </p>
+            ) : sortedStores.length === 0 ? (
+              <p className="py-3 text-[12px] text-[#9CA3AF]">
+                No stores synced yet.
+              </p>
+            ) : (
+              sortedStores.slice(0, 5).map((st) => {
+                const pinned = pinnedSet.has(st.store_id);
+                const storeDisplays = displayByStore.get(st.store_id) ?? [];
+                const hasHiddenDisplay = storeDisplays.some((d) => !d.visible);
+                const iconColor = hasHiddenDisplay
+                  ? "text-[#D97706]"
+                  : st.has_recent_capture
+                    ? "text-[#16A34A]"
+                    : "text-[#9CA3AF]";
+                const statusTitle = hasHiddenDisplay
+                  ? "Display not in view"
+                  : st.has_recent_capture
+                    ? "Live captures active"
+                    : "No recent capture";
+
+                return (
+                  <div
+                    key={st.store_id}
+                    className="group flex h-[42px] items-center justify-between gap-2 transition-colors hover:bg-[#F9FAFB] rounded-[6px] px-1 -mx-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigateWithRecent(
+                          {
+                            id: `store:${st.store_id}`,
+                            kind: "store",
+                            section: "Stores",
+                            title: st.store_id,
+                            href: "/dashboard",
+                          },
+                          "/dashboard"
+                        )
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                    >
+                      <span title={statusTitle} className="inline-flex shrink-0">
+                        {hasHiddenDisplay ? (
+                          <AlertTriangle
+                            className={`h-3.5 w-3.5 ${iconColor}`}
+                            strokeWidth={1.9}
+                          />
+                        ) : (
+                          <Store
+                            className={`h-3.5 w-3.5 ${iconColor}`}
+                            strokeWidth={1.8}
+                          />
+                        )}
+                      </span>
+                      <span className="truncate text-[12.5px] font-medium text-[#111827]">
+                        {st.store_id}
+                      </span>
+                      {st.camera_id && (
+                        <span className="hidden truncate text-[11px] text-[#9CA3AF] xl:inline">
+                          {st.camera_id}
+                        </span>
+                      )}
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => togglePinStore(st.store_id)}
+                        aria-label={
+                          pinned
+                            ? `Unpin ${st.store_id}`
+                            : `Pin ${st.store_id}`
+                        }
+                        className={`rounded p-1 transition-colors cursor-pointer ${
+                          pinned
+                            ? "text-[#EE730A]"
+                            : "text-[#D1D5DB] opacity-70 hover:text-[#9CA3AF] group-hover:opacity-100"
+                        }`}
+                      >
+                        <Star
+                          className="h-3.5 w-3.5"
+                          fill={pinned ? "currentColor" : "none"}
+                        />
+                      </button>
+                      <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#374151]" />
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
 
-        {/* Right Recents Column (Matches Figma clean column; fills as products are opened) */}
-        <div className="flex flex-col">
-          <div className="flex items-center justify-between pb-[12px]">
-            <h2 className="text-[12px] font-medium text-black/60">Recents</h2>
-            <button
-              type="button"
-              onClick={() => setRecentProducts([])}
-              title={
-                recentProducts.length > 0
-                  ? "Clear recent products"
-                  : "Recent items options"
-              }
-              aria-label="Recent items options"
-              className="rounded-[6px] px-[6px] py-[3px] text-[11px] font-medium leading-none text-[#374151] hover:bg-black/[0.05] transition-colors cursor-pointer"
+        {/* Column 2: Needs Attention > (Option A) */}
+        <div className="flex min-w-0 flex-col">
+          <div className="flex items-center justify-between pb-2">
+            <Link
+              href="/category"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#111827] transition-colors"
             >
-              ...
-            </button>
+              <span>Needs Attention</span>
+              <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF]" />
+            </Link>
+            <Link
+              href="/category"
+              aria-label="Open review queue"
+              className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151]"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </Link>
           </div>
 
-          <div className="max-h-[200px] overflow-y-auto pr-1">
-            {recentProducts.map((product) => (
+          <div className="divide-y divide-[#F3F4F6]">
+            {coreLoading ? (
+              Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="flex h-[42px] items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3.5 w-3.5 rounded-[4px]" />
+                    <Skeleton className="h-3.5 w-[108px]" />
+                  </div>
+                  <Skeleton className="h-5 w-7 rounded-full" />
+                </div>
+              ))
+            ) : (
+              attentionItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() =>
+                      navigateWithRecent(
+                        {
+                          id: item.id,
+                          kind: "page",
+                          section: "Attention",
+                          title: item.label,
+                          href: item.href,
+                        },
+                        item.href
+                      )
+                    }
+                    className="group flex h-[42px] w-full items-center justify-between gap-2 rounded-[6px] px-1 -mx-1 text-left transition-colors hover:bg-[#F9FAFB] cursor-pointer"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Icon
+                        className="h-3.5 w-3.5 shrink-0 text-[#6B7280]"
+                        strokeWidth={1.8}
+                      />
+                      <span className="truncate text-[12.5px] font-medium text-[#111827]">
+                        {item.label}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          item.count === null
+                            ? "bg-[#F3F4F6] text-[#9CA3AF]"
+                            : item.tone === "danger"
+                              ? "bg-[#FEE2E2] text-[#DC2626]"
+                              : item.tone === "warning"
+                                ? "bg-[#FFF7ED] text-[#C2560A]"
+                                : "bg-[#F3F4F6] text-[#4B5563]"
+                        }`}
+                      >
+                        {item.count === null ? "—" : item.count}
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#374151]" />
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Column 3: Recents */}
+        <div className="flex min-w-0 flex-col">
+          <div className="flex items-center justify-between pb-2">
+            <span className="text-[12px] font-medium text-[#4B5563]">
+              Recents
+            </span>
+            <div ref={recentsMenuRef} className="relative">
               <button
-                key={product.id}
                 type="button"
-                onClick={() => setSelectedProduct(product)}
-                className="group flex h-[47px] w-full items-center justify-between border-b border-black/40 px-[2px] text-left transition-colors hover:bg-black/[0.02] cursor-pointer"
+                onClick={() => setRecentsMenuOpen((prev) => !prev)}
+                aria-label="Recent items options"
+                className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151] cursor-pointer"
               >
-                <span className="flex min-w-0 items-center gap-[13px]">
-                  <History
-                    className="h-[14px] w-[14px] shrink-0 text-black/70"
-                    strokeWidth={1.75}
-                  />
-                  <span className="truncate text-[12px] font-medium text-black/70 group-hover:text-black">
-                    {product.name}
-                  </span>
-                </span>
-                <ChevronRight
-                  className="ml-2 h-[14px] w-[14px] shrink-0 text-black/60 transition-transform group-hover:translate-x-0.5 group-hover:text-black"
-                  strokeWidth={1.8}
-                />
+                <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
-            ))}
+              {recentsMenuOpen && (
+                <div className="absolute right-0 top-7 z-20 w-[140px] rounded-[8px] border border-[#E5E7EB] bg-white p-1 shadow-[0_8px_22px_rgba(0,0,0,0.08)]">
+                  <button
+                    type="button"
+                    onClick={clearRecents}
+                    className="w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
+                  >
+                    Clear recents
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-[#F3F4F6]">
+            {visibleRecentsInDropdown.length === 0 ? (
+              <p className="py-3 text-[12px] text-[#9CA3AF]">
+                Recently opened pages and SKUs appear here.
+              </p>
+            ) : (
+              visibleRecentsInDropdown.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() =>
+                    handleSelectDropdownItem({ kind: "recent", data: item })
+                  }
+                  className="group flex h-[42px] w-full items-center justify-between gap-2 rounded-[6px] px-1 -mx-1 text-left transition-colors hover:bg-[#F9FAFB] cursor-pointer"
+                >
+                  <span className="flex min-w-0 items-center gap-2 text-[12.5px]">
+                    <History
+                      className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]"
+                      strokeWidth={1.8}
+                    />
+                    <span className="truncate">
+                      <span className="text-[#6B7280]">{item.section}</span>
+                      <span className="mx-1 text-[#9CA3AF]">/</span>
+                      <span className="font-medium text-[#111827]">
+                        {item.title}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#374151]" />
+                </button>
+              ))
+            )}
           </div>
         </div>
       </section>
 
-      {/* Quick Product Preview Modal when opening a search result */}
+      {/* Bottom Analytics Section (Total On-Shelf Units + On-Shelf Availability by default) */}
+      <HomeAnalyticsSection
+        isApproved={isApproved}
+        days={analyticsDays}
+        onDaysChange={setAnalyticsDays}
+        metrics={analyticsMetrics}
+        onMetricChange={handleMetricChange}
+        kpi={kpi}
+        trends={trends}
+        loading={analyticsLoading}
+        onRefresh={() => setAnalyticsTick((t) => t + 1)}
+      />
+
+      {/* Quick Product Preview Modal */}
       {selectedProduct && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px]"
@@ -560,25 +1287,15 @@ export function HomePageView() {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] ${
-                    selectedProduct.packType === "bottle"
-                      ? "bg-[#FDEDF3]"
-                      : "bg-[#E8F1FD]"
-                  }`}
-                >
-                  {selectedProduct.packType === "bottle" ? (
-                    <PackBottleIcon />
-                  ) : (
-                    <PackBoxIcon />
-                  )}
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#FFF5EC] text-[#EE730A]">
+                  <Box className="h-5 w-5" strokeWidth={1.8} />
                 </span>
                 <div>
-                  <h3 className="text-[14px] font-semibold text-black">
+                  <h3 className="text-[14px] font-semibold text-[#111827]">
                     {selectedProduct.name}
                   </h3>
-                  <p className="text-[12px] text-black/60">
-                    {selectedProduct.sku} &middot; {selectedProduct.manufacturer}
+                  <p className="text-[12px] text-[#6B7280]">
+                    {selectedProduct.sku} · {selectedProduct.manufacturer}
                   </p>
                 </div>
               </div>
@@ -586,7 +1303,7 @@ export function HomePageView() {
                 type="button"
                 onClick={() => setSelectedProduct(null)}
                 aria-label="Close product preview"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-black/55 hover:bg-black/[0.05] hover:text-black cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -594,21 +1311,21 @@ export function HomePageView() {
 
             <div className="mt-4 grid grid-cols-3 gap-2.5">
               <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                <p className="text-[11px] text-black/55">On-Shelf Units</p>
-                <p className="mt-1 text-[16px] font-semibold text-black">
+                <p className="text-[11px] text-[#6B7280]">On-Shelf Units</p>
+                <p className="mt-1 text-[16px] font-semibold text-[#111827]">
                   {selectedProduct.units}
                 </p>
               </div>
               <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                <p className="text-[11px] text-black/55">Store Presence</p>
-                <p className="mt-1 text-[16px] font-semibold text-black">
-                  {selectedProduct.storesActive}/{selectedProduct.storesTotal}
+                <p className="text-[11px] text-[#6B7280]">Confidence</p>
+                <p className="mt-1 text-[16px] font-semibold text-[#111827]">
+                  {selectedProduct.confidence.toFixed(2)}
                 </p>
               </div>
               <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                <p className="text-[11px] text-black/55">Category</p>
-                <p className="mt-1 truncate text-[13px] font-semibold text-black">
-                  {selectedProduct.category}
+                <p className="text-[11px] text-[#6B7280]">Store Presence</p>
+                <p className="mt-1 text-[16px] font-semibold text-[#111827]">
+                  {selectedProduct.storesActive}/{selectedProduct.storesTotal}
                 </p>
               </div>
             </div>
@@ -617,7 +1334,7 @@ export function HomePageView() {
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
-                className="rounded-[8px] border border-[#EFF0F6] px-3.5 py-1.5 text-[12px] font-medium text-black/70 hover:bg-[#F7F7F7] cursor-pointer"
+                className="rounded-[8px] border border-[#E5E7EB] px-3.5 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
               >
                 Close
               </button>
@@ -625,11 +1342,11 @@ export function HomePageView() {
                 type="button"
                 onClick={() => {
                   setSelectedProduct(null);
-                  router.push("/dashboard");
+                  router.push("/category");
                 }}
                 className="rounded-[8px] bg-[#EE730A] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#D96504] cursor-pointer"
               >
-                View in Reports
+                Open in Category
               </button>
             </div>
           </div>

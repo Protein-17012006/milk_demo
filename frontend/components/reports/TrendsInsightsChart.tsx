@@ -5,6 +5,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { Box, CircleDollarSign, Filter, Repeat } from "lucide-react";
 import type { ApiTrendPoint } from "@/lib/api";
 import { trendRows } from "@/lib/trend-rows";
+import { SkeletonChart } from "@/components/ui/Skeleton";
 
 export type TrendTab = "total_stock" | "oos" | "accuracy" | "restock_volume";
 
@@ -47,9 +48,10 @@ interface TrendsInsightsChartProps {
   trends: Record<TrendTab, ApiTrendPoint[] | null>;
   /** Why the shelf tabs have no numbers (for example, no opening hours yet); null when they can have numbers. */
   blockedText: string | null;
+  loading?: boolean;
 }
 
-export function TrendsInsightsChart({ trends, blockedText }: TrendsInsightsChartProps) {
+export function TrendsInsightsChart({ trends, blockedText, loading = false }: TrendsInsightsChartProps) {
   const [active, setActive] = useState<TrendTab>("total_stock");
   const tab = METRIC_TABS.find((t) => t.key === active) ?? METRIC_TABS[0];
   const points = trends[active];
@@ -93,7 +95,11 @@ export function TrendsInsightsChart({ trends, blockedText }: TrendsInsightsChart
         {tab.explain}
       </p>
 
-      {hasData ? (
+      {loading ? (
+        <div className="mt-[12px] min-h-0 w-full flex-1">
+          <SkeletonChart heightClass="h-full" variant="area" />
+        </div>
+      ) : hasData ? (
         <div className="mt-[12px] min-h-0 w-full flex-1">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>

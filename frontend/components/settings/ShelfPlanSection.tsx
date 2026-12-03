@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { ApiError, createApiClient, type ApiProduct, type ApiShelfPlan, type ApiStore } from "@/lib/api";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 type Client = ReturnType<typeof createApiClient>;
 
@@ -88,88 +89,114 @@ function StorePlan({
         Opening hours and the SKUs this store should have on the shelf. The Dashboard counts on-shelf availability,
         out-of-stock and restocks only inside these hours and only for these SKUs.
       </p>
-      <p data-shelf-plan-source className="mt-2 text-[12px] text-[#374151]">
-        {plan === null
-          ? "Loading…"
-          : plan.source === "suggested"
-            ? "Automatic until a team_admin saves this list: the SKUs seen clearly in the last 7 days."
-            : `Saved by ${plan.updated_by ?? "—"} on ${plan.updated_at?.slice(0, 16).replace("T", " ") ?? "—"}.`}
-        {plan && !plan.open_time && " Opening hours are not set, so shelf numbers are off for this store."}
-      </p>
-
-      <div className="mt-4 flex flex-wrap items-end gap-4">
-        <label className="flex flex-col gap-1 text-[12px] text-[#6B7280]">
-          Opens (UTC+7)
-          <input
-            type="time"
-            aria-label="Opens"
-            value={openTime}
-            disabled={!isAdmin}
-            onChange={(e) => setOpenTime(e.target.value)}
-            className="h-[34px] rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[13px] text-[#111827] disabled:bg-[#F9FAFB]"
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-[12px] text-[#6B7280]">
-          Closes (UTC+7)
-          <input
-            type="time"
-            aria-label="Closes"
-            value={closeTime}
-            disabled={!isAdmin}
-            onChange={(e) => setCloseTime(e.target.value)}
-            className="h-[34px] rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[13px] text-[#111827] disabled:bg-[#F9FAFB]"
-          />
-        </label>
-      </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-        {groups.map(([line, skus]) => (
-          <fieldset key={line} className="rounded-[10px] border border-[#EFF0F6] p-3">
-            <legend className="px-1 text-[12.5px] font-semibold text-[#374151]">{line}</legend>
-            {skus.map((p) => (
-              <label key={p.sku_id} className="flex items-start gap-2 py-1 text-[12.5px] text-[#111827]">
-                <input
-                  type="checkbox"
-                  data-sku={p.sku_id}
-                  checked={selected.has(p.sku_id)}
-                  disabled={!isAdmin}
-                  onChange={() => toggle(p.sku_id)}
-                  className="mt-[3px]"
-                />
-                <span>
-                  {p.sku_name}
-                  {suggested.has(p.sku_id) && (
-                    <span className="ml-2 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10.5px] font-medium text-[#047857]">
-                      Seen in the last 7 days
-                    </span>
-                  )}
-                </span>
-              </label>
+      {plan === null ? (
+        <div className="mt-3 space-y-4" aria-label="Loading shelf plan">
+          <Skeleton className="h-[14px] w-[320px]" />
+          <div className="flex flex-wrap gap-4">
+            <div className="space-y-1.5">
+              <Skeleton className="h-[12px] w-[82px]" />
+              <Skeleton className="h-[34px] w-[124px] rounded-[7px]" />
+            </div>
+            <div className="space-y-1.5">
+              <Skeleton className="h-[12px] w-[82px]" />
+              <Skeleton className="h-[34px] w-[124px] rounded-[7px]" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <div key={i} className="space-y-2.5 rounded-[10px] border border-[#EFF0F6] p-3">
+                <Skeleton className="h-[14px] w-[140px]" />
+                <Skeleton className="h-[13px] w-[85%]" />
+                <Skeleton className="h-[13px] w-[78%]" />
+                <Skeleton className="h-[13px] w-[82%]" />
+              </div>
             ))}
-          </fieldset>
-        ))}
-      </div>
-
-      {isAdmin ? (
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setSelected(new Set(suggested))}
-            className="rounded-[8px] border border-[#E5E7EB] bg-white px-3 py-1.5 text-[13px] font-medium text-[#111827] hover:bg-[#F9FAFB] cursor-pointer"
-          >
-            Use suggestion
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void save()}
-            className="rounded-[8px] bg-[#EE730A] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-50 cursor-pointer"
-          >
-            Save shelf plan
-          </button>
+          </div>
         </div>
       ) : (
-        <p className="mt-4 text-[12px] text-[#6B7280]">Only team_admin can change the shelf plan.</p>
+        <>
+          <p data-shelf-plan-source className="mt-2 text-[12px] text-[#374151]">
+            {plan.source === "suggested"
+              ? "Automatic until a team_admin saves this list: the SKUs seen clearly in the last 7 days."
+              : `Saved by ${plan.updated_by ?? "—"} on ${plan.updated_at?.slice(0, 16).replace("T", " ") ?? "—"}.`}
+            {!plan.open_time && " Opening hours are not set, so shelf numbers are off for this store."}
+          </p>
+
+          <div className="mt-4 flex flex-wrap items-end gap-4">
+            <label className="flex flex-col gap-1 text-[12px] text-[#6B7280]">
+              Opens (UTC+7)
+              <input
+                type="time"
+                aria-label="Opens"
+                value={openTime}
+                disabled={!isAdmin}
+                onChange={(e) => setOpenTime(e.target.value)}
+                className="h-[34px] rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[13px] text-[#111827] disabled:bg-[#F9FAFB]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[12px] text-[#6B7280]">
+              Closes (UTC+7)
+              <input
+                type="time"
+                aria-label="Closes"
+                value={closeTime}
+                disabled={!isAdmin}
+                onChange={(e) => setCloseTime(e.target.value)}
+                className="h-[34px] rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[13px] text-[#111827] disabled:bg-[#F9FAFB]"
+              />
+            </label>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {groups.map(([line, skus]) => (
+              <fieldset key={line} className="rounded-[10px] border border-[#EFF0F6] p-3">
+                <legend className="px-1 text-[12.5px] font-semibold text-[#374151]">{line}</legend>
+                {skus.map((p) => (
+                  <label key={p.sku_id} className="flex items-start gap-2 py-1 text-[12.5px] text-[#111827]">
+                    <input
+                      type="checkbox"
+                      data-sku={p.sku_id}
+                      checked={selected.has(p.sku_id)}
+                      disabled={!isAdmin}
+                      onChange={() => toggle(p.sku_id)}
+                      className="mt-[3px]"
+                    />
+                    <span>
+                      {p.sku_name}
+                      {suggested.has(p.sku_id) && (
+                        <span className="ml-2 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10.5px] font-medium text-[#047857]">
+                          Seen in the last 7 days
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+
+          {isAdmin ? (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSelected(new Set(suggested))}
+                className="rounded-[8px] border border-[#E5E7EB] bg-white px-3 py-1.5 text-[13px] font-medium text-[#111827] hover:bg-[#F9FAFB] cursor-pointer"
+              >
+                Use suggestion
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void save()}
+                className="rounded-[8px] bg-[#EE730A] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-50 cursor-pointer"
+              >
+                Save shelf plan
+              </button>
+            </div>
+          ) : (
+            <p className="mt-4 text-[12px] text-[#6B7280]">Only team_admin can change the shelf plan.</p>
+          )}
+        </>
       )}
     </section>
   );

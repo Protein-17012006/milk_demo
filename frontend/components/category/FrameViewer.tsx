@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, ShieldCheck, X, ZoomIn } from "lucide-react";
 import { focusRegion, type Box } from "@/lib/frame-geometry";
+import { SkeletonFrameCanvas } from "@/components/ui/Skeleton";
 
 interface FrameViewerProps {
   /** Signed S3 link to the face-blurred frame (15 min); never logged. */
@@ -171,7 +172,7 @@ export function FrameViewer({
             ))}
           </svg>
         ) : (
-          <p className="text-[13px] text-white/70">Loading frame…</p>
+          <SkeletonFrameCanvas />
         )}
       </div>
     </div>,

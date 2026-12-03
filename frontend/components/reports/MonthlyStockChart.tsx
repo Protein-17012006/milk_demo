@@ -17,10 +17,12 @@ import {
   type ChartGranularity,
   type StockPoint,
 } from "@/lib/reports-ui";
+import { SkeletonChart } from "@/components/ui/Skeleton";
 
 interface MonthlyStockChartProps {
   /** Days from GET /reports/series; null while signed out or not loaded. */
   series: ApiReportsSeriesPoint[] | null;
+  loading?: boolean;
 }
 
 interface CustomTooltipProps {
@@ -131,7 +133,7 @@ function PillTrackBarShape({
   );
 }
 
-export function MonthlyStockChart({ series }: MonthlyStockChartProps) {
+export function MonthlyStockChart({ series, loading = false }: MonthlyStockChartProps) {
   const [granularity, setGranularity] = useState<ChartGranularity>("Day");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -206,7 +208,11 @@ export function MonthlyStockChart({ series }: MonthlyStockChartProps) {
       </div>
 
       {/* Bar Chart: one bar per day / ISO week / month of counted checks */}
-      {chartData.length === 0 ? (
+      {loading ? (
+        <div className="mt-4 flex-1 min-h-0 w-full">
+          <SkeletonChart heightClass="h-full" variant="bars" />
+        </div>
+      ) : chartData.length === 0 ? (
         <div className="mt-4 flex flex-1 items-center justify-center px-6 text-center text-[12.5px] text-[#9CA3AF]">
           {series === null
             ? "Sign in with an approved account to load the stock history."

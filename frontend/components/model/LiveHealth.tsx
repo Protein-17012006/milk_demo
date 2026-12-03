@@ -23,6 +23,7 @@ import {
   type HealthMetric,
 } from "@/lib/health-ui";
 import { displayCheckText } from "@/lib/model-ui";
+import { Skeleton, SkeletonChart } from "@/components/ui/Skeleton";
 
 const CAMERA_COLORS = ["#EE730A", "#2563EB", "#059669", "#7C3AED"];
 
@@ -92,7 +93,10 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
       </div>
 
       {health === null ? (
-        <p className="mt-4 text-[13px] text-[#6B7280]">Loading the last 7 days…</p>
+        <div className="mt-3" aria-label="Loading live health">
+          <SkeletonChart heightClass="h-[240px]" variant="area" />
+          <Skeleton className="mt-3 h-[14px] w-[72%]" />
+        </div>
       ) : chart.rows.length === 0 ? (
         <p className="mt-4 text-[13px] text-[#6B7280]">
           No captures in the last 7 days, so there is nothing to draw. The chart fills in as soon as the counter saves

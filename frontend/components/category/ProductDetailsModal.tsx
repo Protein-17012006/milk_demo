@@ -10,6 +10,7 @@ import {
   type SkuProduct,
 } from "@/lib/products-ui";
 import { FrameViewer } from "./FrameViewer";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface ProductDetailsModalProps {
   product: SkuProduct | null;
@@ -381,9 +382,12 @@ export function ProductDetailsModal({
                 Capture &amp; S3 Traceability
               </h3>
               <div className="flex items-center gap-2">
-                {!frameAvailable && (
-                  <span className="text-[11.5px] text-[#6B7280]">{frameReason}</span>
-                )}
+                {!frameAvailable &&
+                  (product.detailFetchedAt === null ? (
+                    <Skeleton className="h-[14px] w-[124px]" />
+                  ) : (
+                    <span className="text-[11.5px] text-[#6B7280]">{frameReason}</span>
+                  ))}
                 <button
                   type="button"
                   disabled={!frameAvailable}

@@ -15,6 +15,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiStore } from "@/lib/api";
 import { ShelfPlanSection } from "./ShelfPlanSection";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 const DATE_FORMATS = [
   "DD MMM YYYY, HH:mm",
@@ -38,7 +39,7 @@ const DEFAULT_PREFS: UserPreferences = {
 const FALLBACK_STORES: ApiStore[] = [];
 
 export function SettingsView() {
-  const { user, isApproved, hasGroup, getIdToken } = useAuth();
+  const { user, isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();
 
   const [savedPrefs, setSavedPrefs] = useState<UserPreferences>(DEFAULT_PREFS);
   const [draftPrefs, setDraftPrefs] = useState<UserPreferences>(DEFAULT_PREFS);
@@ -176,13 +177,6 @@ export function SettingsView() {
           </button>
         </header>
 
-        {loading && (
-          <div className="mt-5 flex items-center gap-2 text-[13px] text-[#6B7280]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#EE730A]" />
-            <span>Loading settings from AWS...</span>
-          </div>
-        )}
-
         <div className="mt-5 space-y-5">
           {/* Section 1: Account & Cognito Groups (Read-only) */}
           <section className="rounded-[14px] border border-[#EFF0F6] bg-white p-6">
@@ -259,57 +253,72 @@ export function SettingsView() {
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="pref-date-format"
-                  className="block text-[12px] font-medium text-[#374151]"
-                >
-                  Date Format
-                </label>
-                <select
-                  id="pref-date-format"
-                  value={draftPrefs.date_format}
-                  onChange={(e) =>
-                    setDraftPrefs((prev) => ({
-                      ...prev,
-                      date_format: e.target.value,
-                    }))
-                  }
-                  className="mt-1.5 h-[38px] w-full rounded-[8px] border border-[#D1D5DB] bg-white px-3 text-[13px] text-[#111827] outline-none focus:border-[#EE730A]"
-                >
-                  {DATE_FORMATS.map((fmt) => (
-                    <option key={fmt} value={fmt}>
-                      {fmt}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {authLoading || loading ? (
+                <>
+                  <div className="space-y-2">
+                    <Skeleton className="h-[13px] w-[96px]" />
+                    <Skeleton className="h-[38px] w-full rounded-[8px]" />
+                  </div>
+                  <div className="space-y-2">
+                    <Skeleton className="h-[13px] w-[124px]" />
+                    <Skeleton className="h-[38px] w-full rounded-[8px]" />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label
+                      htmlFor="pref-date-format"
+                      className="block text-[12px] font-medium text-[#374151]"
+                    >
+                      Date Format
+                    </label>
+                    <select
+                      id="pref-date-format"
+                      value={draftPrefs.date_format}
+                      onChange={(e) =>
+                        setDraftPrefs((prev) => ({
+                          ...prev,
+                          date_format: e.target.value,
+                        }))
+                      }
+                      className="mt-1.5 h-[38px] w-full rounded-[8px] border border-[#D1D5DB] bg-white px-3 text-[13px] text-[#111827] outline-none focus:border-[#EE730A]"
+                    >
+                      {DATE_FORMATS.map((fmt) => (
+                        <option key={fmt} value={fmt}>
+                          {fmt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div>
-                <label
-                  htmlFor="pref-landing"
-                  className="block text-[12px] font-medium text-[#374151]"
-                >
-                  Default Landing Page
-                </label>
-                <select
-                  id="pref-landing"
-                  value={draftPrefs.default_landing}
-                  onChange={(e) =>
-                    setDraftPrefs((prev) => ({
-                      ...prev,
-                      default_landing: e.target.value,
-                    }))
-                  }
-                  className="mt-1.5 h-[38px] w-full rounded-[8px] border border-[#D1D5DB] bg-white px-3 text-[13px] text-[#111827] outline-none focus:border-[#EE730A]"
-                >
-                  {LANDING_PAGES.map((page) => (
-                    <option key={page} value={page}>
-                      {page}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div>
+                    <label
+                      htmlFor="pref-landing"
+                      className="block text-[12px] font-medium text-[#374151]"
+                    >
+                      Default Landing Page
+                    </label>
+                    <select
+                      id="pref-landing"
+                      value={draftPrefs.default_landing}
+                      onChange={(e) =>
+                        setDraftPrefs((prev) => ({
+                          ...prev,
+                          default_landing: e.target.value,
+                        }))
+                      }
+                      className="mt-1.5 h-[38px] w-full rounded-[8px] border border-[#D1D5DB] bg-white px-3 text-[13px] text-[#111827] outline-none focus:border-[#EE730A]"
+                    >
+                      {LANDING_PAGES.map((page) => (
+                        <option key={page} value={page}>
+                          {page}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
             </div>
           </section>
 
@@ -389,12 +398,22 @@ export function SettingsView() {
             </div>
 
             <div className="mt-4 divide-y divide-[#EFF0F6]">
-              {stores.length === 0 && (
+              {authLoading || loading ? (
+                Array.from({ length: 2 }).map((_, i) => (
+                  <div key={i} className="flex items-center justify-between gap-3 py-3">
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-[14px] w-[190px]" />
+                      <Skeleton className="h-[12px] w-[260px]" />
+                    </div>
+                    <Skeleton className="h-[22px] w-[62px] rounded-full" />
+                  </div>
+                ))
+              ) : stores.length === 0 ? (
                 <p className="py-3 text-[12.5px] text-[#6B7280]">
                   Sign in with an approved account to load the store list.
                 </p>
-              )}
-              {stores.map((st) => (
+              ) : (
+                stores.map((st) => (
                 <div
                   key={st.store_id}
                   className="flex flex-wrap items-center justify-between gap-3 py-3"
@@ -427,7 +446,8 @@ export function SettingsView() {
                     {st.has_recent_capture ? "Active" : st.status || "Standby"}
                   </span>
                 </div>
-              ))}
+                ))
+              )}
             </div>
           </section>
 

@@ -39,6 +39,7 @@ import { labelQueueOrder, relabelQueue } from "@/lib/audit-labeling";
 import { BADGE_COLORS, badgeLabel, reliabilityText } from "@/lib/reliability-ui";
 import { AuditLabeler } from "./AuditLabeler";
 import { LiveHealth } from "./LiveHealth";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 const RANGES: { days: number; label: string }[] = [
   { days: 7, label: "Last 7 days" },
@@ -55,7 +56,7 @@ const CARD = "rounded-[18px] border border-[#EFF0F6] bg-white";
  * and 2026-11-24-reliability-design.md (1.2c).
  */
 export function ModelQualityView() {
-  const { isApproved, hasGroup, getIdToken } = useAuth();
+  const { isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();
   const allowed = isApproved && hasGroup("team_admin", "field_team");
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const [days, setDays] = useState(7);
@@ -69,6 +70,8 @@ export function ModelQualityView() {
   const [healthMetric, setHealthMetric] = useState<HealthMetric>("conf_median");
   const [reloadKey, setReloadKey] = useState(0); // bumped after a save or a skip
   const [findingOldFrames, setFindingOldFrames] = useState(false);
+  const [loadedModelKey, setLoadedModelKey] = useState<string>("");
+  const modelKey = `${days}|${version}|${reloadKey}`;
 
   useEffect(() => {
     if (!allowed) return;
@@ -80,14 +83,20 @@ export function ModelQualityView() {
         setHealth(h.items);
         setPending(p.items);
         setError(null);
+        setLoadedModelKey(modelKey);
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+          setLoadedModelKey(modelKey);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [allowed, api, days, version, reloadKey]);
+  }, [allowed, api, days, version, reloadKey, modelKey]);
+
+  const modelLoading = allowed && loadedModelKey !== modelKey;
 
   useEffect(() => {
     if (!allowed) return;
@@ -110,6 +119,26 @@ export function ModelQualityView() {
     ({ UNRECOGNIZED: "Unrecognized", MISSED: "Missed by model", NOT_PRODUCT: "Not our SKU", OTHER_GOODS: "Other goods" } as Record<string, string>)[label] ??
     names[label] ??
     label;
+
+  if (authLoading) {
+    return (
+      <div className="mx-auto w-full px-4 pt-6 pb-8 sm:px-6 lg:px-7">
+        <div className="border-b border-black/10 pb-[18px]">
+          <Skeleton className="h-[26px] w-[120px]" />
+          <Skeleton className="mt-2 h-[14px] w-[260px]" />
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {Array.from({ length: 12 }).map((_, i) => (
+            <div key={i} className={`${CARD} px-4 py-3.5`}>
+              <Skeleton className="h-[13px] w-[72%]" />
+              <Skeleton className="mt-3 h-[24px] w-[46%]" />
+              <Skeleton className="mt-2 h-[11px] w-[64%]" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!isApproved || !allowed) {
     return (
@@ -220,31 +249,40 @@ export function ModelQualityView() {
           </p>
         )}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {KPI_ORDER.map(({ name, label, hint }) => {
-            const kpi = summary?.kpis[name];
-            const shown = kpi ? kpiDisplay(name, kpi) : { text: "—", targetText: "", tone: "none" as Tone };
-            const ci = kpi ? kpiCiText(name, kpi.ci) : "";
-            return (
-              <div key={name} data-kpi={name} title={hint} className={`${CARD} px-4 py-3.5`}>
-                <p className="text-[12.5px] font-medium leading-snug text-black/70">{label}</p>
-                <p data-kpi-value className="mt-2 text-[22px] font-bold leading-none" style={{ color: TONE[shown.tone] }}>
-                  {shown.text}
-                </p>
-                {ci && (
-                  <p data-kpi-ci className="mt-1 text-[11.5px] text-[#6B7280]">
-                    {ci}
-                  </p>
-                )}
-                <p className="mt-1.5 text-[11.5px] text-[#6B7280]">
-                  Target {shown.targetText}
-                  {kpi && kpi.n > 0 ? ` · n = ${kpi.n}` : ""}
-                </p>
-                {name === "minor_error_rate" && kpi && (
-                  <p className="text-[11.5px] text-[#6B7280]">Exact + minor {pct(kpi.exact_or_minor)}</p>
-                )}
-              </div>
-            );
-          })}
+          {modelLoading
+            ? KPI_ORDER.map(({ name }) => (
+                <div key={name} className={`${CARD} px-4 py-3.5`}>
+                  <Skeleton className="h-[13px] w-[72%]" />
+                  <Skeleton className="mt-3 h-[24px] w-[46%]" />
+                  <Skeleton className="mt-2 h-[11px] w-[58%]" />
+                  <Skeleton className="mt-1.5 h-[11px] w-[70%]" />
+                </div>
+              ))
+            : KPI_ORDER.map(({ name, label, hint }) => {
+                const kpi = summary?.kpis[name];
+                const shown = kpi ? kpiDisplay(name, kpi) : { text: "—", targetText: "", tone: "none" as Tone };
+                const ci = kpi ? kpiCiText(name, kpi.ci) : "";
+                return (
+                  <div key={name} data-kpi={name} title={hint} className={`${CARD} px-4 py-3.5`}>
+                    <p className="text-[12.5px] font-medium leading-snug text-black/70">{label}</p>
+                    <p data-kpi-value className="mt-2 text-[22px] font-bold leading-none" style={{ color: TONE[shown.tone] }}>
+                      {shown.text}
+                    </p>
+                    {ci && (
+                      <p data-kpi-ci className="mt-1 text-[11.5px] text-[#6B7280]">
+                        {ci}
+                      </p>
+                    )}
+                    <p className="mt-1.5 text-[11.5px] text-[#6B7280]">
+                      Target {shown.targetText}
+                      {kpi && kpi.n > 0 ? ` · n = ${kpi.n}` : ""}
+                    </p>
+                    {name === "minor_error_rate" && kpi && (
+                      <p className="text-[11.5px] text-[#6B7280]">Exact + minor {pct(kpi.exact_or_minor)}</p>
+                    )}
+                  </div>
+                );
+              })}
         </div>
       </section>
 

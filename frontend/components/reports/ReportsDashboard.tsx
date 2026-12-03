@@ -36,7 +36,7 @@ const NO_TRENDS: Trends = { total_stock: null, oos: null, accuracy: null, restoc
 
 /** The Dashboard: every card and chart follows the Timeframe, Store and Category filters (spec 2026-11-24). */
 export function ReportsDashboard() {
-  const { isApproved, getIdToken, user } = useAuth();
+  const { isLoading: authLoading, isApproved, getIdToken, user } = useAuth();
   const [timeframe, setTimeframe] = useState<TimeframeOption>(DEFAULT_TIMEFRAME);
   const [store, setStore] = useState<string>(ALL_STORES_LABEL);
   const [category, setCategory] = useState<CategoryOption>("All Categories");
@@ -44,12 +44,14 @@ export function ReportsDashboard() {
   const [liveStores, setLiveStores] = useState<ApiStore[] | null>(null);
   const [liveSeries, setLiveSeries] = useState<ApiReportsSeriesPoint[] | null>(null);
   const [liveTrends, setLiveTrends] = useState<Trends>(NO_TRENDS);
+  const [loadedQueryKey, setLoadedQueryKey] = useState<string>("");
 
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const days = daysOf(timeframe);
   const storeId = storeParam(store);
   const categoryValue = categoryParam(category);
   const query = useMemo(() => ({ days, storeId, category: categoryValue }), [days, storeId, categoryValue]);
+  const queryKey = `${days}|${storeId ?? ""}|${categoryValue ?? ""}`;
 
   useEffect(() => {
     if (!isApproved) return;
@@ -86,11 +88,14 @@ export function ReportsDashboard() {
           })
         ) as Trends
       );
+      setLoadedQueryKey(queryKey);
     });
     return () => {
       cancelled = true;
     };
-  }, [isApproved, api, query]);
+  }, [isApproved, api, query, queryKey]);
+
+  const dashboardLoading = authLoading || (isApproved && loadedQueryKey !== queryKey);
 
   // Signed out, nothing from the API is shown.
   const kpi = isApproved ? liveKpi : null;
@@ -206,10 +211,11 @@ export function ReportsDashboard() {
             sparklines={{ osa: trends.osa, restock: trends.restock_volume }}
             days={days}
             storeName={storeName}
+            loading={dashboardLoading}
           />
         </div>
         <div className="xl:col-span-6">
-          <MonthlyStockChart series={series} />
+          <MonthlyStockChart series={series} loading={dashboardLoading} />
         </div>
       </section>
 
@@ -223,12 +229,14 @@ export function ReportsDashboard() {
               restock_volume: trends.restock_volume,
             }}
             blockedText={shelfBlocked}
+            loading={dashboardLoading}
           />
         </div>
         <div className="xl:col-span-4">
           <RecentActivitiesCard
             load={isApproved ? loadEvents : null}
-            reloadKey={`${days}|${storeId ?? ""}|${categoryValue ?? ""}`}
+            reloadKey={queryKey}
+            authLoading={authLoading}
             blockedText={shelfBlocked}
             accuracyLine={alertAccuracyText(kpi?.alert_accuracy, canVerify)}
             accuracyByType={alertAccuracyByTypeText(kpi?.alert_accuracy?.by_type)}

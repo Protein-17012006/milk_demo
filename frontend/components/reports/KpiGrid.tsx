@@ -5,6 +5,7 @@ import { Area, AreaChart, ResponsiveContainer } from "recharts";
 import type { ApiKpiResponse, ApiTrendPoint } from "@/lib/api";
 import type { KpiMetrics } from "@/lib/reports-ui";
 import { blockedText, coverageText, ptsChange, restockDefinition } from "@/lib/shelf-ui";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 // Shown wherever the API has no value; the cards never show a number the backend did not return.
 const NO_VALUE = "—";
@@ -17,6 +18,7 @@ interface KpiGridProps {
   sparklines: { osa: ApiTrendPoint[] | null; restock: ApiTrendPoint[] | null };
   days: number;
   storeName?: string;
+  loading?: boolean;
 }
 
 function OrangeSparkline({ points, gradientId, scale = 1 }: { points: ApiTrendPoint[] | null; gradientId: string; scale?: number }) {
@@ -61,7 +63,22 @@ function Defn({ children }: { children: React.ReactNode }) {
   return <p className="mt-[4px] text-[11px] leading-[1.35] text-[#9CA3AF]">{children}</p>;
 }
 
-export function KpiGrid({ metrics, kpi, sparklines, days, storeName }: KpiGridProps) {
+export function KpiGrid({ metrics, kpi, sparklines, days, storeName, loading = false }: KpiGridProps) {
+  if (loading) {
+    return (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Loading key metrics">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className={CARD}>
+            <Skeleton className="h-[14px] w-[72%]" />
+            <Skeleton className="mt-4 h-[26px] w-[52%]" />
+            <Skeleton className="mt-3 h-[12px] w-[85%]" />
+            <Skeleton className="mt-2 h-[10px] w-[65%]" />
+            {i === 3 || i === 5 ? <Skeleton className="mt-auto h-[30px] w-full rounded-[8px]" /> : null}
+          </div>
+        ))}
+      </div>
+    );
+  }
   const period = days === 1 ? "yesterday" : `the previous ${days} days`;
   const osa = kpi?.osa;
   const top = kpi?.top_50_sku_accuracy;
