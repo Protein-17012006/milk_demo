@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from milk.cvoutput import Detection
+from .cvoutput import Detection
 
 
 def _grey_world(img: np.ndarray) -> np.ndarray:

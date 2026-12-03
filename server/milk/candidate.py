@@ -3,7 +3,8 @@
 The live release always comes first. During a sampling window the worker only hands the candidate a copy of each
 frame it has just stored; once the window is over and the stream is closed, the candidate reads those copies and its
 boxes go to the hub as a message of their own. Nothing of the candidate reaches the live record, and whatever goes
-wrong with it (it cannot load, it raises, it is too slow) stops the candidate, never the worker.
+wrong with it (it cannot load, it raises, it is too slow) stops the candidate, never the worker. Looks that cannot be
+computed stop nothing: its boxes go without them, as on the live path.
 
 What happened is written to candidate-status.json beside live.json; the job runner on this machine copies it to the
 website's backend and takes a stopped candidate out of the pointer.
@@ -110,7 +111,14 @@ class CandidateRunner:
                 detections = self._pipeline.detect(crop)
                 processing_ms = round((time.perf_counter() - started) * 1000)  # the model's time, not the looks'
                 if self._box_looks:  # on the crop it holds, the boxes still relative to it
-                    detections = with_looks(crop, detections)
+                    try:
+                        detections = with_looks(crop, detections)
+                    except Exception:  # noqa: BLE001 - as the live path: the reading goes on without the looks
+                        log.exception(
+                            "candidate %s: could not compute the looks on %s; read without them",
+                            self.version,
+                            capture_id,
+                        )
             except Exception as exc:  # noqa: BLE001 - a candidate's failure must never reach the live counting
                 log.exception("candidate %s failed on %s", self.version, capture_id)
                 self._held.clear()

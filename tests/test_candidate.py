@@ -298,17 +298,39 @@ def test_a_candidate_not_run_because_the_stream_is_read_all_the_time_says_so(tmp
     assert (status["candidate"], status["stopped"]) == ("v2", "not run: the worker reads the stream continuously")
 
 
-def test_a_look_that_cannot_be_computed_stops_the_candidate_and_never_escapes(status_path, crop, monkeypatch):
+def test_a_look_that_cannot_be_computed_leaves_the_reading_without_looks(status_path, crop, monkeypatch, caplog):
     def broken(image, detections):
         raise ValueError("no cv2")
 
     monkeypatch.setattr(candidate, "with_looks", broken)
+    plain = CandidateRunner(FakePipeline(), "v1", status_path)
+    plain.hold("CAP-1", TS, "CAM-S01-A", crop, (0, 0))
+    without = plain.flush(deadline=1e12)
     runner = CandidateRunner(FakePipeline(), "v2", status_path, box_looks=True)
     runner.hold("CAP-1", TS, "CAM-S01-A", crop, (0, 0))
-    assert runner.flush(deadline=1e12) == []
-    assert runner.stopped == "error: ValueError"
+    runner.hold("CAP-2", TS, "CAM-S01-A", crop, (0, 0))
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=candidate.__name__):
+        out = runner.flush(deadline=1e12)
+    # the candidate goes on, as the live path does: the same boxes, without looks, one line for each frame
+    assert [p["capture_id"] for p in out] == ["CAP-1", "CAP-2"]
+    assert [p["detections"] for p in out] == [without[0]["detections"]] * 2
+    assert runner.stopped is None and runner.status()["errors"] == 0
+    assert [r.getMessage() for r in caplog.records] == [
+        "candidate v2: could not compute the looks on CAP-1; read without them",
+        "candidate v2: could not compute the looks on CAP-2; read without them",
+    ]
     status = json.loads(status_path.read_text(encoding="utf-8"))
-    assert (status["errors"], status["stopped"]) == (1, "error: ValueError")
+    assert (status["errors"], status["stopped"], status["windows"]) == (0, None, 1)
+
+
+def test_a_failure_other_than_the_looks_still_stops_only_the_candidate(status_path, crop):
+    runner = CandidateRunner(RaisingPipeline(RuntimeError("cuda")), "v2", status_path, box_looks=True)
+    runner.hold("CAP-1", TS, "CAM-S01-A", crop, (0, 0))
+    assert runner.flush(deadline=1e12) == []
+    assert runner.stopped == "error: RuntimeError"
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert (status["errors"], status["stopped"]) == (1, "error: RuntimeError")
 
 
 def test_the_candidates_time_is_the_models_not_the_looks(status_path, crop, monkeypatch):
