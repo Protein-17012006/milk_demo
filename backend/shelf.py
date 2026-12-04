@@ -34,8 +34,10 @@ PRODUCTS_MIN_BOXES = 3  # this many sure named boxes anywhere in the frame show 
 PRODUCTS_MIN_CONF = 0.8  # a box this sure counts toward PRODUCTS_MIN_BOXES
 # A zone score from the worker's MILK_DISPLAY_MIN (0.60) up to this one sees the display only with a sure named box
 # in the frame: on 03/12 16:55 the snack table, uncovered while the Slide stand was away, scored 0.609-0.619 with no
-# box at all. Over 26/11-03/12 every capture of the real stand in that band held at least one sure box.
-DISPLAY_SURE_SCORE = 0.70
+# box at all, and on 04/12 06:20 the bare steel table before the stand came out scored 0.699-0.704. Over
+# 27/11-04/12 (9,675 captures) only one capture of the real stand below 0.80 held no sure box, and its check had
+# others that did.
+DISPLAY_SURE_SCORE = 0.80
 ARRANGEMENT_JUMP_PX = 500  # the cans' position moving further than this (pixels of the 2560x1440 frame) is a move
 GAP_MINUTES = 30  # two measured checks further apart than this have a gap between them: the shelf was not seen
 

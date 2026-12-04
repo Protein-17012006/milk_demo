@@ -469,8 +469,14 @@ def test_a_marginal_zone_score_with_one_sure_named_box_sees_the_shelf():
     assert sees_shelf(_scored(0.643, [{"sku_id": "cheese145", "conf": 0.9, "box": [0, 0, 10, 10]}]))
 
 
-def test_a_zone_score_of_at_least_0_70_sees_the_shelf_without_boxes():
-    assert sees_shelf(_scored(0.70, []))
+def test_an_empty_table_scoring_just_over_0_70_does_not_see_the_shelf():
+    # 04/12 06:20: the Slide stand was not out yet; the bare steel table scored 0.699-0.704 with no box
+    assert not sees_shelf(_scored(0.704, []))
+    assert not sees_shelf(_scored(Decimal("0.7999"), []))
+
+
+def test_a_zone_score_of_at_least_0_80_sees_the_shelf_without_boxes():
+    assert sees_shelf(_scored(0.80, []))
     assert sees_shelf(_scored(Decimal("0.91"), []))
 
 
