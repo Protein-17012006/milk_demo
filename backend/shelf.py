@@ -32,6 +32,12 @@ CHECK_TTL_DAYS = 15
 ROLLUP_TTL_DAYS = 90
 PRODUCTS_MIN_BOXES = 3  # this many sure named boxes anywhere in the frame show the shelf is in view
 PRODUCTS_MIN_CONF = 0.8  # a box this sure counts toward PRODUCTS_MIN_BOXES
+# A zone score from the worker's MILK_DISPLAY_MIN (0.60) up to this one sees the display only with a sure named box
+# in the frame: on 03/12 16:55 the snack table, uncovered while the Slide stand was away, scored 0.609-0.619 with no
+# box at all, and on 04/12 06:20 the bare steel table before the stand came out scored 0.699-0.704. Over
+# 27/11-04/12 (9,675 captures) only one capture of the real stand below 0.80 held no sure box, and its check had
+# others that did.
+DISPLAY_SURE_SCORE = 0.80
 ARRANGEMENT_JUMP_PX = 500  # the cans' position moving further than this (pixels of the 2560x1440 frame) is a move
 GAP_MINUTES = 30  # two measured checks further apart than this have a gap between them: the shelf was not seen
 
@@ -94,8 +100,11 @@ def _rows(item: dict) -> list[dict]:
 
 def sees_display(capture: dict) -> bool:
     """Whether the worker saw the display in this capture; captures from before the display check carry no
-    display_visible and saw it."""
-    return capture.get("display_visible", True) is not False
+    display_visible and saw it. A score below DISPLAY_SURE_SCORE needs a sure named box as well."""
+    if capture.get("display_visible", True) is False:
+        return False
+    score = capture.get("display_score")
+    return score is None or float(score) >= DISPLAY_SURE_SCORE or bool(sure_boxes(capture))
 
 
 def sure_boxes(capture: dict) -> list[dict]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -447,6 +448,36 @@ def test_a_capture_away_from_the_zone_sees_the_shelf_by_three_sure_boxes():
 def test_a_capture_the_zone_check_passes_sees_the_shelf_without_boxes():
     assert sees_shelf(cap("CAM-S01-A", TS, {}, boxes=[], visible=True))
     assert sees_shelf(cap("CAM-S01-A", TS, {}))  # older than the display check
+
+
+def _scored(score, boxes: list[dict]) -> dict:
+    """A capture whose zone check passed with this display_score."""
+    return {**cap("CAM-S01-A", TS, {}, boxes=boxes, visible=True), "display_score": score}
+
+
+def test_a_marginal_zone_score_without_a_sure_box_does_not_see_the_shelf():
+    # 03/12 16:55: the shop uncovered the snack table while the Slide stand was away; its zone scored 0.609-0.619
+    assert not sees_shelf(_scored(0.61, []))
+    assert not sees_shelf(_scored(Decimal("0.6999"), []))  # DynamoDB gives the score back as a Decimal
+    one = {"sku_id": "cheese145", "conf": 0.9, "box": [0, 0, 10, 10]}
+    assert not sees_shelf(_scored(0.65, [{**one, "conf": 0.79}]))  # a box that is not sure does not count
+    assert not sees_shelf(_scored(0.65, [{**one, "sku_id": None}]))  # nor a box without a name
+
+
+def test_a_marginal_zone_score_with_one_sure_named_box_sees_the_shelf():
+    # 03/12 15:45: the stand half covered in the rain scored 0.643 with two sure cans
+    assert sees_shelf(_scored(0.643, [{"sku_id": "cheese145", "conf": 0.9, "box": [0, 0, 10, 10]}]))
+
+
+def test_an_empty_table_scoring_just_over_0_70_does_not_see_the_shelf():
+    # 04/12 06:20: the Slide stand was not out yet; the bare steel table scored 0.699-0.704 with no box
+    assert not sees_shelf(_scored(0.704, []))
+    assert not sees_shelf(_scored(Decimal("0.7999"), []))
+
+
+def test_a_zone_score_of_at_least_0_80_sees_the_shelf_without_boxes():
+    assert sees_shelf(_scored(0.80, []))
+    assert sees_shelf(_scored(Decimal("0.91"), []))
 
 
 def test_capture_position_is_the_median_centre_of_its_sure_boxes():
