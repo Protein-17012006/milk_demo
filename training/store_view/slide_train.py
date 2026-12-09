@@ -1,7 +1,7 @@
 """Fine-tune the live Slide can detector overnight, from the live weights, on the dataset slide_dataset built.
 
     python -m training.store_view.slide_train --data D/data.yaml --base live.pt --out OUT
-        [--hours 4] [--min-hours 4] [--deadline 05:30] [--vram-gb 16] [--min-free-gb 18] [--batch 8]
+        [--hours 4] [--min-hours 4] [--deadline 05:30] [--vram-gb 16] [--min-free-gb 18] [--batch 8] [--seed 0]
     python -m training.store_view.slide_train names --base live.pt --out names.json
     python -m training.store_view.slide_train val --weights W --data D --out val.json   (mAP50 per class)
 
@@ -226,6 +226,7 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
     p.add_argument("--vram-gb", type=float, default=16)
     p.add_argument("--min-free-gb", type=float, default=18)
     p.add_argument("--batch", type=int, default=8)
+    p.add_argument("--seed", type=int, default=0, help="training seed; train.json records it")
     p.add_argument(
         "--allow-appended-classes", action="store_true", help="data.yaml may add classes after the base weights' own"
     )
@@ -239,7 +240,15 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
 
     a.out.mkdir(parents=True, exist_ok=True)
     hours = hours_left(now or datetime.now(), time.fromisoformat(a.deadline), a.hours)
-    info = {"hours": hours, "epochs": None, "batch": a.batch, "names": names, "base": str(a.base), "free_gb": None}
+    info = {
+        "hours": hours,
+        "epochs": None,
+        "batch": a.batch,
+        "seed": a.seed,
+        "names": names,
+        "base": str(a.base),
+        "free_gb": None,
+    }
 
     def fail(reason: str, code: int) -> None:
         info["reason"] = reason
@@ -265,7 +274,7 @@ def main(argv: list[str] | None = None, now: datetime | None = None, smi=_nvidia
 
     (a.out / "train.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     try:
-        result, stopped = train_run(a.data, a.base, a.out, hours, a.vram_gb, a.batch)
+        result, stopped = train_run(a.data, a.base, a.out, hours, a.vram_gb, a.batch, a.seed)
     except GpuUnreadable as err:
         fail(f"cannot read GPU memory: {err}", 1)
     info["epochs"] = _epochs(a.out)

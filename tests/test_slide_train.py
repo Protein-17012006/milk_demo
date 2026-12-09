@@ -370,3 +370,21 @@ def test_val_maps_scores_by_class_index_not_by_position(tmp_path, monkeypatch):
         "hot160": None,
         "bbq150": 0.5,
     }
+
+
+def test_the_seed_defaults_to_0_and_reaches_the_trainer_and_train_json(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    assert run(tmp_path) == 0
+    assert calls["train"][0]["seed"] == 0
+    assert json.loads((tmp_path / "out" / "train.json").read_text())["seed"] == 0
+    assert run(tmp_path, "--seed", "3") == 0
+    assert calls["train"][1]["seed"] == 3
+    assert json.loads((tmp_path / "out" / "train.json").read_text())["seed"] == 3
+
+
+def test_a_paused_run_still_records_its_seed(tmp_path, monkeypatch):
+    calls = fake_modules(monkeypatch)
+    with pytest.raises(SystemExit) as e:
+        run(tmp_path, "--seed", "5", smi="32607, 20607\n")  # 12 GB free, 18 needed
+    assert e.value.code == 3 and calls["train"] == []
+    assert json.loads((tmp_path / "out" / "train.json").read_text())["seed"] == 5
