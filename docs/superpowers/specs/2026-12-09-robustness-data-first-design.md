@@ -50,22 +50,24 @@ Khung không thuộc đoạn nào của ngày nó: lấy đoạn cùng ngày có
 
 ### 4.2 Tệp bộ đo
 
-Một tệp JSON, `{"version": 1, "camera", "records": [...]}`. Mỗi record là một khung hình:
+Một tệp JSON, `{"version": 1, "camera", "region", "sealed_days", "train_days", "records": [...]}`. `region` là vùng mà bên trong đó nhãn của một khung `complete` là đủ (roi của bộ khung nhóm; `None` là cả khung); hai danh sách ngày là ngày giữ riêng và ngày đã train lúc nhập. Mọi lệnh đọc tệp qua `bench_manifest.load`, tức là qua `validate`. Mỗi record là một khung hình:
 
 | Trường | Nghĩa |
 |---|---|
-| `capture_id`, `day` (YYYY-MM-DD, ICT), `hour` | từ mã khung `CAP-<store>-YYYYMMDD-HHMMSS[-n]` |
+| `capture_id`, `day` (YYYY-MM-DD, ICT), `hour` | từ mã khung `CAP-<store>-YYYYMMDD-HHMMSS[-n]`; khung nhóm ghi dưới mã kiểm định `AUD-<camera>-YYYYMMDD-HH` được nhập dưới mã khung lưu trữ có cùng sha256 khi tìm thấy |
 | `episode` | mục 4.1 |
 | `set` | `sealed` nếu ngày nằm trong các ngày giữ riêng của vòng, ngược lại `dev` |
 | `source` | nơi nhãn đến (`team-20261209`, `picked`, …) |
 | `complete` | đúng khi mọi lon nhìn thấy trong vùng đều có nhãn; chỉ khi đó mới đếm box thừa và sai số đếm |
-| `tags` | nhãn của cả khung (`moved`, `rain`, `train-day`, tên nhóm gốc) |
+| `tags` | nhãn của cả khung (`moved`, `rain`, tên nhóm gốc) và đúng một trong hai: `train-day` khi ngày thuộc tập train và khung nằm ngoài các cửa sổ giữ riêng cố định của vòng, ngược lại `not-train-day` |
 | `file`, `sha256` | tên tệp trong thư mục khung của bộ đo, mã băm khi có |
 | `units` | danh sách đơn vị theo `slide_gate.Unit` (`box`, `point`, `sku`, `can`, `ignore`) thêm `tier` (`upper`/`lower`/không rõ), `visible` (`clear`/`partial`/`hidden`/không rõ), `tags` |
 
 Khung trống là record `complete` không có lon nào. Một khung chưa có nhãn (`complete` sai, không đơn vị) được giữ trong tệp nhưng không vào số nào.
 
-Nguồn đầu tiên là bộ 238 khung nhóm đã dựng ngày 08–09/12 (`frames.json`, các danh sách đơn vị có tên): hợp các danh sách của một khung, bỏ trùng, tên danh sách thành `tags` của đơn vị, `tier` là `lower` khi có tên danh sách kết thúc bằng `lower`. Nhóm `prior_human_reference` và các nhóm đêm là `complete`; `actual_shadow` và `protected_05_08` thì không (chỉ có các lon đã xác nhận). Khung thuộc ngày có trong tập train mang tag `train-day`.
+Nguồn đầu tiên là bộ 238 khung nhóm đã dựng ngày 08–09/12 (`frames.json`, các danh sách đơn vị có tên): hợp các danh sách của một khung, bỏ trùng, tên danh sách thành `tags` của đơn vị, `tier` là `lower` khi có tên danh sách kết thúc bằng `lower`. Nhóm `prior_human_reference` và các nhóm đêm là `complete`; `actual_shadow` và `protected_05_08` thì không (chỉ có các lon đã xác nhận). Khung của nhóm thuộc ngày giữ riêng (03/12, 07/12: 30 khung, 9 lon) bị bỏ khỏi lần nhập: nhóm đã dùng chúng để chọn model ngày 08–09/12, nên chúng không thể là `sealed`, và một ngày không được chia giữa hai tập.
+
+Nguồn thứ hai là các khung của `picks.json` (mục 4.5) do một lượt agent gán nhãn (hoang quyết ngày 09/12): tệp nhãn vào bộ đo bằng lệnh `add-labels`, `source` riêng, `complete` sai cho tới khi một người soát xong khung đó; khung thuộc ngày giữ riêng vào tập `sealed`.
 
 ### 4.3 Chấm
 
@@ -73,14 +75,19 @@ Luật ghép giữ nguyên của cổng (`slide_gate.match`): box chắc hơn đ
 
 Mỗi lát cắt (tất cả; `tier`; khung giờ sáng 05–09, trưa 10–14, chiều 15–17, tối 18–23; mỗi tag) cho một hàng:
 
-- số ngày, số đoạn, số lon; tỷ lệ tìm thấy kèm khoảng Wilson 95% tính trên cỡ mẫu hiệu dụng (`n / (1 + (m − 1) × ICC)`, `m = Σn²/Σn`; ICC ước lượng trên các đoạn khi có ít nhất 6 đoạn, ngược lại giả định 0,2);
+- số ngày, số đoạn, số lon; tỷ lệ tìm thấy kèm khoảng Wilson 95% tính trên cỡ mẫu hiệu dụng (`n / (1 + (m − 1) × ICC)`, `m = Σn²/Σn`; ICC ước lượng trên các đoạn khi có ít nhất 6 đoạn nhưng không lấy thấp hơn 0,2, ngược lại giả định 0,2);
 - tỷ lệ tìm thấy trên lon không mang `visible = hidden`;
 - đúng vị trên số lon tìm thấy có vị đã biết;
+- số lon thuộc đoạn dự phòng `day-…-other`;
 - cờ **"chỉ mô tả"** khi lát cắt có dưới 6 đoạn hoặc dưới 6 ngày.
 
-So hai model trên cùng bộ đo: hiệu tỷ lệ tìm thấy, khoảng 95% bằng bootstrap theo đoạn (2.000 lần, cùng hạt giống), giá trị p của phép thử đổi dấu chính xác trên hiệu từng đoạn, số lon được thêm và mất. Lát cắt "chỉ mô tả" không được in kết luận hơn/kém.
+Một bảng chỉ chấm một tập: mặc định `dev`; với `--sealed` chỉ `sealed`, tên tệp kết quả thêm `-sealed`. Không có lát cắt theo tập.
 
-Theo khung: box thừa mỗi khung trên khung `complete`; box Slide có tên trên 100 khung trống; sai số đếm theo vị (trung bình trị tuyệt đối, tỷ lệ cặp khung–vị lệch không quá 1).
+So hai model trên cùng bộ đo: hiệu tỷ lệ tìm thấy, khoảng 95% bằng bootstrap theo đoạn (2.000 lần, cùng hạt giống), giá trị p của phép thử đổi dấu chính xác trên hiệu từng đoạn (`p`) và trên tổng hiệu từng ngày (`p_days`), số lon được thêm và mất. Kết luận hơn/kém chỉ được in khi khoảng không chứa 0 **và** `p < 0,05` **và** `p_days < 0,05`; thiếu một điều thì là "no difference shown". Lát cắt "chỉ mô tả" không in khoảng và không in kết luận hơn/kém.
+
+Theo khung: box thừa mỗi khung trên khung `complete` có lon, chỉ tính box có tâm trong `region`; box Slide có tên trên 100 khung trống, tính trên cả khung (khung trống đã được soát là không có lon nào); sai số đếm theo vị (trung bình trị tuyệt đối, tỷ lệ cặp khung–vị lệch không quá 1) tính trong `region`, bỏ khung có lon chưa rõ vị. Mỗi số đi kèm số khung, số đoạn và số ngày đứng sau nó. Kết quả từng lon không phụ thuộc `region`.
+
+Mọi tệp JSON kết quả ghi nguồn gốc: sha256 của tệp bộ đo, số record đã chấm, tập; tên, seed, bản phát hành và sha256 trọng số của từng tệp dự đoán.
 
 Nhiễu seed: cùng một công thức train với nhiều seed cho mỗi lát cắt giá trị trung bình, nhỏ nhất, lớn nhất, độ lệch chuẩn. Chênh lệch giữa hai phương án nhỏ hơn khoảng này là không đọc được.
 
@@ -88,7 +95,7 @@ Thiếu khung nào của bộ đo trong tệp dự đoán thì việc chấm d�
 
 ### 4.4 Chạy model
 
-`bench_predict` nạp bản phát hành live như cổng nạp (`milk.release.load_release`, `slide_gate.release_env`, `_pipeline`), tuỳ chọn thay `MILK_SLIDE_WEIGHTS`, đọc từng khung của bộ đo và ghi `{"name", "seed", "weights_sha256", "boxes": {capture_id: [[x, y, w, h, conf, sku], …]}}`. Khung có `sha256` mà tệp trên đĩa khác mã thì dừng.
+`bench_predict` nạp bản phát hành live như cổng nạp (`milk.release.load_release`, `slide_gate.release_env`, `_pipeline`), tuỳ chọn thay `MILK_SLIDE_WEIGHTS`, đọc từng khung của bộ đo và ghi `{"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames", "boxes": {capture_id: [[x, y, w, h, conf, sku], …]}}`. Mọi khung được tìm và so `sha256` trước khi nạp model: thiếu khung hoặc tệp trên đĩa khác mã thì dừng ngay.
 
 ### 4.5 Chọn khung để gán nhãn
 
@@ -96,7 +103,7 @@ Từ các đoạn ban ngày của những ngày được nêu: mỗi đoạn l�
 
 ### 4.6 Bản sao làm hỏng có kiểm soát
 
-Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_contrast`, `warm`, `cool`, `blur`, `noise`, `jpeg`, `shadow`), ba mức. `jpeg` và `shadow` không bao giờ được dùng làm augmentation lúc train (họ giữ riêng). Mỗi bản sao giữ nhãn và đoạn của khung gốc, mang tag `corrupt:<họ>-<mức>`, nên so với khung gốc là so ghép cặp hoàn hảo. Đây là cổng chặn thoái lui, không phải đích.
+Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_contrast`, `warm`, `cool`, `blur`, `noise`, `jpeg`, `shadow`), ba mức. `jpeg` và `shadow` không bao giờ được dùng làm augmentation lúc train (họ giữ riêng). Mỗi bản sao giữ nhãn và đoạn của khung gốc, mang tag `corrupt:<họ>-<mức>`, nên so với khung gốc là so ghép cặp hoàn hảo. Bản sao được ghi bằng JPEG chất lượng 95, nên mức của họ `jpeg` chỉ là gần đúng. Đây là cổng chặn thoái lui, không phải đích.
 
 ## 5. Các hướng đã cân nhắc
 
@@ -106,8 +113,8 @@ Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_cont
 
 ## 6. Việc cần hoang quyết (không chặn phần code)
 
-1. Ai gán nhãn các khung của `picks.json` (người qua label studio, hay một lượt agent một lần như ngày 02–04/12 rồi người soát).
-2. Chạy 3 lần train công thức hiện tại (mỗi lần 4 giờ ban đêm trên HUYHOANG) để đo nhiễu seed.
+1. Ai gán nhãn các khung của `picks.json` (người qua label studio, hay một lượt agent một lần như ngày 02–04/12 rồi người soát). **hoang, 09/12: agent.**
+2. Chạy 3 lần train công thức hiện tại (mỗi lần 4 giờ ban đêm trên HUYHOANG) để đo nhiễu seed. **hoang, 09/12: cho phép chạy.**
 3. Các quyết định ngoài phạm vi ở mục 2.
 
 ## 7. Lựa chọn của người viết
@@ -119,6 +126,8 @@ Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_cont
 - Khung giờ: 05–09, 10–14, 15–17, 18–23.
 - Ngưỡng khung tối 0,6; các mức của tám họ làm hỏng (ghi trong kế hoạch).
 - Không đưa đường chạy "guard+roi" của thử nghiệm 08/12 vào bộ đo: nó chưa có trong repo; bộ đo chấm đường đếm của worker.
+- Sau lần review toàn nhánh (09/12): kết luận hơn/kém cần cả khoảng, `p` theo đoạn và `p_days` theo ngày (mô phỏng cho thấy chỉ riêng khoảng gọi sai "hơn" ở 7–14% lần so không có khác biệt với cỡ mẫu này); ICC dùng không thấp hơn 0,2 (khoảng 95% chỉ phủ 0,88–0,93 khi ước lượng bị cắt về 0 với 6–10 đoạn); khung nhóm của ngày giữ riêng bị bỏ khỏi bộ đo; số theo khung tính trong roi của nhóm; `train-day` xét cả cửa sổ giữ riêng cố định của vòng.
+- Nhãn do agent gán vào bộ đo với `complete` sai: lon nó ghi được tính vào tỷ lệ tìm thấy và đúng vị, còn box thừa và sai số đếm thì chờ người soát.
 
 ## 8. Để lại cho người xây
 

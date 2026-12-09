@@ -891,11 +891,107 @@ def test_corrupted_records_copy_complete_dev_frames_only():
 
 ---
 
+> Bổ sung ngày 09/12 sau lần review toàn nhánh: một đợt sửa (commit ef45d53, ceba606, 750192e, 8c0b851) đổi các luật sau so với phần Task 2–7 ở trên; chỗ nào khác nhau thì luật dưới đây thắng, và spec mục 4 đã được viết lại theo chúng.
+>
+> - `compare`: thêm `p_days` (đổi dấu trên tổng hiệu từng ngày); kết luận hơn/kém cần khoảng không chứa 0 và `p < 0.05` và `p_days < 0.05`; hàng "chỉ mô tả" có `ci` là `None`; `compare([], [])` trả `{}`.
+> - `slice_row`: ICC dùng là `max(ước lượng, DEFAULT_ICC)`; thêm `fallback_cans`; `visible_*` là `None` khi không lon nào có `visible`.
+> - `table`, `compare`, `seeds` chỉ chấm tập `dev`; `--sealed` chấm tập `sealed` và thêm `-sealed` vào tên tệp; không còn lát cắt `set:`.
+> - `score(records, boxes, region=None)`: box thừa và sai số đếm tính trong `region` trên khung có lon; khung trống tính cả khung; khung có lon chưa rõ vị không vào sai số đếm; `frames_summary` trả kèm số khung, đoạn, ngày.
+> - Tệp bộ đo có thêm `region`, `sealed_days`, `train_days`; mọi lệnh đọc qua `bench_manifest.load`; `validate` báo thêm một ảnh dưới hai mã, khoá thiếu, giá trị không phải bool.
+> - `import-team` bỏ khung của ngày giữ riêng; mỗi record mang `train-day` hoặc `not-train-day`; `parse_days` kiểm ngày.
+> - `bench_predict`: `check_frames` chạy trước khi nạp model; tệp dự đoán ghi `release`, `weights`, `bench_sha256`, `frames`.
+> - Mọi tệp JSON kết quả ghi nguồn gốc (`bench`, `pred`).
+
+> Bổ sung ngày 09/12 sau quyết định của hoang ("1 agent chạy"): các khung của `picks.json` được một lượt agent gán nhãn ngoài pipeline; Task 8 đưa tệp nhãn đó vào bộ đo.
+
+### Task 8: labels of freshly labelled frames into the benchmark file (`bench_manifest.py`)
+
+**Why:** the benchmark file can only be made by `import-team`. `record()` was kept for later imports, but no command
+uses it, so the labels of the picked frames (125 frames of 02–08/12, labelled by a one-off agent pass) have no way
+in. The same command must take the corrected labels again after a person has checked a frame.
+
+**Files:**
+- Modify: `training/store_view/bench_manifest.py`
+- Test: `tests/test_store_view_bench_manifest.py` (add tests; every existing test stays as it is and stays green)
+
+**The labels file** (JSON, written outside the repository):
+
+```json
+{
+  "source": "agent-20261209",
+  "records": [
+    {
+      "capture_id": "CAP-S01-20261204-120011",
+      "sha256": "<hex or null>",
+      "file": null,
+      "complete": false,
+      "tags": ["moved"],
+      "units": [
+        {"box": [980, 210, 66, 92], "point": null, "sku": "original145", "can": true, "ignore": false,
+         "tier": "upper", "visible": "clear", "tags": ["agent-box"]},
+        {"box": null, "point": [1085, 566], "sku": null, "can": true, "ignore": false}
+      ]
+    }
+  ]
+}
+```
+
+**Rules:**
+1. New function `add_labels(manifest: dict, labels: dict, segments: list[dict], replace: bool = False) -> dict`.
+   It returns a new manifest (the argument is not changed): the header keys as they are, the old records in their
+   order, then the new records in the labels file's order.
+2. A new record is built with `record()`: `sealed_days` is the manifest's own list, `source` is the labels file's
+   `source`, `complete`, `file` and `sha256` come from the labels record (`file` and `sha256` default to `None`).
+   Its `tags` are the labels record's `tags` (default `[]`), then exactly one exposure tag from
+   `_exposure(capture_id, day, set(manifest["train_days"]))`; a labels record that already carries `train-day` or
+   `not-train-day` has that tag dropped first, so a record never carries two.
+3. Each unit is written with every key of `UNIT_KEYS`: `tier` and `visible` default to `None`, `tags` to `[]`; the
+   other five keys are copied as they are (a missing one is left missing, so `validate` reports it).
+4. A capture id that the manifest already holds: with `replace` false it is a
+   `ValueError("<id> is already in the benchmark (source <source of the old record>)")`. With `replace` true the old
+   record is replaced at its own position when its `source` equals the labels file's `source`; when the sources
+   differ it is a `ValueError("<id> belongs to source <old source>, not <new source>")`. A capture id listed twice in
+   the labels file is a `ValueError("<id> is listed twice in the labels file")`.
+5. The labels file must have a non-empty string `source` (`ValueError("the labels file has no source")`) and a list
+   `records`; each record must have `capture_id`, a bool `complete` and a list `units`
+   (`ValueError("labels record <index>: missing or wrong <key>")`, the first key in that order that fails).
+6. New command:
+   `python -m training.store_view.bench_manifest add-labels --bench B.json --labels L.json --segments DAYS_DIR --out B2.json [--replace]`.
+   It reads the benchmark through `load`, the segments with `load_all(args.segments, usable_only=False)`, calls
+   `add_labels`, runs `validate` on the result and, when it is sound, writes `--out` (UTF-8, `indent=1`,
+   `ensure_ascii=False`) and prints `added <n> frames, <m> cans (replaced <k>)` followed by the lines of
+   `_summary`. `--out` may be the same path as `--bench`. A `ValueError` from `load` or `add_labels`, or any
+   problem from `validate`, is printed, the command returns 1 and writes nothing.
+7. The module docstring names the new command beside `import-team`.
+
+**Tests to add (names exact):**
+- `test_add_labels_appends_records_with_set_episode_and_exposure`: a manifest with `sealed_days`
+  `["2026-12-03"]`, `train_days` `["2026-11-23"]` and one team record; labels for a frame of 2026-12-03 and one of
+  2026-12-04: the first is `sealed`, the second `dev`; each has the episode of the segment that lists it; each ends
+  its tags with `not-train-day` after the labels' own tags; `source` is the file's; a unit given without `tier`,
+  `visible` and `tags` has `None`, `None`, `[]`; the argument manifest still has one record.
+- `test_add_labels_never_gives_two_exposure_tags`: a labels record whose tags hold `train-day` on a day that is not
+  a training day ends with the single tag `not-train-day`.
+- `test_add_labels_refuses_a_frame_already_in_the_benchmark`: the message holds the id and the old source.
+- `test_add_labels_replaces_only_its_own_source`: with `replace` true a record of the same source is replaced at its
+  position (the record after it stays after it); a record of another source raises; an id listed twice raises.
+- `test_add_labels_refuses_a_labels_file_that_is_not_one`: no `source`; a record without `complete`; a record whose
+  `units` is not a list.
+- `test_add_labels_command_writes_the_file_and_prints_the_summary`: through `main`: returns 0, the written file
+  passes `load`, the output holds `added 2 frames` and a `set dev:` line; running the same labels again into the
+  written file returns 1 and leaves the file's bytes as they were; with `--replace` it returns 0 and prints
+  `(replaced 2)`.
+
+- [ ] Tests first (RED shown), then the implementation, ruff clean, commit
+  `Bench: add freshly labelled frames to the benchmark file`.
+
+---
+
 ## Việc vận hành (controller làm, không giao cho agent xây)
 
 Không việc nào dưới đây chạm vào bản clone đang chạy, thư mục của vòng, backend hay worker. Mọi thứ nằm trong `C:\Users\huyho\Datagent\_robust_bench\` trên HUYHOANG.
 
-- [ ] **V1. Bảng nền.** Lấy nhánh về `_robust_bench\milk_demo`. Chép bộ 238 khung của nhóm từ máy Long (chỉ đọc) vào `_robust_bench\team_20261209\`. Chạy `day_segments` cho mọi ngày của kho vào `_robust_bench\days` với vùng `860,100,1560,900` (một tệp `truth.json` rỗng `{}`). `import-team` với ngày giữ riêng của vòng và 8 ngày train của lần chạy 1507. `bench_predict` cho bản live (v3) và cho trọng số v4real; `table` cho từng bản, `compare` giữa hai bản. Đối chiếu với số của nhóm: v3 104/141 và v4real 134/141 trên S1 khi chạy toàn khung. Lệch thì tìm nguyên nhân trước khi dùng bộ đo.
-- [ ] **V2. Khung để gán nhãn.** `bench_pick` trên các ngày 02–08/12 và các ngày giữ riêng. Báo hoang số khung theo ngày, theo điều kiện, và câu hỏi ai gán nhãn (spec mục 6).
+- [x] **V1. Bảng nền.** (09/12: chạy hai lần, lần hai bằng code đã sửa; khớp số của nhóm trên S1.) Lấy nhánh về `_robust_bench\milk_demo`. Chép bộ 238 khung của nhóm từ máy Long (chỉ đọc) vào `_robust_bench\team_20261209\`. Chạy `day_segments` cho mọi ngày của kho vào `_robust_bench\days` với vùng `860,100,1560,900` (một tệp `truth.json` rỗng `{}`). `import-team` với ngày giữ riêng của vòng và 8 ngày train của lần chạy 1507. `bench_predict` cho bản live (v3) và cho trọng số v4real; `table` cho từng bản, `compare` giữa hai bản. Đối chiếu với số của nhóm: v3 104/141 và v4real 134/141 trên S1 khi chạy toàn khung. Lệch thì tìm nguyên nhân trước khi dùng bộ đo.
+- [x] **V2. Khung để gán nhãn.** (09/12: 125 khung; hoang chọn agent gán nhãn, nhãn vào bộ đo qua Task 8.) `bench_pick` trên các ngày 02–08/12 và các ngày giữ riêng. Báo hoang số khung theo ngày, theo điều kiện, và câu hỏi ai gán nhãn (spec mục 6).
 - [ ] **V3. Bản sao làm hỏng.** `bench_corrupt` trên các khung `complete` của `dev`, rồi `bench_predict` và `table` cho hai bản trên bộ hỏng.
-- [ ] **V4. Nhiễu seed (cần hoang OK vì dùng GPU ban đêm).** Ba lần train công thức của lần chạy 1507 với seed 1, 2, 3; `seeds` trên bộ đo.
+- [ ] **V4. Nhiễu seed (hoang cho phép ngày 09/12; tác vụ `milk-robust-seed`, 22:00 các đêm 09, 10, 11/12).** Ba lần train công thức của lần chạy 1507 với seed 1, 2, 3; `seeds` trên bộ đo.
