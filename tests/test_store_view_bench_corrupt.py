@@ -62,8 +62,19 @@ def test_unknown_family_or_level_is_an_error():
 
 
 def _rec(cid, complete=True, which="dev", file=None):
-    return {"capture_id": cid, "day": "2026-12-04", "hour": 10, "episode": "e", "set": which, "source": "t",
-            "complete": complete, "tags": ["g"], "file": file or f"{cid}.jpg", "sha256": "ab", "units": [{"sku": "x"}]}  # fmt: skip
+    return {
+        "capture_id": cid,
+        "day": "2026-12-04",
+        "hour": 10,
+        "episode": "e",
+        "set": which,
+        "source": "t",
+        "complete": complete,
+        "tags": ["g"],
+        "file": file or f"{cid}.jpg",
+        "sha256": "ab",
+        "units": [{"sku": "x"}],
+    }
 
 
 def test_corrupted_records_copy_complete_dev_frames_only():
@@ -75,18 +86,27 @@ def test_corrupted_records_copy_complete_dev_frames_only():
     assert (first["episode"], first["day"], first["units"]) == ("e", "2026-12-04", [{"sku": "x"}])
 
 
-def test_main_writes_locatable_hashed_copies_in_a_valid_bench(tmp_path):
+def _source(tmp_path, sha256=None, **header):
+    """A bench file of one frame CAP-1 on disk; its record's sha256 is the file's unless one is given."""
     frames = tmp_path / "frames"
     (frames / "2026-12-04").mkdir(parents=True)
     cv2.imwrite(str(frames / "2026-12-04" / "CAP-1.jpg"), IMAGE)
-    records = [_rec("CAP-1", file=None)]
-    records[0].update(file=None, units=[UNIT])
+    sha256 = sha256 or hashlib.sha256((frames / "2026-12-04" / "CAP-1.jpg").read_bytes()).hexdigest()
+    record = {**_rec("CAP-1"), "file": None, "sha256": sha256, "units": [UNIT]}
     bench = tmp_path / "bench.json"
-    bench.write_text(json.dumps({"version": 1, "camera": "C", "records": records}), encoding="utf-8")
+    bench.write_text(json.dumps({"version": 1, "camera": "C", **header, "records": [record]}), encoding="utf-8")
+    return bench, frames
+
+
+def test_main_writes_locatable_hashed_copies_in_a_valid_bench(tmp_path):
+    header = {"region": [818, 113, 1520, 720], "sealed_days": ["2026-12-03"], "train_days": ["2026-12-01"]}
+    bench, frames = _source(tmp_path, **header)
     out = tmp_path / "out"
     assert bench_corrupt.main(["--bench", str(bench), "--frames-root", str(frames), "--out", str(out)]) == 0
     derived = json.loads((out / "bench-corrupt.json").read_text(encoding="utf-8"))
     assert validate(derived) == [] and len(derived["records"]) == len(FAMILIES) * 3
+    assert list(derived) == ["version", "camera", "region", "sealed_days", "train_days", "records"]
+    assert {key: derived[key] for key in header} == header
 
     for rec in derived["records"]:
         path = locate(rec, [out])
@@ -96,6 +116,15 @@ def test_main_writes_locatable_hashed_copies_in_a_valid_bench(tmp_path):
 
 def test_main_fails_when_a_frame_is_missing(tmp_path):
     bench = tmp_path / "bench.json"
-    bench.write_text(json.dumps({"version": 1, "camera": "C", "records": [_rec("CAP-9")]}), encoding="utf-8")
-    with pytest.raises(ValueError):
+    record = {**_rec("CAP-9"), "units": [UNIT]}
+    bench.write_text(json.dumps({"version": 1, "camera": "C", "records": [record]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="1 of 1 benchmark frames not found"):
         bench_corrupt.main(["--bench", str(bench), "--frames-root", str(tmp_path), "--out", str(tmp_path / "o")])
+
+
+def test_a_source_frame_that_is_not_the_records_stops_the_copies(tmp_path):
+    bench, frames = _source(tmp_path, sha256="0" * 64)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="CAP-1: the file is not the benchmark's frame"):
+        bench_corrupt.main(["--bench", str(bench), "--frames-root", str(frames), "--out", str(out)])
+    assert not out.exists()

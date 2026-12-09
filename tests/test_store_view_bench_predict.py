@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from training.store_view.bench_predict import locate, predict, to_rows
+from training.store_view.bench_predict import check_frames, locate, predict, release_weights, to_rows
 
 
 def rec(cid, file=None, sha=None, day="2026-12-04"):
@@ -48,6 +48,26 @@ def test_a_missing_or_different_frame_stops_before_the_model_runs(tmp_path):
     with pytest.raises(ValueError, match="CAP-1: the file is not the benchmark's frame"):
         predict([rec("CAP-1", file="x.jpg", sha="00")], [tmp_path], calls.append)
     assert calls == []
+
+
+def test_check_frames_stops_before_anything_else(tmp_path):
+    sha = write(tmp_path / "x.jpg", 7)
+    write(tmp_path / "2026-12-04" / "CAP-2.jpg", 9)
+    found = check_frames([rec("CAP-1", file="x.jpg", sha=sha), rec("CAP-2")], [tmp_path])
+    assert found == {"CAP-1": tmp_path / "x.jpg", "CAP-2": tmp_path / "2026-12-04" / "CAP-2.jpg"}
+    with pytest.raises(ValueError, match="1 of 2 benchmark frames not found"):
+        check_frames([rec("CAP-1", file="x.jpg"), rec("CAP-3")], [tmp_path])
+    with pytest.raises(ValueError, match="CAP-1: the file is not the benchmark's frame"):
+        check_frames([rec("CAP-1", file="x.jpg", sha="00")], [tmp_path])
+
+
+def test_release_weights_are_the_live_slide_weights_with_their_hash(tmp_path):
+    weights = tmp_path / "slide.pt"
+    weights.write_bytes(b"weights")
+    named = release_weights({"MILK_SLIDE_WEIGHTS": str(weights)})
+    assert named == (str(weights), hashlib.sha256(b"weights").hexdigest())
+    assert release_weights({"MILK_SLIDE_WEIGHTS": str(tmp_path / "gone.pt")}) == (None, None)
+    assert release_weights({"MILK_PIPELINE": "long+slide"}) == (None, None)
 
 
 def test_an_unreadable_frame_names_its_capture_id(tmp_path):

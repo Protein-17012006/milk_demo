@@ -4,7 +4,10 @@ compressed, a cast shadow, each at three strengths, so a model's loss under each
     python -m training.store_view.bench_corrupt --bench B.json --frames-root R [--frames-root R2] --out DIR
 
 Writes `<out>/<family>-<level>/<capture id>.jpg` and `<out>/bench-corrupt.json`, a benchmark file of the copies (each
-record's sha256 is that of its damaged file). `jpeg` and `shadow` are held out: never use them as training augmentation.
+record's sha256 is that of its damaged file; region and day lists are the source file's). Every source frame is
+checked against its sha256 before any copy is written. `jpeg` and `shadow` are held out: never use them as training
+augmentation.
+The copies are written as JPEG quality 95, so the nominal quality of the `jpeg` family is approximate.
 """
 
 from __future__ import annotations
@@ -18,8 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
-from training.store_view.bench_manifest import VERSION
-from training.store_view.bench_predict import locate
+from training.store_view.bench_manifest import VERSION, load
+from training.store_view.bench_predict import check_frames
 
 FAMILIES = ("gamma_dark", "low_contrast", "warm", "cool", "blur", "noise", "jpeg", "shadow")
 HELD_OUT = ("jpeg", "shadow")
@@ -112,16 +115,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--frames-root", type=Path, action="append", required=True)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
-    bench = json.loads(args.bench.read_text(encoding="utf-8"))
+    bench = load(args.bench)
+    sources = [(rec, copies) for rec in bench["records"] if (copies := corrupted_records([rec]))]
+    paths = check_frames([rec for rec, _ in sources], args.frames_root)
     derived = []
-    for rec in bench["records"]:
-        copies = corrupted_records([rec])
-        if not copies:
-            continue
-        path = locate(rec, args.frames_root)
-        image = cv2.imread(str(path)) if path else None
+    for rec, copies in sources:
+        image = cv2.imread(str(paths[rec["capture_id"]]))
         if image is None:
-            raise ValueError(f"{rec['capture_id']}: the frame is not found or cannot be read")
+            raise ValueError(f"{rec['capture_id']}: the frame cannot be read")
         seed = int(hashlib.sha256(rec["capture_id"].encode()).hexdigest()[:8], 16)
         for item in copies:
             family, level = item["file"].split("/")[0].rsplit("-", 1)
@@ -135,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
             target.write_bytes(buf.tobytes())
             item["sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
             derived.append(item)
-    manifest = {"version": VERSION, "camera": bench["camera"], "records": derived}
+    header = {key: bench[key] for key in ("camera", "region", "sealed_days", "train_days")}
+    manifest = {"version": VERSION, **header, "records": derived}
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "bench-corrupt.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"{len(derived)} damaged copies of {len(derived) // (len(FAMILIES) * 3)} frames in {args.out}")

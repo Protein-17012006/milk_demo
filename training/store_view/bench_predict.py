@@ -4,8 +4,9 @@
     python -m training.store_view.bench_predict --bench B.json --frames-root R [--frames-root R2] ^
         --live-release REL.json --env-file worker.env [--weights W] --name NAME [--seed N] --out pred.json
 
-The prediction file is {"name", "seed", "release", "weights", "weights_sha256", "boxes"}; boxes maps each capture id to
-rows [x, y, w, h, confidence, sku]. Every frame is found and checked against its SHA-256 before the model runs.
+The prediction file is {"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames", "boxes"};
+boxes maps each capture id to rows [x, y, w, h, confidence, sku]. Without --weights, `weights` are the live release's
+own Slide weights. Every frame is found and checked against its SHA-256 before any model is loaded.
 """
 
 from __future__ import annotations
@@ -14,12 +15,13 @@ import argparse
 import hashlib
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
+from training.store_view.bench_manifest import load
 from training.store_view.slide_gate import _pipeline, _slide_boxes, release_env
 
 
@@ -41,6 +43,33 @@ def to_rows(boxes: list[tuple[tuple, float, str]]) -> list[list]:
     return [[*(_plain(v) for v in box), round(float(conf), 4), sku] for box, conf, sku in boxes]
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def check_frames(records: list[dict], roots: list[Path]) -> dict[str, Path]:
+    """Every record's frame by capture id, each checked against the record's sha256; a missing or different frame is
+    a ValueError."""
+    paths = {r["capture_id"]: locate(r, roots) for r in records}
+    missing = sum(p is None for p in paths.values())
+    if missing:
+        raise ValueError(f"{missing} of {len(records)} benchmark frames not found")
+    for r in records:
+        sha = r.get("sha256")
+        if sha and _sha256(paths[r["capture_id"]]) != sha:
+            raise ValueError(f"{r['capture_id']}: the file is not the benchmark's frame")
+    return paths
+
+
+def release_weights(env: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """A release's own Slide weights (MILK_SLIDE_WEIGHTS) and their sha256; (None, None) when the release names none
+    or the file is not there."""
+    weights = env.get("MILK_SLIDE_WEIGHTS")
+    if not weights or not Path(weights).expanduser().is_file():
+        return None, None
+    return weights, _sha256(Path(weights).expanduser())
+
+
 def predict(
     records: list[dict],
     roots: list[Path],
@@ -53,14 +82,7 @@ def predict(
         import cv2
 
         read = cv2.imread
-    paths = {r["capture_id"]: locate(r, roots) for r in records}
-    missing = sum(p is None for p in paths.values())
-    if missing:
-        raise ValueError(f"{missing} of {len(records)} benchmark frames not found")
-    for r in records:
-        sha = r.get("sha256")
-        if sha and hashlib.sha256(paths[r["capture_id"]].read_bytes()).hexdigest() != sha:
-            raise ValueError(f"{r['capture_id']}: the file is not the benchmark's frame")
+    paths = check_frames(records, roots)
     out: dict[str, list[list]] = {}
     for r in records:
         image = read(str(paths[r["capture_id"]]))
@@ -84,19 +106,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
 
+    records, bench_sha = load(args.bench)["records"], _sha256(args.bench)
+    check_frames(records, args.frames_root)  # before any model is loaded
+
     server = str(Path(__file__).resolve().parents[2] / "server")
     if server not in sys.path:
         sys.path.insert(0, server)
     from milk.config import read_env_file
     from milk.release import load_release
 
-    records = json.loads(args.bench.read_text(encoding="utf-8"))["records"]
     live = load_release(args.live_release.parent.parent, args.live_release.parent.name)
     release = live
-    weights = sha = None
+    weights, sha = release_weights(live.env)
     if args.weights:
         weights = str(args.weights.resolve())
-        sha = hashlib.sha256(args.weights.read_bytes()).hexdigest()
+        sha = _sha256(args.weights)
         release = replace(live, env={**live.env, "MILK_SLIDE_WEIGHTS": weights})
     pipe = _pipeline(release_env(read_env_file(str(args.env_file)), release))
     boxes = predict(records, args.frames_root, lambda image: _slide_boxes(pipe.detect(image)))
@@ -106,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
         "release": live.id,
         "weights": weights,
         "weights_sha256": sha,
+        "bench_sha256": bench_sha,
+        "frames": len(boxes),
         "boxes": boxes,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
