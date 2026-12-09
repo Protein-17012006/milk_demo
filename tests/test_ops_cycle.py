@@ -603,6 +603,23 @@ def test_dataset_passes_the_benchmark_file_only_when_the_settings_name_it(tmp_pa
     assert list(relative)[-1] == "--out"
 
 
+def test_dataset_passes_closed_stall_hours_and_light_only_when_the_settings_name_them(tmp_path):
+    layout = make_layout(tmp_path)
+    writes("names.json", NAMES)(layout.runs / RUN_ID)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    plain = flags(cycle._dataset(layout, state, SETTINGS))
+    assert not {"--negative-windows", "--night", "--light"} & set(plain)
+    settings = {**SETTINGS, "closed_stall_hours": ["22:30", "05:00"], "light_share": 0.5}
+    named = flags(cycle._dataset(layout, state, settings))
+    assert named["--negative-windows"] == "whole" and named["--night"] == "22:30,05:00" and named["--light"] == "0.5"
+    assert named["--night"] != ",".join(SETTINGS["night"])  # not the hours the loop may use the GPU
+    assert list(named)[-1] == "--out"
+    only_light = flags(cycle._dataset(layout, state, {**SETTINGS, "light_share": 0.25}))
+    assert only_light["--light"] == "0.25" and "--negative-windows" not in only_light and "--night" not in only_light
+    text = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": "22:30-05:00"}))
+    assert text["--night"] == "22:30-05:00"  # passed as it is: the build command stops on it
+
+
 def test_the_run_record_names_the_label_release(tmp_path):
     """The run's own value (its state), whatever the settings file says when the record is written."""
     layout = labeller_layout(tmp_path)

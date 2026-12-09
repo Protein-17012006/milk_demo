@@ -18,7 +18,9 @@ kept in state.json); a change takes effect at the next run. Review answers are t
 proposals folder (runs/<id>/proposals), and they keep being placed by position after the setting is removed for as long
 as a folder proposals/<group>@... exists, so that folder is not a cache and must not be deleted by hand. `bench_file`
 names a benchmark file (a path under the root) that the dataset step passes as --bench, so benchmark frames stay out of
-the training set.
+the training set. `closed_stall_hours`: ["22:00", "06:00"] writes the closed-stall negative frames of those hours as whole
+windows (its own key: the `night` setting is the loop's GPU hours and may be widened for scheduling). `light_share`
+adds light-changed copies of the training frames. Both are absent by default.
 
 This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
@@ -414,6 +416,12 @@ def _dataset(layout, state, settings):
         argv += ["--strict-synthetic"]
     if settings.get("bench_file"):  # benchmark frames stay out of the training set; a relative path is under the root
         argv += ["--bench", str(layout.root / settings["bench_file"])]
+    if "closed_stall_hours" in settings:  # the closed-stall frames of those hours as whole windows (not the GPU night)
+        hours = settings["closed_stall_hours"]
+        text = ",".join(hours) if isinstance(hours, (list, tuple)) else str(hours)  # a bad value: the build refuses it
+        argv += ["--negative-windows", "whole", "--night", text]
+    if "light_share" in settings:  # light-changed copies of the training frames
+        argv += ["--light", str(settings["light_share"])]
     return argv + ["--out", _r(layout, state, "dataset")]
 
 
