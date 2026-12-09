@@ -1,7 +1,7 @@
 """The Slide training set and the night negatives (training/store_view/slide_dataset.py)."""
 
 import json
-from datetime import datetime
+from datetime import datetime, time
 
 import cv2
 import numpy as np
@@ -540,3 +540,207 @@ def test_the_build_command_refuses_a_benchmark_file_it_cannot_read_before_it_cle
     with pytest.raises(SystemExit, match="bad.json"):
         sd.main([*args, "--bench", str(tmp_path / "bad.json")])
     assert json.loads((tmp_path / "out" / "README.json").read_text()) == readme
+
+
+NIGHT = (time(22, 0), time(6, 0))
+
+
+def _negative(frames, cid, ts, boxes=None, value=90, size=(1440, 2560), visible=False):
+    """A negative frame on disk and its manifest row (appended); boxes are manifest boxes of the live reading,
+    visible is the worker's display_visible (None leaves the key out)."""
+    day = ts[:10]
+    path = frames / day / f"{cid}.jpg"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), np.full((*size, 3), value, np.uint8))
+    row = {"capture_id": cid, "capture_timestamp": ts, "path": f"{day}/{cid}.jpg", "audit_ids": []}
+    if visible is not None:
+        row["display_visible"] = visible
+    if boxes is not None:
+        row["boxes"] = boxes
+    with open(frames / "manifest.jsonl", "a") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
+def _slide(x, y, w, h, sku="hot160", conf=0.3):
+    return {"sku_id": sku, "conf": conf, "box": [x, y, w, h]}
+
+
+def _whole(tmp_path, negatives, **kw):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    for cid, ts, boxes in negatives:
+        _negative(frames, cid, ts, boxes)
+    out = tmp_path / "out"
+    ids = [cid for cid, *_ in negatives]
+    kw.setdefault("negative_windows", "whole")
+    kw.setdefault("night", NIGHT)
+    summary = sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, ids, [], NAMES, out, share=0, **kw)
+    return summary, out
+
+
+@pytest.mark.parametrize(
+    ("clock", "inside"),
+    [("23:10", True), ("05:59", True), ("22:00", True), ("06:00", False), ("21:59", False), ("15:00", False)],
+)
+def test_in_night_wraps_over_midnight(clock, inside):
+    assert sd.in_night(f"2026-11-23T{clock}:00+07:00", NIGHT) is inside
+
+
+def test_in_night_reads_the_clock_in_ict_and_refuses_what_it_cannot_read():
+    assert sd.in_night("2026-11-22T16:30:00+00:00", NIGHT)  # 23:30 ICT
+    assert not sd.in_night("2026-11-22T23:30:00+00:00", NIGHT)  # 06:30 ICT
+    assert sd.in_night("2026-11-23T02:00:00+07:00", (time(1, 0), time(4, 0)))
+    assert not sd.in_night("2026-11-23T05:00:00+07:00", (time(1, 0), time(4, 0)))
+    assert not sd.in_night("2026-11-23T23:30:00", NIGHT) and not sd.in_night("not a time", NIGHT)
+    assert not sd.in_night(None, NIGHT)
+
+
+def test_a_can_shaped_box_is_a_slide_box_at_least_half_as_high_as_wide():
+    assert sd.has_can_shaped_box({"boxes": [_slide(10, 10, 60, 30)]})  # 0.5
+    assert not sd.has_can_shaped_box({"boxes": [_slide(10, 10, 60, 29)]})  # a flat speck
+    assert not sd.has_can_shaped_box({"boxes": [_slide(10, 10, 60, 90, sku="TMP-MLK-3"), _slide(1, 1, 5, 9, sku="")]})
+    assert not sd.has_can_shaped_box({}) and not sd.has_can_shaped_box({"boxes": None})
+    for bad in ({"sku_id": "hot160"}, {"sku_id": "hot160", "box": [1, 2, 3]}, _slide(1, 1, 0, 9), _slide(1, 1, "x", 9)):
+        assert sd.has_can_shaped_box({"boxes": [bad]})  # unreadable: the careful side
+    assert sd.has_can_shaped_box({"boxes": ["junk"]}) and sd.has_can_shaped_box({"boxes": "junk"})
+
+
+def test_closed_stall_needs_the_night_a_display_called_not_visible_and_no_can_shaped_box():
+    row = {"capture_timestamp": "2026-11-24T22:30:00+07:00", "display_visible": False, "boxes": [_slide(5, 5, 60, 20)]}
+    assert sd.closed_stall(row, NIGHT)
+    assert not sd.closed_stall(None, NIGHT)  # no manifest row
+    assert not sd.closed_stall({**row, "capture_timestamp": "2026-11-24T15:00:00+07:00"}, NIGHT)
+    assert not sd.closed_stall({**row, "boxes": [_slide(5, 5, 50, 80)]}, NIGHT)
+    for visible in (True, None, 0, "false"):  # only the worker's own "not visible" counts
+        assert not sd.closed_stall({**row, "display_visible": visible}, NIGHT)
+    assert not sd.closed_stall({k: v for k, v in row.items() if k != "display_visible"}, NIGHT)
+    assert not sd.closed_stall({k: v for k, v in row.items() if k != "capture_timestamp"}, NIGHT)
+
+
+def test_closed_windows_are_two_diagonal_corners_chosen_by_the_capture_id():
+    seen = set()
+    for i in range(20):
+        wins = sd.closed_windows(f"CAP-{i}", (2560, 1440))
+        assert wins in (
+            [(0, 0, 1280, 1280), (1280, 160, 2560, 1440)],
+            [(1280, 0, 2560, 1280), (0, 160, 1280, 1440)],
+        )
+        seen.add(wins[0])
+    assert len(seen) == 2  # both diagonals occur
+    assert sd.closed_windows("CAP-1", (1280, 720)) == [(0, 0, 1280, 720)]  # the two coincide: once
+    assert len(sd.closed_windows("CAP-1", (2560, 1280))) == 2
+
+
+def test_a_closed_stall_night_frame_is_written_as_two_whole_windows_without_grey(tmp_path):
+    summary, out = _whole(tmp_path, [("NEG-1", "2026-11-23T23:10:00+07:00", [_slide(300, 400, 50, 20)])])
+    negs = sorted((out / "images" / "train").glob("real_NEG-1_*.jpg"))
+    assert [p.stem for p in negs] == sorted(
+        f"real_NEG-1_{w[0]}_{w[1]}" for w in sd.closed_windows("NEG-1", (2560, 1440))
+    )
+    for p in negs:
+        image = cv2.imread(str(p))
+        assert image.shape[:2] == (1280, 1280) and abs(int(image.min()) - 90) <= 2 and abs(int(image.max()) - 90) <= 2
+        assert (out / "labels" / "train" / f"{p.stem}.txt").read_text() == ""
+    counts = summary["counts"]
+    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (
+        1,
+        1,
+        2,
+    )
+    assert summary["frames"].count("NEG-1") == 1
+    assert summary["negative_windows"] == "whole" and summary["night"] == ["22:00", "06:00"]
+    assert summary["closed_stall_frames"] == ["NEG-1"]
+
+
+def test_a_negative_by_day_or_with_a_can_shaped_box_is_cut_the_old_way(tmp_path):
+    negatives = [
+        ("NEG-1", "2026-11-23T15:45:00+07:00", []),  # by day: the rack may stand elsewhere in the frame
+        ("NEG-2", "2026-11-23T23:10:00+07:00", [_slide(60, 140, 56, 93)]),  # the reading sees a can
+        ("NEG-3", "2026-11-23T23:20:00+07:00", None),  # no reading in the row: nothing seen, the whole frame
+    ]
+    summary, out = _whole(tmp_path, negatives)
+    for cid in ("NEG-1", "NEG-2"):
+        (only,) = (out / "images" / "train").glob(f"real_{cid}_*.jpg")
+        assert only.stem == f"real_{cid}_818_113" and abs(int(cv2.imread(str(only))[1200, 1200, 0]) - 127) <= 2
+    assert len(list((out / "images" / "train").glob("real_NEG-3_*.jpg"))) == 2
+    counts = summary["counts"]
+    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (
+        3,
+        1,
+        2,
+    )
+    assert summary["closed_stall_frames"] == ["NEG-3"]
+
+
+def test_a_night_frame_the_worker_called_visible_or_did_not_judge_is_cut_the_old_way(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    _negative(frames, "NEG-1", "2026-11-22T22:30:00+07:00", [], visible=True)  # the rack was still out that night
+    _negative(frames, "NEG-2", "2026-11-22T22:35:00+07:00", [], visible=None)
+    out = tmp_path / "out"
+    args = (labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, ["NEG-1", "NEG-2"], [], NAMES, out)
+    summary = sd.build(*args, share=0, negative_windows="whole", night=NIGHT)
+    assert sorted(p.stem for p in (out / "images" / "train").glob("real_NEG-*.jpg")) == [
+        "real_NEG-1_818_113",
+        "real_NEG-2_818_113",
+    ]
+    assert summary["closed_stall_frames"] == [] and summary["counts"]["negative_whole_frames"] == 0
+
+
+def test_labelled_frames_and_the_synthetic_share_do_not_change_with_whole_negatives(tmp_path):
+    synth = tmp_path / "synth"
+    _synth(synth, 6, NAMES)
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    _negative(frames, "NEG-1", "2026-11-23T23:10:00+07:00", [])
+    args = (labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, ["NEG-1"], [synth], NAMES)
+    old = sd.build(*args, tmp_path / "old", share=0)
+    new = sd.build(*args, tmp_path / "new", share=0, negative_windows="whole", night=NIGHT)
+    assert old["counts"]["synthetic_train"] == new["counts"]["synthetic_train"] == 2  # frames, not windows
+    a = (tmp_path / "old" / "images" / "train" / "real_CAP-1_818_113.jpg").read_bytes()
+    assert a == (tmp_path / "new" / "images" / "train" / "real_CAP-1_818_113.jpg").read_bytes()
+    assert "negative_windows" not in old and "night" not in old
+    assert not any(k.startswith("negative_whole") for k in old["counts"])
+
+
+def test_a_closed_stall_frame_that_is_a_benchmark_or_held_out_frame_stays_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(sd, "holdout", lambda ts: ts.startswith("2026-11-24"))
+    negatives = [("NEG-1", "2026-11-23T23:10:00+07:00", []), ("NEG-2", "2026-11-24T23:10:00+07:00", [])]
+    summary, out = _whole(tmp_path, negatives, bench=frozenset({"NEG-1"}))
+    assert not list((out / "images" / "train").glob("real_NEG-*"))
+    assert summary["counts"]["negative_whole_frames"] == 0 and summary["counts"]["negative_whole_windows"] == 0
+    assert summary["closed_stall_frames"] == []
+
+
+def test_whole_negatives_need_a_night_and_a_known_mode(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    args = (labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [], NAMES, tmp_path / "out")
+    with pytest.raises(ValueError, match="night"):
+        sd.build(*args, negative_windows="whole")
+    with pytest.raises(ValueError, match="tiles"):
+        sd.build(*args, negative_windows="tiles", night=NIGHT)
+
+
+@pytest.mark.parametrize("text", ["22:00", "22:00,06:00,07:00", "25:00,06:00", "22:00,22:00", "x,y"])
+def test_parse_night_refuses_what_is_not_two_different_clocks(text):
+    with pytest.raises(ValueError):
+        sd.parse_night(text)
+
+
+def _cli(tmp_path, *extra):
+    """The build command's arguments on the set _build_cli made."""
+    paths = {"--labels": "labels", "--segments-dir": "segments", "--frames": "frames", "--negatives-dir": "none"}
+    args = ["build", "--region", ",".join(map(str, REGION)), "--names", ",".join(NAMES), "--out", str(tmp_path / "out")]
+    for flag, name in paths.items():
+        args += [flag, str(tmp_path / name)]
+    return [*args, *extra]
+
+
+def test_the_build_command_takes_the_whole_negatives_and_refuses_bad_ones_before_it_clears_anything(tmp_path):
+    assert sd.parse_night("22:00,06:00") == NIGHT
+    whole = ["--negative-windows", "whole", "--night", "22:00,06:00"]
+    readme, check = _build_cli(tmp_path, "--names", ",".join(NAMES), *whole)
+    assert check is None and readme["negative_windows"] == "whole" and readme["night"] == ["22:00", "06:00"]
+    assert readme["closed_stall_frames"] == []
+    for extra in (["--negative-windows", "whole"], ["--negative-windows", "whole", "--night", "22:00"]):
+        with pytest.raises(SystemExit) as exc:
+            sd.main(_cli(tmp_path, *extra))
+        assert exc.value.code == 2
+        assert json.loads((tmp_path / "out" / "README.json").read_text()) == readme  # the earlier set is still there

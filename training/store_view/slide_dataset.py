@@ -12,6 +12,12 @@ build        one 1280 window per labelled frame (window_around the region), the 
              synthetic_used and synthetic_skipped (with the reason); with --strict-synthetic each skip fails the check.
              --bench FILE (a benchmark file, a list of ids or a dataset README.json) leaves those frames out, labelled
              or negative (counts.skipped_bench, only when one was skipped); `check` fails when one is in the set.
+             --negative-windows whole (default region = as above) writes a closed-stall night frame as two whole
+             1280 windows of the frame, nothing painted grey, with empty labels: the detector sees the rest of the
+             scene (cooler, jar, floor) as background. A closed-stall frame is one inside --night (HH:MM,HH:MM, ICT,
+             may wrap midnight; needed with whole), called "display not visible" by the worker, with no can-shaped
+             Slide box (height >= half the width) in the live reading; every other frame is cut as before.
+             README.json then also holds negative_windows, night and closed_stall_frames.
 negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
              hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
              proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
@@ -21,7 +27,8 @@ python -m training.store_view.slide_dataset negatives --frames F --config camera
     --prompts-from truth.json --yoloe Y --out-dir D [--per-night 20] [--until 05:30]
 python -m training.store_view.slide_dataset build --labels L --segments-dir S --frames F --region 818,113,1520,720 ^
     --negatives-dir D --synthetic dataset_v2,dataset_v3 --names original145,sourcream150,cheese145,hot160 ^
-    [--previous PREV\\README.json] [--need-real bbq150] [--strict-synthetic] [--bench BENCH.json] --out OUT
+    [--previous PREV\\README.json] [--need-real bbq150] [--strict-synthetic] [--bench BENCH.json] ^
+    [--negative-windows whole --night 22:00,06:00] --out OUT
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ import os
 import random
 import re
 import shutil
+import zlib
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, time, timedelta
@@ -75,6 +83,77 @@ def read_frame_times(frames_dir: Path) -> dict[str, str]:
     manifest = Path(frames_dir) / "manifest.jsonl"
     rows = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
     return {r["capture_id"]: r["capture_timestamp"] for r in rows}
+
+
+def _read_rows(frames_dir: Path) -> dict[str, dict]:
+    """capture_id -> the whole manifest row."""
+    manifest = Path(frames_dir) / "manifest.jsonl"
+    rows = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return {r["capture_id"]: r for r in rows}
+
+
+def parse_night(text: str) -> tuple[time, time]:
+    """'22:00,06:00' -> (22:00, 06:00); ValueError on anything but two different HH:MM clocks."""
+    parts = text.split(",")
+    if len(parts) != 2 or not all(re.fullmatch(r"\d{2}:\d{2}", p.strip()) for p in parts):
+        raise ValueError(f"night must be two HH:MM clocks, 'HH:MM,HH:MM' (got {text!r})")
+    start, end = (time.fromisoformat(p.strip()) for p in parts)
+    if start == end:
+        raise ValueError(f"night must start and end at different clocks (got {text!r})")
+    return start, end
+
+
+def in_night(timestamp: str | None, night: tuple[time, time]) -> bool:
+    """The capture time, in ICT, lies in [night[0], night[1]) (a start after the end wraps midnight)."""
+    try:
+        moment = datetime.fromisoformat(timestamp)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    if moment.tzinfo is None:
+        return False
+    clock = moment.astimezone(ICT).time()
+    start, end = night
+    return start <= clock < end if start <= end else clock >= start or clock < end
+
+
+def has_can_shaped_box(row: dict) -> bool:
+    """A Slide box (any confidence) at least half as high as wide; what cannot be read counts as one."""
+    boxes = row.get("boxes")
+    if boxes is None:
+        return False
+    if not isinstance(boxes, list):
+        return True
+    for b in boxes:
+        if not isinstance(b, dict):
+            return True
+        sku = b.get("sku_id")
+        if not sku or not isinstance(sku, str) or sku.startswith("TMP-MLK"):
+            continue
+        try:
+            _, _, w, h = b["box"]
+            if w <= 0 or h >= 0.5 * w:
+                return True
+        except (KeyError, TypeError, ValueError):
+            return True
+    return False
+
+
+def closed_stall(row: dict | None, night: tuple[time, time]) -> bool:
+    """The stall is provably closed: at night, the worker called the display not visible, no can-shaped box."""
+    return (
+        row is not None
+        and row.get("display_visible") is False
+        and in_night(row.get("capture_timestamp"), night)
+        and not has_can_shaped_box(row)
+    )
+
+
+def closed_windows(capture_id: str, size: tuple[int, int], side: int = WINDOW) -> list[tuple[int, int, int, int]]:
+    """Two diagonal corner windows of the frame (which diagonal follows the capture id); equal ones once."""
+    w, h = size
+    x1, y1 = max(w - side, 0), max(h - side, 0)
+    starts = [(0, 0), (x1, y1)] if zlib.crc32(capture_id.encode()) % 2 == 0 else [(x1, 0), (0, y1)]
+    return list(dict.fromkeys((x, y, min(x + side, w), min(y + side, h)) for x, y in starts))
 
 
 def read_names(data_yaml: Path) -> list[str] | None:
@@ -181,15 +260,28 @@ def build(
     synthetic_ratio: float = 1.0,
     margin: int = 40,
     bench: frozenset[str] = frozenset(),
+    negative_windows: str = "region",
+    night: tuple[time, time] | None = None,
 ) -> dict:
     import cv2
+
+    if negative_windows not in ("region", "whole"):
+        raise ValueError(f"negative_windows must be 'region' or 'whole', not {negative_windows!r} (tiles is not built)")
+    whole = negative_windows == "whole"
+    if whole and night is None:
+        raise ValueError("negative_windows 'whole' needs a night window")
 
     rng = random.Random(seed)
     labels_dir, frames_dir, out = Path(labels_dir), Path(frames_dir), Path(out)
     _clear_outputs(out)
     scoring = read_scoring_frames(frames_dir)
     times = read_frame_times(frames_dir)
+    rows = _read_rows(frames_dir) if whole else {}
     counts: Counter = Counter()
+    closed: list[str] = []
+    if whole:
+        counts["negative_whole_frames"] += 0
+        counts["negative_whole_windows"] += 0
 
     def allowed(cid: str) -> bool:
         if cid in scoring:
@@ -267,10 +359,19 @@ def build(
                 for clipped in clip_to_window([b], win, 0.6):
                     lines += to_yolo([clipped], win[2] - win[0], win[3] - win[1], cls)
                     real_boxes[names[cls]] += 1
-        crop = mask_outside(image, region, margin)[win[1] : win[3], win[0] : win[2]]
-        name = f"real_{cid}_{win[0]}_{win[1]}"
-        cv2.imwrite(str(out / "images" / part / f"{name}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
-        (out / "labels" / part / f"{name}.txt").write_text("".join(f"{line}\n" for line in lines))
+        if not labelled and whole and closed_stall(rows.get(cid), night):  # type: ignore[arg-type]
+            windows = closed_windows(cid, (w, h))
+            crops = [(f"real_{cid}_{x0}_{y0}", image[y0:y1, x0:x1]) for x0, y0, x1, y1 in windows]
+            closed.append(cid)
+            counts["negative_whole_frames"] += 1
+            counts["negative_whole_windows"] += len(windows)
+        else:
+            crops = [
+                (f"real_{cid}_{win[0]}_{win[1]}", mask_outside(image, region, margin)[win[1] : win[3], win[0] : win[2]])
+            ]
+        for name, crop in crops:
+            cv2.imwrite(str(out / "images" / part / f"{name}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            (out / "labels" / part / f"{name}.txt").write_text("".join(f"{line}\n" for line in lines))
         counts[f"real_{part}_{'labelled' if labelled else 'negative'}"] += 1
         frames.append(cid)
 
@@ -302,6 +403,12 @@ def build(
         # the check passes on synthetic boxes alone, but such a class learns nothing of the store (R65)
         "warnings": [f"class {n} has 0 real boxes" for n in names if not real_boxes[n]],
     }
+    if whole:
+        summary |= {
+            "negative_windows": negative_windows,
+            "night": [t.strftime("%H:%M") for t in night],  # type: ignore[union-attr]
+            "closed_stall_frames": closed,
+        }
     (out / "README.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
 
@@ -495,6 +602,8 @@ def _build(args) -> None:
         args.synthetic_ratio,
         args.margin,
         bench,
+        args.negative_windows,
+        args.night,
     )
     previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
     need_real = frozenset(s for s in args.need_real.split(",") if s)
@@ -532,6 +641,13 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument(
         "--bench", type=Path, help="a benchmark file: its frames never enter the set (the check fails if one does)"
     )
+    b.add_argument(
+        "--negative-windows",
+        choices=("region", "whole"),
+        default="region",
+        help="whole: a closed-stall night frame is written as two whole 1280 windows, nothing grey (needs --night)",
+    )
+    b.add_argument("--night", type=parse_night, help="HH:MM,HH:MM (ICT, may wrap midnight): the night of whole")
     b.add_argument("--share", type=float, default=0.1)
     b.add_argument("--seed", type=int, default=0)
     b.add_argument("--synthetic-ratio", type=float, default=1.0)
@@ -548,6 +664,8 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--names", required=True, help="a,b,c,d,e")
     m.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
+    if args.command == "build" and args.negative_windows == "whole" and args.night is None:
+        ap.error("--negative-windows whole needs --night HH:MM,HH:MM")
     {"build": _build, "negatives": _negatives, "synth-mix": _synth_mix}[args.command](args)
 
 
