@@ -1,8 +1,9 @@
+import hashlib
 import json
 
 import pytest
 
-from training.store_view.bench_manifest import day_hour, episode_of, import_team, main, validate
+from training.store_view.bench_manifest import archive_hashes, day_hour, episode_of, import_team, main, validate
 
 SEGS = [
     {
@@ -125,3 +126,88 @@ def test_import_team_command_fails_on_a_frame_listed_twice(tmp_path):
     team.write_text(json.dumps({"records": TEAM["records"] + TEAM["records"][:1]}), encoding="utf-8")
     out = tmp_path / "bench.json"
     assert main(["import-team", "--team", str(team), "--segments", str(tmp_path / "days"), "--out", str(out)]) == 1
+
+
+AUDIT = "AUD-CAM-S01-A-20261205-07"
+ARCHIVED = "CAP-S01-20261205-075012"
+SEG5 = {
+    "id": "seg-20261205-001",
+    "members": [ARCHIVED],
+    "first_ts": "2026-12-05T00:00:00+00:00",
+    "last_ts": "2026-12-05T01:00:00+00:00",
+}
+
+
+def audit_team(capture_id=AUDIT, sha="S"):
+    return {
+        "records": [
+            {"capture_id": capture_id, "group": "protected_05_08", "file": "aud.jpg", "sha256": sha, "units": {}}
+        ]
+    }
+
+
+def test_day_hour_reads_an_audit_id():
+    assert day_hour(AUDIT) == ("2026-12-05", 7)
+    for bad in ("AUD-CAM-S01-A-20261205-24", "AUD-CAM-S01-A-2026120-07", "AUD-CAM-S01-A-20261305-07"):
+        with pytest.raises(ValueError, match="carries no time"):
+            day_hour(bad)
+
+
+def test_an_audit_id_falls_to_the_day_and_not_to_a_span():
+    seg = {
+        "id": "seg-20261205-001",
+        "members": [],
+        "first_ts": "2026-12-05T07:00:00+07:00",
+        "last_ts": "2026-12-05T08:00:00+07:00",
+    }
+    assert episode_of(AUDIT, [seg]) == "day-20261205-other"
+    assert episode_of(AUDIT, [{**seg, "members": [AUDIT]}]) == "seg-20261205-001"
+
+
+def test_import_team_takes_the_archived_capture_of_an_audit_frame():
+    rec = import_team(audit_team(), [SEG5], set(), set(), archived={"S": ARCHIVED})[0]
+    assert rec["capture_id"] == ARCHIVED and rec["episode"] == "seg-20261205-001"
+    assert (rec["day"], rec["hour"]) == ("2026-12-05", 7) and (rec["file"], rec["sha256"]) == ("aud.jpg", "S")
+    bare = import_team(audit_team(), [SEG5], set(), set())[0]
+    assert bare["capture_id"] == AUDIT and bare["episode"] == "day-20261205-other" and bare["hour"] == 7
+
+
+def test_archive_hashes_reads_only_the_named_days(tmp_path):
+    for day, name in (("2026-12-05", "CAP-S01-20261205-075012"), ("2026-12-06", "CAP-S01-20261206-075012")):
+        (tmp_path / day).mkdir()
+        (tmp_path / day / f"{name}.jpg").write_bytes(name.encode())
+    found = archive_hashes(tmp_path, ["2026-12-05", "2026-12-07"])
+    assert found == {hashlib.sha256(ARCHIVED.encode()).hexdigest(): ARCHIVED}
+
+
+def _archive(tmp_path):
+    (tmp_path / "days").mkdir()
+    (tmp_path / "days" / "20261205.json").write_text(json.dumps([SEG5]), encoding="utf-8")
+    cam = tmp_path / "cam"
+    (cam / "2026-12-05").mkdir(parents=True)
+    (cam / "2026-12-05" / f"{ARCHIVED}.jpg").write_bytes(b"bytes")
+    return cam, hashlib.sha256(b"bytes").hexdigest()
+
+
+def _run(tmp_path, cam, team):
+    path = tmp_path / "frames.json"
+    path.write_text(json.dumps(team), encoding="utf-8")
+    out = tmp_path / "bench.json"
+    args = ["import-team", "--team", str(path), "--segments", str(tmp_path / "days"), "--frames", str(cam)]
+    return main([*args, "--out", str(out)]), out
+
+
+def test_import_team_command_matches_audit_frames(tmp_path, capsys):
+    cam, sha = _archive(tmp_path)
+    code, out = _run(tmp_path, cam, audit_team(sha=sha))
+    assert code == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["records"][0]["capture_id"] == ARCHIVED
+    assert "audit ids: 1 of 1 matched to an archived capture" in capsys.readouterr().out
+
+
+def test_import_team_command_fails_when_a_matched_capture_is_listed_too(tmp_path):
+    cam, sha = _archive(tmp_path)
+    team = audit_team(sha=sha)
+    team["records"].append({**team["records"][0], "capture_id": ARCHIVED})
+    code, out = _run(tmp_path, cam, team)
+    assert code == 1 and not out.exists()

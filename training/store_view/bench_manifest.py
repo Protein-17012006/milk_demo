@@ -5,14 +5,17 @@ against these records.
     import-team: the team's labelled frames (their own JSON layout) -> the benchmark file, checked
 
     python -m training.store_view.bench_manifest import-team --team FRAMES.json --segments DAYS_DIR \\
-        [--holdout-days FILE] [--train-days D1,D2] --out bench.json
+        [--holdout-days FILE] [--train-days D1,D2] [--frames CAMERA_DIR] --out bench.json
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 import sys
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +28,21 @@ TEAM_SOURCE = "team-20261209"
 TEAM_COMPLETE = ("prior_human_reference",)  # plus every group whose name starts with "night"
 
 
+_AUDIT_ID = re.compile(r"AUD-.+-(\d{8})-(\d{2})")  # AUD-<camera>-<YYYYMMDD>-<HH>, a scoring-audit id
+
+
+def _audit(capture_id: str) -> tuple[str, int] | None:
+    """The (YYYYMMDD, hour) of a scoring-audit id; None when the id is not one or names no real day and hour."""
+    found = _AUDIT_ID.fullmatch(capture_id)
+    if not found or int(found.group(2)) > 23:
+        return None
+    try:
+        datetime.strptime(found.group(1), "%Y%m%d")
+    except ValueError:
+        return None
+    return found.group(1), int(found.group(2))
+
+
 def _time(capture_id: str) -> datetime:
     when = capture_time(capture_id, None)
     if when is None:
@@ -33,7 +51,11 @@ def _time(capture_id: str) -> datetime:
 
 
 def day_hour(capture_id: str) -> tuple[str, int]:
-    """The ICT day (YYYY-MM-DD) and hour a capture id names."""
+    """The ICT day (YYYY-MM-DD) and hour a capture id or a scoring-audit id names."""
+    audit = _audit(capture_id)
+    if audit:
+        day = audit[0]
+        return f"{day[:4]}-{day[4:6]}-{day[6:]}", audit[1]
     when = _time(capture_id)
     return when.date().isoformat(), when.hour
 
@@ -43,6 +65,9 @@ def episode_of(capture_id: str, segments: list[dict]) -> str:
     for seg in segments:
         if capture_id in seg["members"]:
             return seg["id"]
+    audit = _audit(capture_id)
+    if audit:
+        return f"day-{audit[0]}-other"  # an audit id tells an hour, not a time: no guess by span
     when = _time(capture_id)
     day = when.strftime("%Y%m%d")
     for seg in segments:
@@ -51,6 +76,15 @@ def episode_of(capture_id: str, segments: list[dict]) -> str:
         ):
             return seg["id"]
     return f"day-{day}-other"
+
+
+def archive_hashes(camera_dir: Path, days: Iterable[str]) -> dict[str, str]:
+    """sha256 (hex) -> capture id (the file's stem) of every `<camera_dir>/<YYYY-MM-DD>/*.jpg` of the given days."""
+    found: dict[str, str] = {}
+    for day in sorted(set(days)):
+        for path in sorted((Path(camera_dir) / day).glob("*.jpg")):
+            found[hashlib.sha256(path.read_bytes()).hexdigest()] = path.stem
+    return found
 
 
 def record(
@@ -115,16 +149,26 @@ def _team_units(lists: dict) -> list[dict]:
     return list(found.values())
 
 
-def import_team(frames: dict, segments: list[dict], sealed_days: set[str], train_days: set[str]) -> list[dict]:
-    """The team's labelled frames as benchmark records, in the file's order."""
+def import_team(
+    frames: dict,
+    segments: list[dict],
+    sealed_days: set[str],
+    train_days: set[str],
+    archived: dict[str, str] | None = None,
+) -> list[dict]:
+    """The team's labelled frames as benchmark records, in the file's order. A frame listed under a scoring-audit id
+    whose sha256 is in `archived` (sha256 -> capture id) is imported as that archived capture."""
     out = []
     for row in frames["records"]:
         group = row["group"]
-        day, _ = day_hour(row["capture_id"])
+        capture_id = row["capture_id"]
+        if _audit(capture_id) and archived and row.get("sha256") in archived:
+            capture_id = archived[row["sha256"]]
+        day, _ = day_hour(capture_id)
         tags = [group] + (["train-day"] if day in train_days else [])
         out.append(
             record(
-                row["capture_id"],
+                capture_id,
                 _team_units(row["units"]),
                 segments,
                 sealed_days,
@@ -167,7 +211,11 @@ def _import_team(args) -> int:
     segments = load_all(args.segments, usable_only=False)
     sealed = set(read_days(args.holdout_days)) if args.holdout_days else set()
     train = {d for d in args.train_days.split(",") if d}
-    manifest = {"version": VERSION, "camera": CAMERA, "records": import_team(frames, segments, sealed, train)}
+    audit_rows = [r for r in frames["records"] if _audit(r["capture_id"])]
+    archived = None
+    if args.frames:
+        archived = archive_hashes(args.frames, {day_hour(r["capture_id"])[0] for r in audit_rows})
+    manifest = {"version": VERSION, "camera": CAMERA, "records": import_team(frames, segments, sealed, train, archived)}
     groups: dict[str, list[int]] = {}
     for src, rec in zip(frames["records"], manifest["records"], strict=True):
         counts = groups.setdefault(src["group"], [0, 0])
@@ -175,6 +223,9 @@ def _import_team(args) -> int:
         counts[1] += len(rec["units"])
     for name, (n_frames, n_cans) in groups.items():
         print(f"{name}: {n_frames} frames, {n_cans} cans")
+    if args.frames:
+        matched = sum(1 for r in audit_rows if r.get("sha256") in archived)
+        print(f"audit ids: {matched} of {len(audit_rows)} matched to an archived capture")
     problems = validate(manifest)
     for problem in problems:
         print(problem)
@@ -192,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--segments", type=Path, required=True, help="the folder of per-day segment files")
     p.add_argument("--holdout-days", type=Path, help="holdout days file: its days make the sealed set")
     p.add_argument("--train-days", default="", help="comma-separated YYYY-MM-DD days the detector trained on")
+    p.add_argument("--frames", type=Path, help="the archive's camera folder: audit-id frames are matched by sha256")
     p.add_argument("--out", type=Path, required=True)
     p.set_defaults(run=_import_team)
     args = ap.parse_args(argv)
