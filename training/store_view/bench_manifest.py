@@ -1,6 +1,7 @@
 """The robustness benchmark file: labelled camera frames, each with its day, hour, episode (a run of frames that show
 the same shelf arrangement, from the day segments) and its units (can boxes or points). Later steps score a detector
-against these records.
+against these records. The file is {version, camera, region, sealed_days, train_days, records}: `region` is the area
+inside which a complete frame's labels are complete (None: the whole frame). Every command reads it through load().
 
     import-team: the team's labelled frames (their own JSON layout) -> the benchmark file, checked
 
@@ -16,19 +17,22 @@ import json
 import re
 import sys
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from training.store_view.day_segments import load_all
-from training.store_view.holdout_days import capture_time, read_days
+from training.store_view.holdout_days import capture_held_out, capture_time, read_days
 
 VERSION = 1
 CAMERA = "CAM-S01-A"
 TEAM_SOURCE = "team-20261209"
 TEAM_COMPLETE = ("prior_human_reference",)  # plus every group whose name starts with "night"
+RECORD_KEYS = ("capture_id", "day", "hour", "episode", "set", "source", "complete", "tags", "file", "sha256", "units")
+UNIT_KEYS = ("box", "point", "sku", "can", "ignore", "tier", "visible", "tags")
 
 
 _AUDIT_ID = re.compile(r"AUD-.+-(\d{8})-(\d{2})")  # AUD-<camera>-<YYYYMMDD>-<HH>, a scoring-audit id
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _audit(capture_id: str) -> tuple[str, int] | None:
@@ -41,6 +45,25 @@ def _audit(capture_id: str) -> tuple[str, int] | None:
     except ValueError:
         return None
     return found.group(1), int(found.group(2))
+
+
+def _is_day(text: str) -> bool:
+    if not _DAY.fullmatch(text):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def parse_days(text: str) -> list[str]:
+    """Comma-separated YYYY-MM-DD days, sorted and without repeats; empty items are dropped."""
+    items = [item.strip() for item in text.split(",")]
+    for item in items:
+        if item and not _is_day(item):
+            raise ValueError(f"not a day (YYYY-MM-DD): '{item}'")
+    return sorted({item for item in items if item})
 
 
 def _time(capture_id: str) -> datetime:
@@ -149,6 +172,26 @@ def _team_units(lists: dict) -> list[dict]:
     return list(found.values())
 
 
+def _team_capture_id(row: dict, archived: dict[str, str] | None) -> str:
+    """The row's capture id; a scoring-audit id whose sha256 is in `archived` is that archived capture."""
+    capture_id = row["capture_id"]
+    if _audit(capture_id) and archived and row.get("sha256") in archived:
+        return archived[row["sha256"]]
+    return capture_id
+
+
+def _of_sealed_day(row: dict, sealed_days: set[str], archived: dict[str, str] | None) -> bool:
+    return day_hour(_team_capture_id(row, archived))[0] in sealed_days
+
+
+def _exposure(capture_id: str, day: str, train_days: set[str]) -> str:
+    """train-day when the detector trained on the frame's day and the frame lies outside the loop's fixed held-out
+    windows (never trained on, even on a training day); an audit id tells no time, so its day alone decides."""
+    if day in train_days and (_audit(capture_id) or not capture_held_out(capture_id, None, [])):
+        return "train-day"
+    return "not-train-day"
+
+
 def import_team(
     frames: dict,
     segments: list[dict],
@@ -157,15 +200,16 @@ def import_team(
     archived: dict[str, str] | None = None,
 ) -> list[dict]:
     """The team's labelled frames as benchmark records, in the file's order. A frame listed under a scoring-audit id
-    whose sha256 is in `archived` (sha256 -> capture id) is imported as that archived capture."""
+    whose sha256 is in `archived` (sha256 -> capture id) is imported as that archived capture. A frame of a sealed day
+    is left out: the team used these frames to choose a model, so they cannot be sealed, and a day is never split
+    between the sets."""
     out = []
     for row in frames["records"]:
+        if _of_sealed_day(row, sealed_days, archived):
+            continue
         group = row["group"]
-        capture_id = row["capture_id"]
-        if _audit(capture_id) and archived and row.get("sha256") in archived:
-            capture_id = archived[row["sha256"]]
+        capture_id = _team_capture_id(row, archived)
         day, _ = day_hour(capture_id)
-        tags = [group] + (["train-day"] if day in train_days else [])
         out.append(
             record(
                 capture_id,
@@ -174,12 +218,25 @@ def import_team(
                 sealed_days,
                 TEAM_SOURCE,
                 group in TEAM_COMPLETE or group.startswith("night"),
-                tags,
+                [group, _exposure(capture_id, day, train_days)],
                 row.get("file"),
                 row.get("sha256"),
             )
         )
     return out
+
+
+def _cans(units: list[dict]) -> int:
+    """The units that are cans: can true and ignore false."""
+    return sum(1 for u in units if u.get("can") and not u.get("ignore"))
+
+
+def _unit_problems(name: str, unit: dict) -> list[str]:
+    problems = [f"{name}: missing {key}" for key in UNIT_KEYS if key not in unit]
+    problems += [f"{name}: {k} is not a bool" for k in ("can", "ignore") if k in unit and not isinstance(unit[k], bool)]
+    if unit.get("box") is None and unit.get("point") is None:
+        problems.append(f"{name} has neither a box nor a point")
+    return problems
 
 
 def validate(manifest: dict) -> list[str]:
@@ -189,43 +246,105 @@ def validate(manifest: dict) -> list[str]:
         problems.append(f"version {manifest.get('version')!r}, expected {VERSION}")
     records = manifest.get("records", [])
     seen: set[str] = set()
-    for rec in records:
-        if rec["capture_id"] in seen:
-            problems.append(f"{rec['capture_id']} is listed twice")
-        seen.add(rec["capture_id"])
-        for i, unit in enumerate(rec["units"]):
-            if unit.get("box") is None and unit.get("point") is None:
-                problems.append(f"{rec['capture_id']} unit {i} has neither a box nor a point")
+    images: dict[str, str] = {}
+    for index, rec in enumerate(records):
+        name = rec.get("capture_id", f"record {index}")
+        problems += [f"{name}: missing {key}" for key in RECORD_KEYS if key not in rec]
+        if "capture_id" in rec:
+            if name in seen:
+                problems.append(f"{name} is listed twice")
+            seen.add(name)
+        sha = rec.get("sha256")
+        if sha is not None:
+            if sha in images:
+                problems.append(f"{sha[:12]}: one image under {images[sha]} and {name}")
+            else:
+                images[sha] = name
+        if "complete" in rec and not isinstance(rec["complete"], bool):
+            problems.append(f"{name}: complete is not a bool")
+        for i, unit in enumerate(rec.get("units") or []):
+            problems += _unit_problems(f"{name} unit {i}", unit)
     for field, label in (("day", "day"), ("episode", "episode")):
         sets: dict[str, set[str]] = {}
         for rec in records:
-            sets.setdefault(rec[field], set()).add(rec["set"])
+            if field in rec and "set" in rec:
+                sets.setdefault(rec[field], set()).add(rec["set"])
         for name, which in sets.items():
             if len(which) > 1:
                 problems.append(f"{label} {name} has records in both sets")
     return problems
 
 
+def load(path: Path) -> dict:
+    """The benchmark file, checked by validate(): a file with problems is a ValueError that names the first five. A file
+    written before the header keys loads with no region and no days."""
+    manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    problems = validate(manifest)
+    if problems:
+        raise ValueError(f"{path}: " + "; ".join(problems[:5]))
+    manifest.setdefault("region", None)
+    manifest.setdefault("sealed_days", [])
+    manifest.setdefault("train_days", [])
+    return manifest
+
+
+def _summary(records: list[dict]) -> list[str]:
+    """Frames, cans, episodes and days of each set that has records, then the frames no segment held."""
+    lines = []
+    for name in ("dev", "sealed"):
+        rows = [r for r in records if r["set"] == name]
+        if rows:
+            cans = sum(_cans(r["units"]) for r in rows)
+            episodes, days = len({r["episode"] for r in rows}), len({r["day"] for r in rows})
+            lines.append(f"set {name}: {len(rows)} frames, {cans} cans, {episodes} episodes, {days} days")
+    fallback = [r for r in records if r["episode"].startswith("day-")]
+    lines.append(f"fallback episodes: {len(fallback)} frames, {sum(_cans(r['units']) for r in fallback)} cans")
+    return lines
+
+
 def _import_team(args) -> int:
+    try:
+        train = parse_days(args.train_days)
+    except ValueError as err:
+        print(err)
+        return 1
+    if args.holdout_days and not args.holdout_days.is_file():
+        print(f"holdout days file not found: {args.holdout_days}")
+        return 1
     frames = json.loads(args.team.read_text(encoding="utf-8"))
     segments = load_all(args.segments, usable_only=False)
     sealed = set(read_days(args.holdout_days)) if args.holdout_days else set()
-    train = {d for d in args.train_days.split(",") if d}
     audit_rows = [r for r in frames["records"] if _audit(r["capture_id"])]
     archived = None
     if args.frames:
         archived = archive_hashes(args.frames, {day_hour(r["capture_id"])[0] for r in audit_rows})
-    manifest = {"version": VERSION, "camera": CAMERA, "records": import_team(frames, segments, sealed, train, archived)}
+    roi = frames.get("roi")
+    manifest = {
+        "version": VERSION,
+        "camera": CAMERA,
+        "region": None if roi is None else [int(v) for v in roi],
+        "sealed_days": sorted(sealed),
+        "train_days": train,
+        "records": import_team(frames, segments, sealed, set(train), archived),
+    }
+    left_out = [r for r in frames["records"] if _of_sealed_day(r, sealed, archived)]
+    kept = [r for r in frames["records"] if not _of_sealed_day(r, sealed, archived)]
     groups: dict[str, list[int]] = {}
-    for src, rec in zip(frames["records"], manifest["records"], strict=True):
+    for src, rec in zip(kept, manifest["records"], strict=True):
         counts = groups.setdefault(src["group"], [0, 0])
         counts[0] += 1
-        counts[1] += len(rec["units"])
+        counts[1] += _cans(rec["units"])
     for name, (n_frames, n_cans) in groups.items():
         print(f"{name}: {n_frames} frames, {n_cans} cans")
     if args.frames:
         matched = sum(1 for r in audit_rows if r.get("sha256") in archived)
         print(f"audit ids: {matched} of {len(audit_rows)} matched to an archived capture")
+    left_cans = sum(_cans(_team_units(r["units"])) for r in left_out)
+    print(f"left out (sealed day, already used for selection): {len(left_out)} frames, {left_cans} cans")
+    for line in _summary(manifest["records"]):
+        print(line)
+    if not segments:
+        print(f"no segments in {args.segments}: every frame falls to its day")
     problems = validate(manifest)
     for problem in problems:
         print(problem)

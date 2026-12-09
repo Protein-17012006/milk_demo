@@ -1,9 +1,19 @@
 import hashlib
 import json
+import re
 
 import pytest
 
-from training.store_view.bench_manifest import archive_hashes, day_hour, episode_of, import_team, main, validate
+from training.store_view.bench_manifest import (
+    archive_hashes,
+    day_hour,
+    episode_of,
+    import_team,
+    load,
+    main,
+    parse_days,
+    validate,
+)
 
 SEGS = [
     {
@@ -70,7 +80,7 @@ def test_episode_is_the_segment_then_the_span_then_the_day():
 
 
 def test_import_team_joins_the_named_lists():
-    records = import_team(TEAM, SEGS, sealed_days={"2026-12-05"}, train_days={"2026-12-04"})
+    records = import_team(TEAM, SEGS, sealed_days=set(), train_days={"2026-12-04"})
     assert [r["capture_id"] for r in records] == [r["capture_id"] for r in TEAM["records"]]
     first, shadow, night, moved = records
     assert first["source"] == "team-20261209" and first["complete"] is True and first["set"] == "dev"
@@ -84,7 +94,7 @@ def test_import_team_joins_the_named_lists():
     assert lower["visible"] is None and lower["box"] == [40, 80, 20, 40] and lower["point"] is None
     assert shadow["complete"] is False and shadow["units"][0]["tier"] == "lower"
     assert shadow["units"][0]["point"] == [976, 283] and shadow["units"][0]["sku"] is None
-    assert night["complete"] is True and night["units"] == [] and night["set"] == "sealed"
+    assert night["complete"] is True and night["units"] == []
     assert moved["complete"] is False and moved["units"] == []
 
 
@@ -211,3 +221,130 @@ def test_import_team_command_fails_when_a_matched_capture_is_listed_too(tmp_path
     team["records"].append({**team["records"][0], "capture_id": ARCHIVED})
     code, out = _run(tmp_path, cam, team)
     assert code == 1 and not out.exists()
+
+
+def _import(tmp_path, team, *extra, segs=SEGS):
+    """import-team on `team` with SEGS (or an empty segments folder); (exit code, bench path)."""
+    days = tmp_path / "days"
+    days.mkdir(parents=True)
+    if segs:
+        (days / "20261204.json").write_text(json.dumps(segs), encoding="utf-8")
+    path = tmp_path / "frames.json"
+    path.write_text(json.dumps(team), encoding="utf-8")
+    out = tmp_path / "bench.json"
+    return main(["import-team", "--team", str(path), "--segments", str(days), *extra, "--out", str(out)]), out
+
+
+def _holdout(tmp_path, *days):
+    path = tmp_path / "holdout_days.json"
+    path.write_text(json.dumps([{"day": d, "start": d, "drawn_at": f"{d}T00:00:00+07:00"} for d in days]), "utf-8")
+    return path
+
+
+def test_import_team_leaves_out_frames_of_a_sealed_day(tmp_path, capsys):
+    records = import_team(TEAM, SEGS, sealed_days={"2026-12-04"}, train_days=set())
+    assert [r["capture_id"] for r in records] == [r["capture_id"] for r in TEAM["records"][1:]]
+    assert {r["set"] for r in records} == {"dev"}
+    code, out = _import(tmp_path, TEAM, "--holdout-days", str(_holdout(tmp_path, "2026-12-04")))
+    assert code == 0 and len(json.loads(out.read_text(encoding="utf-8"))["records"]) == 3
+    assert "left out (sealed day, already used for selection): 1 frames, 2 cans" in capsys.readouterr().out
+
+
+def test_train_day_needs_the_day_and_not_a_held_out_window():
+    ids = ["CAP-S01-20261123-100000", "CAP-S01-20261123-190000", "CAP-S01-20261124-100000", "AUD-CAM-S01-A-20261123-19"]
+    team = {"records": [{"capture_id": c, "group": "g", "file": None, "sha256": None, "units": {}} for c in ids]}
+    tags = [r["tags"] for r in import_team(team, [], set(), {"2026-11-23"})]
+    assert tags[0] == ["g", "train-day"]
+    assert tags[1] == ["g", "not-train-day"]  # 19:00 lies in the loop's fixed held-out window 18:00-21:00 of 23/11
+    assert tags[2] == ["g", "not-train-day"]
+    assert tags[3] == ["g", "train-day"]  # an unmatched audit id tells no time: its day alone decides
+
+
+def test_parse_days():
+    assert parse_days(" 2026-11-23, 2026-11-24 ,") == ["2026-11-23", "2026-11-24"]
+    assert parse_days("2026-11-24,2026-11-23,2026-11-24") == ["2026-11-23", "2026-11-24"]
+    assert parse_days("") == []
+    for bad in ("2026-13-01", "20261123"):
+        with pytest.raises(ValueError, match=re.escape(f"not a day (YYYY-MM-DD): '{bad}'")):
+            parse_days(bad)
+
+
+def test_import_team_command_fails_on_a_missing_holdout_file(tmp_path, capsys):
+    missing = tmp_path / "no-such-file.json"
+    code, out = _import(tmp_path, TEAM, "--holdout-days", str(missing))
+    assert code == 1 and not out.exists()
+    assert f"holdout days file not found: {missing}" in capsys.readouterr().out
+
+
+def test_import_team_command_fails_on_a_bad_train_day(tmp_path, capsys):
+    code, out = _import(tmp_path, TEAM, "--train-days", "2026-12-04,20261205")
+    assert code == 1 and not out.exists()
+    assert "not a day (YYYY-MM-DD): '20261205'" in capsys.readouterr().out
+
+
+IGNORED = {"box": [300, 300, 20, 20], "point": None, "sku": None, "can": False, "ignore": True}
+
+
+def test_import_team_command_writes_the_header_and_the_summary(tmp_path, capsys):
+    first = {**TEAM["records"][0], "units": {**TEAM["records"][0]["units"], "ignored": [IGNORED]}}
+    team = {**TEAM, "records": [first, *TEAM["records"][1:]]}
+    holdout = _holdout(tmp_path, "2026-12-06", "2026-12-06")
+    code, out = _import(tmp_path, team, "--holdout-days", str(holdout), "--train-days", "2026-12-04,2026-12-01")
+    assert code == 0
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert list(written) == ["version", "camera", "region", "sealed_days", "train_days", "records"]
+    assert written["region"] == [818, 113, 1520, 720]
+    assert (written["sealed_days"], written["train_days"]) == (["2026-12-06"], ["2026-12-01", "2026-12-04"])
+    lines = capsys.readouterr().out.splitlines()
+    assert "prior_human_reference: 1 frames, 2 cans" in lines  # the ignore unit is no can
+    assert "set dev: 4 frames, 3 cans, 3 episodes, 3 days" in lines
+    assert not any(line.startswith("set sealed") for line in lines)
+    assert "fallback episodes: 3 frames, 1 cans" in lines
+    assert not any(line.startswith("no segments in") for line in lines)
+
+    bare = tmp_path / "bare"
+    code, out = _import(bare, {"records": TEAM["records"]}, segs=None)
+    assert code == 0 and json.loads(out.read_text(encoding="utf-8"))["region"] is None
+    assert f"no segments in {bare / 'days'}: every frame falls to its day" in capsys.readouterr().out
+
+
+def test_validate_reports_one_image_under_two_ids():
+    records = import_team(TEAM, SEGS, set(), set())
+    records[0]["sha256"] = records[1]["sha256"] = "0123456789abcdef"
+    problems = validate({"version": 1, "camera": "CAM-S01-A", "records": records})
+    assert problems == ["0123456789ab: one image under CAP-S01-20261204-100500 and CAP-S01-20261208-190004-3"]
+    for rec in records:
+        rec["sha256"] = None  # no hash is never one image
+    assert validate({"version": 1, "camera": "CAM-S01-A", "records": records}) == []
+
+
+def test_validate_reports_a_missing_key_and_a_non_boolean():
+    first, shadow, night, _ = import_team(TEAM, SEGS, set(), set())
+    del first["episode"]
+    del night["capture_id"]
+    point = shadow["units"][0]
+    shadow.update(complete="yes", units=[{**point, "can": 1}, {**point, "ignore": None}, dict(point)])
+    del shadow["units"][2]["tier"]
+    problems = validate({"version": 1, "camera": "CAM-S01-A", "records": [first, shadow, night]})
+    assert "CAP-S01-20261204-100500: missing episode" in problems
+    assert "record 2: missing capture_id" in problems
+    assert "CAP-S01-20261208-190004-3: complete is not a bool" in problems
+    assert "CAP-S01-20261208-190004-3 unit 0: can is not a bool" in problems
+    assert "CAP-S01-20261208-190004-3 unit 1: ignore is not a bool" in problems
+    assert "CAP-S01-20261208-190004-3 unit 2: missing tier" in problems
+    assert len(problems) == 6
+
+
+def test_load_refuses_a_file_with_problems(tmp_path):
+    path = tmp_path / "bench.json"
+    good = {"version": 1, "camera": "CAM-S01-A", "records": import_team(TEAM, SEGS, set(), set())}
+    path.write_text(json.dumps(good), encoding="utf-8")
+    loaded = load(path)
+    assert (loaded["region"], loaded["sealed_days"], loaded["train_days"]) == (None, [], [])  # an older file
+    assert loaded["records"] == good["records"]
+    path.write_text(json.dumps({**good, "version": 2, "records": good["records"] * 2}), encoding="utf-8")
+    with pytest.raises(ValueError) as err:
+        load(path)
+    message = str(err.value)
+    assert message.startswith(f"{path}: version 2, expected 1; ")
+    assert len(message.split("; ")) == 5  # the first five of nine problems

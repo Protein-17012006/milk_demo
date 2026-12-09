@@ -12,6 +12,7 @@ from training.store_view.bench_predict import locate
 
 RNG = np.random.default_rng(5)
 IMAGE = RNG.integers(40, 200, size=(60, 80, 3), dtype=np.uint8)
+UNIT = dict(box=[1, 2, 3, 4], point=None, sku="x", can=True, ignore=False, tier=None, visible=None, tags=[])
 
 
 def test_every_family_and_level_keeps_shape_and_type():
@@ -79,7 +80,7 @@ def test_main_writes_locatable_hashed_copies_in_a_valid_bench(tmp_path):
     (frames / "2026-12-04").mkdir(parents=True)
     cv2.imwrite(str(frames / "2026-12-04" / "CAP-1.jpg"), IMAGE)
     records = [_rec("CAP-1", file=None)]
-    records[0].update(file=None, units=[{"box": [1, 2, 3, 4], "sku": "x"}])
+    records[0].update(file=None, units=[UNIT])
     bench = tmp_path / "bench.json"
     bench.write_text(json.dumps({"version": 1, "camera": "C", "records": records}), encoding="utf-8")
     out = tmp_path / "out"
