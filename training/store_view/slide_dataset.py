@@ -19,6 +19,9 @@ build        one 1280 window per labelled frame (window_around the region), the 
              may wrap midnight; needed with whole), called "display not visible" by the worker, with no can-shaped
              Slide box (height >= half the width) in the live reading; every other frame is cut as before.
              README.json then also holds negative_windows, night and closed_stall_frames.
+             --light SHARE (0..1, default 0) writes, for about that share of the labelled train windows, one extra
+             copy with the same labels (name~dark or name~flat), darker with noise or flatter, hue and saturation
+             untouched; the choice depends on the capture id alone. README.json then holds light and real_train_light.
 negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
              hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
              proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
@@ -29,7 +32,7 @@ python -m training.store_view.slide_dataset negatives --frames F --config camera
 python -m training.store_view.slide_dataset build --labels L --segments-dir S --frames F --region 818,113,1520,720 ^
     --negatives-dir D --synthetic dataset_v2,dataset_v3 --names original145,sourcream150,cheese145,hot160 ^
     [--previous PREV\\README.json] [--need-real bbq150] [--strict-synthetic] [--bench BENCH.json] ^
-    [--negative-windows whole --night 22:00,06:00] --out OUT
+    [--negative-windows whole --night 22:00,06:00] [--light 0.3] --out OUT
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.store_view import train_light
 from training.store_view.auto_label_run import window_around
 from training.store_view.bench_manifest import capture_ids
 from training.store_view.dataset import (
@@ -263,6 +267,7 @@ def build(
     bench: frozenset[str] = frozenset(),
     negative_windows: str = "region",
     night: tuple[time, time] | None = None,
+    light: float = 0.0,
 ) -> dict:
     import cv2
 
@@ -271,6 +276,8 @@ def build(
     whole = negative_windows == "whole"
     if whole and night is None:
         raise ValueError("negative_windows 'whole' needs a night window")
+    if not 0 <= light <= 1:
+        raise ValueError(f"light must be a share from 0 to 1 (got {light!r})")
 
     rng = random.Random(seed)
     labels_dir, frames_dir, out = Path(labels_dir), Path(frames_dir), Path(out)
@@ -280,6 +287,8 @@ def build(
     rows = _read_rows(frames_dir) if whole else {}
     counts: Counter = Counter()
     closed: list[str] = []
+    if light > 0:
+        counts["real_train_light"] += 0
     if whole:
         counts["negative_whole_frames"] += 0
         counts["negative_whole_windows"] += 0
@@ -373,6 +382,13 @@ def build(
         for name, crop in crops:
             cv2.imwrite(str(out / "images" / part / f"{name}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])
             (out / "labels" / part / f"{name}.txt").write_text("".join(f"{line}\n" for line in lines))
+            if labelled and part == "train" and light > 0 and (spec := train_light.choose(cid, light)):
+                copy_name = f"{name}~{spec['kind']}"
+                changed = train_light.apply(crop, spec)
+                cv2.imwrite(str(out / "images" / part / f"{copy_name}.jpg"), changed, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                (out / "labels" / part / f"{copy_name}.txt").write_text("".join(f"{line}\n" for line in lines))
+                counts["real_train_light"] += 1
+                counts[f"light_{spec['kind']}"] += 1
         counts[f"real_{part}_{'labelled' if labelled else 'negative'}"] += 1
         frames.append(cid)
 
@@ -410,6 +426,8 @@ def build(
             "night": [t.strftime("%H:%M") for t in night],  # type: ignore[union-attr]
             "closed_stall_frames": closed,
         }
+    if light > 0:
+        summary["light"] = {"share": light, "weights": train_light.WEIGHTS, "ranges": train_light.RANGES}
     (out / "README.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary
 
@@ -605,6 +623,7 @@ def _build(args) -> None:
         bench,
         args.negative_windows,
         args.night,
+        args.light,
     )
     previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
     need_real = frozenset(s for s in args.need_real.split(",") if s)
@@ -649,6 +668,7 @@ def main(argv: list[str] | None = None) -> None:
         help="whole: a closed-stall night frame is written as three whole 1280 windows, nothing grey (needs --night)",
     )
     b.add_argument("--night", type=parse_night, help="HH:MM,HH:MM (ICT, may wrap midnight): the night of whole")
+    b.add_argument("--light", type=float, default=0.0, help="SHARE (0..1): a light-changed copy of that share of train")
     b.add_argument("--share", type=float, default=0.1)
     b.add_argument("--seed", type=int, default=0)
     b.add_argument("--synthetic-ratio", type=float, default=1.0)
@@ -667,6 +687,8 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
     if args.command == "build" and args.negative_windows == "whole" and args.night is None:
         ap.error("--negative-windows whole needs --night HH:MM,HH:MM")
+    if args.command == "build" and not 0 <= args.light <= 1:
+        ap.error(f"--light must be a share from 0 to 1 (got {args.light})")
     {"build": _build, "negatives": _negatives, "synth-mix": _synth_mix}[args.command](args)
 
 

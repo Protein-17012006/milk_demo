@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from training.store_view import slide_dataset as sd
+from training.store_view import train_light
 from training.store_view.holdout_days import ICT
 
 REGION = (818, 113, 1520, 720)
@@ -743,3 +744,88 @@ def test_the_build_command_takes_the_whole_negatives_and_refuses_bad_ones_before
             sd.main(_cli(tmp_path, *extra))
         assert exc.value.code == 2
         assert json.loads((tmp_path / "out" / "README.json").read_text()) == readme  # the earlier set is still there
+
+
+def _light_set(tmp_path, light, share=0.0, out="out"):
+    cids = [f"CAP-{i}" for i in range(1, 9)]
+    frames, labels, _ = _setup(tmp_path, cids)
+    _negative(frames, "NEG-1", "2026-11-23T23:10:00+07:00", [])
+    segs = [_seg(f"seg-2026112{k}-001", cids[2 * k - 2 : 2 * k]) for k in range(1, 5)]
+    summary = sd.build(labels, segs, frames, REGION, ["NEG-1"], [], NAMES, tmp_path / out, share=share, light=light)
+    return summary, tmp_path / out
+
+
+def test_every_chosen_train_frame_gets_one_light_copy_with_the_same_labels(tmp_path):
+    summary, out = _light_set(tmp_path, 1.0)
+    copies = sorted((out / "images" / "train").glob("real_*~*.jpg"))
+    assert len(copies) == 8 == summary["counts"]["real_train_light"]
+    for copy_ in copies:
+        stem, kind = copy_.stem.split("~")
+        assert kind == train_light.choose(stem.split("_")[1], 1.0)["kind"]
+        assert (
+            (out / "labels" / "train" / f"{copy_.stem}.txt").read_text()
+            == (out / "labels" / "train" / f"{stem}.txt").read_text()
+            != ""
+        )
+        assert not np.array_equal(cv2.imread(str(copy_)), cv2.imread(str(out / "images" / "train" / f"{stem}.jpg")))
+    by_kind = {k: summary["counts"].get(f"light_{k}", 0) for k in train_light.KINDS}
+    assert sum(by_kind.values()) == 8
+    assert not list((out / "images" / "train").glob("real_NEG-1_*~*"))  # never a negative
+    assert summary["light"] == {"share": 1.0, "weights": train_light.WEIGHTS, "ranges": train_light.RANGES}
+
+
+def test_light_copies_count_neither_as_frames_nor_as_real_boxes_nor_for_the_synthetic_share(tmp_path):
+    synth = tmp_path / "synth"
+    _synth(synth, 30, NAMES)
+    cids = [f"CAP-{i}" for i in range(1, 5)]
+    frames, labels, _ = _setup(tmp_path, cids)
+    args = (labels, [_seg("seg-1", cids)], frames, REGION, [], [synth], NAMES)
+    plain = sd.build(*args, tmp_path / "plain", share=0)
+    light = sd.build(*args, tmp_path / "light", share=0, light=1.0)
+    for key in ("boxes_per_class", "frames", "synthetic_boxes_per_class"):
+        assert plain[key] == light[key]
+    assert plain["counts"]["real_train_labelled"] == light["counts"]["real_train_labelled"] == 4
+    assert plain["counts"]["synthetic_train"] == light["counts"]["synthetic_train"] == 4
+    assert "light" not in plain and not any("light" in k for k in plain["counts"])
+
+
+def test_val_frames_get_no_light_copy(tmp_path):
+    summary, out = _light_set(tmp_path, 1.0, share=0.5)
+    assert list((out / "images" / "val").glob("real_*.jpg")) and not list((out / "images" / "val").glob("*~*"))
+    assert summary["counts"]["real_train_light"] == summary["counts"]["real_train_labelled"]
+
+
+def test_the_copy_is_the_window_after_apply(tmp_path, monkeypatch):
+    monkeypatch.setattr(train_light, "apply", lambda image, spec: np.full_like(image, 33))
+    _, out = _light_set(tmp_path, 1.0)
+    copy_ = next((out / "images" / "train").glob("real_CAP-1_*~*.jpg"))
+    image = cv2.imread(str(copy_))
+    assert image.shape[:2] == (1280, 1280) and abs(int(image.min()) - 33) <= 2 and abs(int(image.max()) - 33) <= 2
+
+
+def test_light_is_repeatable_and_a_rebuild_without_it_leaves_no_copy(tmp_path):
+    _, first = _light_set(tmp_path, 0.6, out="a")
+    _, again = _light_set(tmp_path, 0.6, out="b")
+    names = sorted(p.name for p in (first / "images" / "train").glob("*~*"))
+    assert names and names == sorted(p.name for p in (again / "images" / "train").glob("*~*"))
+    assert all(
+        (first / "images" / "train" / n).read_bytes() == (again / "images" / "train" / n).read_bytes() for n in names
+    )
+    _light_set(tmp_path, 0.0, out="a")
+    assert not list((first / "images" / "train").glob("*~*")) and not list((first / "labels" / "train").glob("*~*"))
+
+
+@pytest.mark.parametrize("share", [-0.1, 1.5])
+def test_light_must_be_a_share(tmp_path, share):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    with pytest.raises(ValueError, match="light"):
+        sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [], NAMES, tmp_path / "out", light=share)
+
+
+def test_the_build_command_takes_light_and_refuses_a_share_outside_0_to_1(tmp_path):
+    readme, check = _build_cli(tmp_path, "--names", ",".join(NAMES), "--light", "1")  # seg-1 is a train segment
+    assert check is None and readme["counts"]["real_train_light"] == 1 and readme["light"]["share"] == 1.0
+    assert readme["light"]["ranges"]["dark"]["gamma"] == [1.4, 2.6]  # tuples are lists once read back
+    with pytest.raises(SystemExit) as exc:
+        sd.main(_cli(tmp_path, "--light", "1.5"))
+    assert exc.value.code == 2 and (tmp_path / "out" / "README.json").exists()
