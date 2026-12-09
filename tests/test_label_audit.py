@@ -191,3 +191,10 @@ def test_the_command_writes_the_two_files_and_nothing_else(tmp_path):
     assert "60%" in (out / "audit-v3.md").read_text(encoding="utf-8")
     sealed = run_audit(tmp_path, "--name", "v3", "--sealed")
     assert json.loads((sealed / "audit-v3-sealed.json").read_text(encoding="utf-8"))["slices"] == {}
+
+
+def test_the_blame_names_the_kind_of_the_reason_without_the_can_it_waits_on():
+    tracks = [track("t0", (100, 100, 40, 80))]
+    waits = fates(rec([can()]), tracks, {"t0": Decision("review", None, "waits:seg-1-t9")})[0]
+    reused = fates(rec([can()]), tracks, {"t0": Decision("masked", None, "reused:TRN-CAM-S01-A-20261124-10")})[0]
+    assert [f.reason for f in waits] == ["review:waits"] and [f.reason for f in reused] == ["masked:reused"]

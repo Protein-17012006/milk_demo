@@ -18,7 +18,8 @@ Every real can of the benchmark ends in one of these statuses:
     unused      the labeller never writes the frame (no segment, a night or transient segment, not in the proposal's
                 sample, a segment too short to decide): the reason is kept, and it is never counted as background
 
-A greyed or background can names the decision of the track that covers it, or no_track.
+A greyed or background can names the decision of the track that covers it (its status and the kind of its reason, the
+part before the first colon), or no_track.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ LIMITS = (
 class Fate:
     can: Can  # found = the can has a label; named = that label's flavour
     status: str  # one of STATUSES
-    reason: str | None  # unused: why; greyed and background: "<status>:<reason>" of the covering track, or "no_track"
+    reason: str | None  # unused: why; greyed, background: "<status>:<reason kind>" of the covering track, or "no_track"
 
 
 def _grown(keep: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
@@ -77,7 +78,7 @@ def _blame(capture_id: str, place, tracks: list[Track], decisions: dict[str, Dec
     if best is None:
         return "no_track"
     d = decisions.get(best[1].id)
-    return "undecided" if d is None else f"{d.status}:{d.reason}"
+    return "undecided" if d is None else f"{d.status}:{d.reason.split(':')[0]}"
 
 
 def frame_fates(
