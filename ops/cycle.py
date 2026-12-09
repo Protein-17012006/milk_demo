@@ -11,16 +11,16 @@ only at night, and not after its start limit. Exit codes of a step: 0 done; 3 th
 code fails the run. While a step runs, the heartbeat in state.json is renewed every minute (milk-ops restarts a stage
 whose heartbeat stopped); a step running past its kill time (kill_hours) is killed with every process it started and
 fails the run. Stage 2 reads live.json once, when it starts: it trains from that release, its base, to the end.
-Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Two optional settings, absent by
-default. `label_release`: the proposers use that release's Slide weights and its own folders proposals/<group>@<release>
+Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Four optional settings, absent
+by default (a `null` value means the key is off). `label_release`: the proposers use that release's Slide weights and its own folders proposals/<group>@<release>
 and proposals/<group>_holdout@<release>. The value is fixed for a run when its stage 1 first starts (no step done yet,
 kept in state.json); a change takes effect at the next run. Review answers are then placed by position on the run's own
 proposals folder (runs/<id>/proposals), and they keep being placed by position after the setting is removed for as long
 as a folder proposals/<group>@... exists, so that folder is not a cache and must not be deleted by hand. `bench_file`
 names a benchmark file (a path under the root) that the dataset step passes as --bench, so benchmark frames stay out of
-the training set. `closed_stall_hours`: ["22:00", "06:00"] writes the closed-stall negative frames of those hours as whole
-windows (its own key: the `night` setting is the loop's GPU hours and may be widened for scheduling). `light_share`
-adds light-changed copies of the training frames. Both are absent by default.
+the training set. `closed_stall_hours`: ["22:00", "06:00"] writes the closed-stall negative frames of those hours as
+whole windows (its own key: the `night` setting is the loop's GPU hours and may be widened for scheduling).
+`light_share` adds light-changed copies of the training frames.
 
 This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
@@ -416,11 +416,11 @@ def _dataset(layout, state, settings):
         argv += ["--strict-synthetic"]
     if settings.get("bench_file"):  # benchmark frames stay out of the training set; a relative path is under the root
         argv += ["--bench", str(layout.root / settings["bench_file"])]
-    if "closed_stall_hours" in settings:  # the closed-stall frames of those hours as whole windows (not the GPU night)
-        hours = settings["closed_stall_hours"]
-        text = ",".join(hours) if isinstance(hours, (list, tuple)) else str(hours)  # a bad value: the build refuses it
+    hours = settings.get("closed_stall_hours")  # null counts as absent
+    if hours is not None:  # the closed-stall frames of those hours as whole windows (not the GPU night)
+        text = ",".join(map(str, hours)) if isinstance(hours, (list, tuple)) else str(hours)  # a bad value: refused
         argv += ["--negative-windows", "whole", "--night", text]
-    if "light_share" in settings:  # light-changed copies of the training frames
+    if settings.get("light_share") is not None:  # light-changed copies of the training frames
         argv += ["--light", str(settings["light_share"])]
     return argv + ["--out", _r(layout, state, "dataset")]
 

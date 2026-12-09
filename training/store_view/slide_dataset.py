@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import re
@@ -108,6 +109,14 @@ def parse_night(text: str) -> tuple[time, time]:
     return start, end
 
 
+def _night_arg(text: str) -> tuple[time, time]:
+    """parse_night for argparse: its own message is the reason shown."""
+    try:
+        return parse_night(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def in_night(timestamp: str | None, night: tuple[time, time]) -> bool:
     """The capture time, in ICT, lies in [night[0], night[1]) (a start after the end wraps midnight)."""
     try:
@@ -132,13 +141,18 @@ def has_can_shaped_box(row: dict) -> bool:
         if not isinstance(b, dict):
             return True
         sku = b.get("sku_id")
-        if not sku or not isinstance(sku, str) or sku.startswith("TMP-MLK"):
+        if not sku or (isinstance(sku, str) and sku.startswith("TMP-MLK")):
             continue
+        if not isinstance(sku, str):
+            return True
         try:
-            _, _, w, h = b["box"]
-            if w <= 0 or h >= 0.5 * w:
-                return True
+            values = list(b["box"])
+            _, _, w, h = values
         except (KeyError, TypeError, ValueError):
+            return True
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+            return True
+        if w <= 0 or h < 0 or h >= 0.5 * w:
             return True
     return False
 
@@ -154,7 +168,9 @@ def closed_stall(row: dict | None, night: tuple[time, time]) -> bool:
 
 
 def closed_windows(capture_id: str, size: tuple[int, int], side: int = WINDOW) -> list[tuple[int, int, int, int]]:
-    """The two top windows and one bottom corner (left if the capture id's crc32 is even, else right); equal ones once."""
+    """The two top windows and one bottom corner (left if the capture id's crc32 is even, else right).
+
+    Windows that coincide are listed once."""
     w, h = size
     x1, y1 = max(w - side, 0), max(h - side, 0)
     starts = [(0, 0), (x1, 0), (0, y1) if zlib.crc32(capture_id.encode()) % 2 == 0 else (x1, y1)]
@@ -272,7 +288,7 @@ def build(
     import cv2
 
     if negative_windows not in ("region", "whole"):
-        raise ValueError(f"negative_windows must be 'region' or 'whole', not {negative_windows!r} (tiles is not built)")
+        raise ValueError(f"negative_windows must be 'region' or 'whole', not {negative_windows!r}")
     whole = negative_windows == "whole"
     if whole and night is None:
         raise ValueError("negative_windows 'whole' needs a night window")
@@ -284,7 +300,7 @@ def build(
     _clear_outputs(out)
     scoring = read_scoring_frames(frames_dir)
     times = read_frame_times(frames_dir)
-    rows = _read_rows(frames_dir) if whole else {}
+    manifest_rows = _read_rows(frames_dir) if whole else {}
     counts: Counter = Counter()
     closed: list[str] = []
     if light > 0:
@@ -369,7 +385,7 @@ def build(
                 for clipped in clip_to_window([b], win, 0.6):
                     lines += to_yolo([clipped], win[2] - win[0], win[3] - win[1], cls)
                     real_boxes[names[cls]] += 1
-        if not labelled and whole and closed_stall(rows.get(cid), night):  # type: ignore[arg-type]
+        if not labelled and whole and closed_stall(manifest_rows.get(cid), night):  # type: ignore[arg-type]
             windows = closed_windows(cid, (w, h))
             crops = [(f"real_{cid}_{x0}_{y0}", image[y0:y1, x0:x1]) for x0, y0, x1, y1 in windows]
             closed.append(cid)
@@ -667,7 +683,7 @@ def main(argv: list[str] | None = None) -> None:
         default="region",
         help="whole: a closed-stall night frame is written as three whole 1280 windows, nothing grey (needs --night)",
     )
-    b.add_argument("--night", type=parse_night, help="HH:MM,HH:MM (ICT, may wrap midnight): the night of whole")
+    b.add_argument("--night", type=_night_arg, help="HH:MM,HH:MM (ICT, may wrap midnight): the night of whole")
     b.add_argument("--light", type=float, default=0.0, help="SHARE (0..1): a light-changed copy of that share of train")
     b.add_argument("--share", type=float, default=0.1)
     b.add_argument("--seed", type=int, default=0)
@@ -687,6 +703,8 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
     if args.command == "build" and args.negative_windows == "whole" and args.night is None:
         ap.error("--negative-windows whole needs --night HH:MM,HH:MM")
+    if args.command == "build" and args.night is not None and args.negative_windows != "whole":
+        ap.error("--night needs --negative-windows whole")
     if args.command == "build" and not 0 <= args.light <= 1:
         ap.error(f"--light must be a share from 0 to 1 (got {args.light})")
     {"build": _build, "negatives": _negatives, "synth-mix": _synth_mix}[args.command](args)

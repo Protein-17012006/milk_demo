@@ -9,6 +9,7 @@ The counting worker shares the GPU, so this process caps its own VRAM and does n
 `--min-free-gb` is free, or when fewer than `--min-hours` (default: `--hours`) are left before `--deadline` (the next
 time that clock reads, less a margin): a run trains its full hours or waits for another night. Exit codes: 0 trained;
 2 the data.yaml names differ from the base weights' names (--allow-appended-classes lets it add classes after them); 3 GPU busy or not enough time left (train.json says why).
+`--seed` (default 0) seeds the fine-tune and is written to train.json, so a run can be repeated.
 Hue and saturation are never jittered: the Slide flavours differ by colour.
 """
 

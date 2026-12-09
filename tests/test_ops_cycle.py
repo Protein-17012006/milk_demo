@@ -618,6 +618,12 @@ def test_dataset_passes_closed_stall_hours_and_light_only_when_the_settings_name
     assert only_light["--light"] == "0.25" and "--negative-windows" not in only_light and "--night" not in only_light
     text = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": "22:30-05:00"}))
     assert text["--night"] == "22:30-05:00"  # passed as it is: the build command stops on it
+    numbers = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": [22, 5]}))
+    assert numbers["--night"] == "22,5"  # a list of non-strings reaches the build's own message
+    off = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": None, "light_share": None}))
+    assert not {"--negative-windows", "--night", "--light"} & set(off)  # null: the key is off
+    half = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": None, "light_share": 0.5}))
+    assert half["--light"] == "0.5" and "--night" not in half
 
 
 def test_the_run_record_names_the_label_release(tmp_path):

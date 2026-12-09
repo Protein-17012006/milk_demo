@@ -603,6 +603,19 @@ def test_a_can_shaped_box_is_a_slide_box_at_least_half_as_high_as_wide():
     for bad in ({"sku_id": "hot160"}, {"sku_id": "hot160", "box": [1, 2, 3]}, _slide(1, 1, 0, 9), _slide(1, 1, "x", 9)):
         assert sd.has_can_shaped_box({"boxes": [bad]})  # unreadable: the careful side
     assert sd.has_can_shaped_box({"boxes": ["junk"]}) and sd.has_can_shaped_box({"boxes": "junk"})
+    nan, inf = float("nan"), float("inf")
+    for bad in (
+        _slide(1, 1, 50, 90, sku=5),  # a name that is not a string: not skipped
+        _slide(1, 1, nan, 9),
+        _slide(1, 1, 50, nan),
+        _slide(1, 1, inf, 9),
+        _slide(1, 1, 50, -90),
+        _slide(1, 1, True, 9),
+        _slide(1, 1, 50, False),
+        _slide(True, 1, 50, 20),
+        _slide(1, inf, 50, 20),
+    ):
+        assert sd.has_can_shaped_box({"boxes": [bad]}), bad  # not four real numbers: the careful side
 
 
 def test_closed_stall_needs_the_night_a_display_called_not_visible_and_no_can_shaped_box():
@@ -696,7 +709,7 @@ def test_labelled_frames_and_the_synthetic_share_do_not_change_with_whole_negati
     assert old["counts"]["synthetic_train"] == new["counts"]["synthetic_train"] == 2  # frames, not windows
     a = (tmp_path / "old" / "images" / "train" / "real_CAP-1_818_113.jpg").read_bytes()
     assert a == (tmp_path / "new" / "images" / "train" / "real_CAP-1_818_113.jpg").read_bytes()
-    assert "negative_windows" not in old and "night" not in old
+    assert "negative_windows" not in old and "night" not in old and "closed_stall_frames" not in old
     assert not any(k.startswith("negative_whole") for k in old["counts"])
 
 
@@ -829,3 +842,89 @@ def test_the_build_command_takes_light_and_refuses_a_share_outside_0_to_1(tmp_pa
     with pytest.raises(SystemExit) as exc:
         sd.main(_cli(tmp_path, "--light", "1.5"))
     assert exc.value.code == 2 and (tmp_path / "out" / "README.json").exists()
+
+
+def test_night_without_the_whole_mode_is_a_usage_error_before_anything_is_cleared(tmp_path):
+    readme, _ = _build_cli(tmp_path, "--names", ",".join(NAMES))
+    with pytest.raises(SystemExit) as exc:
+        sd.main(_cli(tmp_path, "--night", "22:00,06:00"))
+    assert exc.value.code == 2
+    assert json.loads((tmp_path / "out" / "README.json").read_text()) == readme  # the earlier set is still there
+
+
+@pytest.mark.parametrize(("text", "reason"), [("22:00", "two HH:MM clocks"), ("22:00,22:00", "different clocks")])
+def test_a_bad_night_shows_the_reason_parse_night_wrote(tmp_path, capsys, text, reason):
+    readme, _ = _build_cli(tmp_path, "--names", ",".join(NAMES))
+    with pytest.raises(SystemExit) as exc:
+        sd.main(_cli(tmp_path, "--negative-windows", "whole", "--night", text))
+    assert exc.value.code == 2
+    assert reason in capsys.readouterr().err
+    assert json.loads((tmp_path / "out" / "README.json").read_text()) == readme
+
+
+def _gradient(path):
+    """A frame that is not one colour: the colour depends on where the pixel is."""
+    ys, xs = np.mgrid[0:1440, 0:2560]
+    image = np.stack([xs * 255 // 2559, ys * 255 // 1439, (xs + ys) * 255 // 3998], axis=-1).astype(np.uint8)
+    cv2.imwrite(str(path), image, [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+
+def test_each_whole_window_is_the_crop_of_the_frame_at_its_coordinates(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    _negative(frames, "NEG-1", "2026-11-23T23:10:00+07:00", [])
+    _gradient(frames / "2026-11-23" / "NEG-1.jpg")
+    raw = cv2.imread(str(frames / "2026-11-23" / "NEG-1.jpg"))
+    out = tmp_path / "out"
+    sd.build(
+        labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, ["NEG-1"], [], NAMES, out,
+        share=0, negative_windows="whole", night=NIGHT,
+    )  # fmt: skip
+    for x0, y0, x1, y1 in sd.closed_windows("NEG-1", (2560, 1440)):
+        written = cv2.imread(str(out / "images" / "train" / f"real_NEG-1_{x0}_{y0}.jpg"))
+        assert written.shape == raw[y0:y1, x0:x1].shape
+        assert np.abs(written.astype(int) - raw[y0:y1, x0:x1].astype(int)).mean() < 3  # the JPEG, not a shift
+
+
+@pytest.mark.parametrize(("size", "windows"), [((720, 1280), 1), ((1440, 1280), 2)])
+def test_a_closed_stall_frame_no_larger_than_the_window_writes_each_coinciding_window_once(tmp_path, size, windows):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    _negative(frames, "NEG-1", "2026-11-23T23:10:00+07:00", [], size=size)
+    out = tmp_path / "out"
+    summary = sd.build(
+        labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, ["NEG-1"], [], NAMES, out,
+        share=0, negative_windows="whole", night=NIGHT,
+    )  # fmt: skip
+    names = sorted(p.stem for p in (out / "images" / "train").glob("real_NEG-1_*.jpg"))
+    assert len(names) == len(set(names)) == windows
+    assert names == sorted(f"real_NEG-1_{x}_{y}" for x, y, *_ in sd.closed_windows("NEG-1", (size[1], size[0])))
+    assert len(list((out / "labels" / "train").glob("real_NEG-1_*.txt"))) == windows
+    counts = summary["counts"]
+    assert (counts["negative_whole_frames"], counts["negative_whole_windows"]) == (1, windows)
+    assert counts["real_train_negative"] == 1 and summary["frames"].count("NEG-1") == 1
+
+
+def test_whole_windows_and_light_copies_together_copy_only_the_labelled_train_frames(tmp_path):
+    cids = [f"CAP-{i}" for i in range(1, 5)]
+    frames, labels, _ = _setup(tmp_path, cids)
+    _negative(frames, "NEG-1", "2026-11-23T23:10:00+07:00", [])
+    out = tmp_path / "out"
+    summary = sd.build(
+        labels, [_seg("seg-1", cids)], frames, REGION, ["NEG-1"], [], NAMES, out,
+        share=0, negative_windows="whole", night=NIGHT, light=1.0,
+    )  # fmt: skip
+    train = out / "images" / "train"
+    assert len(list(train.glob("real_NEG-1_*.jpg"))) == 3 and not list(train.glob("real_NEG-1_*~*"))
+    assert len(list(train.glob("real_CAP-*~*.jpg"))) == 4 == summary["counts"]["real_train_light"]
+    assert summary["counts"]["negative_whole_windows"] == 3 and summary["closed_stall_frames"] == ["NEG-1"]
+
+
+def test_a_rebuild_without_the_whole_mode_leaves_no_second_window(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    _negative(frames, "NEG-1", "2026-11-23T23:10:00+07:00", [])
+    out = tmp_path / "out"
+    args = (labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, ["NEG-1"], [], NAMES, out)
+    sd.build(*args, share=0, negative_windows="whole", night=NIGHT)
+    assert len(list((out / "images" / "train").glob("real_NEG-1_*.jpg"))) == 3
+    sd.build(*args, share=0)
+    assert [p.name for p in (out / "images" / "train").glob("real_NEG-1_*")] == ["real_NEG-1_818_113.jpg"]
+    assert [p.name for p in (out / "labels" / "train").glob("real_NEG-1_*")] == ["real_NEG-1_818_113.txt"]
