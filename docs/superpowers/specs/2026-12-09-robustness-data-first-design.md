@@ -1,0 +1,125 @@
+# Độ bền khi tiệm thay đổi: dữ liệu thật trước — thiết kế
+
+- Ngày 09/12/2026. Người yêu cầu: hoang. Trạng thái: hoang chọn hướng A và yêu cầu xây ngay (*"thực hiện hướng A và triển khai buil luôn"*), không qua vòng duyệt bản thiết kế; mọi lựa chọn ngoài câu đó là của người viết và được liệt kê ở mục 7 để hoang sửa.
+- Nhánh `feat/robustness-bench`, tách từ `main` 63b0963. Worktree `C:\Users\huyho\milk_wt\robust-bench`.
+- Nguồn: báo cáo nghiên cứu `Milk_Demo\reports\Độ bền model cửa hàng.md` và ghi chú `Milk_Demo\research_notes\Độ bền model cửa hàng\` (ngoài repo).
+- Liên quan: spec P4 `2026-11-29-operations-loop-part4-slow-loop-design.md`; spec tự chấm `2026-12-02-self-labelling-loop-design.md`.
+
+## 1. Vì sao làm
+
+hoang, 09/12:
+> "chúng tôi cần cải thiện model khả năng nhận diện sản phẩm khi có sự thay đổi trong cửa hàng ví dụ (ánh sáng, chỗ tối, kệ dời, trời mưa, vân vân,...) chúng tôi đã thử nghiệm thêm model mới là yolo 26m và cũng như thử thêm dựng 1 số case khó trong 3D thì vẫn chưa thấy model có dấu hiệu cải thiện khả năng."
+
+Số đo của chính dự án (08–09/12) và tài liệu cho cùng một cách đọc:
+
+- Thước đo hiện có không phân biệt được các phương án: nhóm ca khó có 6, 10 và 33 lon từ 3–5 khung hình gần giống nhau; chênh 1–3 lon là nhiễu.
+- Vòng tự gán nhãn chỉ nhận 561 trên 1.781 track (31%) làm nhãn; 43% bị tô xám, 20% (ghost) bị dạy thành nền. Ca khó không vào được tập train.
+- 155 ảnh 3D × 6 epoch bằng khoảng 0,2% số lượt ảnh đã tạo nên v4real. YOLO26m tìm đủ lon dễ, không thêm gì ở ca khó.
+- Tập train thật là một cửa sổ 1280 cố định, tô xám bên ngoài, từ 8 ngày 23/11–01/12; ngày kệ dời bị loại hẳn (`days.json`, `usable` sai).
+
+## 2. Mục tiêu, ngoài phạm vi
+
+**Mục tiêu.** Model Slide giữ được tỷ lệ tìm thấy và đọc đúng vị khi ánh sáng đổi, có vùng tối, kệ dời, trời mưa; và nhóm *thấy được* một cải thiện khi nó có thật.
+
+**Ba phần, làm lần lượt, mỗi phần một kế hoạch riêng và tự chạy được:**
+
+1. **Thước đo** (bản này tả chi tiết ở mục 4).
+2. **Vòng nhãn**: ghost chưa xác minh thành vùng bỏ qua; chép nhãn theo vị trí trong một đoạn tĩnh sang khung model không thấy; đưa các ngày sau 01/12 vào; chọn khung duyệt theo bất đồng. Thiết kế chi tiết viết khi phần 1 đã cho số.
+3. **Công thức train**: cửa sổ ngẫu nhiên trên toàn khung; dán lon thật và vật che thật (làm lúc dựng bộ ảnh vì `copy_paste` của Ultralytics 8.4.47 không làm gì với nhãn box); đổi nhiệt độ màu và làm tối bằng gamma kèm nhiễu, không đụng hue; train đủ liều, có nhóm đối chứng, ít nhất 3 seed. Thiết kế chi tiết viết sau phần 2.
+
+**Ngoài phạm vi.** Đổi kiến trúc model; dựng thêm ảnh 3D; đếm theo thời gian cho tầng dưới; cài đặt camera; đưa v4real lên live. Mỗi việc là một quyết định riêng của hoang.
+
+**Điều làm hỏng việc dù code chạy đúng.** Một bảng số trông chắc chắn trên vài khung hình; khung của bộ đo lọt vào tập train; một bước cần agent hay LLM trong vòng chạy đều; một thay đổi nào đó chạm vào worker hay vòng vận hành đang chạy.
+
+## 3. Ràng buộc
+
+- Không có agent hay LLM trong pipeline chạy đều. Gán nhãn một lần cho bộ đo là việc ngoài pipeline, do người làm hoặc do hoang quyết.
+- Không đổi hue, saturation khi train (vị = màu).
+- Mọi thay đổi trên hệ thống live cần hoang OK. Phần 1 không chạm vào bản clone đang chạy trên HUYHOANG, không ghi vào thư mục của vòng (`store_labels\`, `training\`, `releases\`), không ghi lên backend.
+- Máy của Long chỉ đọc. Không in `worker.env`.
+- Số đo phải đi qua đúng đường đếm của worker (`long+slide`), nạp bản phát hành như worker nạp.
+- Python 3.12, pytest, ruff (120 cột). Thư viện đã có: numpy, OpenCV. Không thêm gói mới.
+
+## 4. Phần 1 — thước đo
+
+### 4.1 Đơn vị độc lập là "đoạn" (episode)
+
+Một đoạn là khoảng thời gian cùng những lon đứng cùng chỗ. Repo đã có khái niệm này: `segments.split` và `day_segments` (`seg-YYYYMMDD-nnn`). Bộ đo dùng lại đúng phép chia đó, nhưng chạy vào thư mục riêng của nó với vùng `860,100,1560,900` (vùng có cả tầng dưới, `truth_lower.REGION`), vì thư mục của vòng chỉ ghi một lần và loại ngày kệ dời.
+
+Khung không thuộc đoạn nào của ngày nó: lấy đoạn cùng ngày có khoảng thời gian chứa nó; nếu không có thì mọi khung như vậy của một ngày gộp thành một đoạn `day-YYYYMMDD-other` (gộp là phía thận trọng: ít đơn vị hơn).
+
+### 4.2 Tệp bộ đo
+
+Một tệp JSON, `{"version": 1, "camera", "records": [...]}`. Mỗi record là một khung hình:
+
+| Trường | Nghĩa |
+|---|---|
+| `capture_id`, `day` (YYYY-MM-DD, ICT), `hour` | từ mã khung `CAP-<store>-YYYYMMDD-HHMMSS[-n]` |
+| `episode` | mục 4.1 |
+| `set` | `sealed` nếu ngày nằm trong các ngày giữ riêng của vòng, ngược lại `dev` |
+| `source` | nơi nhãn đến (`team-20261209`, `picked`, …) |
+| `complete` | đúng khi mọi lon nhìn thấy trong vùng đều có nhãn; chỉ khi đó mới đếm box thừa và sai số đếm |
+| `tags` | nhãn của cả khung (`moved`, `rain`, `train-day`, tên nhóm gốc) |
+| `file`, `sha256` | tên tệp trong thư mục khung của bộ đo, mã băm khi có |
+| `units` | danh sách đơn vị theo `slide_gate.Unit` (`box`, `point`, `sku`, `can`, `ignore`) thêm `tier` (`upper`/`lower`/không rõ), `visible` (`clear`/`partial`/`hidden`/không rõ), `tags` |
+
+Khung trống là record `complete` không có lon nào. Một khung chưa có nhãn (`complete` sai, không đơn vị) được giữ trong tệp nhưng không vào số nào.
+
+Nguồn đầu tiên là bộ 238 khung nhóm đã dựng ngày 08–09/12 (`frames.json`, các danh sách đơn vị có tên): hợp các danh sách của một khung, bỏ trùng, tên danh sách thành `tags` của đơn vị, `tier` là `lower` khi có tên danh sách kết thúc bằng `lower`. Nhóm `prior_human_reference` và các nhóm đêm là `complete`; `actual_shadow` và `protected_05_08` thì không (chỉ có các lon đã xác nhận). Khung thuộc ngày có trong tập train mang tag `train-day`.
+
+### 4.3 Chấm
+
+Luật ghép giữ nguyên của cổng (`slide_gate.match`): box chắc hơn đi trước, một-một; box nhận lon khi tâm box nằm trong box của lon, hoặc điểm của lon nằm trong box. Bộ đo ghi kết quả **từng lon** (tìm thấy, tên được gọi) để ghép cặp giữa hai model.
+
+Mỗi lát cắt (tất cả; `tier`; khung giờ sáng 05–09, trưa 10–14, chiều 15–17, tối 18–23; mỗi tag) cho một hàng:
+
+- số ngày, số đoạn, số lon; tỷ lệ tìm thấy kèm khoảng Wilson 95% tính trên cỡ mẫu hiệu dụng (`n / (1 + (m − 1) × ICC)`, `m = Σn²/Σn`; ICC ước lượng trên các đoạn khi có ít nhất 6 đoạn, ngược lại giả định 0,2);
+- tỷ lệ tìm thấy trên lon không mang `visible = hidden`;
+- đúng vị trên số lon tìm thấy có vị đã biết;
+- cờ **"chỉ mô tả"** khi lát cắt có dưới 6 đoạn hoặc dưới 6 ngày.
+
+So hai model trên cùng bộ đo: hiệu tỷ lệ tìm thấy, khoảng 95% bằng bootstrap theo đoạn (2.000 lần, cùng hạt giống), giá trị p của phép thử đổi dấu chính xác trên hiệu từng đoạn, số lon được thêm và mất. Lát cắt "chỉ mô tả" không được in kết luận hơn/kém.
+
+Theo khung: box thừa mỗi khung trên khung `complete`; box Slide có tên trên 100 khung trống; sai số đếm theo vị (trung bình trị tuyệt đối, tỷ lệ cặp khung–vị lệch không quá 1).
+
+Nhiễu seed: cùng một công thức train với nhiều seed cho mỗi lát cắt giá trị trung bình, nhỏ nhất, lớn nhất, độ lệch chuẩn. Chênh lệch giữa hai phương án nhỏ hơn khoảng này là không đọc được.
+
+Thiếu khung nào của bộ đo trong tệp dự đoán thì việc chấm dừng với lỗi nêu số khung thiếu (bảng số không được âm thầm nhỏ đi).
+
+### 4.4 Chạy model
+
+`bench_predict` nạp bản phát hành live như cổng nạp (`milk.release.load_release`, `slide_gate.release_env`, `_pipeline`), tuỳ chọn thay `MILK_SLIDE_WEIGHTS`, đọc từng khung của bộ đo và ghi `{"name", "seed", "weights_sha256", "boxes": {capture_id: [[x, y, w, h, conf, sku], …]}}`. Khung có `sha256` mà tệp trên đĩa khác mã thì dừng.
+
+### 4.5 Chọn khung để gán nhãn
+
+Từ các đoạn ban ngày của những ngày được nêu: mỗi đoạn lấy khung có độ sáng trung vị của vùng kệ, và thêm khung tối nhất nếu nó tối hơn 0,6 lần khung trung vị (cùng cách bày, điều kiện sáng khác). Bỏ khung đã có trong bộ đo. Đoạn của ngày kệ dời mang tag `moved`. Kết quả là `picks.json`; việc ai gán nhãn và bằng đường nào là quyết định của hoang (mục 6).
+
+### 4.6 Bản sao làm hỏng có kiểm soát
+
+Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_contrast`, `warm`, `cool`, `blur`, `noise`, `jpeg`, `shadow`), ba mức. `jpeg` và `shadow` không bao giờ được dùng làm augmentation lúc train (họ giữ riêng). Mỗi bản sao giữ nhãn và đoạn của khung gốc, mang tag `corrupt:<họ>-<mức>`, nên so với khung gốc là so ghép cặp hoàn hảo. Đây là cổng chặn thoái lui, không phải đích.
+
+## 5. Các hướng đã cân nhắc
+
+- **A. Dữ liệu thật trước** (hoang chọn, 09/12): sửa thước đo, sửa vòng nhãn, train lại đủ liều; giữ YOLO26s. Bằng chứng trực tiếp nhất: phép thử duy nhất làm số nhích lên ngày 08–09/12 là 44 ảnh cắt từ ca khó thật; tài liệu camera cố định chỉ cùng hướng.
+- **B. 3D làm cho đúng**: dựng hàng nghìn ảnh có nhiễu và nén như camera, pretrain rồi fine-tune. Không cần nhãn người cho tập train, nhưng 400 nghìn ảnh dựng vẫn thua 760 ảnh thật trong nghiên cứu gần nhất, và vòng nhãn vẫn dạy ca khó thành nền.
+- **C. Đổi kiến trúc** (RF-DETR, hoặc tách tìm lon và đọc vị): lợi khoảng 3 mAP trên dữ liệu nhỏ theo số của chính hãng làm model; chưa có bằng chứng cho ca tối hay che khuất; phải làm lại phần chạy.
+
+## 6. Việc cần hoang quyết (không chặn phần code)
+
+1. Ai gán nhãn các khung của `picks.json` (người qua label studio, hay một lượt agent một lần như ngày 02–04/12 rồi người soát).
+2. Chạy 3 lần train công thức hiện tại (mỗi lần 4 giờ ban đêm trên HUYHOANG) để đo nhiễu seed.
+3. Các quyết định ngoài phạm vi ở mục 2.
+
+## 7. Lựa chọn của người viết
+
+- Bộ đo dùng lại luật ghép của cổng, không dùng IoU: nhãn hiện có một phần là điểm, và số đo phải so được với cổng.
+- Bộ 238 khung của nhóm vào tập `dev`, không `sealed`: nó đã được dùng để chọn model ngày 08–09/12.
+- Tập `sealed` là các ngày giữ riêng của vòng (đã bị loại khỏi train), không tạo danh sách ngày mới.
+- ICC giả định 0,2 khi lát cắt có dưới 6 đoạn; ngưỡng "chỉ mô tả" là 6 đoạn và 6 ngày.
+- Khung giờ: 05–09, 10–14, 15–17, 18–23.
+- Ngưỡng khung tối 0,6; các mức của tám họ làm hỏng (ghi trong kế hoạch).
+- Không đưa đường chạy "guard+roi" của thử nghiệm 08/12 vào bộ đo: nó chưa có trong repo; bộ đo chấm đường đếm của worker.
+
+## 8. Để lại cho người xây
+
+Tên hàm nội bộ, cách in bảng Markdown, cách đọc tham số dòng lệnh, cách tổ chức test, miễn là các chữ ký và giá trị ghi trong kế hoạch được giữ.
