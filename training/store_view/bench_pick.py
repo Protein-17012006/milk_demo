@@ -2,9 +2,10 @@
 arrangement within a day) the frame of median brightness, plus the darkest one when it is far darker than that.
 
     python -m training.store_view.bench_pick --frames C:\\Users\\huyho\\Datagent\\store_frames\\CAM-S01-A ^
-        --segments C:\\Users\\huyho\\Datagent\\store_labels\\days --region 760,0,1200,320 ^
+        --segments C:\\Users\\huyho\\_robust_bench\\days --region 860,100,1560,900 ^
         --days 2026-12-04,2026-12-05 --bench bench.json --out picks.json
 
+The segments folder and the region must be the split the benchmark file was imported with (its own days folder).
 Brightness is the mean grey level of the region on a half-size read. Frames already in `--bench` are never picked;
 episodes of a day `days.json` marks unusable (the display moved) carry the tag `moved`.
 """
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.store_view.bench_manifest import day_hour
+from training.store_view.bench_manifest import day_hour, load, parse_days
 from training.store_view.day_segments import load_all
 
 DARK_RATIO = 0.6  # a frame darker than this share of the episode's median frame is picked as well
@@ -77,8 +78,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bench", type=Path, help="the benchmark file: its frames are never picked again")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
+    try:
+        days = parse_days(args.days)
+    except ValueError as err:
+        print(err)
+        return 1
     region = tuple(int(v) for v in args.region.split(","))
-    days = [d for d in args.days.split(",") if d]
     wanted = {d.replace("-", "") for d in days}
 
     paths: dict[str, str] = {}
@@ -90,13 +95,16 @@ def main(argv: list[str] | None = None) -> int:
     segments = [s for s in load_all(args.segments, usable_only=False) if s["id"].split("-")[1] in wanted]
 
     lumas: dict[str, float] = {}
+    unread: set[str] = set()
     for seg in segments:
         if seg["kind"] != "day":
             continue
         for capture_id in seg["members"]:
-            if capture_id in paths and capture_id not in lumas:
+            if capture_id in paths and capture_id not in lumas and capture_id not in unread:
                 value = _read_luma(args.frames / paths[capture_id], region)
-                if value is not None:
+                if value is None:
+                    unread.add(capture_id)
+                else:
                     lumas[capture_id] = value
 
     days_file = args.segments / "days.json"
@@ -104,12 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     moved = {f"{k[:4]}-{k[4:6]}-{k[6:]}" for k, v in marks.items() if v.get("usable") is False}
     taken: set[str] = set()
     if args.bench:
-        taken = {r["capture_id"] for r in json.loads(args.bench.read_text(encoding="utf-8"))["records"]}
+        taken = {r["capture_id"] for r in load(args.bench)["records"]}
 
     picks = pick(segments, lumas, taken, moved)
     args.out.write_text(json.dumps({"region": list(region), "days": days, "picks": picks}, indent=1), encoding="utf-8")
     print("by day:", dict(sorted(Counter(p["day"] for p in picks).items())))
     print("by why:", dict(Counter(p["why"] for p in picks)))
+    if unread:
+        print(f"unread: {len(unread)} frames")
     return 0
 
 

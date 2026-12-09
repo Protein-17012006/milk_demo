@@ -1,6 +1,9 @@
+import json
+
+import cv2
 import numpy as np
 
-from training.store_view.bench_pick import luma, pick
+from training.store_view.bench_pick import luma, main, pick
 
 
 def seg(n, members, kind="day", day="20261204"):
@@ -41,3 +44,28 @@ def test_taken_frames_other_kinds_and_unread_frames_are_skipped():
 def test_an_episode_of_a_day_the_display_moved_is_tagged():
     lumas = dict(zip(IDS, [100.0] * 5, strict=True))
     assert pick([seg(1, IDS[:1])], lumas, set(), {"2026-12-04"})[0]["tags"] == ["moved"]
+
+
+def _args(tmp_path, days):
+    return ["--frames", str(tmp_path / "frames"), "--segments", str(tmp_path / "days"), "--region", "0,0,20,20",
+            "--days", days, "--out", str(tmp_path / "picks.json")]  # fmt: skip
+
+
+def test_main_refuses_a_bad_day(tmp_path, capsys):
+    assert main(_args(tmp_path, "2026-12-04,2026-12-32")) == 1 and not (tmp_path / "picks.json").exists()
+    assert "not a day (YYYY-MM-DD): '2026-12-32'" in capsys.readouterr().out
+
+
+def test_main_counts_the_frames_it_cannot_read(tmp_path, capsys):
+    frames, days = tmp_path / "frames" / "2026-12-04", tmp_path / "days"
+    frames.mkdir(parents=True)
+    days.mkdir()
+    cv2.imwrite(str(frames / f"{IDS[0]}.jpg"), np.full((40, 40, 3), 90, np.uint8))
+    (frames / f"{IDS[1]}.jpg").write_bytes(b"not a picture")
+    rows = [{"capture_id": c, "path": f"2026-12-04/{c}.jpg"} for c in IDS[:2]]
+    (tmp_path / "frames" / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (days / "20261204.json").write_text(json.dumps([seg(1, IDS[:2])]), encoding="utf-8")
+    assert main(_args(tmp_path, "2026-12-04")) == 0
+    assert "unread: 1 frames" in capsys.readouterr().out.splitlines()
+    picks = json.loads((tmp_path / "picks.json").read_text(encoding="utf-8"))["picks"]
+    assert [p["capture_id"] for p in picks] == [IDS[0]]
