@@ -87,7 +87,7 @@ Một khung âm (lấy từ `--negatives-dir`, đã qua các phép lọc hiện 
 2. Dòng của nó trong `manifest.jsonl` có `display_visible` đúng bằng `false`: chính worker đã ghi "kệ không trong khung". Thiếu khoá, `true` hay `null` đều không đạt. (Đây cũng là điều kiện mà bước chọn khung âm của vòng, `night_negatives`, đang dùng.)
 3. Bản đọc của nó trong `manifest.jsonl` không có box Slide nào **có dáng lon**: box có `sku_id` không rỗng, không bắt đầu bằng `TMP-MLK`, và chiều cao ≥ 0,5 lần chiều rộng, ở bất cứ đâu trong khung. Bản đọc chỉ giữ box mà worker giữ (độ tin từ 0,25 theo mặc định của `slide_adapter`), nên "mọi độ tin" nghĩa là từ ngưỡng đó. Chỉ cần **một** box dáng lon là khung bị loại, nên một thùng 20 lon mà bản đọc thấy 1 lon vẫn bị loại. Dòng manifest không có khoá `boxes` coi như không có box; box không đọc được coi như có dáng lon.
 
-Khung đóng sạp được viết thành **hai cửa sổ 1280, không tô xám**, phủ hết chiều ngang khung. Với khung rộng `W`, cao `H`: nếu `zlib.crc32` của mã khung là số chẵn thì hai cửa sổ ở `(0, 0)` và `(W − 1280, H − 1280)`, số lẻ thì ở `(W − 1280, 0)` và `(0, H − 1280)`; mỗi toạ độ không nhỏ hơn 0. Mỗi cửa sổ có tệp nhãn rỗng. Tên tệp theo luật hiện có `real_<mã khung>_<x0>_<y0>`.
+Khung đóng sạp được viết thành **ba cửa sổ 1280, không tô xám**. Với khung rộng `W`, cao `H`: hai cửa sổ trên ở `(0, 0)` và `(W − 1280, 0)`, phủ hết nửa trên của khung (nơi có thùng lạnh và hũ, chỗ v4real vẽ 59 trên 62 box sai); và một cửa sổ dưới ở `(0, H − 1280)` nếu `zlib.crc32` của mã khung là số chẵn, ở `(W − 1280, H − 1280)` nếu lẻ, để dải dưới cùng của khung cũng được thấy lần lượt bên trái, bên phải. Mỗi toạ độ không nhỏ hơn 0; cửa sổ trùng nhau chỉ viết một lần. Mỗi cửa sổ có tệp nhãn rỗng. Tên tệp theo luật hiện có `real_<mã khung>_<x0>_<y0>`.
 
 Khung âm không phải khung đóng sạp được viết như hôm nay: một cửa sổ quanh vùng, tô xám bên ngoài.
 
@@ -147,7 +147,7 @@ Không đổi gì. `README.json` của tập vẫn liệt kê `frames`, nên `be
 
 Trong `_robust_bench\recipe_p3\`:
 
-- **V1.** Dựng tập v3: đúng các đầu vào của tập v2 (`labels_p2\v2\labels`, `labels_p2\v2\negatives`, cùng tệp đoạn, cùng thư mục khung, cùng ba bộ synthetic, `--bench bench.json`), thêm `--negative-windows whole --night 22:00,06:00 --light 0.5`. So `counts` với tập v2: số khung có nhãn, số khung âm và số ảnh synthetic phải bằng nhau.
+- **V1.** Dựng tập v3: đúng các đầu vào của tập v2 (`labels_p2\v2\labels`, `labels_p2\v2\negatives`, cùng tệp đoạn, cùng thư mục khung, cùng ba bộ synthetic, `--bench bench.json`), thêm `--negative-windows whole --night 21:30,06:00 --light 0.5`. So `counts` với tập v2: số khung có nhãn, số khung âm và số ảnh synthetic phải bằng nhau. Về giờ: 130 khung âm của tập v2 phần lớn chụp lúc 20–21 giờ (sạp vừa dọn); với 22:00 chỉ 47 khung đạt luật, với 21:30 là 64 (đếm trước từ manifest). 21:30 cách giờ dọn muộn nhất (21:10) 20 phút, và từ 21:20 bản đọc trông như lúc 22 giờ; riêng với R1 controller nhìn mọi cửa sổ trước khi train nên dùng 21:30. Trên vòng (không ai nhìn) thì giữ từ 22:00 (mục 7).
 - **V2.** Tờ ảnh để người nhìn: **mọi** cửa sổ cả khung của khung đóng sạp (theo `closed_stall_frames`), và 24 bản sao đổi ánh sáng cạnh cửa sổ gốc. Controller xem hết các cửa sổ cả khung trước; thấy lon trong một cửa sổ thì dừng, không train.
 - **V3 (một đêm GPU).** Train R1 trên tập v3 với đúng cài đặt của V5 (trọng số gốc `slide_synth\base_bbq150\slide.pt`, 4 giờ, batch 8, trần 16 GB, hạt giống 0), ra `recipe_p3\r1\slide.pt`.
 - **V4.** Chấm R1 trên bộ đo cùng V5, v4real và v3: bảng theo lát cắt, so ghép cặp R1 với V5, số theo khung, và bản sao làm hỏng.
@@ -177,7 +177,7 @@ Nêu trước khi chạy:
 - Ngưỡng dáng lon là chiều cao ≥ 0,5 lần chiều rộng, mọi box bản đọc giữ, trên cả khung.
 - Khoá của vòng là `closed_stall_hours` (khung giờ riêng), không dùng lại khoá `night`; `README.json` ghi `closed_stall_frames`. Cả hai theo góp ý của người đọc soát.
 - Khi luật "không đổi hue" và công thức ánh sáng của bản đầu mâu thuẫn, luật thắng: bỏ phép ngả ấm/lạnh; `dark` và `flat` chỉ đổi độ sáng (mục 5.2).
-- Hai cửa sổ cho mỗi khung đóng sạp, đổi chéo theo mã khung, thay vì ba cửa sổ phủ kín từng khung: qua nhiều khung thì mọi chỗ của khung đều được thấy, và số ảnh âm không tăng quá gấp đôi.
+- Ba cửa sổ cho mỗi khung đóng sạp: hai cửa sổ trên luôn có, cửa sổ dưới đổi bên theo mã khung. Bản đầu chỉ có hai cửa sổ đổi chéo; đổi sau khi đếm ra tập v2 chỉ có 47–64 khung đóng sạp, và với hai cửa sổ chéo thì góc trên trái (thùng lạnh, hũ) chỉ nằm trọn trong một nửa số khung.
 - Bản sao đổi ánh sáng viết lúc dựng tập, một bản cho mỗi khung được chọn, chọn theo mã khung; tỷ lệ 0,5 cho R1 (khoảng một phần ba khung có nhãn có bản tối). Các khoảng: gamma 1,4–2,6 kèm nhiễu 3–10; tương phản 0,55–0,80.
 - Không làm mờ (`blur`) lúc train: v4real mất nhiều nhất ở họ này trên bản sao làm hỏng, nhưng mờ xoá chữ và hoạ tiết phân biệt vị; để sau khi có số của R1.
 - R1 gộp cả hai thay đổi trong một lần train (mỗi đêm chỉ train được một lần). Nếu R1 kém V5 thì đêm kế tiếp train riêng phần khung đêm.

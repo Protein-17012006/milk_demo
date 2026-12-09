@@ -27,7 +27,7 @@
 
 1. A box of the manifest row that cannot be read (not a mapping, no `box`, not four numbers, width 0 or less), or a `boxes` value that is not a list: the frame is **not** a closed-stall frame and is written the old way; nothing crashes. A row without `boxes`, or with `boxes: null`, has no box. (Task 2)
 2. A capture timestamp without a UTC offset, or one that is missing or cannot be parsed: the frame is not in the night and is written the old way. A timestamp with another offset is converted to ICT before the clock is compared. A row whose `display_visible` is missing, `null` or `true`, and a frame with no manifest row: not a closed-stall frame. (Task 2)
-3. A frame not larger than the window in one direction (for example 1280 wide): the two closed-stall windows may be the same window; it is written once and counted once, never twice under one name. (Task 2)
+3. A frame not larger than the window in one direction (for example 1280 wide): the closed-stall windows may coincide; a window is written once and counted once, never twice under one name. (Task 2)
 4. `--night` that is not two `HH:MM` clocks, or whose two clocks are equal, and `--negative-windows whole` without `--night`, and `--light` outside 0..1: the command stops with a usage error **before** it clears anything in `--out`. (Tasks 2 and 3)
 5. A rebuild into the same `--out` with the options removed leaves no second window and no `~` copy from the earlier build. (Task 3)
 
@@ -223,7 +223,7 @@ git commit -m "Recipe: light changes for training copies (dark, flat)"
 - Produces: `in_night(timestamp: str | None, night: tuple[time, time]) -> bool`: the capture time, converted to ICT (`holdout_days.ICT`), lies in the window `[night[0], night[1])`; a window whose start is later than its end wraps over midnight. A timestamp that is `None`, cannot be parsed, or has no UTC offset, gives `False`.
 - Produces: `has_can_shaped_box(row: dict) -> bool`: the manifest row has a Slide box (`sku_id` set and not starting with `TMP-MLK`, any confidence) whose height is at least 0.5 of its width. The careful side counts as can-shaped too: a Slide box whose `box` cannot be read as four numbers or has a width of 0 or less, a `boxes` entry that is not a mapping, a `boxes` value that is neither a list nor `None`.
 - Produces: `closed_stall(row: dict | None, night: tuple[time, time]) -> bool`: the whole rule for one manifest row. `True` only when the row exists, its `display_visible` **is** `False` (missing, `None` and `True` all fail), `in_night(row.get("capture_timestamp"), night)`, and `not has_can_shaped_box(row)`.
-- Produces: `closed_windows(capture_id: str, size: tuple[int, int], side: int = WINDOW) -> list[tuple[int, int, int, int]]`: for a frame `size = (W, H)`, with `x1 = max(W - side, 0)` and `y1 = max(H - side, 0)`: `zlib.crc32(capture_id.encode())` even gives the windows starting at `(0, 0)` and `(x1, y1)`, odd gives `(x1, 0)` and `(0, y1)`; each window is `(x0, y0, min(x0 + side, W), min(y0 + side, H))`; equal windows are returned once.
+- Produces: `closed_windows(capture_id: str, size: tuple[int, int], side: int = WINDOW) -> list[tuple[int, int, int, int]]`: for a frame `size = (W, H)`, with `x1 = max(W - side, 0)` and `y1 = max(H - side, 0)`: the two top windows starting at `(0, 0)` and `(x1, 0)`, then one bottom window, starting at `(0, y1)` when `zlib.crc32(capture_id.encode())` is even and at `(x1, y1)` when it is odd; each window is `(x0, y0, min(x0 + side, W), min(y0 + side, H))`; the list is in that order and a window equal to an earlier one is left out. (The top of the frame, where the cooler and the jar stand, is in every frame's windows; the bottom strip is seen left or right in turn.)
 - Produces: `build(..., bench=frozenset(), negative_windows: str = "region", night: tuple[time, time] | None = None)`. Task 3 adds `light` after `night`.
 - Produces: `parse_night(text: str) -> tuple[time, time]` for the command line (`"22:00,06:00"`); a `ValueError` on anything but two different `HH:MM` clocks.
 
@@ -304,30 +304,29 @@ def test_closed_stall_needs_the_night_a_display_called_not_visible_and_no_can_sh
     assert not sd.closed_stall({k: v for k, v in row.items() if k != "capture_timestamp"}, NIGHT)
 
 
-def test_closed_windows_are_two_diagonal_corners_chosen_by_the_capture_id():
+def test_closed_windows_are_the_two_top_windows_and_one_bottom_corner_chosen_by_the_capture_id():
+    top = [(0, 0, 1280, 1280), (1280, 0, 2560, 1280)]
     seen = set()
     for i in range(20):
         wins = sd.closed_windows(f"CAP-{i}", (2560, 1440))
-        assert wins in (
-            [(0, 0, 1280, 1280), (1280, 160, 2560, 1440)],
-            [(1280, 0, 2560, 1280), (0, 160, 1280, 1440)],
-        )
-        seen.add(wins[0])
-    assert len(seen) == 2  # both diagonals occur
-    assert sd.closed_windows("CAP-1", (1280, 720)) == [(0, 0, 1280, 720)]  # the two coincide: once
-    assert len(sd.closed_windows("CAP-1", (2560, 1280))) == 2
+        assert len(wins) == 3 and wins[:2] == top and wins[2] in ((0, 160, 1280, 1440), (1280, 160, 2560, 1440))
+        seen.add(wins[2])
+    assert len(seen) == 2  # both bottom corners occur
+    assert sd.closed_windows("CAP-1", (1280, 720)) == [(0, 0, 1280, 720)]  # the three coincide: once
+    assert sd.closed_windows("CAP-1", (2560, 1280)) == top  # no bottom strip is left: the top pair alone
 
 
-def test_a_closed_stall_night_frame_is_written_as_two_whole_windows_without_grey(tmp_path):
+def test_a_closed_stall_night_frame_is_written_as_three_whole_windows_without_grey(tmp_path):
     summary, out = _whole(tmp_path, [("NEG-1", "2026-11-23T23:10:00+07:00", [_slide(300, 400, 50, 20)])])
     negs = sorted((out / "images" / "train").glob("real_NEG-1_*.jpg"))
+    assert len(negs) == 3
     assert [p.stem for p in negs] == sorted(f"real_NEG-1_{w[0]}_{w[1]}" for w in sd.closed_windows("NEG-1", (2560, 1440)))
     for p in negs:
         image = cv2.imread(str(p))
         assert image.shape[:2] == (1280, 1280) and abs(int(image.min()) - 90) <= 2 and abs(int(image.max()) - 90) <= 2
         assert (out / "labels" / "train" / f"{p.stem}.txt").read_text() == ""
     counts = summary["counts"]
-    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (1, 1, 2)
+    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (1, 1, 3)
     assert summary["frames"].count("NEG-1") == 1
     assert summary["negative_windows"] == "whole" and summary["night"] == ["22:00", "06:00"]
     assert summary["closed_stall_frames"] == ["NEG-1"]
@@ -343,9 +342,9 @@ def test_a_negative_by_day_or_with_a_can_shaped_box_is_cut_the_old_way(tmp_path)
     for cid in ("NEG-1", "NEG-2"):
         (only,) = (out / "images" / "train").glob(f"real_{cid}_*.jpg")
         assert only.stem == f"real_{cid}_818_113" and abs(int(cv2.imread(str(only))[1200, 1200, 0]) - 127) <= 2
-    assert len(list((out / "images" / "train").glob("real_NEG-3_*.jpg"))) == 2
+    assert len(list((out / "images" / "train").glob("real_NEG-3_*.jpg"))) == 3
     counts = summary["counts"]
-    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (3, 1, 2)
+    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (3, 1, 3)
     assert summary["closed_stall_frames"] == ["NEG-3"]
 
 
@@ -438,7 +437,7 @@ Expected: the new tests fail (`in_night`, `has_can_shaped_box`, `closed_stall`, 
 - In the loop that writes a job: a job that is not labelled, with `negative_windows == "whole"` and `closed_stall(row of cid, night)`, is a closed-stall frame: for each window of `closed_windows(cid, (w, h))` write the crop of the **unmasked** frame as `real_<cid>_<x0>_<y0>.jpg` (JPEG quality 95) and an empty label file. Every other job is written exactly as today.
 - Counts: `real_train_negative` goes up by one per negative frame, as today, however many windows. With `"whole"`, `counts["negative_whole_frames"]` and `counts["negative_whole_windows"]` are always present (0 when none); with `"region"` they are absent. The summary (and so `README.json`) gains `negative_windows`, `night` (`["HH:MM", "HH:MM"]`) and `closed_stall_frames` (the capture ids written as whole windows, in the order written; `[]` when none) only with `"whole"`. `frames` lists a frame once.
 - Command line: `--negative-windows` with `choices=("region", "whole")`, default `region`; `--night`, read with `parse_night` through an argparse `type` so a bad value is a usage error (exit 2); `whole` without `--night` is `ap.error(...)` (exit 2). Both checks run while parsing, before anything is cleared.
-- Module docstring: the two options and one sentence each (closed-stall frame = inside `--night`, called "display not visible" by the worker, and no can-shaped Slide box in the live reading; two whole windows, no grey; every other frame as before).
+- Module docstring: the two options and one sentence each (closed-stall frame = inside `--night`, called "display not visible" by the worker, and no can-shaped Slide box in the live reading; three whole windows that cover the frame's top and one bottom corner, no grey; every other frame as before).
 
 - [ ] **Step 4: Run the tests and see them pass**
 
