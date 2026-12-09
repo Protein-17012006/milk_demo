@@ -65,9 +65,11 @@ Một tệp JSON, `{"version": 1, "camera", "region", "sealed_days", "train_days
 
 Khung trống là record `complete` không có lon nào. Một khung chưa có nhãn (`complete` sai, không đơn vị) được giữ trong tệp nhưng không vào số nào.
 
+`validate` từ chối tệp sai hình dạng thay vì đọc sai trong im lặng: `tags` của khung hoặc của đơn vị không phải danh sách chữ, đơn vị không phải đối tượng, `tier` hoặc `visible` ngoài các từ ở bảng trên, `box` không phải bốn số, `point` không phải hai số, `region` không phải `[x0, y0, x1, y1]` với `x0 < x1` và `y0 < y1`.
+
 Nguồn đầu tiên là bộ 238 khung nhóm đã dựng ngày 08–09/12 (`frames.json`, các danh sách đơn vị có tên): hợp các danh sách của một khung, bỏ trùng, tên danh sách thành `tags` của đơn vị, `tier` là `lower` khi có tên danh sách kết thúc bằng `lower`. Nhóm `prior_human_reference` và các nhóm đêm là `complete`; `actual_shadow` và `protected_05_08` thì không (chỉ có các lon đã xác nhận). Khung của nhóm thuộc ngày giữ riêng (03/12, 07/12: 30 khung, 9 lon) bị bỏ khỏi lần nhập: nhóm đã dùng chúng để chọn model ngày 08–09/12, nên chúng không thể là `sealed`, và một ngày không được chia giữa hai tập.
 
-Nguồn thứ hai là các khung của `picks.json` (mục 4.5) do một lượt agent gán nhãn (hoang quyết ngày 09/12): tệp nhãn vào bộ đo bằng lệnh `add-labels`, `source` riêng, `complete` sai cho tới khi một người soát xong khung đó; khung thuộc ngày giữ riêng vào tập `sealed`.
+Nguồn thứ hai là các khung của `picks.json` (mục 4.5) do một lượt agent gán nhãn (hoang quyết ngày 09/12): tệp nhãn vào bộ đo bằng lệnh `add-labels`, `source` riêng, `complete` sai cho tới khi một người soát xong khung đó; khung thuộc ngày giữ riêng vào tập `sealed`. Sau khi soát, cùng lệnh đó với `--replace` thay nhãn của đúng nguồn ấy. Lệnh kiểm tệp nhãn theo cùng các luật hình dạng và ghi qua một tệp tạm rồi đổi tên, nên ghi đè lên chính tệp bộ đo không thể để lại một tệp cụt.
 
 ### 4.3 Chấm
 
@@ -93,9 +95,11 @@ Nhiễu seed: cùng một công thức train với nhiều seed cho mỗi lát c
 
 Thiếu khung nào của bộ đo trong tệp dự đoán thì việc chấm dừng với lỗi nêu số khung thiếu (bảng số không được âm thầm nhỏ đi).
 
+Tệp dự đoán làm trên những khung khác với tệp bộ đo đang chấm (cùng mã khung nhưng ảnh khác, hoặc thêm bớt khung) bị từ chối trước khi chấm và trước khi ghi bất cứ tệp nào, cho cả `table`, `compare` và `seeds`: so `frames_sha256` của tệp dự đoán (mục 4.4) với dấu vân tay các khung của tệp bộ đo. Sửa nhãn không đổi dấu vân tay, nên sau lượt soát của người không phải chạy lại model. Tệp dự đoán cũ chưa có khoá này thì so `bench_sha256` với mã băm của cả tệp.
+
 ### 4.4 Chạy model
 
-`bench_predict` nạp bản phát hành live như cổng nạp (`milk.release.load_release`, `slide_gate.release_env`, `_pipeline`), tuỳ chọn thay `MILK_SLIDE_WEIGHTS`, đọc từng khung của bộ đo và ghi `{"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames", "boxes": {capture_id: [[x, y, w, h, conf, sku], …]}}`. Mọi khung được tìm và so `sha256` trước khi nạp model: thiếu khung hoặc tệp trên đĩa khác mã thì dừng ngay.
+`bench_predict` nạp bản phát hành live như cổng nạp (`milk.release.load_release`, `slide_gate.release_env`, `_pipeline`), tuỳ chọn thay `MILK_SLIDE_WEIGHTS`, đọc từng khung của bộ đo và ghi `{"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames_sha256", "frames", "boxes": {capture_id: [[x, y, w, h, conf, sku], …]}}`. `frames_sha256` là dấu vân tay các khung của tệp bộ đo: sha256 của danh sách cặp (mã khung, sha256 của ảnh) xếp theo mã khung, không phụ thuộc nhãn. Mọi khung được tìm và so `sha256` trước khi nạp model: thiếu khung hoặc tệp trên đĩa khác mã thì dừng ngay.
 
 ### 4.5 Chọn khung để gán nhãn
 
@@ -103,7 +107,7 @@ Từ các đoạn ban ngày của những ngày được nêu: mỗi đoạn l�
 
 ### 4.6 Bản sao làm hỏng có kiểm soát
 
-Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_contrast`, `warm`, `cool`, `blur`, `noise`, `jpeg`, `shadow`), ba mức. `jpeg` và `shadow` không bao giờ được dùng làm augmentation lúc train (họ giữ riêng). Mỗi bản sao giữ nhãn và đoạn của khung gốc, mang tag `corrupt:<họ>-<mức>`, nên so với khung gốc là so ghép cặp hoàn hảo. Bản sao được ghi bằng JPEG chất lượng 95, nên mức của họ `jpeg` chỉ là gần đúng. Đây là cổng chặn thoái lui, không phải đích.
+Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_contrast`, `warm`, `cool`, `blur`, `noise`, `jpeg`, `shadow`), ba mức. `jpeg` và `shadow` không bao giờ được dùng làm augmentation lúc train (họ giữ riêng). Mỗi bản sao giữ nhãn và đoạn của khung gốc, mang tag `corrupt:<họ>-<mức>`, nên so với khung gốc là so ghép cặp hoàn hảo. Bản sao được ghi bằng JPEG chất lượng 95, nên mức của họ `jpeg` chỉ là gần đúng. Mép bóng của họ `shadow` là một đường chéo đặt theo `region` của tệp bộ đo (theo cả khung khi tệp không có `region`), để bóng đổ ngang qua vùng lon; lần chạy đầu đặt mép theo cỡ khung thì bóng nằm dưới tầng trên và không đổi số nào. Đây là cổng chặn thoái lui, không phải đích.
 
 ## 5. Các hướng đã cân nhắc
 
@@ -128,6 +132,8 @@ Từ các khung `complete` của tập `dev`: tám họ (`gamma_dark`, `low_cont
 - Không đưa đường chạy "guard+roi" của thử nghiệm 08/12 vào bộ đo: nó chưa có trong repo; bộ đo chấm đường đếm của worker.
 - Sau lần review toàn nhánh (09/12): kết luận hơn/kém cần cả khoảng, `p` theo đoạn và `p_days` theo ngày (mô phỏng cho thấy chỉ riêng khoảng gọi sai "hơn" ở 7–14% lần so không có khác biệt với cỡ mẫu này); ICC dùng không thấp hơn 0,2 (khoảng 95% chỉ phủ 0,88–0,93 khi ước lượng bị cắt về 0 với 6–10 đoạn); khung nhóm của ngày giữ riêng bị bỏ khỏi bộ đo; số theo khung tính trong roi của nhóm; `train-day` xét cả cửa sổ giữ riêng cố định của vòng.
 - Nhãn do agent gán vào bộ đo với `complete` sai: lon nó ghi được tính vào tỷ lệ tìm thấy và đúng vị, còn box thừa và sai số đếm thì chờ người soát.
+- Sau lần review phần thêm sau (Task 8–9, ngày 09/12): tệp dự đoán gắn với các khung bằng dấu vân tay (mã khung và mã băm ảnh), không bằng mã băm của cả tệp bộ đo, vì sửa nhãn không được làm mất hiệu lực các lần chạy model; `validate` kiểm hình dạng; `add-labels` ghi qua tệp tạm.
+- Họ `low_contrast` kéo mức xám về trung bình của cả khung, không của vùng kệ: giữ nguyên. Đã đo trên 24 khung `complete` có lon: vùng kệ sáng hơn cả khung ở mọi khung (trung bình 120 so với 103), nên họ này không làm vùng kệ sáng lên.
 
 ## 8. Để lại cho người xây
 

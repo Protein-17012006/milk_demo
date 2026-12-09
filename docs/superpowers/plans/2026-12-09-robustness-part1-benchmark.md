@@ -1027,6 +1027,15 @@ y 540-600 where the Slide display stands, under the upper tier (y 150-450). The 
 - [ ] Tests first (RED shown), then the implementation, ruff clean, commit
   `Bench: the cast shadow crosses the benchmark region`.
 
+> Bổ sung ngày 09/12 sau lần review Task 8–9 (khoảng 8c0b851..6ec9f2b): một lượt sửa, commit 20fa098. Chỗ nào khác phần Task ở trên thì luật dưới đây thắng; spec mục 4.2–4.4 và 4.6 đã viết theo chúng.
+>
+> - `bench_manifest.frames_fingerprint(records)`: sha256 của các cặp (mã khung, sha256 của ảnh) xếp theo mã khung; không phụ thuộc nhãn, tag, `complete` hay thứ tự record.
+> - `bench_predict` ghi thêm `frames_sha256` (dấu vân tay của mọi record trong tệp bộ đo).
+> - `bench_eval` (`table`, `compare`, `seeds`): trước khi chấm và trước khi ghi, từ chối mọi tệp dự đoán có `frames_sha256` khác dấu vân tay của tệp bộ đo; tệp cũ không có khoá này thì `bench_sha256` phải bằng mã băm của tệp; không có cả hai thì nhận. In `<tên>: made on other frames than this benchmark file; run bench_predict again` cho từng tệp lệch, trả 1.
+> - `validate` báo thêm: `tags` của record hoặc của đơn vị không phải danh sách chữ; đơn vị không phải đối tượng; `tier` ngoài `upper`/`lower`/`None`; `visible` ngoài `clear`/`partial`/`hidden`/`None`; `box` không phải bốn số; `point` không phải hai số; `region` không phải `[x0, y0, x1, y1]` với `x0 < x1`, `y0 < y1`.
+> - `add-labels`: tệp nhãn có `records` không phải danh sách thì báo "the labels file has no records"; cùng các luật hình dạng cho `tags` và đơn vị; ghi `--out` qua `<tên>.tmp` rồi `os.replace`.
+> - `bench_corrupt.corrupt(..., region: Sequence[float] | None)`.
+
 ---
 
 ## Việc vận hành (controller làm, không giao cho agent xây)
@@ -1035,5 +1044,5 @@ Không việc nào dưới đây chạm vào bản clone đang chạy, thư mụ
 
 - [x] **V1. Bảng nền.** (09/12: chạy hai lần, lần hai bằng code đã sửa; khớp số của nhóm trên S1.) Lấy nhánh về `_robust_bench\milk_demo`. Chép bộ 238 khung của nhóm từ máy Long (chỉ đọc) vào `_robust_bench\team_20261209\`. Chạy `day_segments` cho mọi ngày của kho vào `_robust_bench\days` với vùng `860,100,1560,900` (một tệp `truth.json` rỗng `{}`). `import-team` với ngày giữ riêng của vòng và 8 ngày train của lần chạy 1507. `bench_predict` cho bản live (v3) và cho trọng số v4real; `table` cho từng bản, `compare` giữa hai bản. Đối chiếu với số của nhóm: v3 104/141 và v4real 134/141 trên S1 khi chạy toàn khung. Lệch thì tìm nguyên nhân trước khi dùng bộ đo.
 - [x] **V2. Khung để gán nhãn.** (09/12: 125 khung; hoang chọn agent gán nhãn, nhãn vào bộ đo qua Task 8.) `bench_pick` trên các ngày 02–08/12 và các ngày giữ riêng. Báo hoang số khung theo ngày, theo điều kiện, và câu hỏi ai gán nhãn (spec mục 6).
-- [ ] **V3. Bản sao làm hỏng.** (09/12: chạy lần một xong, 3.840 bản của 160 khung; họ `shadow` không đổi gì vì mép bóng nằm dưới vùng lon -> Task 9, rồi chạy lại.) `bench_corrupt` trên các khung `complete` của `dev`, rồi `bench_predict` và `table` cho hai bản trên bộ hỏng.
+- [x] **V3. Bản sao làm hỏng.** (09/12: chạy lần một xong, 3.840 bản của 160 khung; họ `shadow` không đổi gì vì mép bóng nằm dưới vùng lon -> Task 9, rồi chạy lại lúc 15:42–16:06. Lần hai: bóng phủ 144 trên 374 lon, và không model nào mất lon vì nó, trong khi bóng thật của tiệm (tag `actual_shadow`, 27 lon) là lát cắt tệ nhất: v3 0/27, v4real 9/27. Họ `shadow` được giữ làm cổng chặn thoái lui, không thay cho bóng thật.) `bench_corrupt` trên các khung `complete` của `dev`, rồi `bench_predict` và `table` cho hai bản trên bộ hỏng.
 - [ ] **V4. Nhiễu seed (hoang cho phép ngày 09/12; tác vụ `milk-robust-seed`, 22:00 các đêm 09, 10, 11/12).** Ba lần train công thức của lần chạy 1507 với seed 1, 2, 3; `seeds` trên bộ đo.
