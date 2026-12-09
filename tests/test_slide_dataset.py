@@ -616,23 +616,22 @@ def test_closed_stall_needs_the_night_a_display_called_not_visible_and_no_can_sh
     assert not sd.closed_stall({k: v for k, v in row.items() if k != "capture_timestamp"}, NIGHT)
 
 
-def test_closed_windows_are_two_diagonal_corners_chosen_by_the_capture_id():
+def test_closed_windows_are_the_two_top_windows_and_one_bottom_corner_chosen_by_the_capture_id():
+    top = [(0, 0, 1280, 1280), (1280, 0, 2560, 1280)]
     seen = set()
     for i in range(20):
         wins = sd.closed_windows(f"CAP-{i}", (2560, 1440))
-        assert wins in (
-            [(0, 0, 1280, 1280), (1280, 160, 2560, 1440)],
-            [(1280, 0, 2560, 1280), (0, 160, 1280, 1440)],
-        )
-        seen.add(wins[0])
-    assert len(seen) == 2  # both diagonals occur
-    assert sd.closed_windows("CAP-1", (1280, 720)) == [(0, 0, 1280, 720)]  # the two coincide: once
-    assert len(sd.closed_windows("CAP-1", (2560, 1280))) == 2
+        assert len(wins) == 3 and wins[:2] == top and wins[2] in ((0, 160, 1280, 1440), (1280, 160, 2560, 1440))
+        seen.add(wins[2])
+    assert len(seen) == 2  # both bottom corners occur
+    assert sd.closed_windows("CAP-1", (1280, 720)) == [(0, 0, 1280, 720)]  # the three coincide: once
+    assert sd.closed_windows("CAP-1", (2560, 1280)) == top  # no bottom strip is left: the top pair alone
 
 
-def test_a_closed_stall_night_frame_is_written_as_two_whole_windows_without_grey(tmp_path):
+def test_a_closed_stall_night_frame_is_written_as_three_whole_windows_without_grey(tmp_path):
     summary, out = _whole(tmp_path, [("NEG-1", "2026-11-23T23:10:00+07:00", [_slide(300, 400, 50, 20)])])
     negs = sorted((out / "images" / "train").glob("real_NEG-1_*.jpg"))
+    assert len(negs) == 3
     assert [p.stem for p in negs] == sorted(
         f"real_NEG-1_{w[0]}_{w[1]}" for w in sd.closed_windows("NEG-1", (2560, 1440))
     )
@@ -644,7 +643,7 @@ def test_a_closed_stall_night_frame_is_written_as_two_whole_windows_without_grey
     assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (
         1,
         1,
-        2,
+        3,
     )
     assert summary["frames"].count("NEG-1") == 1
     assert summary["negative_windows"] == "whole" and summary["night"] == ["22:00", "06:00"]
@@ -661,12 +660,12 @@ def test_a_negative_by_day_or_with_a_can_shaped_box_is_cut_the_old_way(tmp_path)
     for cid in ("NEG-1", "NEG-2"):
         (only,) = (out / "images" / "train").glob(f"real_{cid}_*.jpg")
         assert only.stem == f"real_{cid}_818_113" and abs(int(cv2.imread(str(only))[1200, 1200, 0]) - 127) <= 2
-    assert len(list((out / "images" / "train").glob("real_NEG-3_*.jpg"))) == 2
+    assert len(list((out / "images" / "train").glob("real_NEG-3_*.jpg"))) == 3
     counts = summary["counts"]
     assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (
         3,
         1,
-        2,
+        3,
     )
     assert summary["closed_stall_frames"] == ["NEG-3"]
 

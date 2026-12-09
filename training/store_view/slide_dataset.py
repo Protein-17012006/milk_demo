@@ -12,9 +12,10 @@ build        one 1280 window per labelled frame (window_around the region), the 
              synthetic_used and synthetic_skipped (with the reason); with --strict-synthetic each skip fails the check.
              --bench FILE (a benchmark file, a list of ids or a dataset README.json) leaves those frames out, labelled
              or negative (counts.skipped_bench, only when one was skipped); `check` fails when one is in the set.
-             --negative-windows whole (default region = as above) writes a closed-stall night frame as two whole
-             1280 windows of the frame, nothing painted grey, with empty labels: the detector sees the rest of the
-             scene (cooler, jar, floor) as background. A closed-stall frame is one inside --night (HH:MM,HH:MM, ICT,
+             --negative-windows whole (default region = as above) writes a closed-stall night frame as three whole
+             1280 windows of the frame (its top-left and top-right, and one bottom corner, left or right in turn),
+             nothing painted grey, with empty labels: the detector sees the rest of the scene (cooler, jar, floor)
+             as background. A closed-stall frame is one inside --night (HH:MM,HH:MM, ICT,
              may wrap midnight; needed with whole), called "display not visible" by the worker, with no can-shaped
              Slide box (height >= half the width) in the live reading; every other frame is cut as before.
              README.json then also holds negative_windows, night and closed_stall_frames.
@@ -149,10 +150,10 @@ def closed_stall(row: dict | None, night: tuple[time, time]) -> bool:
 
 
 def closed_windows(capture_id: str, size: tuple[int, int], side: int = WINDOW) -> list[tuple[int, int, int, int]]:
-    """Two diagonal corner windows of the frame (which diagonal follows the capture id); equal ones once."""
+    """The two top windows and one bottom corner (left if the capture id's crc32 is even, else right); equal ones once."""
     w, h = size
     x1, y1 = max(w - side, 0), max(h - side, 0)
-    starts = [(0, 0), (x1, y1)] if zlib.crc32(capture_id.encode()) % 2 == 0 else [(x1, 0), (0, y1)]
+    starts = [(0, 0), (x1, 0), (0, y1) if zlib.crc32(capture_id.encode()) % 2 == 0 else (x1, y1)]
     return list(dict.fromkeys((x, y, min(x + side, w), min(y + side, h)) for x, y in starts))
 
 
@@ -645,7 +646,7 @@ def main(argv: list[str] | None = None) -> None:
         "--negative-windows",
         choices=("region", "whole"),
         default="region",
-        help="whole: a closed-stall night frame is written as two whole 1280 windows, nothing grey (needs --night)",
+        help="whole: a closed-stall night frame is written as three whole 1280 windows, nothing grey (needs --night)",
     )
     b.add_argument("--night", type=parse_night, help="HH:MM,HH:MM (ICT, may wrap midnight): the night of whole")
     b.add_argument("--share", type=float, default=0.1)
