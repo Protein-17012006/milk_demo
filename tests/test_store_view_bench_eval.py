@@ -99,6 +99,13 @@ def test_unit_of_makes_the_gate_unit():
     assert unit_of(u(point=[5, 6], sku=None)) == Unit(None, (5.0, 6.0), None, True, False)
 
 
+def test_an_incomplete_frame_with_cans_is_scored():
+    record = rec("CAP-S01-20261204-100000", [u(box=[0, 0, 40, 40])], complete=False)
+    cans, frames = score([record], {record["capture_id"]: [[10, 10, 10, 10, 0.9, "hot160"]]})
+    assert [(c.capture_id, c.found) for c in cans] == [("CAP-S01-20261204-100000", True)]
+    assert (frames[0]["complete"], frames[0]["empty"]) == (False, False)
+
+
 def test_an_incomplete_frame_is_never_empty():
     records = [
         rec("CAP-S01-20261204-100000", [u(box=[0, 0, 40, 40], sku=None, can=False, ignore=True)], complete=False),
