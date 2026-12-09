@@ -12,10 +12,13 @@ code fails the run. While a step runs, the heartbeat in state.json is renewed ev
 whose heartbeat stopped); a step running past its kill time (kill_hours) is killed with every process it started and
 fails the run. Stage 2 reads live.json once, when it starts: it trains from that release, its base, to the end.
 Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Two optional settings, absent by
-default: `label_release` makes the proposers label with that release's Slide weights instead of the live release's,
-into their own folders (proposals/<group>@<release>; review answers are then placed by position, on the proposals
-folder, because track ids do not survive proposals made again), and `bench_file` names a benchmark file (a path under the root)
-that the dataset step passes as --bench, so benchmark frames stay out of the training set.
+default. `label_release`: the proposers use that release's Slide weights and its own folders proposals/<group>@<release>
+and proposals/<group>_holdout@<release>. The value is fixed for a run when its stage 1 first starts (no step done yet,
+kept in state.json); a change takes effect at the next run. Review answers are then placed by position on the run's own
+proposals folder (runs/<id>/proposals), and they keep being placed by position after the setting is removed for as long
+as a folder proposals/<group>@... exists, so that folder is not a cache and must not be deleted by hand. `bench_file`
+names a benchmark file (a path under the root) that the dataset step passes as --bench, so benchmark frames stay out of
+the training set.
 
 This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
@@ -134,8 +137,6 @@ def label_weights(layout: Layout, settings: dict) -> str:
     try:
         return release_weights(layout, release_id)
     except (OSError, ValueError) as exc:
-        if release_id in str(exc):
-            raise
         raise ValueError(f"label_release {release_id}: {exc}") from exc
 
 
@@ -746,6 +747,11 @@ def _bookkeeping(write: Callable[[], None]) -> None:
 def _stage(layout, state, stage, settings, call, now, every_s, save) -> None:
     run_dir, steps = layout.runs / state.id, STAGE1 if stage == 1 else STAGE2
     state.stage, state.status, state.heartbeat_at = stage, f"stage{stage}_running", _iso(now())
+    if stage == 1 and not state.done:  # nothing has used the label release yet: this start fixes it for the run
+        state.label_release = settings.get("label_release") or None
+    settings = {k: v for k, v in settings.items() if k != "label_release"}  # every step sees the run's own value
+    if state.label_release:
+        settings["label_release"] = state.label_release
     if stage == 2 and state.stage2_started_at is None:
         try:
             state.base_release = live_id(layout)  # the release this training starts from
@@ -943,11 +949,10 @@ def write_run_record(layout: Layout, state: RunState, commit: str) -> Path:
             return None
 
     try:
-        settings = load_settings(layout)
-        group = settings["group"]
+        group = load_settings(layout)["group"]
         config = json.loads(layout.camera_config.read_text(encoding="utf-8"))["groups"][group]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        settings, group, config = {}, None, {}
+        group, config = None, {}
     record: dict = {
         "id": state.id,
         "group": group,
@@ -1008,8 +1013,8 @@ def write_run_record(layout: Layout, state: RunState, commit: str) -> Path:
         value = load(run_dir / name)
         if value is not None:
             record[key] = value
-    if settings.get("label_release"):
-        record["label_release"] = settings["label_release"]
+    if state.label_release:  # the run's own value, not what the settings say now
+        record["label_release"] = state.label_release
     record.update(outcome=state.outcome, error=state.error)
     if unreadable:
         record["unreadable"] = unreadable

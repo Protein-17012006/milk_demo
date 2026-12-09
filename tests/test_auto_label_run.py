@@ -927,3 +927,13 @@ def test_only_also_without_also_frames_is_refused_before_any_model_loads(tmp_pat
     args += ["--slide-weights", "w", "--yoloe", "y", "--out", str(tmp_path / "o"), "--split", "train", "--only-also"]
     with pytest.raises(SystemExit, match="--only-also needs --also-frames"):
         main(args)
+
+
+def test_also_frames_that_are_no_capture_id_file_are_refused_before_any_model_loads(tmp_path):
+    odd = tmp_path / "odd.json"
+    odd.write_text(json.dumps({"counts": {}}))  # neither a list of ids, nor a benchmark file, nor a README.json
+    args = ["propose", "--config", "c", "--segments", "s", "--frames", "f", "--prompts-from", "p", "--gallery", "g"]
+    args += ["--slide-weights", "w", "--yoloe", "y", "--out", str(tmp_path / "o"), "--split", "train"]
+    with pytest.raises(SystemExit) as stopped:
+        main([*args, "--also-frames", str(odd)])
+    assert stopped.value.code == f"propose: {odd}: not a list of capture ids, a benchmark file or a dataset README"

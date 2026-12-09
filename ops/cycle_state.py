@@ -148,6 +148,7 @@ class RunState:
     review_audits: list[str] = field(default_factory=list)
     labels_until: str | None = None
     base_release: str | None = None
+    label_release: str | None = None  # the proposers' release, fixed as stage 1 starts with no step done; None: live
     stage2_started_at: str | None = None
     outcome: dict | None = None
     error: str | None = None

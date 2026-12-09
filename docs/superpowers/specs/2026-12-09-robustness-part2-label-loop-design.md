@@ -103,6 +103,7 @@ Khoá cấu hình mới `label_release` (mã một bản phát hành trong `rele
 - Các bước `propose_train` và `propose_holdout` của vòng lấy trọng số Slide của bản đó làm nguồn A. Bản không tồn tại hoặc không có `MILK_SLIDE_WEIGHTS` thì bước dừng với lỗi, không rơi về bản live.
 - Đề xuất được ghi vào **thư mục riêng của bản đó**: `proposals\<group>@<bản>` và `proposals\<group>_holdout@<bản>`; hai bước `redecide` đọc đúng các thư mục này. Lý do: `propose` để nguyên đoạn nào đã có tệp đề xuất, nên nếu dùng chung thư mục thì các đoạn cũ giữ mãi đề xuất của nguồn A cũ.
 - Bản ghi của lần chạy (`run.json`) có thêm `label_release`.
+- Khoá được **chốt theo lần chạy** (bổ sung ngày 09/12, sau review cả nhánh): lần chạy ghi lại giá trị của khoá khi giai đoạn 1 của nó bắt đầu và chưa có bước nào xong (trường `label_release` trong trạng thái lần chạy), và mọi bước của lần chạy đó (hai bước `propose`, hai bước `redecide`, hai bước xuất câu trả lời, bản ghi `run.json`) dùng giá trị đã chốt. Đổi khoá khi một lần chạy đang dở chỉ có tác dụng từ lần chạy kế tiếp; lần chạy đã có bước xong mà không có giá trị chốt thì dùng bản live.
 
 Khi không có khoá: mọi thứ như hôm nay (bản live, thư mục `proposals\<group>`).
 

@@ -666,6 +666,19 @@ def test_export_places_the_answers_on_the_proposals_it_is_given(tmp_path, capsys
     assert "1 placed, 1 unplaced, 0 without a proposal" in capsys.readouterr().out
 
 
+def test_export_refuses_a_proposals_folder_that_holds_no_proposals(tmp_path):
+    """A wrong --proposals would make every answer one "without a proposal": no review file is written."""
+    (tmp_path / "audits.json").write_text(json.dumps([answered([{"box_id": 1, "verdict": "not_product"}])]))
+    (tmp_path / "empty").mkdir()
+    out = tmp_path / "review.json"
+    args = ["export", "--audits-file", str(tmp_path / "audits.json"), "--config", str(slide_config(tmp_path))]
+    for folder in (tmp_path / "empty", tmp_path / "missing"):
+        with pytest.raises(SystemExit) as stopped:
+            main([*args, "--out", str(out), "--proposals", str(folder)])
+        assert stopped.value.code == f"export: no proposals in {folder}"
+        assert not out.exists()
+
+
 def test_export_places_answers_only_from_an_audits_file(tmp_path, monkeypatch):
     def no_aws(*args, **kwargs):
         raise AssertionError("refused before AWS is reached")

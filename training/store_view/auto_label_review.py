@@ -450,19 +450,21 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "export":
         if args.proposals and not args.audits_file:
             raise SystemExit("export: --proposals needs --audits-file")
+        if args.proposals and not any(args.proposals.glob("seg-*.json")):  # every answer would lose its can
+            raise SystemExit(f"export: no proposals in {args.proposals}")
         classes, look_alikes = group_of(args.config, args.group)
+        counts = None
         if args.audits_file:
             audits = json.loads(args.audits_file.read_text(encoding="utf-8"))
             decisions = review_file(audits, classes, look_alikes)
+            if args.proposals:
+                from training.store_view.auto_label_run import load_proposals
+
+                decisions, counts = placed(decisions, audits, load_proposals(args.proposals))
         else:
             import boto3
 
             decisions = export(args.table, boto3.resource("dynamodb", region_name=REGION_NAME), classes, look_alikes)
-        counts = None
-        if args.proposals:
-            from training.store_view.auto_label_run import load_proposals
-
-            decisions, counts = placed(decisions, audits, load_proposals(args.proposals))
         args.out.write_text(json.dumps(decisions, indent=1), encoding="utf-8")
         print(f"{len(decisions)} done review frames -> {args.out}")
         if counts is not None:

@@ -83,6 +83,17 @@ def test_run_state_round_trips_and_writes_atomically(tmp_path):
     assert "created" in STATUSES and "failed" in STATUSES
 
 
+def test_a_run_keeps_its_label_release_and_an_older_state_file_reads_as_none(tmp_path):
+    layout = Layout(tmp_path, CAMERA)
+    pinned = replace(_run("stage1_paused"), label_release="long-store-v1-det+slide-v4real-20261208")
+    write_run(layout, pinned)
+    assert read_run(layout, pinned.id) == pinned
+    path = layout.runs / pinned.id / "state.json"
+    older = {k: v for k, v in json.loads(path.read_text("utf-8")).items() if k != "label_release"}
+    path.write_text(json.dumps(older), encoding="utf-8")  # written before the field existed
+    assert read_run(layout, pinned.id).label_release is None
+
+
 def test_list_runs_in_id_order(tmp_path):
     layout = Layout(tmp_path, CAMERA)
     for rid in ("train-20261203-2200", "train-20261201-2200", "train-20261202-2200"):

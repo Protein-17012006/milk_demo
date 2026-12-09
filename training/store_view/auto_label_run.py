@@ -225,8 +225,10 @@ def propose(
     """Each day segment of the split once: one that already has <out>/<segment>.json is left alone; with keyframes,
     only segments whose keyframe is among them; with until (HH:MM local time, resolved once at the start to today's if still ahead, else tomorrow's: a run begun
     at 23:00 with 05:30 stops at 05:30 next morning), no segment is started at or after that moment (the summary then has "stopped": 1), and one already started finishes and is written.
-    The frames of also (scoring frames too) that a segment holds on disk join its sample on top of the per_segment
-    spread of the others (all of them are kept when they outnumber it); with only_also, a segment holding none is skipped."""
+    The frames of also that a segment holds on disk (scoring frames too) are part of its sample of per_segment frames:
+    the rest of the sample is spread over its other frames (never a scoring frame), and the sample only grows past
+    per_segment when the segment holds more such frames than that (all of them are kept). With only_also, a segment
+    holding none is skipped."""
     import cv2
 
     from training.store_view.dataset import read_scoring_frames, spread

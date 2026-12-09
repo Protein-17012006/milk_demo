@@ -10,8 +10,8 @@ The prediction file is {"name", "seed", "release", "weights", "weights_sha256", 
 capture ids and image hashes, so bench_eval refuses the file for a benchmark that holds other frames. Without
 --weights, `weights` are the live release's own Slide weights. With --train-frames FILE (a JSON list of capture ids,
 a benchmark file or a dataset README.json: the frames the model trained on) the file also holds `train_days`, the
-sorted days of those frames, and bench_eval tags each frame as a train day or not for this model by them. Every frame is found and checked against its SHA-256
-before any model is loaded.
+sorted days of those frames, and bench_eval tags each frame as a train day or not for this model by them. Every frame
+is found and checked against its SHA-256 before any model is loaded.
 """
 
 from __future__ import annotations
@@ -119,7 +119,12 @@ def main(argv: list[str] | None = None) -> int:
 
     records, bench_sha = load(args.bench)["records"], _sha256(args.bench)
     check_frames(records, args.frames_root)  # before any model is loaded
-    train_days = train_days_of(args.train_frames) if args.train_frames else None
+    train_days = None
+    if args.train_frames:
+        try:
+            train_days = train_days_of(args.train_frames)
+        except (OSError, ValueError) as exc:  # unreadable, not a capture-id file, an id that names no time
+            raise SystemExit(f"predict: {exc}") from exc
 
     server = str(Path(__file__).resolve().parents[2] / "server")
     if server not in sys.path:

@@ -1,5 +1,7 @@
 import hashlib
 import json
+import sys
+import types
 
 import cv2
 import numpy as np
@@ -8,6 +10,7 @@ import pytest
 from training.store_view.bench_predict import (
     check_frames,
     locate,
+    main,
     predict,
     release_weights,
     to_rows,
@@ -95,3 +98,19 @@ def test_train_days_are_the_days_of_the_frames_a_set_was_built_from(tmp_path):
     (tmp_path / "odd.json").write_text(json.dumps(["not-a-capture"]), encoding="utf-8")
     with pytest.raises(ValueError, match="not-a-capture"):
         train_days_of(tmp_path / "odd.json")
+
+
+def test_a_bad_train_frames_file_stops_the_command_before_any_model_loads(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())  # main imports it first
+    (tmp_path / "bench.json").write_text(json.dumps({"version": 1, "records": []}), encoding="utf-8")
+    (tmp_path / "counts.json").write_text(json.dumps({"counts": {}}), encoding="utf-8")
+    (tmp_path / "odd.json").write_text(json.dumps(["not-a-capture"]), encoding="utf-8")
+    args = ["--bench", str(tmp_path / "bench.json"), "--frames-root", str(tmp_path), "--name", "v4real"]
+    args += ["--live-release", str(tmp_path / "no-release" / "release.json"), "--env-file", str(tmp_path / "no.env")]
+    args += ["--out", str(tmp_path / "pred.json")]
+    # unreadable, not a capture-id file, an id that names no time
+    for name, named in (("gone.json", "gone.json"), ("counts.json", "counts.json"), ("odd.json", "not-a-capture")):
+        with pytest.raises(SystemExit) as stopped:
+            main([*args, "--train-frames", str(tmp_path / name)])
+        assert str(stopped.value.code).startswith("predict: ") and named in str(stopped.value.code)
+    assert not (tmp_path / "pred.json").exists()

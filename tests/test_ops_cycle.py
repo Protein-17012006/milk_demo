@@ -546,7 +546,8 @@ def test_the_proposers_use_the_label_release_and_its_own_folders(tmp_path):
     assert holdout["--out"] == str(proposals / f"slide_holdout@{LABELLER}")
     assert flags(steps.argv("redecide_train"))["--proposals"] == train["--out"]
     assert flags(steps.argv("redecide_holdout"))["--proposals"] == holdout["--out"]
-    assert flags(steps.argv("push"))["--model-version"] == LIVE  # people still review the live release's reading
+    # the audit row keeps the live release's id, though the boxes come from the label release (open point)
+    assert flags(steps.argv("push"))["--model-version"] == LIVE
 
 
 def test_review_answers_are_placed_once_a_label_release_is_or_was_used(tmp_path):
@@ -589,7 +590,7 @@ def test_a_label_release_without_slide_weights_fails_the_run_and_never_uses_the_
     steps = Steps(layout)
     state = cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "label_release": LABELLER}, call=steps, now=at(NIGHT1))
     assert (state.status, state.step) == ("failed", "propose_train") and "propose_train" not in steps.names
-    assert LABELLER in state.error
+    assert LABELLER in state.error and "label_release" in state.error
 
 
 def test_dataset_passes_the_benchmark_file_only_when_the_settings_name_it(tmp_path):
@@ -603,14 +604,86 @@ def test_dataset_passes_the_benchmark_file_only_when_the_settings_name_it(tmp_pa
 
 
 def test_the_run_record_names_the_label_release(tmp_path):
+    """The run's own value (its state), whatever the settings file says when the record is written."""
     layout = labeller_layout(tmp_path)
     state = read_run(layout, RUN_ID)
-    assert "label_release" not in json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))
+
+    def record():
+        return json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))
+
+    assert "label_release" not in record()
     layout.settings_file.write_text(json.dumps({"label_release": LABELLER}), encoding="utf-8")
-    assert (
-        json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))["label_release"]
-        == LABELLER
-    )
+    assert "label_release" not in record()  # the settings name one, the run labels with the live release
+    state.label_release = LABELLER
+    assert record()["label_release"] == LABELLER
+    layout.settings_file.write_text(json.dumps({"label_release": "other-release"}), encoding="utf-8")
+    assert record()["label_release"] == LABELLER
+    layout.settings_file.unlink()
+    assert record()["label_release"] == LABELLER
+
+
+def stage1_with(layout, steps, clock, release=None):
+    """Stage 1 started as milk-ops starts it: with the settings as loaded then, the settings file naming `release` or
+    no label release at all."""
+    if release is None:
+        layout.settings_file.unlink(missing_ok=True)
+    else:
+        layout.settings_file.write_text(json.dumps({"label_release": release}), encoding="utf-8")
+    return cycle.run_stage(layout, RUN_ID, 1, load_settings(layout), call=steps, now=at(clock))
+
+
+def test_a_run_keeps_the_label_release_its_stage_1_started_with(tmp_path):
+    """The proposers ran with the label release; the setting is removed before the next night: the rest of the run
+    reads the release's own folders and places the review answers, and the record names the release."""
+    layout = labeller_layout(tmp_path)
+    steps = Steps(layout, script={"negatives": (3, "stopped at --until 05:45")})
+    paused = stage1_with(layout, steps, NIGHT1, LABELLER)
+    assert (paused.status, paused.step, paused.label_release) == ("stage1_paused", "negatives", LABELLER)
+    assert {"propose_train", "propose_holdout"} <= set(paused.done)
+    steps.script = {}
+    done = stage1_with(layout, steps, NIGHT2)
+    r = layout.runs / RUN_ID
+    assert (done.status, done.label_release) == ("stage1_done", LABELLER)
+    assert flags(steps.argv("redecide_train"))["--proposals"] == str(layout.proposals / f"slide@{LABELLER}")
+    assert flags(steps.argv("redecide_holdout"))["--proposals"] == str(layout.proposals / f"slide_holdout@{LABELLER}")
+    assert flags(steps.argv("review_prev"))["--proposals"] == str(r / "proposals")
+    assert json.loads((r / "run.json").read_text(encoding="utf-8"))["label_release"] == LABELLER
+    run(layout, 2, steps, clock="2026-12-02T23:00:00+07:00")  # stage 2 too
+    assert flags(steps.argv("review_export"))["--proposals"] == str(r / "proposals")
+    assert json.loads((r / "run.json").read_text(encoding="utf-8"))["label_release"] == LABELLER
+
+
+def test_a_run_that_started_without_a_label_release_keeps_the_live_one(tmp_path):
+    """Steps are done without the setting; it is set before the next start: the run goes on with the live release and
+    the shared folders, and its record names no label release."""
+    layout = labeller_layout(tmp_path)
+    steps = Steps(layout)
+    by_day = stage1_with(layout, steps, "2026-11-30T14:00:00+07:00")  # the steps before the proposers run by day
+    assert (by_day.done, by_day.label_release) == (STAGE1_STEPS[:6], None)
+    done = stage1_with(layout, steps, NIGHT1, LABELLER)
+    assert (done.status, done.label_release) == ("stage1_done", None)
+    train, holdout = flags(steps.argv("propose_train")), flags(steps.argv("propose_holdout"))
+    assert train["--slide-weights"] == holdout["--slide-weights"] == LIVE_WEIGHTS
+    assert train["--out"] == str(layout.proposals / "slide")
+    assert holdout["--out"] == str(layout.proposals / "slide_holdout")
+    assert flags(steps.argv("redecide_train"))["--proposals"] == train["--out"]
+    assert flags(steps.argv("redecide_holdout"))["--proposals"] == holdout["--out"]
+    assert "--proposals" not in steps.argv("review_prev")
+    assert "label_release" not in json.loads((layout.runs / RUN_ID / "run.json").read_text(encoding="utf-8"))
+
+
+def test_a_run_with_no_step_done_takes_the_label_release_of_its_next_start(tmp_path):
+    """Nothing that depends on the setting has run yet, so the start that does the first step fixes it."""
+    layout = labeller_layout(tmp_path)
+    steps = Steps(layout, script={"harvest": (3, "harvest: another harvest holds the lock")})
+    paused = stage1_with(layout, steps, NIGHT1)
+    assert (paused.status, paused.done, paused.label_release) == ("stage1_paused", [], None)
+    steps.script = {}
+    done = stage1_with(layout, steps, NIGHT2, LABELLER)
+    assert (done.status, done.label_release) == ("stage1_done", LABELLER)
+    assert flags(steps.argv("propose_train"))["--slide-weights"] == LABELLER_WEIGHTS
+    assert flags(steps.argv("redecide_holdout"))["--proposals"] == str(layout.proposals / f"slide_holdout@{LABELLER}")
+    assert flags(steps.argv("review_prev"))["--proposals"] == str(layout.runs / RUN_ID / "proposals")
 
 
 def test_stage1_commands_carry_their_inputs(tmp_path):

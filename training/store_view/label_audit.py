@@ -7,7 +7,9 @@
 It reads the labeller's inputs as `auto_label_run labels` does and runs the same label code (auto_label_labels.
 frame_labels) on the benchmark frames the labeller would write, so the numbers are what a dataset build would make of
 them. It writes no label and no image: only audit-NAME.json and audit-NAME.md in --out (-sealed after the name with
---sealed, which audits the sealed records instead of the dev records).
+--sealed, which audits the sealed records instead of the dev records). A review file is only right for the proposals it
+was exported with (`auto_label_review export --proposals` on these very proposals): the answers of another export land
+on other cans without an error.
 
 Every real can of the benchmark ends in one of these statuses:
 
@@ -230,7 +232,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument(name, type=Path, required=True)
     ap.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     ap.add_argument("--missed", type=Path, help="their missed points (clean_labels --out-missed)")
-    ap.add_argument("--review", type=Path)
+    ap.add_argument(
+        "--review", type=Path, help="the review file of auto_label_review export --proposals on these very proposals"
+    )
     ap.add_argument("--class-order", required=True, help="a,b,c,d: the model.names of the weights trained on")
     ap.add_argument("--group", default="slide")
     ap.add_argument("--mask-ghosts", action="store_true", help="grey the cans dropped as ghosts (never a labelled box)")
