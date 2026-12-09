@@ -4,7 +4,7 @@
 
 **Goal:** Measure, against the benchmark of part 1, what the auto-labeller does with every real can, let the labeller use a better detector than the live one, and keep benchmark frames out of training.
 
-**Architecture:** One new read-only command (`label_audit`) that runs the labeller's own code (`_segment_inputs`, `frame_labels`) on benchmark frames and reports each can's fate. Four small options on existing commands, all off unless given: `propose --also-frames/--only-also`, `slide_dataset build --bench`, the loop settings `label_release` and `bench_file`, and `bench_predict --train-frames` with a matching re-tag in `bench_eval`.
+**Architecture:** One new read-only command (`label_audit`) that runs the labeller's own code (`_segment_inputs`, `frame_labels`) on benchmark frames and reports each can's fate. Four small options on existing commands, all off unless given: `propose --also-frames/--only-also`, `slide_dataset build --bench`, the loop settings `label_release` and `bench_file`, and `bench_predict --train-frames` with a matching re-tag in `bench_eval`. Added while the plan ran (Task 6): `auto_label_review export --proposals`, which gives each review answer to the can at its place, because a labeller with another source A numbers the cans differently.
 
 **Tech Stack:** Python 3.12, pytest, ruff (120 columns), numpy and OpenCV where the touched module already uses them. No new dependency.
 
@@ -29,6 +29,7 @@
 3. A label centred outside the kept region plus 40 px is dropped before matching: it makes no can `labelled` and counts on no side of the label tally. (Task 2)
 4. `label_release` names a release that is missing or sets no `MILK_SLIDE_WEIGHTS`: the run fails at the propose step and never falls back to the live weights. (Task 4)
 5. A prediction file without `train_days` scored next to one that has it: the union still holds the benchmark header's days; when no file has the key the tables are byte-identical to today's. (Task 5)
+6. A review answer whose can the new proposals do not hold is left out, never kept under its old id (it would land on another can); on the proposals that were reviewed the placed file equals the unplaced one. (Task 6)
 
 ## File Structure
 
@@ -38,11 +39,12 @@
 | `training/store_view/auto_label_run.py` | `propose(..., also, only_also)`, `--also-frames`, `--only-also` |
 | `training/store_view/label_audit.py` | new command |
 | `training/store_view/slide_dataset.py` | `build(..., bench)`, `check(..., bench)`, `--bench` |
-| `ops/cycle.py` | `label_release`, `bench_file` |
+| `ops/cycle.py` | `label_release`, `bench_file`; `places_answers` (Task 6) |
+| `training/store_view/auto_label_review.py` | `placed(review, audits, proposals)`, `export --proposals` (Task 6) |
 | `training/store_view/bench_predict.py` | `--train-frames`, `train_days` in the prediction file |
 | `training/store_view/bench_eval.py` | exposure tags recomputed from `train_days` |
 | `tests/test_label_audit.py` | new |
-| `tests/test_store_view_bench_manifest.py`, `tests/test_auto_label_run.py`, `tests/test_slide_dataset.py`, `tests/test_ops_cycle.py`, `tests/test_store_view_bench_predict.py`, `tests/test_store_view_bench_tables.py` | new tests |
+| `tests/test_store_view_bench_manifest.py`, `tests/test_auto_label_run.py`, `tests/test_slide_dataset.py`, `tests/test_ops_cycle.py`, `tests/test_store_view_bench_predict.py`, `tests/test_store_view_bench_tables.py`, `tests/test_auto_label_review.py` | new tests |
 
 ---
 
@@ -605,12 +607,176 @@ git commit -m "Labels: benchmark tables know which days each model trained on"
 
 ---
 
+### Task 6: review answers follow their cans when the proposals are made again
+
+Added on 09/12 while the plan ran (ledger ruling of 09/12 ~20:00). A review answer is stored by segment and track id, and a track id is the order in which `propose` first met the can (`<segment>-t<n>`). Proposals made again (another source A, another sample) number the cans differently, so an answer applied by id lands on another can. Measured on run 1507: 514 answers in 40 segments.
+
+**Files:**
+- Modify: `training/store_view/auto_label_review.py`, `ops/cycle.py`
+- Test: `tests/test_auto_label_review.py`, `tests/test_ops_cycle.py`
+
+**Interfaces:**
+- Consumes: `auto_label_review.review_file(audits, classes, look_alikes) -> dict` (per segment `{"tracks": {track_id: answer}, "missed", "audit_id", "labeled_by"}`); a done review audit's `ai_boxes_json` (items with `track_id` and `box` `[x, y, w, h]`) and `capture_id` (the review frame); `auto_label_run.load_proposals(folder) -> list[dict]` (each `{"segment", "frames", "tracks": [Track], ...}`); `Track.box_in(capture_id)` and `Track.box`; `proposers._iou(a, b)`; the setting `label_release` and `cycle.proposals_dir` of Task 4.
+- Produces:
+
+```python
+PLACE_IOU = 0.5  # an answer goes to the can whose box on the review frame overlaps the answered box at least this much
+
+
+def placed(review: dict, audits: list[dict], proposals: list[dict]) -> tuple[dict, Counter]: ...
+```
+
+and `auto_label_review export --proposals DIR`, and `cycle.places_answers(layout: Layout, settings: dict) -> bool`.
+
+**The rules, which the tests pin:**
+
+`placed` returns the review file with every answer given to the can of `proposals` that lies where the person answered, and the counts. For each segment entry of `review`: its audit is the one of `audits` whose `audit_id` is the entry's `audit_id`; the answered box of a track id is the `box` of the item of that audit's `ai_boxes_json` with that `track_id`; the frame is the audit's `capture_id`. A track of the segment's proposal lies at an answered box when the IoU (`proposers._iou`) of that box and the track's box on the frame (`box_in(frame)`, else `box`) is at least `PLACE_IOU`. The pairs (answer, track) are taken from the highest IoU down (ties: the answer's order in the entry, then the track's order in the proposal); an answer and a track are each used once. The entry's `tracks` become `{<that track's id>: answer}` in the answers' own order; its other keys stay. Counts: `placed` (the answer found its can), `unplaced` (the segment has a proposal but no can lies there, or the audit has no box or no `capture_id` for the answer), `no_proposal` (every answer of a segment that has no proposal in `proposals`). An answer that is not placed is left out; it is never kept under its old id.
+
+`export --proposals DIR` (`type=Path`): the review file is passed through `placed` with `load_proposals(DIR)` before it is written, and a second line is printed: `answers placed on <DIR>: <placed> placed, <unplaced> unplaced, <no_proposal> without a proposal`. It needs `--audits-file`: with `--table` it is `SystemExit("export: --proposals needs --audits-file")`, raised before boto3 is imported. Without `--proposals` the written file and the printed text are the ones of today.
+
+`cycle.places_answers(layout, settings)`: True when `label_release` is set and not empty, or when a folder `<group>@<anything>` exists in `layout.proposals` (a label release was used on this machine before: the answers given then carry its ids, so going back to the live folder needs the placing too). `_review_export` adds `--proposals <the run's proposals folder>` (the folder the `queue`, `push` and `labels` steps read) at the end of its argv when `places_answers` is True. With neither, the argv is the one of today.
+
+- [ ] **Step 1: Write the failing tests**
+
+In `tests/test_auto_label_review.py` (the helpers `track`, `proposal`, `done`, `slide_config`, `write_proposal`, `FRAMES`, `SLIDE` are there; import `placed`):
+
+```python
+def moved_proposal():
+    """The cans of proposal() found by another detector: the first two in the other order, the third gone, a new one."""
+    tracks = [
+        track("s-t0", (40.0, 10.0, 20.0, 40.0), ["F2", "F3"]),  # the can that was s-t1
+        track("s-t1", (11.0, 10.0, 20.0, 40.0), FRAMES, "cheese145"),  # the can that was s-t0
+        track("s-t2", (200.0, 10.0, 20.0, 40.0), FRAMES),
+    ]
+    return {"segment": "s", "keyframe": "F1", "split": "train", "frames": FRAMES, "tracks": tracks}
+
+
+def answered(verdicts, aid="REV-CAM-S01-A-s", missed=()):
+    return {**done(aid, verdicts, missed), "capture_id": "F2"}
+
+
+def test_answers_follow_their_cans_into_proposals_made_again():
+    audits = [
+        answered(
+            [
+                {"box_id": 1, "verdict": "not_product"},
+                {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160", "blind": True},
+                {"box_id": 3, "verdict": "out_of_scope"},
+            ],
+            missed=[{"sku_id": "hot160", "x": 5, "y": 6}],
+        )
+    ]
+    review = review_file(audits, SLIDE, SLIDE)
+    got, counts = placed(review, audits, [moved_proposal()])
+    assert got["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}, "s-t0": {"verdict": "sku", "sku": "hot160"}}
+    assert list(got["s"]["tracks"]) == ["s-t1", "s-t0"] and counts == {"placed": 2, "unplaced": 1}
+    assert {k: v for k, v in got["s"].items() if k != "tracks"} == {k: v for k, v in review["s"].items() if k != "tracks"}
+
+
+def test_answers_stay_where_they_are_on_the_proposals_that_were_reviewed():
+    audits = [answered([{"box_id": 1, "verdict": "not_product"}, {"box_id": 2, "verdict": "out_of_scope"}])]
+    review = review_file(audits, SLIDE, SLIDE)
+    got, counts = placed(review, audits, [proposal()])
+    assert got == review and list(got["s"]["tracks"]) == list(review["s"]["tracks"]) and counts == {"placed": 2}
+
+
+def test_a_can_not_seen_on_the_review_frame_is_found_by_its_usual_box():
+    audits = [{**answered([{"box_id": 2, "verdict": "not_product"}]), "capture_id": "F1"}]  # s-t1 is not seen on F1
+    got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
+    assert got["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}} and counts == {"placed": 1}
+
+
+def test_two_answers_on_one_can_the_closer_takes_it():
+    boxes = [
+        {"box_id": 1, "track_id": "s-t0", "box": [10, 10, 20, 40]},
+        {"box_id": 2, "track_id": "s-t1", "box": [14, 10, 20, 40]},
+    ]
+    verdicts = [{"box_id": 1, "verdict": "not_product"}, {"box_id": 2, "verdict": "out_of_scope"}]
+    audit = {**answered(verdicts), "ai_boxes_json": json.dumps(boxes)}
+    only = {**proposal(), "tracks": [track("n-t0", (13.0, 10.0, 20.0, 40.0), FRAMES)]}
+    got, counts = placed(review_file([audit], SLIDE, SLIDE), [audit], [only])
+    assert got["s"]["tracks"] == {"n-t0": {"verdict": "out_of_scope"}} and counts == {"placed": 1, "unplaced": 1}
+
+
+def test_a_segment_without_a_proposal_gives_no_answer_and_keeps_its_missed_points():
+    audits = [answered([{"box_id": 2, "verdict": "not_product"}], "REV-CAM-S01-A-old", [{"sku_id": "hot160", "x": 5, "y": 6}])]
+    got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
+    assert got["old"]["tracks"] == {} and got["old"]["missed"] == [[5, 6]] and counts == {"no_proposal": 1}
+
+
+def test_an_answer_without_a_frame_or_a_box_is_unplaced():
+    audits = [done("REV-CAM-S01-A-s", [{"box_id": 2, "verdict": "not_product"}])]  # no capture_id
+    got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
+    assert got["s"]["tracks"] == {} and counts == {"unplaced": 1}
+
+
+def test_export_places_the_answers_on_the_proposals_it_is_given(tmp_path, capsys):
+    audits = [answered([{"box_id": 1, "verdict": "not_product"}, {"box_id": 3, "verdict": "out_of_scope"}])]
+    (tmp_path / "audits.json").write_text(json.dumps(audits))
+    write_proposal(tmp_path / "props", moved_proposal(), {})
+    args = ["--audits-file", str(tmp_path / "audits.json"), "--config", str(slide_config(tmp_path))]
+    main(["export", *args, "--out", str(tmp_path / "review.json"), "--proposals", str(tmp_path / "props")])
+    assert json.loads((tmp_path / "review.json").read_text())["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}}
+    assert "1 placed, 1 unplaced, 0 without a proposal" in capsys.readouterr().out
+
+
+def test_export_places_answers_only_from_an_audits_file(tmp_path, monkeypatch):
+    def no_aws(*args, **kwargs):
+        raise AssertionError("refused before AWS is reached")
+
+    monkeypatch.setattr(boto3, "resource", no_aws)
+    args = ["export", "--table", "audits", "--config", str(slide_config(tmp_path)), "--out", str(tmp_path / "r.json")]
+    with pytest.raises(SystemExit, match="--proposals needs --audits-file"):
+        main([*args, "--proposals", str(tmp_path)])
+```
+
+In `tests/test_ops_cycle.py` (with the helpers of Task 4's tests: `labeller_layout`, `LABELLER`, `SETTINGS`, `RUN_ID`, `flags`, `read_run`):
+
+```python
+def test_review_answers_are_placed_once_a_label_release_is_or_was_used(tmp_path):
+    layout = labeller_layout(tmp_path)
+    state = read_run(layout, RUN_ID)
+    export = cycle._review_export("audits.json", "review_prev.json")
+    read_by_queue = flags(cycle._queue(layout, state, SETTINGS))["--proposals"]
+    assert "--proposals" not in flags(export(layout, state, SETTINGS))
+    assert not cycle.places_answers(layout, SETTINGS)
+    with_release = export(layout, state, {**SETTINGS, "label_release": LABELLER})
+    assert flags(with_release)["--proposals"] == read_by_queue and with_release[-2] == "--proposals"
+    (layout.proposals / f"{SETTINGS['group']}@{LABELLER}").mkdir(parents=True)
+    assert flags(export(layout, state, SETTINGS))["--proposals"] == read_by_queue  # the way back is placed too
+```
+
+Extend `test_every_command_parses_with_its_own_cli` the way Task 4 extended it, so that one stage runs with `"label_release": LABELLER` in its settings and the `review_prev` argv with `--proposals` is parsed by the real `auto_label_review` parser. If a helper named above has another signature in the file, keep the assertions and adapt the call.
+
+- [ ] **Step 2: Run them and see them fail**
+
+Run: `pytest tests/test_auto_label_review.py tests/test_ops_cycle.py -k "placed or follow or stay_where or usual_box or closer or without_a_proposal or without_a_frame or places"`
+Expected: FAIL (`placed` cannot be imported; `places_answers` is not defined).
+
+- [ ] **Step 3: Implement `placed` and `export --proposals` in `auto_label_review.py`** by the rules above. The module text gets the new option and one sentence on why (track ids do not survive proposals made again).
+
+- [ ] **Step 4: Implement `places_answers` and the `_review_export` change in `ops/cycle.py`.** `ops/cycle.py` still imports neither numpy nor cv2. The module text's sentence on `label_release` says that review answers are then placed by position.
+
+- [ ] **Step 5: Run the tests**
+
+Run: `pytest tests/test_auto_label_review.py tests/test_ops_cycle.py tests/test_ops_cycle_state.py tests/test_ops_cycle_result.py tests/test_ops_runner_cycle.py tests/test_auto_label_run.py`
+Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add training/store_view/auto_label_review.py ops/cycle.py tests/test_auto_label_review.py tests/test_ops_cycle.py
+git commit -m "Labels: review answers follow their cans when the proposals are made again"
+```
+
+---
+
 ## Operations (the controller runs these; no task brief)
 
 On HUYHOANG, in `C:\Users\huyho\Datagent\_robust_bench\labels_p2\`, with the code copy `_robust_bench\milk_demo` refreshed from this branch. The loop's folders are read only; nothing is written to the backend.
 
 - **V1.** Segment files: `_robust_bench\days\all.json` for the audit; a copy of the loop's `training\CAM-S01-A\segments\slide\` for labels v2.
 - **V2.** `auto_label_run propose --also-frames bench.json --only-also` twice (`--split train` and `--split holdout` each), `--slide-weights` = v3 then v4real, the gallery of run 1507, out `audit_v3\` and `audit_v4real\`.
-- **V3.** `label_audit` four times (v3 or v4real, with and without `--mask-ghosts`), `--region 818,113,1520,720`, people's files of run 1507. Read the four tables; report the fate table and the blame table.
-- **V4.** Labels v2 on the loop's train segments: `propose` with v4real (timed), `redecide`, `mask-report`, `labels --mask-ghosts`, `slide_dataset build --bench`. Compare accepted tracks and boxes by band (y under 450, 450 to 550, from 550) with run 1507's labels.
+- **V3.** `label_audit` four times (v3 or v4real, with and without `--mask-ghosts`), `--region 818,113,1520,720`, people's rows and missed points of run 1507 (`rows2.json`, `missed2.json`) and no `--review`: review answers go by segment and track id, and the benchmark's day segments are cut differently from the loop's (35 of the 40 reviewed segment ids name other frames there). Read the four tables; report the fate table and the blame table.
+- **V4.** Labels v2 on the loop's train segments: `propose` with v4real (timed), `redecide`, `auto_label_review export --audits-file <run 1507>/audits2.json --proposals <the redecided folder>` (Task 6: run 1507's `review.json` carries the ids of the old proposals), `mask-report`, `labels --mask-ghosts` with that review file, `slide_dataset build --bench`. Compare accepted tracks and boxes by band (y under 450, 450 to 550, from 550) with run 1507's labels.
 - **V5.** Needs hoang's OK: one training night on labels v2, scored on the benchmark against the seed band.

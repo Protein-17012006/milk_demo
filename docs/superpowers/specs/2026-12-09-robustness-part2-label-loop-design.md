@@ -84,7 +84,7 @@ Kết quả: `audit-<name>.json` và `audit-<name>.md` trong `--out` (thêm `-se
 Giới hạn cần ghi cùng bảng:
 
 - Bộ dựng ảnh còn bỏ một nhãn khi dưới 60% box nằm trong cửa sổ cắt; kiểm toán không mô phỏng bước này (chỉ chạm các lon sát mép trái và mép trên của vùng).
-- Câu trả lời của người (rows, review của lần chạy 1507) chỉ có cho 22/11–01/12. Trên các ngày sau đó kiểm toán cho thấy máy một mình, tức mức sàn.
+- Câu trả lời của người (rows, review của lần chạy 1507) chỉ có cho 22/11–01/12. Trên các ngày sau đó kiểm toán cho thấy máy một mình, tức mức sàn. Tệp review chỉ đúng với chính các đề xuất và tệp đoạn mà người đã duyệt (mục 5.3); ở V3 nó không được truyền (mục 5.6).
 - Số thật ngày 09/12: 333 record của bộ đo đều mang mã `CAP-`; 184 nằm trong đoạn ngày (149 `dev`, 35 `sealed`), 140 nằm trong đoạn đêm (`negative`, khung trống), 7 trong đoạn `transient`, 2 không thuộc đoạn nào. Chỉ 184 record đầu được kiểm toán.
 
 ### 5.2 Đưa khung của bộ đo vào mẫu khi kiểm toán (`propose --also-frames`)
@@ -110,6 +110,12 @@ Hệ quả cần biết trước khi bật: chu kỳ đầu sau khi đặt khoá
 
 Luật nhận nhãn không đổi. Thứ đổi là A thấy được nhiều lon hơn, nên nhiều track đủ điều kiện "cả hai nguồn thấy, vị khớp kho ảnh màu" hơn. Tên lớp của bản được chọn phải nằm trong thứ tự lớp của lần chạy; nếu không, lệnh `labels` dừng với lỗi có sẵn (`frame_labels`).
 
+**Câu trả lời duyệt đi theo lon (bổ sung ngày 09/12, tìm ra lúc đang xây).** Câu trả lời của người trên khung duyệt được lưu theo đoạn và mã track, mà mã track là thứ tự `propose` gặp lon lần đầu (`<đoạn>-t<n>`). Đề xuất lại bằng nguồn A khác thì lon được đánh số khác, nên áp câu trả lời theo mã sẽ rơi vào lon khác mà không có lỗi nào báo. Số thật của lần chạy 1507: 514 câu trả lời (390 gọi vị, 113 ngoài phạm vi, 11 không phải sản phẩm) trên 40 đoạn. Vì vậy:
+
+- `auto_label_review export --proposals DIR`: mỗi câu trả lời được trao cho lon của `DIR` nằm đúng chỗ người đã trả lời. Box của câu trả lời lấy từ dòng audit (`ai_boxes_json`), trên khung duyệt (`capture_id`); lon nhận là track có box ở khung đó (không có thì box trung vị) trùng ít nhất 0,5 IoU; cặp trùng nhiều nhất được xét trước, mỗi lon nhận một câu trả lời. Câu trả lời không tìm được lon thì bỏ ra và được đếm, không bao giờ giữ lại dưới mã cũ. Không truyền tuỳ chọn thì tệp ra y như hôm nay.
+- Vòng truyền `--proposals` (thư mục đề xuất của lần chạy) cho hai bước xuất câu trả lời (`review_prev`, `review_export`) khi `label_release` được đặt, hoặc khi đã có một thư mục `proposals\<group>@...`: câu trả lời cho trong thời gian dùng một bản gán nhãn mang mã của thư mục ấy, nên quay về bản live cũng phải đặt theo vị trí.
+- Giới hạn còn lại: mỗi đoạn chỉ có một khung duyệt (một audit `REV-` cho một đoạn), nên ở các đoạn đã duyệt (40 đoạn của lần chạy 1507), lon mà chỉ nguồn A mới thấy sẽ ở trạng thái chờ (tô xám) và không được hỏi lại.
+
 ### 5.4 Khung của bộ đo không bao giờ vào tập train (`--bench`)
 
 - `slide_dataset build --bench FILE`: khung có mã trong tệp bộ đo bị bỏ, cả khung có nhãn lẫn khung âm (khung trống ban đêm của bộ đo đúng là loại khung mà bước `negatives` hay chọn), đếm vào `skipped_bench`. Phép kiểm dữ liệu sẵn có của lệnh này (hàm `check`, chạy ngay sau khi dựng) thêm một lỗi khi tập đã dựng vẫn chứa một khung của bộ đo; lệnh khi đó thoát với mã lỗi dữ liệu như các lỗi dữ liệu khác.
@@ -133,8 +139,8 @@ Trong `_robust_bench\labels_p2\`:
 
 - **V1.** Tệp đoạn. Cho kiểm toán: `_robust_bench\days\all.json` của phần 1 (22/11–08/12, 17 ngày). Cho nhãn v2: bản chép chỉ đọc của `segments\slide\` của vòng (22/11–01/12).
 - **V2.** `propose --also-frames bench.json --only-also` hai lần trên tệp đoạn của kiểm toán: A = v3 (live) và A = v4real; kho ảnh màu của lần chạy 1507.
-- **V3.** `label_audit` cho bốn cấu hình: A = v3 hoặc v4real, `mask_ghosts` tắt hoặc bật. Báo bảng số phận lon và bảng quy trách nhiệm.
-- **V4.** Nhãn v2 cho các ngày train: `propose` A = v4real trên các đoạn train của vòng (không `--also-frames`), `redecide`, `mask-report`, `labels --mask-ghosts` với các câu trả lời của người đã có (rows2, missed2, review của lần chạy 1507), `slide_dataset build --bench`. So số track được nhận và số box theo tầng với nhãn v1; ghi thời gian `propose`.
+- **V3.** `label_audit` cho bốn cấu hình: A = v3 hoặc v4real, `mask_ghosts` tắt hoặc bật. Truyền rows2 và missed2 của lần chạy 1507 (theo mã khung và vị trí), **không truyền tệp review**: câu trả lời duyệt đi theo mã đoạn và mã track, mà đoạn của bộ đo cắt khác đoạn của vòng (trong 40 mã đoạn đã duyệt, 35 mã chỉ vào khung khác ở tệp đoạn của bộ đo, 23 mã không chung khung nào). Báo bảng số phận lon và bảng quy trách nhiệm.
+- **V4.** Nhãn v2 cho các ngày train: `propose` A = v4real trên các đoạn train của vòng (không `--also-frames`), `redecide`, `auto_label_review export --audits-file` (audits2 của lần chạy 1507) `--proposals` (thư mục vừa `redecide`) để câu trả lời duyệt đi theo lon (mục 5.3), `mask-report`, `labels --mask-ghosts` với rows2, missed2 và tệp review vừa đặt lại, `slide_dataset build --bench`. So số track được nhận và số box theo tầng với nhãn v1; ghi thời gian `propose` và số câu trả lời đặt được, không đặt được.
 - **V5 (cần hoang OK).** Một đêm train công thức của lần chạy 1507 trên nhãn v2, chấm trên bộ đo, so với dải nhiễu của ba lần seed.
 
 ## 6. Thước đo để biết có tác dụng
@@ -162,6 +168,8 @@ Trong `_robust_bench\labels_p2\`:
 - `--bench` chỉ ở bước dựng tập, không ở `propose`.
 - Hợp `train_days` của đầu tệp bộ đo và của mọi tệp dự đoán khi chấm; khung `val` và khung âm tính là đã thấy.
 - Nhãn v2 dùng v4real làm nguồn A: bản tốt nhất đang có trên bộ đo; box thừa của nó ở mép trên khung nằm ngoài vùng của bộ gán nhãn.
+- (Bổ sung 09/12) Khi đề xuất được làm lại, câu trả lời duyệt được đặt theo vị trí (IoU từ 0,5 trên khung duyệt); câu không tìm được lon thì bỏ, không giữ mã cũ. Vòng tự làm việc này khi `label_release` được đặt hoặc đã từng được dùng; không có khoá mới.
+- (Bổ sung 09/12) Kiểm toán ở V3 không dùng tệp review, vì đoạn của bộ đo cắt khác đoạn của vòng.
 
 ## 9. Để lại cho người xây
 
