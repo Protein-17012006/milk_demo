@@ -507,7 +507,7 @@ def test_every_command_parses_with_its_own_cli(tmp_path, monkeypatch):
     layout = make_layout(tmp_path)
     steps = Steps(layout)
     run(layout, 1, steps, clock=NIGHT1)
-    run(layout, 2, steps, clock=NIGHT2)
+    cycle.run_stage(layout, RUN_ID, 2, {**SETTINGS, "bench_file": "bench.json"}, call=steps, now=at(NIGHT2))
 
     class Parsed(Exception):
         pass
@@ -522,6 +522,61 @@ def test_every_command_parses_with_its_own_cli(tmp_path, monkeypatch):
         module, *rest = steps.argv(name)
         with pytest.raises(Parsed):
             importlib.import_module(module).main(rest)
+
+
+LABELLER = "long-store-v1-det+slide-v4real-20261208"
+LABELLER_WEIGHTS = "C:/Users/huyho/Datagent/releases/long-store-v1-det+slide-v4real-20261208/slide.pt"
+
+
+def labeller_layout(tmp_path, env=None):
+    layout = make_layout(tmp_path)
+    env = {"MILK_PIPELINE": "long+slide", "MILK_SLIDE_WEIGHTS": LABELLER_WEIGHTS} if env is None else env
+    write_release(layout.releases, LABELLER, env=env, kind="baseline")
+    return layout
+
+
+def test_the_proposers_use_the_label_release_and_its_own_folders(tmp_path):
+    layout = labeller_layout(tmp_path)
+    steps = Steps(layout)
+    cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "label_release": LABELLER}, call=steps, now=at(NIGHT1))
+    proposals = layout.training / "proposals"
+    train, holdout = flags(steps.argv("propose_train")), flags(steps.argv("propose_holdout"))
+    assert train["--slide-weights"] == holdout["--slide-weights"] == LABELLER_WEIGHTS
+    assert train["--out"] == str(proposals / f"slide@{LABELLER}")
+    assert holdout["--out"] == str(proposals / f"slide_holdout@{LABELLER}")
+    assert flags(steps.argv("redecide_train"))["--proposals"] == train["--out"]
+    assert flags(steps.argv("redecide_holdout"))["--proposals"] == holdout["--out"]
+    assert flags(steps.argv("push"))["--model-version"] == LIVE  # people still review the live release's reading
+
+
+@pytest.mark.parametrize("env", [{"MILK_PIPELINE": "long+slide"}, "missing"])
+def test_a_label_release_without_slide_weights_fails_the_run_and_never_uses_the_live_ones(tmp_path, env):
+    layout = make_layout(tmp_path) if env == "missing" else labeller_layout(tmp_path, env)
+    steps = Steps(layout)
+    state = cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "label_release": LABELLER}, call=steps, now=at(NIGHT1))
+    assert (state.status, state.step) == ("failed", "propose_train") and "propose_train" not in steps.names
+    assert LABELLER in state.error
+
+
+def test_dataset_passes_the_benchmark_file_only_when_the_settings_name_it(tmp_path):
+    layout = make_layout(tmp_path)
+    writes("names.json", NAMES)(layout.runs / RUN_ID)
+    state = replace(read_run(layout, RUN_ID), base_release=LIVE)
+    assert "--bench" not in flags(cycle._dataset(layout, state, SETTINGS))
+    relative = flags(cycle._dataset(layout, state, {**SETTINGS, "bench_file": "_robust_bench/bench.json"}))
+    assert relative["--bench"] == str(layout.root / "_robust_bench" / "bench.json")
+    assert list(relative)[-1] == "--out"
+
+
+def test_the_run_record_names_the_label_release(tmp_path):
+    layout = labeller_layout(tmp_path)
+    state = read_run(layout, RUN_ID)
+    assert "label_release" not in json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))
+    layout.settings_file.write_text(json.dumps({"label_release": LABELLER}), encoding="utf-8")
+    assert (
+        json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))["label_release"]
+        == LABELLER
+    )
 
 
 def test_stage1_commands_carry_their_inputs(tmp_path):

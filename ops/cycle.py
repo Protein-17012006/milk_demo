@@ -11,7 +11,10 @@ only at night, and not after its start limit. Exit codes of a step: 0 done; 3 th
 code fails the run. While a step runs, the heartbeat in state.json is renewed every minute (milk-ops restarts a stage
 whose heartbeat stopped); a step running past its kill time (kill_hours) is killed with every process it started and
 fails the run. Stage 2 reads live.json once, when it starts: it trains from that release, its base, to the end.
-Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11).
+Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Two optional settings, absent by
+default: `label_release` makes the proposers label with that release's Slide weights instead of the live release's,
+into their own folders (proposals/<group>@<release>), and `bench_file` names a benchmark file (a path under the root)
+that the dataset step passes as --bench, so benchmark frames stay out of the training set.
 
 This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
@@ -118,6 +121,27 @@ def release_weights(layout: Layout, release_id: str) -> str:
 def live_weights(layout: Layout) -> str:
     """Stage 1: the live release's Slide weights, read when a step needs them (the proposers)."""
     return release_weights(layout, live_id(layout))
+
+
+def label_weights(layout: Layout, settings: dict) -> str:
+    """The Slide weights the proposers label with: the `label_release` setting's release when it is set, else the live
+    one. A label release that is missing or sets no weights is an error: never the live weights instead."""
+    release_id = settings.get("label_release")
+    if not release_id:
+        return live_weights(layout)
+    try:
+        return release_weights(layout, release_id)
+    except (OSError, ValueError) as exc:
+        if release_id in str(exc):
+            raise
+        raise ValueError(f"label_release {release_id}: {exc}") from exc
+
+
+def proposals_dir(layout: Layout, settings: dict, suffix: str) -> Path:
+    """Where the proposers write (and redecide reads): proposals/<group><suffix>, with @<label_release> appended when
+    that setting is set, so a run labelled by another release never mixes with the live release's proposals."""
+    label = f"@{settings['label_release']}" if settings.get("label_release") else ""
+    return layout.proposals / f"{settings['group']}{suffix}{label}"
 
 
 def base_release(state: RunState) -> str:
@@ -240,16 +264,16 @@ def _gallery_check(layout, state, settings):
 
 def _propose(split: str):
     def args(layout, state, settings):
-        folder = settings["group"] if split == "train" else f"{settings['group']}_holdout"
+        folder = proposals_dir(layout, settings, "" if split == "train" else "_holdout")
         argv = [
             *("training.store_view.auto_label_run", "propose", *_group(layout, settings)),
             *("--segments", _all_segments(layout, settings), "--frames", str(layout.frames)),
             *("--prompts-from", str(layout.truth), "--gallery", _r(layout, state, "gallery.npz")),
-            *("--slide-weights", live_weights(layout), "--yoloe", str(layout.yoloe), "--split", split),
+            *("--slide-weights", label_weights(layout, settings), "--yoloe", str(layout.yoloe), "--split", split),
         ]
         if split == "holdout":
             argv += ["--keyframes-in", str(layout.truth)]
-        argv += ["--out", str(layout.proposals / folder), "--until", night_until(settings)]
+        argv += ["--out", str(folder), "--until", night_until(settings)]
         if "per_segment" in settings:
             argv += ["--per-segment", str(settings["per_segment"])]
         return argv
@@ -267,7 +291,7 @@ def _negatives(layout, state, settings):
 
 def _redecide(suffix: str, out: str):
     def args(layout, state, settings):
-        source = layout.proposals / f"{settings['group']}{suffix}"
+        source = proposals_dir(layout, settings, suffix)
         return [
             *("training.store_view.auto_label_run", "redecide", "--proposals", str(source)),
             *("--frames", str(layout.frames), "--gallery", _r(layout, state, "gallery.npz")),
@@ -373,6 +397,8 @@ def _dataset(layout, state, settings):
         argv += ["--need-real", ",".join(settings["min_gallery_cans"])]
     if "synthetic" in settings:  # the config names the sets: one missing or unusable is a data error (R22)
         argv += ["--strict-synthetic"]
+    if settings.get("bench_file"):  # benchmark frames stay out of the training set; a relative path is under the root
+        argv += ["--bench", str(layout.root / settings["bench_file"])]
     return argv + ["--out", _r(layout, state, "dataset")]
 
 
@@ -903,10 +929,11 @@ def write_run_record(layout: Layout, state: RunState, commit: str) -> Path:
             return None
 
     try:
-        group = load_settings(layout)["group"]
+        settings = load_settings(layout)
+        group = settings["group"]
         config = json.loads(layout.camera_config.read_text(encoding="utf-8"))["groups"][group]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        group, config = None, {}
+        settings, group, config = {}, None, {}
     record: dict = {
         "id": state.id,
         "group": group,
@@ -967,6 +994,8 @@ def write_run_record(layout: Layout, state: RunState, commit: str) -> Path:
         value = load(run_dir / name)
         if value is not None:
             record[key] = value
+    if settings.get("label_release"):
+        record["label_release"] = settings["label_release"]
     record.update(outcome=state.outcome, error=state.error)
     if unreadable:
         record["unreadable"] = unreadable
