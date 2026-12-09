@@ -987,11 +987,53 @@ in. The same command must take the corrected labels again after a person has che
 
 ---
 
+### Task 9: the cast shadow falls across the benchmark region (`bench_corrupt.py`)
+
+**Why:** in the first run of the corruption suite (09/12) the `shadow` family changed nothing: v3 found 275 of 374
+cans on the clean frames and 275 / 275 / 276 under the three shadow strengths; v4real 325 and 325 / 326 / 327. The
+shadow's edge is placed by the size of the frame (`y > 0.35 H + 0.30 H x / W`): on the 1920 x 1080 frame it runs at
+y 540-600 where the Slide display stands, under the upper tier (y 150-450). The family measures nothing on this camera.
+
+**Files:**
+- Modify: `training/store_view/bench_corrupt.py`
+- Test: `tests/test_store_view_bench_corrupt.py` (add tests; every existing test stays as it is and stays green)
+
+**Rules**
+
+1. `corrupt(image, family, level, seed=0, region=None)`. `region` is `(x0, y0, x1, y1)` in image pixels, or `None`.
+   Only the `shadow` family uses it; the other families ignore it.
+2. The shadow: take `(x0, y0, x1, y1)` = `region`, or `(0, 0, width, height)` when `region` is `None`, and
+   `w = x1 - x0`, `h = y1 - y0`. Every pixel with `y > y0 + 0.35 * h + 0.30 * h * (x - x0) / w` is multiplied by the
+   level's value: over the whole image, left and right of the region too (the edge is one straight line). With
+   `region=None` the result is exactly today's (the existing shadow test is not changed and stays green).
+3. `main` passes the bench file's `region` (a list of four numbers, or `None`) to `corrupt` for every copy.
+4. The module docstring says that the shadow's edge crosses the benchmark's region (or the frame when the file has
+   no region).
+
+**Tests to add (exact names)**
+
+- `test_shadow_edge_follows_the_region`: `flat = np.full((200, 200, 3), 200, np.uint8)`;
+  `out = corrupt(flat, "shadow", 1, region=(100, 100, 200, 200))`. Then `out[110, 110, 0] == 200` (above the edge,
+  which is at y 138 for x 110), `out[150, 110, 0] == 100` (below it), `out[90, 0, 0] == 200` and
+  `out[120, 0, 0] == 100` (the same line goes on left of the region: y 105 at x 0).
+- `test_region_changes_only_the_shadow`: for every family except `shadow` and level 2,
+  `corrupt(IMAGE, family, 2, 7, region=(1, 1, 5, 5))` equals `corrupt(IMAGE, family, 2, 7)` (`np.array_equal`);
+  if `IMAGE` in the test file is smaller than 6 x 6, use a region that fits inside it.
+- `test_main_places_the_shadow_by_the_bench_region`: with the helpers of
+  `test_main_writes_locatable_hashed_copies_in_a_valid_bench`, a bench whose `region` is the right half of the frame
+  and a flat grey frame: after `main`, the written `shadow-1` copy is dark at a point that is below the region's edge
+  but above the whole-frame edge, and unchanged above the region's edge (tolerance 3 grey levels, the copy is a JPEG).
+
+- [ ] Tests first (RED shown), then the implementation, ruff clean, commit
+  `Bench: the cast shadow crosses the benchmark region`.
+
+---
+
 ## Việc vận hành (controller làm, không giao cho agent xây)
 
 Không việc nào dưới đây chạm vào bản clone đang chạy, thư mục của vòng, backend hay worker. Mọi thứ nằm trong `C:\Users\huyho\Datagent\_robust_bench\` trên HUYHOANG.
 
 - [x] **V1. Bảng nền.** (09/12: chạy hai lần, lần hai bằng code đã sửa; khớp số của nhóm trên S1.) Lấy nhánh về `_robust_bench\milk_demo`. Chép bộ 238 khung của nhóm từ máy Long (chỉ đọc) vào `_robust_bench\team_20261209\`. Chạy `day_segments` cho mọi ngày của kho vào `_robust_bench\days` với vùng `860,100,1560,900` (một tệp `truth.json` rỗng `{}`). `import-team` với ngày giữ riêng của vòng và 8 ngày train của lần chạy 1507. `bench_predict` cho bản live (v3) và cho trọng số v4real; `table` cho từng bản, `compare` giữa hai bản. Đối chiếu với số của nhóm: v3 104/141 và v4real 134/141 trên S1 khi chạy toàn khung. Lệch thì tìm nguyên nhân trước khi dùng bộ đo.
 - [x] **V2. Khung để gán nhãn.** (09/12: 125 khung; hoang chọn agent gán nhãn, nhãn vào bộ đo qua Task 8.) `bench_pick` trên các ngày 02–08/12 và các ngày giữ riêng. Báo hoang số khung theo ngày, theo điều kiện, và câu hỏi ai gán nhãn (spec mục 6).
-- [ ] **V3. Bản sao làm hỏng.** `bench_corrupt` trên các khung `complete` của `dev`, rồi `bench_predict` và `table` cho hai bản trên bộ hỏng.
+- [ ] **V3. Bản sao làm hỏng.** (09/12: chạy lần một xong, 3.840 bản của 160 khung; họ `shadow` không đổi gì vì mép bóng nằm dưới vùng lon -> Task 9, rồi chạy lại.) `bench_corrupt` trên các khung `complete` của `dev`, rồi `bench_predict` và `table` cho hai bản trên bộ hỏng.
 - [ ] **V4. Nhiễu seed (hoang cho phép ngày 09/12; tác vụ `milk-robust-seed`, 22:00 các đêm 09, 10, 11/12).** Ba lần train công thức của lần chạy 1507 với seed 1, 2, 3; `seeds` trên bộ đo.
