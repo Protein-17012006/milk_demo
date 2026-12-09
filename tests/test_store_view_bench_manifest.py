@@ -9,6 +9,7 @@ from training.store_view.bench_manifest import (
     UNIT_KEYS,
     add_labels,
     archive_hashes,
+    capture_ids,
     day_hour,
     episode_of,
     frames_fingerprint,
@@ -586,3 +587,15 @@ def test_add_labels_leaves_no_temporary_file(tmp_path):
     assert [p.name for p in out.parent.iterdir()] == ["bench2.json"]
     assert main(["add-labels", "--bench", str(out), *args[3:], "--out", str(out), "--replace"]) == 0
     assert [p.name for p in out.parent.iterdir()] == ["bench2.json"]
+
+
+def test_capture_ids_reads_a_list_a_benchmark_file_and_a_readme(tmp_path):
+    (tmp_path / "l.json").write_text(json.dumps(["B", "A", "B"]))
+    (tmp_path / "b.json").write_text(json.dumps({"records": [{"capture_id": "A"}, {"capture_id": "C"}]}))
+    (tmp_path / "r.json").write_text(json.dumps({"counts": {}, "frames": ["D", "A"]}))
+    (tmp_path / "x.json").write_text(json.dumps({"boxes": {}}))
+    assert capture_ids(tmp_path / "l.json") == ["B", "A"]
+    assert capture_ids(tmp_path / "b.json") == ["A", "C"]
+    assert capture_ids(tmp_path / "r.json") == ["D", "A"]
+    with pytest.raises(ValueError, match="x.json"):
+        capture_ids(tmp_path / "x.json")

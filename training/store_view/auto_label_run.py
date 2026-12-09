@@ -28,7 +28,10 @@ another product's flavour is never reused nor taught. --class-order names each c
 python -m training.store_view.auto_label_run propose --config cameras\\CAM-S01-A.json --group slide ^
     --segments S --frames F --prompts-from truth.json --gallery G.npz --slide-weights W --yoloe Y ^
     --split holdout --out DIR
-    [--until 05:30] [--keyframes-in truth.json]     (a segment with a file in DIR is not proposed again; exit 3 at --until)
+    [--until 05:30] [--keyframes-in truth.json] [--also-frames F [--only-also]]
+    (a segment with a file in DIR is not proposed again; exit 3 at --until; --also-frames: the capture ids of a list,
+    a benchmark file or a README.json join each segment's sample, scoring frames too; --only-also: only the segments
+    that hold one)
 python -m training.store_view.auto_label_run redecide --proposals DIR --frames F --gallery G.npz --out DIR2
 python -m training.store_view.auto_label_run queue --proposals DIR --truth truth.json --segments S --frames F ^
     --config C [--group slide] [--rows rows.json] [--review review.json] [--cap 20] [--existing-review audits.json]
@@ -216,10 +219,14 @@ def propose(
     until: time | None = None,
     keyframes: set[str] | None = None,
     now: Callable[[], datetime] = datetime.now,
+    also: frozenset[str] = frozenset(),
+    only_also: bool = False,
 ) -> Counter:
     """Each day segment of the split once: one that already has <out>/<segment>.json is left alone; with keyframes,
     only segments whose keyframe is among them; with until (HH:MM local time, resolved once at the start to today's if still ahead, else tomorrow's: a run begun
-    at 23:00 with 05:30 stops at 05:30 next morning), no segment is started at or after that moment (the summary then has "stopped": 1), and one already started finishes and is written."""
+    at 23:00 with 05:30 stops at 05:30 next morning), no segment is started at or after that moment (the summary then has "stopped": 1), and one already started finishes and is written.
+    The frames of also (scoring frames too) that a segment holds on disk join its sample on top of the per_segment
+    spread of the others (all of them are kept when they outnumber it); with only_also, a segment holding none is skipped."""
     import cv2
 
     from training.store_view.dataset import read_scoring_frames, spread
@@ -239,12 +246,17 @@ def propose(
             continue
         if keyframes is not None and seg.get("keyframe") not in keyframes:
             continue
+        on_disk = [c for c in seg["members"] if c in paths]
+        extra = {c for c in on_disk if c in also}
+        if only_also and not extra:
+            continue
         if _proposed(out / f"{seg['id']}.json"):
             continue
         if deadline is not None and now() >= deadline:
             summary["stopped"] = 1
             break
-        frame_ids = spread([c for c in seg["members"] if c not in scoring and c in paths], per_segment)
+        rest = set(spread([c for c in on_disk if c not in also and c not in scoring], max(per_segment - len(extra), 0)))
+        frame_ids = [c for c in on_disk if c in extra or c in rest]
         tracks, decisions, used = run_segment(
             seg["id"], frame_ids, lambda c: cv2.imread(str(paths[c])), sources, gallery
         )
@@ -625,6 +637,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--per-segment", type=int, default=30)
     p.add_argument("--until", type=_clock, help="HH:MM local time: no segment is started from then on (exit 3)")
     p.add_argument("--keyframes-in", type=Path, help="a truth.json: only segments whose keyframe is a key of it")
+    p.add_argument(
+        "--also-frames", type=Path, help="capture ids (list, benchmark file or README.json) that join the sample"
+    )
+    p.add_argument(
+        "--only-also", action="store_true", help="propose only the segments that hold an --also-frames frame"
+    )
     rd = sub.add_parser("redecide")
     for name in ("--proposals", "--frames", "--gallery", "--out"):
         rd.add_argument(name, type=Path, required=True)
@@ -754,6 +772,17 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(dict(done)), "->", args.out)
         return
 
+    if args.only_also and not args.also_frames:
+        raise SystemExit("propose: --only-also needs --also-frames")
+    also: frozenset[str] = frozenset()
+    if args.also_frames:
+        from training.store_view.bench_manifest import capture_ids
+
+        try:
+            also = frozenset(capture_ids(args.also_frames))
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f"propose: {exc}") from exc
+
     import cv2  # noqa: F401  (frames are read inside propose)
 
     from training.store_view.proposers import Sources
@@ -766,7 +795,17 @@ def main(argv: list[str] | None = None) -> None:
     segments = json.loads(args.segments.read_text(encoding="utf-8"))
     keyframes = set(json.loads(args.keyframes_in.read_text(encoding="utf-8"))) if args.keyframes_in else None
     summary = propose(
-        segments, args.frames, sources, gallery, args.split, args.per_segment, args.out, args.until, keyframes
+        segments,
+        args.frames,
+        sources,
+        gallery,
+        args.split,
+        args.per_segment,
+        args.out,
+        args.until,
+        keyframes,
+        also=also,
+        only_also=args.only_also,
     )
     stopped = summary.pop("stopped", 0)
     print(json.dumps(dict(summary)), "->", args.out)

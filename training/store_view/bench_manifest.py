@@ -329,6 +329,22 @@ def load(path: Path) -> dict:
     return manifest
 
 
+def capture_ids(path: Path) -> list[str]:
+    """The capture ids a file names, each once, in order: a JSON list of ids, a benchmark file (its records'
+    capture_id) or a dataset README.json (its "frames"). Anything else is a ValueError. It does not validate()."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    ids = None
+    if isinstance(data, list):
+        ids = data
+    elif isinstance(data, dict) and isinstance(data.get("records"), list):
+        ids = [r.get("capture_id") if isinstance(r, dict) else None for r in data["records"]]
+    elif isinstance(data, dict) and isinstance(data.get("frames"), list):
+        ids = data["frames"]
+    if ids is None or not all(isinstance(c, str) for c in ids):
+        raise ValueError(f"{path}: not a list of capture ids, a benchmark file or a dataset README")
+    return list(dict.fromkeys(ids))
+
+
 def _summary(records: list[dict]) -> list[str]:
     """Frames, cans, episodes and days of each set that has records, then the frames no segment held."""
     lines = []

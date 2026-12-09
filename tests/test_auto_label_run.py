@@ -24,6 +24,7 @@ from training.store_view.auto_label_run import (
     run_segment,
 )
 from training.store_view.clean_labels import LabelRow, MissedPoint, save_points, save_rows
+from training.store_view.dataset import spread
 from training.store_view.holdout_days import HOLDOUT_DAYS_ENV, reload_holdout_days
 from training.store_view.proposers import Proposal
 from training.store_view.slide_gallery import Gallery, GalleryVote, colour
@@ -881,3 +882,48 @@ def test_mask_report_command_says_stop_above_a_third(tmp_path, capsys):
     assert "median frame: 0% of the Slide region grey before, 40% after (stop above 33%)" in capsys.readouterr().out
     small = run_mask_report(tmp_path, frames, props, segments, "0,0,100,200")  # the same ghost is 20% of this region
     assert small["stop"] is False and small["median_after"] == 0.2
+
+
+def frames_of(out, seg="seg-1"):
+    return json.loads((out / f"{seg}.json").read_text())["frames"]
+
+
+def test_also_frames_join_the_sample_and_the_sample_keeps_its_size(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 1)
+    propose(segments, frames, FakeSources(), gallery(), "train", 3, out, also=frozenset({"S1F1", "S1F4", "nowhere"}))
+    assert frames_of(out) == ["S1F0", "S1F1", "S1F4"]
+
+
+def test_a_scoring_frame_named_by_also_frames_is_sampled(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 1)
+    row = {"capture_id": "S1F2", "audit_ids": ["AUD-CAM-S01-A-20261124-08"]}
+    (frames / "manifest.jsonl").write_text(json.dumps(row) + "\n")
+    propose(segments, frames, FakeSources(), gallery(), "train", 30, out, also=frozenset({"S1F2"}))
+    assert frames_of(out) == [f"S1F{i}" for i in range(6)]
+
+
+def test_more_also_frames_than_the_sample_size_are_all_kept(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 1)
+    also = frozenset(f"S1F{i}" for i in range(5))
+    propose(segments, frames, FakeSources(), gallery(), "train", 3, out, also=also)
+    assert frames_of(out) == sorted(also)
+
+
+def test_only_also_proposes_just_the_segments_that_hold_such_a_frame(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 3)
+    also = frozenset({"S2F0", "gone"})
+    propose(segments, frames, FakeSources(), gallery(), "train", 30, out, also=also, only_also=True)
+    assert sorted(p.name for p in out.glob("seg-*.json")) == ["seg-2.json"]
+
+
+def test_without_also_frames_the_sample_is_the_one_of_before(tmp_path):
+    segments, frames, out = propose_setup(tmp_path, 1)
+    propose(segments, frames, FakeSources(), gallery(), "train", 4, out)
+    assert frames_of(out) == spread([f"S1F{i}" for i in range(6)], 4)
+
+
+def test_only_also_without_also_frames_is_refused_before_any_model_loads(tmp_path):
+    args = ["propose", "--config", "c", "--segments", "s", "--frames", "f", "--prompts-from", "p", "--gallery", "g"]
+    args += ["--slide-weights", "w", "--yoloe", "y", "--out", str(tmp_path / "o"), "--split", "train", "--only-also"]
+    with pytest.raises(SystemExit, match="--only-also needs --also-frames"):
+        main(args)
