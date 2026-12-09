@@ -500,3 +500,43 @@ def test_synth_mix_cli(tmp_path):
     out = tmp_path / "mix"
     sd.main(["synth-mix", "--train", str(a), "--val", str(a), "--names", ",".join(N5), "--out", str(out)])
     assert sd.read_names(out / "data.yaml") == N5
+
+
+def test_build_leaves_out_benchmark_frames_labelled_or_negative(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1", "CAP-2", "CAP-3", "CAP-4"])
+    summary = sd.build(labels, [_seg("seg-1", ["CAP-1", "CAP-2"])], frames, REGION, ["CAP-3", "CAP-4"], [], NAMES,
+                       tmp_path / "out", share=0, bench=frozenset({"CAP-2", "CAP-4"}))  # fmt: skip
+    assert summary["frames"] == ["CAP-1", "CAP-3"] and summary["counts"]["skipped_bench"] == 2
+
+
+def test_without_a_benchmark_file_the_counts_have_no_bench_key(tmp_path):
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"])
+    summary = sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [], NAMES, tmp_path / "out", share=0)
+    assert "skipped_bench" not in summary["counts"]
+
+
+def test_check_fails_on_a_benchmark_frame():
+    summary = {"frames": ["CAP-1", "CAP-2"], "boxes_per_class": dict.fromkeys(NAMES, 5),
+               "synthetic_boxes_per_class": {}}  # fmt: skip
+    ts = dict.fromkeys(["CAP-1", "CAP-2"], "2026-11-20T10:00:00+07:00")
+    errors = sd.check(summary, None, set(), lambda t: False, ts, NAMES, bench=frozenset({"CAP-2"}))
+    assert errors == ["CAP-2 is a benchmark frame"]
+
+
+def test_the_build_command_takes_a_benchmark_file(tmp_path):
+    (tmp_path / "bench.json").write_text(json.dumps({"records": [{"capture_id": "CAP-1"}]}))
+    readme, check = _build_cli(tmp_path, "--names", ",".join(NAMES), "--bench", str(tmp_path / "bench.json"))
+    assert readme["frames"] == [] and readme["counts"]["skipped_bench"] == 1
+    assert check == [f"class {name} has no box" for name in NAMES]
+
+
+def test_the_build_command_refuses_a_benchmark_file_it_cannot_read_before_it_clears_anything(tmp_path):
+    names = ["--names", ",".join(NAMES)]
+    readme, _ = _build_cli(tmp_path, *names)
+    (tmp_path / "bad.json").write_text("{}")
+    args = ["build", "--labels", str(tmp_path / "labels"), "--segments-dir", str(tmp_path / "segments")]
+    args += ["--frames", str(tmp_path / "frames"), "--region", ",".join(map(str, REGION))]
+    args += ["--negatives-dir", str(tmp_path / "none"), "--out", str(tmp_path / "out"), *names]
+    with pytest.raises(SystemExit, match="bad.json"):
+        sd.main([*args, "--bench", str(tmp_path / "bad.json")])
+    assert json.loads((tmp_path / "out" / "README.json").read_text()) == readme

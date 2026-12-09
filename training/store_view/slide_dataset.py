@@ -10,6 +10,8 @@ build        one 1280 window per labelled frame (window_around the region), the 
              synthetic boxes are there (spec 5.6.6); the other classes pass on synthetic boxes, with the warning.
              A --synthetic set missing on disk or with unusable names is skipped and printed; README.json lists
              synthetic_used and synthetic_skipped (with the reason); with --strict-synthetic each skip fails the check.
+             --bench FILE (a benchmark file, a list of ids or a dataset README.json) leaves those frames out, labelled
+             or negative (counts.skipped_bench, only when one was skipped); `check` fails when one is in the set.
 negatives    per finished store day without <out-dir>/<YYYYMMDD>.json: frames with the display out of view, rows of the
              hub, fewer than 3 sure Slide boxes in the live release's reading, spread to --per-night, kept when YOLOE
              proposes nothing in the region. Held-out days are written too (the gate uses them). --until HH:MM: no
@@ -19,7 +21,7 @@ python -m training.store_view.slide_dataset negatives --frames F --config camera
     --prompts-from truth.json --yoloe Y --out-dir D [--per-night 20] [--until 05:30]
 python -m training.store_view.slide_dataset build --labels L --segments-dir S --frames F --region 818,113,1520,720 ^
     --negatives-dir D --synthetic dataset_v2,dataset_v3 --names original145,sourcream150,cheese145,hot160 ^
-    [--previous PREV\\README.json] [--need-real bbq150] [--strict-synthetic] --out OUT
+    [--previous PREV\\README.json] [--need-real bbq150] [--strict-synthetic] [--bench BENCH.json] --out OUT
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from pathlib import Path
 import numpy as np
 
 from training.store_view.auto_label_run import window_around
+from training.store_view.bench_manifest import capture_ids
 from training.store_view.dataset import (
     _link_or_copy,
     assign,
@@ -177,6 +180,7 @@ def build(
     seed: int = 0,
     synthetic_ratio: float = 1.0,
     margin: int = 40,
+    bench: frozenset[str] = frozenset(),
 ) -> dict:
     import cv2
 
@@ -189,6 +193,9 @@ def build(
 
     def allowed(cid: str) -> bool:
         if cid in scoring:
+            return False
+        if cid in bench:
+            counts["skipped_bench"] += 1
             return False
         if cid not in times or holdout(times[cid]):
             counts["skipped_holdout"] += 1
@@ -308,6 +315,7 @@ def check(
     names: list[str],
     need_real: frozenset[str] = frozenset(),
     strict_synthetic: bool = False,
+    bench: frozenset[str] = frozenset(),
 ) -> list[str]:
     """What is wrong with a built set: a scoring or held-out frame in it, a class without a box (real and synthetic
     boxes count, except for a class of `need_real`, a new flavour, which needs a real one: spec 5.6.6), a class with
@@ -315,7 +323,9 @@ def check(
     synthetic set the build skipped as missing or unusable."""
     errors = list(summary.get("bad_classes", []))
     for cid in summary.get("frames", []):
-        if cid in scoring:
+        if cid in bench:
+            errors.append(f"{cid} is a benchmark frame")
+        elif cid in scoring:
             errors.append(f"{cid} is a scoring frame")
         elif cid not in frame_ts:
             errors.append(f"{cid} has no capture time, so it cannot be told from held-out time")
@@ -460,6 +470,10 @@ def _negatives(args) -> None:
 
 def _build(args) -> None:
     names = args.names.split(",")
+    try:
+        bench = frozenset(capture_ids(args.bench)) if args.bench else frozenset()
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"build: {exc}") from exc
     segments = load_all(args.segments_dir)
     negatives = [
         cid
@@ -480,11 +494,12 @@ def _build(args) -> None:
         args.seed,
         args.synthetic_ratio,
         args.margin,
+        bench,
     )
     previous = json.loads(args.previous.read_text(encoding="utf-8")) if args.previous else None
     need_real = frozenset(s for s in args.need_real.split(",") if s)
     scoring, frame_ts = read_scoring_frames(args.frames), read_frame_times(args.frames)
-    errors = check(summary, previous, scoring, holdout, frame_ts, names, need_real, args.strict_synthetic)
+    errors = check(summary, previous, scoring, holdout, frame_ts, names, need_real, args.strict_synthetic, bench)
     print(json.dumps({k: summary[k] for k in ("counts", "boxes_per_class", "synthetic_boxes_per_class")}, indent=1))
     for warning in summary["warnings"]:
         print(f"warning: {warning}")
@@ -513,6 +528,9 @@ def main(argv: list[str] | None = None) -> None:
         "--strict-synthetic",
         action="store_true",
         help="a --synthetic set that is missing or whose names are unusable fails the check (else it is only printed)",
+    )
+    b.add_argument(
+        "--bench", type=Path, help="a benchmark file: its frames never enter the set (the check fails if one does)"
     )
     b.add_argument("--share", type=float, default=0.1)
     b.add_argument("--seed", type=int, default=0)
