@@ -13,7 +13,8 @@ whose heartbeat stopped); a step running past its kill time (kill_hours) is kill
 fails the run. Stage 2 reads live.json once, when it starts: it trains from that release, its base, to the end.
 Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Two optional settings, absent by
 default: `label_release` makes the proposers label with that release's Slide weights instead of the live release's,
-into their own folders (proposals/<group>@<release>), and `bench_file` names a benchmark file (a path under the root)
+into their own folders (proposals/<group>@<release>; review answers are then placed by position, on the proposals
+folder, because track ids do not survive proposals made again), and `bench_file` names a benchmark file (a path under the root)
 that the dataset step passes as --bench, so benchmark frames stay out of the training set.
 
 This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
@@ -24,6 +25,7 @@ torch here.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -310,12 +312,24 @@ def _gate1(layout, state, settings):
     ]
 
 
+def places_answers(layout: Layout, settings: dict) -> bool:
+    """Whether review answers must be placed by position (auto_label_review export --proposals): a label release is
+    set, or a folder <group>@<release> exists, so a label release was used on this machine before. The answers given
+    then carry the ids of its proposals, so going back to the live folder needs the placing too."""
+    if settings.get("label_release"):
+        return True
+    return layout.proposals.is_dir() and any(layout.proposals.glob(f"{glob.escape(settings['group'])}@*"))
+
+
 def _review_export(audits: str, out: str):
     def args(layout, state, settings):
-        return [
+        argv = [
             *("training.store_view.auto_label_review", "export", "--audits-file", _r(layout, state, audits)),
             *(*_group(layout, settings), "--out", _r(layout, state, out)),
         ]
+        if places_answers(layout, settings):
+            argv += ["--proposals", _r(layout, state, "proposals")]
+        return argv
 
     return args
 

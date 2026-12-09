@@ -15,13 +15,22 @@ only those that teach a flavour of the group give a flavour.
         --config C [--group slide] [--rows rows.json] [--review review.json] --camera CAM-S01-A ^
         --analytics-bucket B --table milk-backend-development-audits --model-version V [--out-json pushed.json]
     python -m training.store_view.auto_label_review export --config C [--group slide] ^
-        (--table milk-backend-development-audits | --audits-file audits.json) --out review.json
+        (--table milk-backend-development-audits | --audits-file audits.json) --out review.json ^
+        [--proposals P]
+
+An answer is stored by segment and track id, and a track id is the order in which `propose` first met the can, so
+proposals made again (another detector, another sample) number the cans differently and an answer applied by id lands
+on another can. `export --proposals P` (with --audits-file) therefore puts each answer on the can of P that lies where
+the person answered: the track of P whose box on the review frame overlaps the answered box by at least PLACE_IOU, the
+closest pairs first, each answer and can used once; an answer with no can there is left out. The count line says how
+many were placed.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,11 +44,13 @@ from training.store_view.clean_labels import (
     load_rows,
     look_alikes_of,
 )
+from training.store_view.proposers import _iou
 
 STORE_ID = "DEMO-S01"
 REGION_NAME = "ap-southeast-1"
 ICT = timezone(timedelta(hours=7))
 REVIEW_CAP = 5  # review frames at most per run (self-labelling spec 5.5)
+PLACE_IOU = 0.5  # an answer goes to the can whose box on the review frame overlaps the answered box at least this much
 
 
 def audit_id(camera: str, segment: str) -> str:
@@ -239,6 +250,54 @@ def review_file(audits: list[dict], classes: frozenset[str], look_alikes: frozen
     return out
 
 
+def placed(review: dict, audits: list[dict], proposals: list[dict]) -> tuple[dict, Counter]:
+    """The review file with every answer given to the can of `proposals` that lies where the person answered (track
+    ids do not survive proposals made again), and the counts: placed (the answer found its can), unplaced (the
+    segment has a proposal but no can lies there, or the audit has no box or no frame for the answer) and no_proposal
+    (every answer of a segment without a proposal). The answered box is the audit's box of that track id, the frame
+    the audit's capture_id; a can lies there when its box on that frame (else its usual box) has an IoU of at least
+    PLACE_IOU with it. Pairs are taken from the highest IoU down (ties: the answer's order, then the can's), each
+    answer and can once. An answer that is not placed is left out, never kept under its old id."""
+    by_audit = {a.get("audit_id"): a for a in audits}
+    by_segment = {p["segment"]: p for p in proposals}
+    counts: Counter = Counter()
+    out: dict = {}
+    for segment, entry in review.items():
+        proposal = by_segment.get(segment)
+        answers = list(entry["tracks"].items())
+        if proposal is None:
+            counts["no_proposal"] += len(answers)
+            out[segment] = {**entry, "tracks": {}}
+            continue
+        audit = by_audit.get(entry.get("audit_id")) or {}
+        frame = audit.get("capture_id")
+        boxes = {b.get("track_id"): b.get("box") for b in json.loads(audit.get("ai_boxes_json") or "[]")}
+        pairs = []
+        for i, (track_id, _) in enumerate(answers):
+            box = boxes.get(track_id)
+            if not box or not frame:
+                continue
+            for j, t in enumerate(proposal["tracks"]):
+                iou = _iou(box, t.box_in(frame) or t.box)
+                if iou >= PLACE_IOU:
+                    pairs.append((-iou, i, j))
+        taken: dict[int, int] = {}
+        used: set[int] = set()
+        for _, i, j in sorted(pairs):
+            if i not in taken and j not in used:
+                taken[i] = j
+                used.add(j)
+        tracks = {}
+        for i, (_, answer) in enumerate(answers):
+            if i in taken:
+                tracks[proposal["tracks"][taken[i]].id] = answer
+                counts["placed"] += 1
+            else:
+                counts["unplaced"] += 1
+        out[segment] = {**entry, "tracks": tracks}
+    return out, counts
+
+
 def _manifest(frames_dir: Path) -> dict[str, dict]:
     path = frames_dir / "manifest.jsonl"
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -383,11 +442,14 @@ def main(argv: list[str] | None = None) -> None:
     source.add_argument("--table")
     source.add_argument("--audits-file", type=Path, help="an audits export (a JSON list), read instead of DynamoDB")
     e.add_argument("--out", type=Path, required=True)
+    e.add_argument("--proposals", type=Path, help="put each answer on the can of these proposals where it was given")
     for command in (p, e):
         command.add_argument("--config", type=Path, required=True, help="the camera config: the group's classes")
         command.add_argument("--group", default="slide")
     args = ap.parse_args(argv)
     if args.command == "export":
+        if args.proposals and not args.audits_file:
+            raise SystemExit("export: --proposals needs --audits-file")
         classes, look_alikes = group_of(args.config, args.group)
         if args.audits_file:
             audits = json.loads(args.audits_file.read_text(encoding="utf-8"))
@@ -396,8 +458,18 @@ def main(argv: list[str] | None = None) -> None:
             import boto3
 
             decisions = export(args.table, boto3.resource("dynamodb", region_name=REGION_NAME), classes, look_alikes)
+        counts = None
+        if args.proposals:
+            from training.store_view.auto_label_run import load_proposals
+
+            decisions, counts = placed(decisions, audits, load_proposals(args.proposals))
         args.out.write_text(json.dumps(decisions, indent=1), encoding="utf-8")
         print(f"{len(decisions)} done review frames -> {args.out}")
+        if counts is not None:
+            line = (
+                f"{counts['placed']} placed, {counts['unplaced']} unplaced, {counts['no_proposal']} without a proposal"
+            )
+            print(f"answers placed on {args.proposals}: {line}")
         return
     import boto3
 

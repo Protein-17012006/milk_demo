@@ -549,6 +549,40 @@ def test_the_proposers_use_the_label_release_and_its_own_folders(tmp_path):
     assert flags(steps.argv("push"))["--model-version"] == LIVE  # people still review the live release's reading
 
 
+def test_review_answers_are_placed_once_a_label_release_is_or_was_used(tmp_path):
+    layout = labeller_layout(tmp_path)
+    state = read_run(layout, RUN_ID)
+    export = cycle._review_export("audits.json", "review_prev.json")
+    read_by_queue = flags(cycle._queue(layout, state, SETTINGS))["--proposals"]
+    assert "--proposals" not in flags(export(layout, state, SETTINGS))
+    assert not cycle.places_answers(layout, SETTINGS)
+    with_release = export(layout, state, {**SETTINGS, "label_release": LABELLER})
+    assert flags(with_release)["--proposals"] == read_by_queue and with_release[-2] == "--proposals"
+    (layout.proposals / f"{SETTINGS['group']}@{LABELLER}").mkdir(parents=True)
+    assert flags(export(layout, state, SETTINGS))["--proposals"] == read_by_queue  # the way back is placed too
+
+
+def test_the_review_export_with_proposals_parses_with_its_own_cli(tmp_path, monkeypatch):
+    layout = labeller_layout(tmp_path)
+    steps = Steps(layout)
+    cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "label_release": LABELLER}, call=steps, now=at(NIGHT1))
+
+    class Parsed(Exception):
+        pass
+
+    parse = argparse.ArgumentParser.parse_args
+
+    def parsed(self, args=None, namespace=None):
+        raise Parsed(parse(self, args, namespace))
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parsed)
+    module, *rest = steps.argv("review_prev")
+    assert "--proposals" in rest
+    with pytest.raises(Parsed) as caught:
+        importlib.import_module(module).main(rest)
+    assert str(caught.value.args[0].proposals) == flags(steps.argv("queue"))["--proposals"]
+
+
 @pytest.mark.parametrize("env", [{"MILK_PIPELINE": "long+slide"}, "missing"])
 def test_a_label_release_without_slide_weights_fails_the_run_and_never_uses_the_live_ones(tmp_path, env):
     layout = make_layout(tmp_path) if env == "missing" else labeller_layout(tmp_path, env)

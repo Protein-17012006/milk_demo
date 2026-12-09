@@ -22,6 +22,7 @@ from training.store_view.auto_label_review import (
     group_inputs,
     main,
     pick_frame,
+    placed,
     push,
     review_boxes,
     review_file,
@@ -580,3 +581,96 @@ def test_push_raises_when_the_upload_of_the_harvested_copy_is_refused_too(tmp_pa
         run_push(tmp_path, frames, props, s3_answering(s3, copy="AccessDenied", put="AccessDenied"), ddb)
     assert refused.value.operation_name == "PutObject"
     assert "Item" not in table.get_item(Key={"store_id": "DEMO-S01", "audit_id": "REV-CAM-S01-A-s"})
+
+
+def moved_proposal():
+    """The cans of proposal() found by another detector: the first two in the other order, the third gone, a new one."""
+    tracks = [
+        track("s-t0", (40.0, 10.0, 20.0, 40.0), ["F2", "F3"]),  # the can that was s-t1
+        track("s-t1", (11.0, 10.0, 20.0, 40.0), FRAMES, "cheese145"),  # the can that was s-t0
+        track("s-t2", (200.0, 10.0, 20.0, 40.0), FRAMES),
+    ]
+    return {"segment": "s", "keyframe": "F1", "split": "train", "frames": FRAMES, "tracks": tracks}
+
+
+def answered(verdicts, aid="REV-CAM-S01-A-s", missed=()):
+    return {**done(aid, verdicts, missed), "capture_id": "F2"}
+
+
+def test_answers_follow_their_cans_into_proposals_made_again():
+    audits = [
+        answered(
+            [
+                {"box_id": 1, "verdict": "not_product"},
+                {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "hot160", "blind": True},
+                {"box_id": 3, "verdict": "out_of_scope"},
+            ],
+            missed=[{"sku_id": "hot160", "x": 5, "y": 6}],
+        )
+    ]
+    review = review_file(audits, SLIDE, SLIDE)
+    got, counts = placed(review, audits, [moved_proposal()])
+    assert got["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}, "s-t0": {"verdict": "sku", "sku": "hot160"}}
+    assert list(got["s"]["tracks"]) == ["s-t1", "s-t0"] and counts == {"placed": 2, "unplaced": 1}
+    assert {k: v for k, v in got["s"].items() if k != "tracks"} == {
+        k: v for k, v in review["s"].items() if k != "tracks"
+    }
+
+
+def test_answers_stay_where_they_are_on_the_proposals_that_were_reviewed():
+    audits = [answered([{"box_id": 1, "verdict": "not_product"}, {"box_id": 2, "verdict": "out_of_scope"}])]
+    review = review_file(audits, SLIDE, SLIDE)
+    got, counts = placed(review, audits, [proposal()])
+    assert got == review and list(got["s"]["tracks"]) == list(review["s"]["tracks"]) and counts == {"placed": 2}
+
+
+def test_a_can_not_seen_on_the_review_frame_is_found_by_its_usual_box():
+    audits = [{**answered([{"box_id": 2, "verdict": "not_product"}]), "capture_id": "F1"}]  # s-t1 is not seen on F1
+    got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
+    assert got["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}} and counts == {"placed": 1}
+
+
+def test_two_answers_on_one_can_the_closer_takes_it():
+    boxes = [
+        {"box_id": 1, "track_id": "s-t0", "box": [10, 10, 20, 40]},
+        {"box_id": 2, "track_id": "s-t1", "box": [14, 10, 20, 40]},
+    ]
+    verdicts = [{"box_id": 1, "verdict": "not_product"}, {"box_id": 2, "verdict": "out_of_scope"}]
+    audit = {**answered(verdicts), "ai_boxes_json": json.dumps(boxes)}
+    only = {**proposal(), "tracks": [track("n-t0", (13.0, 10.0, 20.0, 40.0), FRAMES)]}
+    got, counts = placed(review_file([audit], SLIDE, SLIDE), [audit], [only])
+    assert got["s"]["tracks"] == {"n-t0": {"verdict": "out_of_scope"}} and counts == {"placed": 1, "unplaced": 1}
+
+
+def test_a_segment_without_a_proposal_gives_no_answer_and_keeps_its_missed_points():
+    audits = [
+        answered([{"box_id": 2, "verdict": "not_product"}], "REV-CAM-S01-A-old", [{"sku_id": "hot160", "x": 5, "y": 6}])
+    ]
+    got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
+    assert got["old"]["tracks"] == {} and got["old"]["missed"] == [[5, 6]] and counts == {"no_proposal": 1}
+
+
+def test_an_answer_without_a_frame_or_a_box_is_unplaced():
+    audits = [done("REV-CAM-S01-A-s", [{"box_id": 2, "verdict": "not_product"}])]  # no capture_id
+    got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
+    assert got["s"]["tracks"] == {} and counts == {"unplaced": 1}
+
+
+def test_export_places_the_answers_on_the_proposals_it_is_given(tmp_path, capsys):
+    audits = [answered([{"box_id": 1, "verdict": "not_product"}, {"box_id": 3, "verdict": "out_of_scope"}])]
+    (tmp_path / "audits.json").write_text(json.dumps(audits))
+    write_proposal(tmp_path / "props", moved_proposal(), {})
+    args = ["--audits-file", str(tmp_path / "audits.json"), "--config", str(slide_config(tmp_path))]
+    main(["export", *args, "--out", str(tmp_path / "review.json"), "--proposals", str(tmp_path / "props")])
+    assert json.loads((tmp_path / "review.json").read_text())["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}}
+    assert "1 placed, 1 unplaced, 0 without a proposal" in capsys.readouterr().out
+
+
+def test_export_places_answers_only_from_an_audits_file(tmp_path, monkeypatch):
+    def no_aws(*args, **kwargs):
+        raise AssertionError("refused before AWS is reached")
+
+    monkeypatch.setattr(boto3, "resource", no_aws)
+    args = ["export", "--table", "audits", "--config", str(slide_config(tmp_path)), "--out", str(tmp_path / "r.json")]
+    with pytest.raises(SystemExit, match="--proposals needs --audits-file"):
+        main([*args, "--proposals", str(tmp_path)])
