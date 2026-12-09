@@ -1,0 +1,146 @@
+"""Controlled damaged copies of the benchmark's frames: darker, lower contrast, warmer, cooler, blurred, noisy, heavily
+compressed, a cast shadow, each at three strengths, so a model's loss under each kind of change can be measured.
+
+    python -m training.store_view.bench_corrupt --bench B.json --frames-root R [--frames-root R2] --out DIR
+
+Writes `<out>/<family>-<level>/<capture id>.jpg` and `<out>/bench-corrupt.json`, a benchmark file of the copies (each
+record's sha256 is that of its damaged file). `jpeg` and `shadow` are held out: never use them as training augmentation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from training.store_view.bench_manifest import VERSION
+from training.store_view.bench_predict import locate
+
+FAMILIES = ("gamma_dark", "low_contrast", "warm", "cool", "blur", "noise", "jpeg", "shadow")
+HELD_OUT = ("jpeg", "shadow")
+LEVELS = {
+    "gamma_dark": (1.5, 2.2, 3.0),
+    "low_contrast": (0.7, 0.5, 0.35),
+    "warm": (0.10, 0.20, 0.30),
+    "cool": (0.10, 0.20, 0.30),
+    "blur": (1.0, 2.0, 3.0),
+    "noise": (8, 16, 24),
+    "jpeg": (40, 25, 15),
+    "shadow": (0.5, 0.35, 0.25),
+}
+OUT_QUALITY = 95
+
+
+def _to_u8(values: np.ndarray) -> np.ndarray:
+    return np.clip(np.rint(values), 0, 255).astype(np.uint8)
+
+
+def _tint(image: np.ndarray, red: float, blue: float) -> np.ndarray:
+    out = image.astype(np.float64)
+    out[..., 2] *= red
+    out[..., 0] *= blue
+    return _to_u8(out)
+
+
+def corrupt(image: np.ndarray, family: str, level: int, seed: int = 0) -> np.ndarray:
+    """A damaged copy of a BGR uint8 image (same size and type); `level` is 1 (mild) to 3 (strong)."""
+    if family not in LEVELS:
+        raise ValueError(f"unknown corruption family {family!r}")
+    if level not in (1, 2, 3):
+        raise ValueError(f"level {level!r}: expected 1, 2 or 3")
+    value = LEVELS[family][level - 1]
+    if family == "gamma_dark":
+        return _to_u8(255 * (image / 255.0) ** value)
+    if family == "low_contrast":
+        mean = image.mean()
+        return _to_u8(mean + value * (image - mean))
+    if family == "warm":
+        return _tint(image, 1 + value, 1 - value)
+    if family == "cool":
+        return _tint(image, 1 - value, 1 + value)
+    if family == "blur":
+        import cv2
+
+        return cv2.GaussianBlur(image, (0, 0), value)
+    if family == "noise":
+        return _to_u8(image + np.random.default_rng(seed).normal(0, value, image.shape))
+    if family == "jpeg":
+        import cv2
+
+        ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, value])
+        if not ok:
+            raise ValueError("the image cannot be JPEG-encoded")
+        return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+    height, width = image.shape[:2]
+    ys, xs = np.mgrid[0:height, 0:width]
+    below = ys > 0.35 * height + 0.30 * height * xs / width
+    out = image.astype(np.float64)
+    out[below] *= value
+    return _to_u8(out)
+
+
+def corrupted_records(records: list[dict]) -> list[dict]:
+    """Per complete dev record, in order, one copy for each family and level, with sha256 None until written."""
+    out = []
+    for rec in records:
+        if rec["set"] != "dev" or not rec["complete"]:
+            continue
+        for family in FAMILIES:
+            for level in (1, 2, 3):
+                name = f"{family}-{level}"
+                copy_ = copy.deepcopy(rec)
+                copy_.update(
+                    capture_id=f"{rec['capture_id']}~{name}",
+                    file=f"{name}/{rec['capture_id']}.jpg",
+                    sha256=None,
+                    tags=[*rec["tags"], f"corrupt:{name}"],
+                )
+                out.append(copy_)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    import cv2
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--bench", type=Path, required=True)
+    ap.add_argument("--frames-root", type=Path, action="append", required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    args = ap.parse_args(argv)
+    bench = json.loads(args.bench.read_text(encoding="utf-8"))
+    derived = []
+    for rec in bench["records"]:
+        copies = corrupted_records([rec])
+        if not copies:
+            continue
+        path = locate(rec, args.frames_root)
+        image = cv2.imread(str(path)) if path else None
+        if image is None:
+            raise ValueError(f"{rec['capture_id']}: the frame is not found or cannot be read")
+        seed = int(hashlib.sha256(rec["capture_id"].encode()).hexdigest()[:8], 16)
+        for item in copies:
+            family, level = item["file"].split("/")[0].rsplit("-", 1)
+            target = args.out / item["file"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            ok, buf = cv2.imencode(
+                ".jpg", corrupt(image, family, int(level), seed), [cv2.IMWRITE_JPEG_QUALITY, OUT_QUALITY]
+            )
+            if not ok:
+                raise ValueError(f"{item['capture_id']}: the copy cannot be JPEG-encoded")
+            target.write_bytes(buf.tobytes())
+            item["sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+            derived.append(item)
+    manifest = {"version": VERSION, "camera": bench["camera"], "records": derived}
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "bench-corrupt.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"{len(derived)} damaged copies of {len(derived) // (len(FAMILIES) * 3)} frames in {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
