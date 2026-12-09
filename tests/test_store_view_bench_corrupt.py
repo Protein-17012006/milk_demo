@@ -53,6 +53,19 @@ def test_shadow_darkens_below_the_line_only():
     assert out[99, 0, 0] == 100 and out[0, 99, 0] == 200  # below the line x 0.5; above it untouched
 
 
+def test_shadow_edge_follows_the_region():
+    flat = np.full((200, 200, 3), 200, np.uint8)
+    out = corrupt(flat, "shadow", 1, region=(100, 100, 200, 200))
+    assert out[110, 110, 0] == 200 and out[150, 110, 0] == 100  # edge at y 138 for x 110
+    assert out[90, 0, 0] == 200 and out[120, 0, 0] == 100  # the same line goes on left of the region: y 105 at x 0
+
+
+def test_region_changes_only_the_shadow():
+    for family in FAMILIES:
+        if family != "shadow":
+            assert np.array_equal(corrupt(IMAGE, family, 2, 7, region=(1, 1, 5, 5)), corrupt(IMAGE, family, 2, 7))
+
+
 def test_unknown_family_or_level_is_an_error():
     with pytest.raises(ValueError):
         corrupt(IMAGE, "fog", 1)
@@ -86,11 +99,11 @@ def test_corrupted_records_copy_complete_dev_frames_only():
     assert (first["episode"], first["day"], first["units"]) == ("e", "2026-12-04", [{"sku": "x"}])
 
 
-def _source(tmp_path, sha256=None, **header):
+def _source(tmp_path, sha256=None, image=IMAGE, **header):
     """A bench file of one frame CAP-1 on disk; its record's sha256 is the file's unless one is given."""
     frames = tmp_path / "frames"
     (frames / "2026-12-04").mkdir(parents=True)
-    cv2.imwrite(str(frames / "2026-12-04" / "CAP-1.jpg"), IMAGE)
+    cv2.imwrite(str(frames / "2026-12-04" / "CAP-1.jpg"), image)
     sha256 = sha256 or hashlib.sha256((frames / "2026-12-04" / "CAP-1.jpg").read_bytes()).hexdigest()
     record = {**_rec("CAP-1"), "file": None, "sha256": sha256, "units": [UNIT]}
     bench = tmp_path / "bench.json"
@@ -99,7 +112,7 @@ def _source(tmp_path, sha256=None, **header):
 
 
 def test_main_writes_locatable_hashed_copies_in_a_valid_bench(tmp_path):
-    header = {"region": [818, 113, 1520, 720], "sealed_days": ["2026-12-03"], "train_days": ["2026-12-01"]}
+    header = {"region": [10, 10, 70, 50], "sealed_days": ["2026-12-03"], "train_days": ["2026-12-01"]}
     bench, frames = _source(tmp_path, **header)
     out = tmp_path / "out"
     assert bench_corrupt.main(["--bench", str(bench), "--frames-root", str(frames), "--out", str(out)]) == 0
@@ -128,3 +141,14 @@ def test_a_source_frame_that_is_not_the_records_stops_the_copies(tmp_path):
     with pytest.raises(ValueError, match="CAP-1: the file is not the benchmark's frame"):
         bench_corrupt.main(["--bench", str(bench), "--frames-root", str(frames), "--out", str(out)])
     assert not out.exists()
+
+
+def test_main_places_the_shadow_by_the_bench_region(tmp_path):
+    flat = np.full((120, 160, 3), 200, np.uint8)
+    bench, frames = _source(tmp_path, image=flat, region=[80, 0, 160, 120], sealed_days=[], train_days=[])
+    out = tmp_path / "out"
+    assert bench_corrupt.main(["--bench", str(bench), "--frames-root", str(frames), "--out", str(out)]) == 0
+    shadow = cv2.imread(str(out / "shadow-1" / "CAP-1.jpg"))
+    # at x 90 the region's edge is at y 46.5, the whole-frame edge at y 62
+    assert abs(int(shadow[10, 90, 0]) - 200) <= 3
+    assert abs(int(shadow[56, 90, 0]) - 100) <= 3

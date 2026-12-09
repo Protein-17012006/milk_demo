@@ -5,7 +5,8 @@ compressed, a cast shadow, each at three strengths, so a model's loss under each
 
 Writes `<out>/<family>-<level>/<capture id>.jpg` and `<out>/bench-corrupt.json`, a benchmark file of the copies (each
 record's sha256 is that of its damaged file; region and day lists are the source file's). Every source frame is
-checked against its sha256 before any copy is written. `jpeg` and `shadow` are held out: never use them as training
+checked against its sha256 before any copy is written. The shadow's edge is one straight line that crosses the
+benchmark's region (the whole frame when the file has no region), so it falls over the cans being counted. `jpeg` and `shadow` are held out: never use them as training
 augmentation.
 The copies are written as JPEG quality 95, so the nominal quality of the `jpeg` family is approximate.
 """
@@ -50,8 +51,13 @@ def _tint(image: np.ndarray, red: float, blue: float) -> np.ndarray:
     return _to_u8(out)
 
 
-def corrupt(image: np.ndarray, family: str, level: int, seed: int = 0) -> np.ndarray:
-    """A damaged copy of a BGR uint8 image (same size and type); `level` is 1 (mild) to 3 (strong)."""
+def corrupt(
+    image: np.ndarray, family: str, level: int, seed: int = 0, region: tuple[float, float, float, float] | None = None
+) -> np.ndarray:
+    """A damaged copy of a BGR uint8 image (same size and type); `level` is 1 (mild) to 3 (strong).
+
+    `region` is `(x0, y0, x1, y1)` in pixels; only `shadow` uses it (the frame when None): the shadow covers every
+    pixel under a line that starts 35% down the region's left side and falls 30% of its height across its width."""
     if family not in LEVELS:
         raise ValueError(f"unknown corruption family {family!r}")
     if level not in (1, 2, 3):
@@ -80,8 +86,9 @@ def corrupt(image: np.ndarray, family: str, level: int, seed: int = 0) -> np.nda
             raise ValueError("the image cannot be JPEG-encoded")
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
     height, width = image.shape[:2]
+    x0, y0, x1, y1 = region if region is not None else (0, 0, width, height)
     ys, xs = np.mgrid[0:height, 0:width]
-    below = ys > 0.35 * height + 0.30 * height * xs / width
+    below = ys > y0 + 0.35 * (y1 - y0) + 0.30 * (y1 - y0) * (xs - x0) / (x1 - x0)
     out = image.astype(np.float64)
     out[below] *= value
     return _to_u8(out)
@@ -119,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     sources = [(rec, copies) for rec in bench["records"] if (copies := corrupted_records([rec]))]
     paths = check_frames([rec for rec, _ in sources], args.frames_root)
     derived = []
+    region = bench.get("region")
     for rec, copies in sources:
         image = cv2.imread(str(paths[rec["capture_id"]]))
         if image is None:
@@ -129,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
             target = args.out / item["file"]
             target.parent.mkdir(parents=True, exist_ok=True)
             ok, buf = cv2.imencode(
-                ".jpg", corrupt(image, family, int(level), seed), [cv2.IMWRITE_JPEG_QUALITY, OUT_QUALITY]
+                ".jpg", corrupt(image, family, int(level), seed, region), [cv2.IMWRITE_JPEG_QUALITY, OUT_QUALITY]
             )
             if not ok:
                 raise ValueError(f"{item['capture_id']}: the copy cannot be JPEG-encoded")
