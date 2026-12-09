@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import re
@@ -10,6 +11,7 @@ from training.store_view.bench_manifest import (
     archive_hashes,
     day_hour,
     episode_of,
+    frames_fingerprint,
     import_team,
     load,
     main,
@@ -337,6 +339,64 @@ def test_validate_reports_a_missing_key_and_a_non_boolean():
     assert len(problems) == 6
 
 
+def test_frames_fingerprint_follows_ids_and_image_hashes_only():
+    records = import_team(TEAM, SEGS, set(), set())
+    base = frames_fingerprint(records)
+    assert frames_fingerprint(list(reversed(records))) == base
+    other = copy.deepcopy(records)
+    other[0].update(complete=not other[0]["complete"], tags=["x"], units=[], day="2000-01-01", episode="e")
+    assert frames_fingerprint(other) == base
+    changed = copy.deepcopy(records)
+    changed[0]["sha256"] = "zz"
+    assert frames_fingerprint(changed) != base
+    renamed = copy.deepcopy(records)
+    renamed[0]["capture_id"] = "CAP-S01-20261204-100501"
+    assert frames_fingerprint(renamed) != base
+    for rec in records[:2]:
+        rec["sha256"] = None  # a mix of None and text must not fail to sort
+    assert len(frames_fingerprint(records)) == 64
+
+
+def _problems_of(change):
+    rec = import_team(TEAM, SEGS, set(), set())[0]
+    change(rec)
+    return validate({"version": 1, "camera": "CAM-S01-A", "records": [rec]})
+
+
+def _with_unit(**over):
+    return lambda rec: rec["units"][0].update(over)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda rec: rec.update(tags="moved"), "CAP-S01-20261204-100500: tags is not a list of text"),
+        (lambda rec: rec.update(tags=["a", 1]), "CAP-S01-20261204-100500: tags is not a list of text"),
+        (lambda rec: rec["units"].__setitem__(1, "box"), "CAP-S01-20261204-100500 unit 1 is not an object"),
+        (_with_unit(tags="agent-box"), "CAP-S01-20261204-100500 unit 0: tags is not a list of text"),
+        (_with_unit(tier="middle"), "CAP-S01-20261204-100500 unit 0: tier 'middle'"),
+        (_with_unit(visible="Hidden"), "CAP-S01-20261204-100500 unit 0: visible 'Hidden'"),
+        (_with_unit(box=[1, 2, 3]), "CAP-S01-20261204-100500 unit 0: box is not four numbers"),
+        (_with_unit(box=[1, 2, 3, True]), "CAP-S01-20261204-100500 unit 0: box is not four numbers"),
+        (_with_unit(box="abcd"), "CAP-S01-20261204-100500 unit 0: box is not four numbers"),
+        (_with_unit(point=[1, "2"]), "CAP-S01-20261204-100500 unit 0: point is not two numbers"),
+    ],
+)
+def test_validate_refuses_wrong_shapes(change, message):
+    assert message in _problems_of(change)
+
+
+def test_validate_accepts_the_allowed_shapes_and_checks_the_region():
+    ok = _with_unit(tier="lower", visible="partial", box=(1, 2.5, 3, 4), point=None)
+    assert _problems_of(ok) == []
+    good = {"version": 1, "camera": "CAM-S01-A", "records": []}
+    assert validate({**good, "region": [818, 113, 1520, 720]}) == []
+    assert validate({**good, "region": None}) == []
+    for region in ([1, 2, 3], [5, 0, 5, 9], [0, 9, 5, 9], "abcd", [0, 0, 1, True], {"a": 1}):
+        expected = f"region {region!r}: expected [x0, y0, x1, y1] with x0 < x1 and y0 < y1"
+        assert validate({**good, "region": region}) == [expected]
+
+
 def test_load_refuses_a_file_with_problems(tmp_path):
     path = tmp_path / "bench.json"
     good = {"version": 1, "camera": "CAM-S01-A", "records": import_team(TEAM, SEGS, set(), set())}
@@ -464,8 +524,32 @@ def test_add_labels_refuses_a_labels_file_that_is_not_one():
     for labels, message in cases:
         with pytest.raises(ValueError, match=re.escape(message)):
             add_labels(bench_with_team(), labels, SEGS)
-    with pytest.raises(ValueError, match="the labels file has no source"):
+    with pytest.raises(ValueError, match="the labels file has no records"):
         add_labels(bench_with_team(), {"source": "s", "records": "x"}, SEGS)
+
+
+def test_add_labels_refuses_text_where_a_list_belongs():
+    good = labels_record("CAP-S01-20261204-100500")
+    cases = [
+        ({"source": "s", "records": {"a": 1}}, "the labels file has no records"),
+        ({"source": "s", "records": [{**good, "tags": "moved"}]}, "labels record 0: missing or wrong tags"),
+        ({"source": "s", "records": [{**good, "tags": ["a", 2]}]}, "labels record 0: missing or wrong tags"),
+        ({"source": "s", "records": [good, {**good, "units": ["box"]}]}, "labels record 1: unit 0 is not an object"),
+        (
+            {"source": "s", "records": [{**good, "units": [{**BOX, "tags": "agent-box"}]}]},
+            "labels record 0: unit 0: wrong tags",
+        ),
+    ]
+    for labels, message in cases:
+        bench = bench_with_team()
+        before = copy.deepcopy(bench)
+        with pytest.raises(ValueError, match=re.escape(message)):
+            add_labels(bench, labels, SEGS)
+        assert bench == before
+    no_tags = {k: v for k, v in good.items() if k != "tags"}
+    assert add_labels(bench_with_team(), {"source": "s", "records": [no_tags]}, SEGS)["records"][-1]["tags"] == [
+        "not-train-day"
+    ]
 
 
 def test_add_labels_command_writes_the_file_and_prints_the_summary(tmp_path, capsys):
@@ -486,3 +570,19 @@ def test_add_labels_command_writes_the_file_and_prints_the_summary(tmp_path, cap
     assert "is already in the benchmark" in capsys.readouterr().out and out.read_bytes() == before
     assert main(["add-labels", "--bench", str(out), *base[3:], "--out", str(out), "--replace"]) == 0
     assert "(replaced 2)" in capsys.readouterr().out
+
+
+def test_add_labels_leaves_no_temporary_file(tmp_path):
+    code, bench = _import(tmp_path, TEAM)
+    assert code == 0
+    labels = tmp_path / "labels.json"
+    labels.write_text(
+        json.dumps({"source": "agent-1", "records": [labels_record("CAP-S01-20261204-100000")]}), encoding="utf-8"
+    )
+    out = tmp_path / "sub" / "bench2.json"
+    out.parent.mkdir()
+    args = ["add-labels", "--bench", str(bench), "--labels", str(labels), "--segments", str(tmp_path / "days")]
+    assert main([*args, "--out", str(out)]) == 0
+    assert [p.name for p in out.parent.iterdir()] == ["bench2.json"]
+    assert main(["add-labels", "--bench", str(out), *args[3:], "--out", str(out), "--replace"]) == 0
+    assert [p.name for p in out.parent.iterdir()] == ["bench2.json"]

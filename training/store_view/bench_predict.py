@@ -4,9 +4,11 @@
     python -m training.store_view.bench_predict --bench B.json --frames-root R [--frames-root R2] ^
         --live-release REL.json --env-file worker.env [--weights W] --name NAME [--seed N] --out pred.json
 
-The prediction file is {"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames", "boxes"};
-boxes maps each capture id to rows [x, y, w, h, confidence, sku]. Without --weights, `weights` are the live release's
-own Slide weights. Every frame is found and checked against its SHA-256 before any model is loaded.
+The prediction file is {"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames_sha256",
+"frames", "boxes"}; boxes maps each capture id to rows [x, y, w, h, confidence, sku]. `frames_sha256` fingerprints the
+capture ids and image hashes, so bench_eval refuses the file for a benchmark that holds other frames. Without
+--weights, `weights` are the live release's own Slide weights. Every frame is found and checked against its SHA-256
+before any model is loaded.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.store_view.bench_manifest import load
+from training.store_view.bench_manifest import frames_fingerprint, load
 from training.store_view.slide_gate import _pipeline, _slide_boxes, release_env
 
 
@@ -131,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         "weights": weights,
         "weights_sha256": sha,
         "bench_sha256": bench_sha,
+        "frames_sha256": frames_fingerprint(records),
         "frames": len(boxes),
         "boxes": boxes,
     }

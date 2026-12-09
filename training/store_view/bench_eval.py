@@ -2,6 +2,9 @@
 gate (slide_gate.match), so that two models can be compared can by can on the same frames. The tables put an interval
 on every slice (episodes are the clusters), compare two models by episode and by day, and show the spread over seeds.
 
+A prediction file must have been made on the frames of the --bench file (bench_predict stamps it with their
+fingerprint); bench_eval refuses one made on other frames.
+
 Each command scores one set: the dev records, or with --sealed the sealed records only (its files end in -sealed).
 
     python -m training.store_view.bench_eval table --bench bench.json --pred pred.json [--sealed] [--out DIR]
@@ -18,7 +21,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from training.store_view.bench_manifest import load
+from training.store_view.bench_manifest import frames_fingerprint, load
 from training.store_view.bench_stats import (
     DEFAULT_ICC,
     MIN_CLUSTERS,
@@ -376,7 +379,26 @@ def _load(path: str) -> dict:
 
 def _pred_of(pred: dict) -> dict:
     """Where a prediction file came from."""
-    return {key: pred.get(key) for key in ("name", "seed", "release", "weights_sha256")}
+    keys = ("name", "seed", "release", "weights_sha256", "bench_sha256", "frames_sha256")
+    return {key: pred.get(key) for key in keys}
+
+
+def _made_on_other_frames(paths: list[str], bench: dict, bench_sha: str) -> bool:
+    """Print each prediction file that was made on other frames than the benchmark file holds; True when any was.
+    A file with `frames_sha256` is checked against the fingerprint of all records; an older one against the hash of
+    the benchmark file; one with neither is accepted."""
+    fingerprint, refused = frames_fingerprint(bench["records"]), False
+    for path in paths:
+        pred = _load(path)
+        stamped = _pred_of(pred)
+        if stamped["frames_sha256"] is not None:
+            same = stamped["frames_sha256"] == fingerprint
+        else:
+            same = stamped["bench_sha256"] in (None, bench_sha)
+        if not same:
+            print(f"{pred.get('name')}: made on other frames than this benchmark file; run bench_predict again")
+            refused = True
+    return refused
 
 
 def _scored(records: list[dict], pred_path: str, region: list[int] | None) -> tuple[dict, list[Can], list[dict]]:
@@ -416,6 +438,15 @@ def main(argv: list[str] | None = None) -> int:
     suffix = "-sealed" if args.sealed else ""
     records, region = [r for r in bench["records"] if r["set"] == which], bench["region"]
     sha = hashlib.sha256(Path(args.bench).read_bytes()).hexdigest()
+
+    if args.command == "table":
+        inputs = [args.pred]
+    elif args.command == "compare":
+        inputs = [args.a, args.b]
+    else:
+        inputs = args.pred
+    if _made_on_other_frames(inputs, bench, sha):
+        return 1
 
     def provenance(frames: list[dict]) -> dict:
         return {"sha256": sha, "records": len(frames), "set": which}

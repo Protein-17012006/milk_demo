@@ -17,6 +17,7 @@ from training.store_view.bench_eval import (
     slices_of,
     table,
 )  # fmt: skip
+from training.store_view.bench_manifest import frames_fingerprint
 from training.store_view.bench_stats import DEFAULT_ICC
 
 
@@ -266,7 +267,14 @@ def test_tables_score_one_set(tmp_path):
     assert list(data) == ["name", "seed", "bench", "pred", "region", "slices", "frames"]
     assert data["slices"]["all"]["cans"] == 1 and "tier:lower" in data["slices"] and "tier:upper" not in data["slices"]
     assert data["bench"] == {"sha256": hashlib.sha256(bench.read_bytes()).hexdigest(), "records": 1, "set": "dev"}
-    assert data["pred"] == {"name": "a", "seed": 1, "release": "rel", "weights_sha256": None}
+    assert data["pred"] == {
+        "name": "a",
+        "seed": 1,
+        "release": "rel",
+        "weights_sha256": None,
+        "bench_sha256": None,
+        "frames_sha256": None,
+    }
     assert data["region"] == [0, 0, 100, 100] and data["frames"]["complete_frames"] == 1
     text = (out / "table-a.md").read_text(encoding="utf-8")
     assert "\n### frames\n" in text and text.rstrip().endswith("region: 0,0,100,100")
@@ -280,3 +288,69 @@ def test_tables_score_one_set(tmp_path):
     assert (out / "compare-a-b-sealed.json").is_file() and (out / "compare-a-b-sealed.md").is_file()
     assert main(["seeds", "--bench", str(bench), "--pred", *preds, "--out", str(out), "--sealed"]) == 0
     assert json.loads((out / "seeds-sealed.json").read_text(encoding="utf-8"))["bench"]["set"] == "sealed"
+
+
+def _stamped(tmp_path, records, name, **keys):
+    """A prediction file of `name` that finds the can of every record, carrying `keys` (frames_sha256, ...)."""
+    path = tmp_path / f"{name}.json"
+    boxes = {r["capture_id"]: [[10, 10, 10, 10, 0.9, "hot160"]] for r in records}
+    path.write_text(json.dumps({"name": name, "seed": 1, "release": "rel", **keys, "boxes": boxes}), encoding="utf-8")
+    return str(path)
+
+
+def _three_commands(bench, good, other, out):
+    """The three commands, each with the prediction file `other` among its inputs."""
+    return [
+        ["table", "--bench", str(bench), "--pred", other, "--out", str(out)],
+        ["compare", "--bench", str(bench), "--a", good, "--b", other, "--out", str(out)],
+        ["seeds", "--bench", str(bench), "--pred", good, other, "--out", str(out)],
+    ]
+
+
+def test_a_prediction_made_on_other_frames_is_refused(tmp_path, capsys):
+    records = [record("CAP-S01-20261204-100000", [unit(box=[0, 0, 40, 40])])]
+    bench = _bench(tmp_path, records)
+    good = _stamped(tmp_path, records, "good", frames_sha256=frames_fingerprint(records))
+    other = _stamped(tmp_path, records, "other", frames_sha256=frames_fingerprint([{**records[0], "sha256": "ab"}]))
+    out = tmp_path / "out"
+    capsys.readouterr()
+    for argv in _three_commands(bench, good, other, out):
+        assert main(argv) == 1
+        assert (
+            "other: made on other frames than this benchmark file; run bench_predict again" in capsys.readouterr().out
+        )
+        assert not out.exists()
+    both = _stamped(tmp_path, records, "both", frames_sha256="0" * 64)
+    assert main(["compare", "--bench", str(bench), "--a", both, "--b", other, "--out", str(out)]) == 1
+    printed = capsys.readouterr().out
+    assert "both: made on other frames" in printed and "other: made on other frames" in printed
+    assert not out.exists()
+
+
+def test_a_label_change_keeps_a_prediction_valid(tmp_path):
+    records = [record("CAP-S01-20261204-100000", [unit(box=[0, 0, 40, 40])])]
+    bench = _bench(tmp_path, records)
+    pred = _stamped(tmp_path, records, "a", frames_sha256=frames_fingerprint(records))
+    out = tmp_path / "out"
+    assert main(["table", "--bench", str(bench), "--pred", pred, "--out", str(out)]) == 0
+    records[0].update(units=[unit(box=[0, 0, 40, 40], tier="lower")], complete=False, tags=["moved"])
+    _bench(tmp_path, records)
+    assert main(["table", "--bench", str(bench), "--pred", pred, "--out", str(out)]) == 0
+
+
+def test_an_older_prediction_falls_back_to_the_bench_file_hash(tmp_path, capsys):
+    records = [record("CAP-S01-20261204-100000", [unit(box=[0, 0, 40, 40])])]
+    bench = _bench(tmp_path, records)
+    sha = hashlib.sha256(bench.read_bytes()).hexdigest()
+    out = tmp_path / "out"
+    matching = _stamped(tmp_path, records, "m", bench_sha256=sha)
+    assert main(["table", "--bench", str(bench), "--pred", matching, "--out", str(out)]) == 0
+    neither = _stamped(tmp_path, records, "n")
+    assert main(["table", "--bench", str(bench), "--pred", neither, "--out", str(out)]) == 0
+    other = _stamped(tmp_path, records, "o", bench_sha256="0" * 64)
+    capsys.readouterr()
+    assert main(["table", "--bench", str(bench), "--pred", other, "--out", str(tmp_path / "out2")]) == 1
+    assert "o: made on other frames than this benchmark file" in capsys.readouterr().out
+    assert not (tmp_path / "out2").exists()
+    both = _stamped(tmp_path, records, "b", bench_sha256="0" * 64, frames_sha256=frames_fingerprint(records))
+    assert main(["table", "--bench", str(bench), "--pred", both, "--out", str(out)]) == 0  # frames_sha256 wins

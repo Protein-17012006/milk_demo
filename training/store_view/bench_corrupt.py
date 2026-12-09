@@ -6,8 +6,8 @@ compressed, a cast shadow, each at three strengths, so a model's loss under each
 Writes `<out>/<family>-<level>/<capture id>.jpg` and `<out>/bench-corrupt.json`, a benchmark file of the copies (each
 record's sha256 is that of its damaged file; region and day lists are the source file's). Every source frame is
 checked against its sha256 before any copy is written. The shadow's edge is one straight line that crosses the
-benchmark's region (the whole frame when the file has no region), so it falls over the cans being counted. `jpeg` and `shadow` are held out: never use them as training
-augmentation.
+benchmark's region (the whole frame when the file has no region), so it falls over the cans being counted.
+`jpeg` and `shadow` are held out: never use them as training augmentation.
 The copies are written as JPEG quality 95, so the nominal quality of the `jpeg` family is approximate.
 """
 
@@ -18,6 +18,7 @@ import copy
 import hashlib
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -52,7 +53,7 @@ def _tint(image: np.ndarray, red: float, blue: float) -> np.ndarray:
 
 
 def corrupt(
-    image: np.ndarray, family: str, level: int, seed: int = 0, region: tuple[float, float, float, float] | None = None
+    image: np.ndarray, family: str, level: int, seed: int = 0, region: Sequence[float] | None = None
 ) -> np.ndarray:
     """A damaged copy of a BGR uint8 image (same size and type); `level` is 1 (mild) to 3 (strong).
 

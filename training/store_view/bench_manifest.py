@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from collections.abc import Iterable
@@ -236,9 +237,39 @@ def _cans(units: list[dict]) -> int:
     return sum(1 for u in units if u.get("can") and not u.get("ignore"))
 
 
-def _unit_problems(name: str, unit: dict) -> list[str]:
+def frames_fingerprint(records: list[dict]) -> str:
+    """The sha256 of the frames a file holds: capture ids and image hashes only, in any order of the records. A
+    prediction depends on the images alone, so it stays valid when the labels are edited."""
+    pairs = sorted(([r["capture_id"], r["sha256"]] for r in records), key=lambda pair: pair[0])
+    return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
+
+
+def _texts(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _numbers(value, count: int) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == count
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _unit_problems(name: str, unit) -> list[str]:
+    if not isinstance(unit, dict):
+        return [f"{name} is not an object"]
     problems = [f"{name}: missing {key}" for key in UNIT_KEYS if key not in unit]
     problems += [f"{name}: {k} is not a bool" for k in ("can", "ignore") if k in unit and not isinstance(unit[k], bool)]
+    if "tags" in unit and not _texts(unit["tags"]):
+        problems.append(f"{name}: tags is not a list of text")
+    for key, allowed in (("tier", ("upper", "lower")), ("visible", ("clear", "partial", "hidden"))):
+        if unit.get(key) is not None and unit[key] not in allowed:
+            problems.append(f"{name}: {key} {unit[key]!r}")
+    if unit.get("box") is not None and not _numbers(unit["box"], 4):
+        problems.append(f"{name}: box is not four numbers")
+    if unit.get("point") is not None and not _numbers(unit["point"], 2):
+        problems.append(f"{name}: point is not two numbers")
     if unit.get("box") is None and unit.get("point") is None:
         problems.append(f"{name} has neither a box nor a point")
     return problems
@@ -249,6 +280,9 @@ def validate(manifest: dict) -> list[str]:
     problems = []
     if manifest.get("version") != VERSION:
         problems.append(f"version {manifest.get('version')!r}, expected {VERSION}")
+    region = manifest.get("region")
+    if region is not None and not (_numbers(region, 4) and region[0] < region[2] and region[1] < region[3]):
+        problems.append(f"region {region!r}: expected [x0, y0, x1, y1] with x0 < x1 and y0 < y1")
     records = manifest.get("records", [])
     seen: set[str] = set()
     images: dict[str, str] = {}
@@ -267,6 +301,8 @@ def validate(manifest: dict) -> list[str]:
                 images[sha] = name
         if "complete" in rec and not isinstance(rec["complete"], bool):
             problems.append(f"{name}: complete is not a bool")
+        if "tags" in rec and not _texts(rec["tags"]):
+            problems.append(f"{name}: tags is not a list of text")
         for i, unit in enumerate(rec.get("units") or []):
             problems += _unit_problems(f"{name} unit {i}", unit)
     for field, label in (("day", "day"), ("episode", "episode")):
@@ -312,7 +348,7 @@ def _labels_problem(labels: dict) -> str | None:
     if not isinstance(labels, dict) or not isinstance(labels.get("source"), str) or not labels["source"]:
         return "the labels file has no source"
     if not isinstance(labels.get("records"), list):
-        return "the labels file has no source"
+        return "the labels file has no records"
     checks = (
         ("capture_id", lambda v: isinstance(v, str)),
         ("complete", lambda v: isinstance(v, bool)),
@@ -322,6 +358,13 @@ def _labels_problem(labels: dict) -> str | None:
         for key, ok in checks:
             if not isinstance(rec, dict) or not ok(rec.get(key)):
                 return f"labels record {index}: missing or wrong {key}"
+        if "tags" in rec and not _texts(rec["tags"]):
+            return f"labels record {index}: missing or wrong tags"
+        for i, unit in enumerate(rec["units"]):
+            if not isinstance(unit, dict):
+                return f"labels record {index}: unit {i} is not an object"
+            if "tags" in unit and not _texts(unit["tags"]):
+                return f"labels record {index}: unit {i}: wrong tags"
     return None
 
 
@@ -394,7 +437,9 @@ def _add_labels(args) -> int:
     ids = {row["capture_id"] for row in labels["records"]}
     rows = [rec for rec in merged["records"] if rec["capture_id"] in ids]
     replaced = sum(1 for rec in rows if rec["capture_id"] in old)
-    args.out.write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
+    temporary = args.out.with_name(args.out.name + ".tmp")
+    temporary.write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, args.out)
     print(f"added {len(rows)} frames, {sum(_cans(r['units']) for r in rows)} cans (replaced {replaced})")
     for line in _summary(merged["records"]):
         print(line)
