@@ -5,6 +5,10 @@ on every slice (episodes are the clusters), compare two models by episode and by
 A prediction file must have been made on the frames of the --bench file (bench_predict stamps it with their
 fingerprint); bench_eval refuses one made on other frames.
 
+A prediction file made with bench_predict --train-frames names the days its model trained on: the tables then tag
+each frame train-day or not-train-day by the union of those days and the benchmark file's own, and say so in the
+written file's `train_days`.
+
 Each command scores one set: the dev records, or with --sealed the sealed records only (its files end in -sealed).
 
     python -m training.store_view.bench_eval table --bench bench.json --pred pred.json [--sealed] [--out DIR]
@@ -21,7 +25,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from training.store_view.bench_manifest import frames_fingerprint, load
+from training.store_view.bench_manifest import _exposure, frames_fingerprint, load
 from training.store_view.bench_stats import (
     DEFAULT_ICC,
     MIN_CLUSTERS,
@@ -401,6 +405,22 @@ def _made_on_other_frames(paths: list[str], bench: dict, bench_sha: str) -> bool
     return refused
 
 
+def with_exposure(records: list[dict], train_days: set[str]) -> list[dict]:
+    """A copy of each record whose train-day / not-train-day tag is the one `train_days` gives it, in the place the old
+    tag held; a record that carries neither gets the tag appended."""
+    out = []
+    for r in records:
+        new, placed, tags = _exposure(r["capture_id"], r["day"], train_days), False, []
+        for tag in r["tags"]:
+            if tag not in ("train-day", "not-train-day"):
+                tags.append(tag)
+            elif not placed:
+                tags.append(new)
+                placed = True
+        out.append({**r, "tags": tags if placed else [*tags, new]})
+    return out
+
+
 def _scored(records: list[dict], pred_path: str, region: list[int] | None) -> tuple[dict, list[Can], list[dict]]:
     pred = _load(pred_path)
     cans, frames = score(records, pred["boxes"], region)
@@ -448,6 +468,11 @@ def main(argv: list[str] | None = None) -> int:
     if _made_on_other_frames(inputs, bench, sha):
         return 1
 
+    named = [days for path in inputs if (days := _load(path).get("train_days")) is not None]
+    union = sorted(set(bench.get("train_days") or []).union(*named))
+    if named:
+        records = with_exposure(records, set(union))
+
     def provenance(frames: list[dict]) -> dict:
         return {"sha256": sha, "records": len(frames), "set": which}
 
@@ -456,6 +481,8 @@ def main(argv: list[str] | None = None) -> int:
         slices, summary = table(cans), frames_summary(frames)
         data = {"name": pred["name"], "seed": pred.get("seed"), "bench": provenance(frames), "pred": _pred_of(pred),
                 "region": region, "slices": slices, "frames": summary}  # fmt: skip
+        if named:
+            data["train_days"] = union
         text = markdown(pred["name"], slices) + "\n" + frames_markdown(summary, region)
         _emit(args.out, f"table-{pred['name']}{suffix}", text, data)
     elif args.command == "compare":
@@ -463,12 +490,16 @@ def main(argv: list[str] | None = None) -> int:
         b, cans_b, _ = _scored(records, args.b, region)
         rows = compare(cans_a, cans_b)
         data = {"bench": provenance(frames), "a": _pred_of(a), "b": _pred_of(b), "slices": rows}
+        if named:
+            data["train_days"] = union
         text = markdown(f"{a['name']} against {b['name']}", rows)
         _emit(args.out, f"compare-{a['name']}-{b['name']}{suffix}", text, data)
     else:
         runs = [_scored(records, path, region) for path in args.pred]
         rows = seed_spread([table(cans) for _, cans, _ in runs])
         data = {"bench": provenance(runs[0][2]), "preds": [_pred_of(pred) for pred, _, _ in runs], "slices": rows}
+        if named:
+            data["train_days"] = union
         _emit(args.out, f"seeds{suffix}", markdown(f"spread over {len(runs)} runs", rows), data)
     return 0
 

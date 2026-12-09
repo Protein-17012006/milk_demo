@@ -1,10 +1,18 @@
 import hashlib
+import json
 
 import cv2
 import numpy as np
 import pytest
 
-from training.store_view.bench_predict import check_frames, locate, predict, release_weights, to_rows
+from training.store_view.bench_predict import (
+    check_frames,
+    locate,
+    predict,
+    release_weights,
+    to_rows,
+    train_days_of,
+)  # fmt: skip
 
 
 def rec(cid, file=None, sha=None, day="2026-12-04"):
@@ -78,3 +86,12 @@ def test_an_unreadable_frame_names_its_capture_id(tmp_path):
 
 def test_to_rows():
     assert to_rows([((1, 2, 3, 4), 0.98765, "bbq150")]) == [[1, 2, 3, 4, 0.9877, "bbq150"]]
+
+
+def test_train_days_are_the_days_of_the_frames_a_set_was_built_from(tmp_path):
+    frames = ["CAP-S01-20261130-101500", "CAP-S01-20261122-235959", "CAP-S01-20261130-102000"]
+    (tmp_path / "README.json").write_text(json.dumps({"counts": {}, "frames": frames}), encoding="utf-8")
+    assert train_days_of(tmp_path / "README.json") == ["2026-11-22", "2026-11-30"]
+    (tmp_path / "odd.json").write_text(json.dumps(["not-a-capture"]), encoding="utf-8")
+    with pytest.raises(ValueError, match="not-a-capture"):
+        train_days_of(tmp_path / "odd.json")

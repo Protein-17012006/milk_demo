@@ -2,12 +2,15 @@
 (milk and Slide merged), and write its boxes to a prediction file that bench_eval reads.
 
     python -m training.store_view.bench_predict --bench B.json --frames-root R [--frames-root R2] ^
-        --live-release REL.json --env-file worker.env [--weights W] --name NAME [--seed N] --out pred.json
+        --live-release REL.json --env-file worker.env [--weights W] --name NAME [--seed N] ^
+        [--train-frames FILE] --out pred.json
 
 The prediction file is {"name", "seed", "release", "weights", "weights_sha256", "bench_sha256", "frames_sha256",
 "frames", "boxes"}; boxes maps each capture id to rows [x, y, w, h, confidence, sku]. `frames_sha256` fingerprints the
 capture ids and image hashes, so bench_eval refuses the file for a benchmark that holds other frames. Without
---weights, `weights` are the live release's own Slide weights. Every frame is found and checked against its SHA-256
+--weights, `weights` are the live release's own Slide weights. With --train-frames FILE (a JSON list of capture ids,
+a benchmark file or a dataset README.json: the frames the model trained on) the file also holds `train_days`, the
+sorted days of those frames, and bench_eval tags each frame as a train day or not for this model by them. Every frame is found and checked against its SHA-256
 before any model is loaded.
 """
 
@@ -23,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.store_view.bench_manifest import frames_fingerprint, load
+from training.store_view.bench_manifest import capture_ids, day_hour, frames_fingerprint, load
 from training.store_view.slide_gate import _pipeline, _slide_boxes, release_env
 
 
@@ -94,6 +97,11 @@ def predict(
     return out
 
 
+def train_days_of(path: Path) -> list[str]:
+    """The sorted days of the frames a file names (capture_ids); an id that names no time is a ValueError naming it."""
+    return sorted({day_hour(cid)[0] for cid in capture_ids(path)})
+
+
 def main(argv: list[str] | None = None) -> int:
     import torch  # noqa: F401  first on Windows
 
@@ -105,11 +113,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--weights", type=Path)
     ap.add_argument("--name", required=True)
     ap.add_argument("--seed", type=int)
+    ap.add_argument("--train-frames", type=Path, help="the frames the model trained on; its days go in the file")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
 
     records, bench_sha = load(args.bench)["records"], _sha256(args.bench)
     check_frames(records, args.frames_root)  # before any model is loaded
+    train_days = train_days_of(args.train_frames) if args.train_frames else None
 
     server = str(Path(__file__).resolve().parents[2] / "server")
     if server not in sys.path:
@@ -137,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         "frames": len(boxes),
         "boxes": boxes,
     }
+    if train_days is not None:
+        result["train_days"] = train_days
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result), encoding="utf-8")
     print(f"{len(boxes)} frames, {sum(len(v) for v in boxes.values())} boxes -> {args.out}")

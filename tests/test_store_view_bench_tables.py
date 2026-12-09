@@ -354,3 +354,41 @@ def test_an_older_prediction_falls_back_to_the_bench_file_hash(tmp_path, capsys)
     assert not (tmp_path / "out2").exists()
     both = _stamped(tmp_path, records, "b", bench_sha256="0" * 64, frames_sha256=frames_fingerprint(records))
     assert main(["table", "--bench", str(bench), "--pred", both, "--out", str(out)]) == 0  # frames_sha256 wins
+
+
+def _exposed(tmp_path, pred_days, header_days):
+    """The exposure slices of a table over two days' frames, each tagged not-train-day when the file was made."""
+    records = [record(f"CAP-S01-202612{d}-100000", [unit(box=[0, 0, 40, 40])], episode=f"e{d}") for d in ("04", "05")]
+    for r in records:
+        r["tags"] = ["shadow", "not-train-day"]
+    bench = _bench(tmp_path, records, train_days=header_days)
+    keys = {} if pred_days is None else {"train_days": pred_days}
+    pred = _stamped(tmp_path, records, "m", **keys)
+    assert main(["table", "--bench", str(bench), "--pred", pred, "--out", str(tmp_path)]) == 0
+    return json.loads((tmp_path / "table-m.json").read_text(encoding="utf-8"))
+
+
+def test_a_model_s_own_train_days_are_no_longer_unseen_days(tmp_path):
+    data = _exposed(tmp_path, ["2026-12-05"], ["2026-12-01"])
+    assert data["slices"]["tag:train-day"]["cans"] == 1 and data["slices"]["tag:not-train-day"]["cans"] == 1
+    assert data["slices"]["tag:shadow"]["cans"] == 2 and data["train_days"] == ["2026-12-01", "2026-12-05"]
+
+
+def test_the_header_days_stay_in_the_union(tmp_path):
+    data = _exposed(tmp_path, ["2026-12-05"], ["2026-12-04"])
+    assert "tag:not-train-day" not in data["slices"] and data["slices"]["tag:train-day"]["cans"] == 2
+
+
+def test_without_train_days_in_the_prediction_the_tags_and_the_file_stay_as_they_were(tmp_path):
+    data = _exposed(tmp_path, None, ["2026-12-04"])
+    assert data["slices"]["tag:not-train-day"]["cans"] == 2 and "train_days" not in data
+
+
+def test_compare_takes_the_days_of_both_models(tmp_path):
+    records = [record(f"CAP-S01-202612{d}-100000", [unit(box=[0, 0, 40, 40])], episode=f"e{d}") for d in ("04", "05")]
+    bench = _bench(tmp_path, records)
+    a = _stamped(tmp_path, records, "a", train_days=["2026-12-04"])
+    b = _stamped(tmp_path, records, "b")
+    assert main(["compare", "--bench", str(bench), "--a", a, "--b", b, "--out", str(tmp_path)]) == 0
+    data = json.loads((tmp_path / "compare-a-b.json").read_text(encoding="utf-8"))
+    assert data["train_days"] == ["2026-12-04"] and set(data["slices"]) >= {"tag:train-day", "tag:not-train-day"}
