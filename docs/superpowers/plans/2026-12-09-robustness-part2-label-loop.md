@@ -584,7 +584,7 @@ Expected: FAIL (`train_days_of` is not defined; no `train_days` in the table).
 
 - [ ] **Step 4: Implement in `bench_eval.py`**
 
-`with_exposure(records, train_days)`: a copy of each record whose tags `train-day` and `not-train-day` are replaced, in place in the tag order, by `_exposure(r["capture_id"], r["day"], train_days)`; a record that carries neither tag gets the new one appended. In `main`, after the frames check: when at least one scored prediction file has the key `train_days`, the records are passed through `with_exposure` with the union of the benchmark header's `train_days` and every scored file's, and the written data gets `"train_days": sorted(union)` as its last key. When no file has the key, nothing is recomputed and no key is added. `_pred_of` gains `train_days` only through that path: do not add it to the provenance keys, so files written today keep their shape.
+`with_exposure(records, train_days)`: a copy of each record whose tags `train-day` and `not-train-day` are replaced, in place in the tag order, by `_exposure(r["capture_id"], r["day"], train_days)`; a record that carries neither tag gets the new one appended. In `main`, after the frames check: when at least one scored prediction file has the key `train_days`, the records are passed through `with_exposure` with the union of the benchmark header's `train_days` and every scored file's, and the written data gets `"train_days": sorted(union)` as its last key. When no file has the key, nothing is recomputed and no key is added. Do not add `train_days` to the keys of `_pred_of`: the provenance block of every written file keeps its shape.
 
 - [ ] **Step 5: Run the tests**
 
@@ -593,8 +593,8 @@ Expected: PASS.
 
 - [ ] **Step 6: Run the whole suite and the linters**
 
-Run: `pytest -q -p no:cacheprovider` then `ruff check .` and `ruff format --check training ops tests`
-Expected: all tests pass (2003 passed before this plan, more now; 2 skipped); no lint or format finding in the touched files.
+Run: `pytest -q -p no:cacheprovider`, then `ruff check` and `ruff format --check` on the four files of this task.
+Expected: all tests pass (2003 passed before this plan, more now; 2 skipped); no lint or format finding.
 
 - [ ] **Step 7: Commit**
 
