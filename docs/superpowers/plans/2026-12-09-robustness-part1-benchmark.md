@@ -270,6 +270,66 @@ def test_import_team_command_fails_on_a_frame_listed_twice(tmp_path):
 
 ---
 
+> Bổ sung ngày 09/12 sau lần nhập thật đầu tiên (bước V1): kế hoạch gốc giả định mọi khung mang mã chụp `CAP-…`; 32 khung của nhóm mang mã kiểm định `AUD-…`. Task 2b sửa chỗ này; đã làm ở commit 566d0e4.
+
+### Task 2b: frames listed under a scoring-audit id (`bench_manifest.py`)
+
+**Why (real data, found on the first real import):** 32 of the team's 238 frames (group `protected_05_08`) carry a
+scoring-audit id, not a capture id: `AUD-<camera>-<YYYYMMDD>-<HH>`, for example `AUD-CAM-S01-A-20261205-07` (the form is
+defined in `backend/api/handler.py`, docstring near line 1102: "Ids are AUD-<camera>-<YYYYMMDD>-<HH>"). `_time` raises
+`capture id ... carries no time` and `import-team` stops with a traceback. The frame behind an audit id is one archived
+capture with the very same bytes: 24 of the 32 were found by sha256 in the frame archive
+(`AUD-CAM-S01-A-20261205-07` is `CAP-S01-20261205-075012`); the other 8 are from a day the archive does not hold yet.
+
+**Files:**
+- Modify: `training/store_view/bench_manifest.py`
+- Test: `tests/test_store_view_bench_manifest.py` (add tests; every existing test stays as it is and stays green)
+
+**Rules:**
+1. `day_hour(capture_id)` also reads an audit id: `day_hour("AUD-CAM-S01-A-20261205-07") == ("2026-12-05", 7)`.
+   A camera name holds hyphens (`CAM-S01-A`), so read from the right: the id starts with `AUD-`, its last field is
+   the hour (two digits, 00..23) and the field before it is `YYYYMMDD`. Anything else raises the `ValueError` of today,
+   with the same message (`capture id '<id>' carries no time`).
+2. `episode_of(capture_id, segments)` for an audit id: the segment that lists the id as a member, else
+   `day-YYYYMMDD-other`. Never a guess by span: the id tells an hour, not a time.
+3. New function `archive_hashes(camera_dir: Path, days: Iterable[str]) -> dict[str, str]`: sha256 (hex) -> capture id
+   (the file's stem) for every `<camera_dir>/<YYYY-MM-DD>/*.jpg` of the given days (`days` are `YYYY-MM-DD`). A day
+   without a folder gives nothing and no error.
+4. `import_team(frames, segments, sealed_days, train_days, archived=None)`: `archived` is the mapping of rule 3. A team
+   record with an audit id whose `sha256` is a key of `archived` is imported under the archived capture's id: the
+   record's `capture_id` is that capture id, and its day, hour, episode and set come from it. Its `file` and `sha256`
+   stay the team's (the audit id stays readable in the file name). A team record with an audit id and no match keeps
+   its audit id (day and hour by rule 1, episode by rule 2). Records with a capture id are untouched by `archived`.
+5. Command: `import-team` takes an optional `--frames CAMERA_DIR` (the archive's camera folder). With it, only the day
+   folders of the audit-id records are hashed, and one line is printed after the group lines:
+   `audit ids: <n> of <m> matched to an archived capture`. Without it nothing is hashed and the line is not printed.
+   Show the new option in the module docstring's command.
+6. `validate` accepts a record whose `capture_id` is an audit id. A matched capture id that is also listed as a frame of
+   its own is two records with one `capture_id`: the existing "listed twice" check reports it, the command returns 1 and
+   writes no file (no new code; add a test that pins it).
+
+**Tests to add** (use the helpers the test file already has for segments and team frames; names exact):
+- `test_day_hour_reads_an_audit_id`: `("2026-12-05", 7)` for `AUD-CAM-S01-A-20261205-07`; `ValueError` for
+  `AUD-CAM-S01-A-20261205-24`, for `AUD-CAM-S01-A-2026120-07` and for `AUD-CAM-S01-A-20261305-07`.
+- `test_an_audit_id_falls_to_the_day_and_not_to_a_span`: with a segment of 2026-12-05 whose span holds 07:00..08:00 and
+  that does not list the id, `episode_of("AUD-CAM-S01-A-20261205-07", segments) == "day-20261205-other"`.
+- `test_import_team_takes_the_archived_capture_of_an_audit_frame`: one audit record with a sha256 `S`, a segment
+  `seg-20261205-001` that lists `CAP-S01-20261205-075012`; with `archived={S: "CAP-S01-20261205-075012"}` the record has
+  `capture_id == "CAP-S01-20261205-075012"`, `episode == "seg-20261205-001"`, `hour == 7`, `day == "2026-12-05"`, and
+  `file` and `sha256` as the team gave them; without `archived` it has `capture_id == "AUD-CAM-S01-A-20261205-07"`,
+  `episode == "day-20261205-other"`, `hour == 7`.
+- `test_archive_hashes_reads_only_the_named_days`: two day folders with one `.jpg` each (any bytes) under `tmp_path`;
+  asking for one day and for a day with no folder gives exactly the one file, keyed by the sha256 of its bytes.
+- `test_import_team_command_matches_audit_frames`: `main(["import-team", ..., "--frames", camera_dir, ...])` returns 0,
+  the written record carries the capture id, and the output has `audit ids: 1 of 1 matched to an archived capture`.
+- `test_import_team_command_fails_when_a_matched_capture_is_listed_too`: the team file lists the capture id as a frame
+  of its own and an audit frame whose bytes are that capture's; `main` returns 1 and writes no file.
+
+**Steps:** write the tests, run them and see them fail for the expected reasons; implement; run the whole test file
+and ruff; commit — `Bench: import frames listed under a scoring-audit id (matched to the archive by sha256)`.
+
+---
+
 ### Task 3: Chấm từng lon (`bench_eval.py`, phần lõi)
 
 **Files:**
