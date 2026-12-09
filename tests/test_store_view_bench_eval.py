@@ -97,3 +97,14 @@ def test_a_missing_prediction_stops_the_scoring():
 def test_unit_of_makes_the_gate_unit():
     assert unit_of(u(box=[1, 2, 3, 4])) == Unit((1, 2, 3, 4), None, "hot160", True, False)
     assert unit_of(u(point=[5, 6], sku=None)) == Unit(None, (5.0, 6.0), None, True, False)
+
+
+def test_an_incomplete_frame_is_never_empty():
+    records = [
+        rec("CAP-S01-20261204-100000", [u(box=[0, 0, 40, 40], sku=None, can=False, ignore=True)], complete=False),
+        rec("CAP-S01-20261204-100500", [u(box=[0, 0, 40, 40], sku=None, can=False)], complete=False),
+        rec("CAP-S01-20261204-101000", [u(box=[0, 0, 40, 40], sku=None, can=False)], complete=True),
+    ]  # fmt: skip
+    boxes = {r["capture_id"]: [[200, 200, 10, 10, 0.9, "hot160"]] for r in records}
+    _, frames = score(records, boxes)
+    assert [f["empty"] for f in frames] == [False, False, True]
