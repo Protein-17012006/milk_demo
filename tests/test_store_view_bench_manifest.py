@@ -5,6 +5,8 @@ import re
 import pytest
 
 from training.store_view.bench_manifest import (
+    UNIT_KEYS,
+    add_labels,
     archive_hashes,
     day_hour,
     episode_of,
@@ -348,3 +350,139 @@ def test_load_refuses_a_file_with_problems(tmp_path):
     message = str(err.value)
     assert message.startswith(f"{path}: version 2, expected 1; ")
     assert len(message.split("; ")) == 5  # the first five of nine problems
+
+
+SEG3 = {
+    "id": "seg-20261203-001",
+    "members": ["CAP-S01-20261203-090000"],
+    "first_ts": "2026-12-03T02:00:00+00:00",
+    "last_ts": "2026-12-03T02:30:00+00:00",
+}
+BOX = {"box": [980, 210, 66, 92], "point": None, "sku": "original145", "can": True, "ignore": False}
+PLAIN = {**BOX, "tier": "upper", "visible": "clear", "tags": ["agent-box"]}
+
+
+def labels_record(capture_id, **over):
+    return {
+        "capture_id": capture_id,
+        "sha256": None,
+        "file": None,
+        "complete": False,
+        "tags": ["moved"],
+        "units": [BOX],
+    } | over
+
+
+def bench_with_team():
+    team = {"records": [{**TEAM["records"][0], "capture_id": "CAP-S01-20261123-100000"}]}
+    records = import_team(team, [], set(), {"2026-11-23"})
+    return {
+        "version": 1,
+        "camera": "CAM-S01-A",
+        "region": None,
+        "sealed_days": ["2026-12-03"],
+        "train_days": ["2026-11-23"],
+        "records": records,
+    }
+
+
+def test_add_labels_appends_records_with_set_episode_and_exposure():
+    bench = bench_with_team()
+    labels = {
+        "source": "agent-20261209",
+        "records": [
+            labels_record("CAP-S01-20261203-090000", units=[BOX, PLAIN]),
+            labels_record("CAP-S01-20261204-100500", file="x.jpg", sha256="aa"),
+        ],
+    }
+    out = add_labels(bench, labels, [SEG3, *SEGS])
+    assert len(bench["records"]) == 1 and len(out["records"]) == 3
+    assert out["records"][0] == bench["records"][0]
+    assert list(out)[:5] == ["version", "camera", "region", "sealed_days", "train_days"]
+    sealed, dev = out["records"][1:]
+    assert (sealed["set"], sealed["episode"], sealed["day"], sealed["hour"]) == (
+        "sealed",
+        "seg-20261203-001",
+        "2026-12-03",
+        9,
+    )
+    assert (dev["set"], dev["episode"]) == ("dev", "seg-20261204-001")
+    assert sealed["tags"] == dev["tags"] == ["moved", "not-train-day"]
+    assert sealed["source"] == "agent-20261209" and sealed["complete"] is False
+    assert (dev["file"], dev["sha256"]) == ("x.jpg", "aa")
+    bare, full = sealed["units"]
+    assert (bare["tier"], bare["visible"], bare["tags"]) == (None, None, []) and list(bare) == list(UNIT_KEYS)
+    assert full == PLAIN
+    assert validate(out) == []
+
+
+def test_add_labels_never_gives_two_exposure_tags():
+    labels = {"source": "s", "records": [labels_record("CAP-S01-20261204-100500", tags=["train-day", "moved"])]}
+    out = add_labels(bench_with_team(), labels, SEGS)
+    assert out["records"][-1]["tags"] == ["moved", "not-train-day"]
+    train = {"source": "s", "records": [labels_record("CAP-S01-20261123-110000", tags=["not-train-day"])]}
+    assert add_labels(bench_with_team(), train, [])["records"][-1]["tags"] == ["train-day"]
+
+
+def test_add_labels_refuses_a_frame_already_in_the_benchmark():
+    labels = {"source": "agent-20261209", "records": [labels_record("CAP-S01-20261123-100000")]}
+    with pytest.raises(ValueError, match="CAP-S01-20261123-100000 is already in the benchmark .source team-20261209."):
+        add_labels(bench_with_team(), labels, [])
+
+
+def test_add_labels_replaces_only_its_own_source():
+    first = {
+        "source": "agent-1",
+        "records": [labels_record("CAP-S01-20261204-100000"), labels_record("CAP-S01-20261204-100500")],
+    }
+    bench = add_labels(bench_with_team(), first, SEGS)
+    again = {"source": "agent-1", "records": [labels_record("CAP-S01-20261204-100000", complete=True, units=[PLAIN])]}
+    out = add_labels(bench, again, SEGS, replace=True)
+    assert [r["capture_id"] for r in out["records"]] == [r["capture_id"] for r in bench["records"]]
+    assert out["records"][1]["complete"] is True and out["records"][1]["units"] == [PLAIN]
+    assert out["records"][2] == bench["records"][2] and bench["records"][1]["complete"] is False
+    other = {"source": "agent-2", "records": [labels_record("CAP-S01-20261204-100000")]}
+    with pytest.raises(ValueError, match="CAP-S01-20261204-100000 belongs to source agent-1, not agent-2"):
+        add_labels(bench, other, SEGS, replace=True)
+    twice = {"source": "s", "records": [labels_record("CAP-S01-20261204-101000")] * 2}
+    with pytest.raises(ValueError, match="CAP-S01-20261204-101000 is listed twice in the labels file"):
+        add_labels(bench, twice, SEGS)
+
+
+def test_add_labels_refuses_a_labels_file_that_is_not_one():
+    good = labels_record("CAP-S01-20261204-100500")
+    cases = [
+        ({"records": [good]}, "the labels file has no source"),
+        ({"source": "", "records": [good]}, "the labels file has no source"),
+        (
+            {"source": "s", "records": [{k: v for k, v in good.items() if k != "complete"}]},
+            "labels record 0: missing or wrong complete",
+        ),
+        ({"source": "s", "records": [good, {**good, "units": {}}]}, "labels record 1: missing or wrong units"),
+        ({"source": "s", "records": [{**good, "capture_id": None}]}, "labels record 0: missing or wrong capture_id"),
+    ]
+    for labels, message in cases:
+        with pytest.raises(ValueError, match=re.escape(message)):
+            add_labels(bench_with_team(), labels, SEGS)
+    with pytest.raises(ValueError, match="the labels file has no source"):
+        add_labels(bench_with_team(), {"source": "s", "records": "x"}, SEGS)
+
+
+def test_add_labels_command_writes_the_file_and_prints_the_summary(tmp_path, capsys):
+    code, bench = _import(tmp_path, TEAM)
+    assert code == 0
+    labels = tmp_path / "labels.json"
+    ids = ["CAP-S01-20261204-100000", "CAP-S01-20261206-120000"]
+    labels.write_text(json.dumps({"source": "agent-1", "records": [labels_record(i) for i in ids]}), encoding="utf-8")
+    out = tmp_path / "bench2.json"
+    base = ["add-labels", "--bench", str(bench), "--labels", str(labels), "--segments", str(tmp_path / "days")]
+    capsys.readouterr()
+    assert main([*base, "--out", str(out)]) == 0
+    assert len(load(out)["records"]) == 6
+    text = capsys.readouterr().out
+    assert "added 2 frames, 2 cans (replaced 0)" in text and "set dev: " in text
+    before = out.read_bytes()
+    assert main(["add-labels", "--bench", str(out), *base[3:], "--out", str(out)]) == 1
+    assert "is already in the benchmark" in capsys.readouterr().out and out.read_bytes() == before
+    assert main(["add-labels", "--bench", str(out), *base[3:], "--out", str(out), "--replace"]) == 0
+    assert "(replaced 2)" in capsys.readouterr().out

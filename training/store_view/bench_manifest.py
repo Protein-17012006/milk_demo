@@ -7,6 +7,11 @@ inside which a complete frame's labels are complete (None: the whole frame). Eve
 
     python -m training.store_view.bench_manifest import-team --team FRAMES.json --segments DAYS_DIR \\
         [--holdout-days FILE] [--train-days D1,D2] [--frames CAMERA_DIR] --out bench.json
+
+    add-labels: a file of freshly made labels -> more records in the benchmark file (--replace takes corrected labels)
+
+    python -m training.store_view.bench_manifest add-labels --bench B.json --labels L.json --segments DAYS_DIR \\
+        --out B2.json [--replace]
 """
 
 from __future__ import annotations
@@ -302,6 +307,100 @@ def _summary(records: list[dict]) -> list[str]:
     return lines
 
 
+def _labels_problem(labels: dict) -> str | None:
+    """What is wrong with a labels file ({source, records}); None when it is one."""
+    if not isinstance(labels, dict) or not isinstance(labels.get("source"), str) or not labels["source"]:
+        return "the labels file has no source"
+    if not isinstance(labels.get("records"), list):
+        return "the labels file has no source"
+    checks = (
+        ("capture_id", lambda v: isinstance(v, str)),
+        ("complete", lambda v: isinstance(v, bool)),
+        ("units", lambda v: isinstance(v, list)),
+    )
+    for index, rec in enumerate(labels["records"]):
+        for key, ok in checks:
+            if not isinstance(rec, dict) or not ok(rec.get(key)):
+                return f"labels record {index}: missing or wrong {key}"
+    return None
+
+
+def add_labels(manifest: dict, labels: dict, segments: list[dict], replace: bool = False) -> dict:
+    """A new benchmark file: the old records, then the labels file's records (a frame already in the file is an error;
+    with `replace` it is replaced in place when it came from the same source)."""
+    problem = _labels_problem(labels)
+    if problem:
+        raise ValueError(problem)
+    source, train, sealed = labels["source"], set(manifest["train_days"]), set(manifest["sealed_days"])
+    records = list(manifest["records"])
+    position = {rec["capture_id"]: i for i, rec in enumerate(records)}
+    listed: set[str] = set()
+    appended = []
+    for row in labels["records"]:
+        capture_id = row["capture_id"]
+        if capture_id in listed:
+            raise ValueError(f"{capture_id} is listed twice in the labels file")
+        listed.add(capture_id)
+        if capture_id in position:
+            old = records[position[capture_id]]["source"]
+            if not replace:
+                raise ValueError(f"{capture_id} is already in the benchmark (source {old})")
+            if old != source:
+                raise ValueError(f"{capture_id} belongs to source {old}, not {source}")
+        day, _ = day_hour(capture_id)
+        tags = [t for t in row.get("tags", []) if t not in ("train-day", "not-train-day")]
+        units = [
+            {
+                **{key: unit[key] for key in ("box", "point", "sku", "can", "ignore") if key in unit},
+                "tier": unit.get("tier"),
+                "visible": unit.get("visible"),
+                "tags": list(unit.get("tags", [])),
+            }
+            for unit in row["units"]
+        ]
+        new = record(
+            capture_id,
+            units,
+            segments,
+            sealed,
+            source,
+            row["complete"],
+            [*tags, _exposure(capture_id, day, train)],
+            row.get("file"),
+            row.get("sha256"),
+        )
+        if capture_id in position:
+            records[position[capture_id]] = new
+        else:
+            appended.append(new)
+    return {**manifest, "records": records + appended}
+
+
+def _add_labels(args) -> int:
+    try:
+        manifest = load(args.bench)
+        labels = json.loads(args.labels.read_text(encoding="utf-8"))
+        segments = load_all(args.segments, usable_only=False)
+        merged = add_labels(manifest, labels, segments, args.replace)
+    except ValueError as err:
+        print(err)
+        return 1
+    problems = validate(merged)
+    for problem in problems:
+        print(problem)
+    if problems:
+        return 1
+    old = {rec["capture_id"] for rec in manifest["records"]}
+    ids = {row["capture_id"] for row in labels["records"]}
+    rows = [rec for rec in merged["records"] if rec["capture_id"] in ids]
+    replaced = sum(1 for rec in rows if rec["capture_id"] in old)
+    args.out.write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"added {len(rows)} frames, {sum(_cans(r['units']) for r in rows)} cans (replaced {replaced})")
+    for line in _summary(merged["records"]):
+        print(line)
+    return 0
+
+
 def _import_team(args) -> int:
     try:
         train = parse_days(args.train_days)
@@ -365,6 +464,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--frames", type=Path, help="the archive's camera folder: audit-id frames are matched by sha256")
     p.add_argument("--out", type=Path, required=True)
     p.set_defaults(run=_import_team)
+    p = sub.add_parser("add-labels", help="a file of freshly made labels -> more records in the benchmark file")
+    p.add_argument("--bench", type=Path, required=True, help="the benchmark file to extend")
+    p.add_argument("--labels", type=Path, required=True, help="the labels JSON ({source, records})")
+    p.add_argument("--segments", type=Path, required=True, help="the folder of per-day segment files")
+    p.add_argument("--out", type=Path, required=True, help="may be the same path as --bench")
+    p.add_argument("--replace", action="store_true", help="replace frames of the same source already in the file")
+    p.set_defaults(run=_add_labels)
     args = ap.parse_args(argv)
     return args.run(args)
 
