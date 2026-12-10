@@ -8,6 +8,10 @@ pipeline: the box class is the SKU and the YOLO score is the confidence. Setting
     MILK_SLIDE_IMGSZ    input size of the longer side (default 2560: a 2560x1440 store frame keeps its own
                         pixels, so cans are as large as in the training pictures)
     MILK_SLIDE_CONF     YOLO confidence threshold (default 0.25, as in the evaluation on the store frames)
+    MILK_SLIDE_TOP_EDGE boxes whose top lies within this many pixels of the top of the image are left out (default
+                        0: none). The detectors trained on store frames (v4real, V5, R1) draw boxes on the first
+                        row of the frame over the closed stall at night; the display starts 113 px lower, so no can
+                        of it reaches there. A release names it: one that does not reads as before.
     MILK_DEVICE         "cuda" or "cpu"
 
 The class names of the model (original145, sourcream150, cheese145, hot160) are written as sku_id, as the
@@ -17,6 +21,7 @@ SKU (the product name) is the backend's alias table.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -41,6 +46,29 @@ def to_detections(classes, scores, boxes_xyxy, names: dict[int, str], product: d
     return dedupe(out)
 
 
+def top_edge_px(raw: str | None) -> float:
+    """MILK_SLIDE_TOP_EDGE as a number of pixels; left out or empty is 0 (off). Anything else than a number of 0 or
+    more is refused when the pipeline is loaded, so a mistyped release stops as a candidate instead of reading on
+    with the rule off (or, for "nan", with every box gone)."""
+    if raw is None or not raw.strip():
+        return 0.0
+    try:
+        px = float(raw)
+    except ValueError:
+        px = math.nan
+    if not (math.isfinite(px) and px >= 0):
+        raise ValueError(f"MILK_SLIDE_TOP_EDGE must be a number of pixels, 0 or more, not {raw!r}")
+    return px
+
+
+def off_top_edge(dets: list[Detection], px: float) -> list[Detection]:
+    """`dets` without the boxes whose top lies within `px` pixels of the top of the image the model read: what the
+    frame cuts off there is not a whole can. 0 leaves every box."""
+    if px <= 0:
+        return dets
+    return [d for d in dets if d.box[1] > px]
+
+
 class SlidePipeline:
     name = "slide"
 
@@ -55,6 +83,7 @@ class SlidePipeline:
         self._model = YOLO(str(weights))
         self._imgsz = int(env.get("MILK_SLIDE_IMGSZ", "2560"))
         self._conf = float(env.get("MILK_SLIDE_CONF", "0.25"))
+        self._top_edge = top_edge_px(env.get("MILK_SLIDE_TOP_EDGE"))
         self.device = env.get("MILK_DEVICE") or ("cuda" if _cuda() else "cpu")
         self._product = product_names()
         self._model.predict(
@@ -69,9 +98,10 @@ class SlidePipeline:
         res = self._model.predict(
             image, imgsz=self._imgsz, conf=self._conf, max_det=500, device=self.device, verbose=False
         )[0]
-        return to_detections(
+        found = to_detections(
             res.boxes.cls.tolist(), res.boxes.conf.tolist(), res.boxes.xyxy.tolist(), self._model.names, self._product
         )
+        return off_top_edge(found, self._top_edge)
 
 
 def _cuda() -> bool:

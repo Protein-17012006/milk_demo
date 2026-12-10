@@ -1,11 +1,13 @@
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from milk.cvoutput import Detection
 from milk.pipeline import CombinedPipeline, NullPipeline, load_pipeline, merge
-from milk.slide_adapter import product_names, to_detections
+from milk.slide_adapter import off_top_edge, product_names, to_detections, top_edge_px
 
 
 def det(sku, box, conf=0.9):
@@ -82,6 +84,85 @@ def test_to_detections_keeps_neighbouring_cans():
     names = {1: "sourcream150"}
     out = to_detections([1.0, 1.0], [0.9, 0.8], [[100, 100, 160, 250], [140, 100, 200, 250]], names, {})
     assert [d.box for d in out] == [(100.0, 100.0, 60.0, 150.0), (140.0, 100.0, 60.0, 150.0)]
+
+
+def test_off_top_edge_drops_the_boxes_that_touch_the_top_of_the_image():
+    # R1 on the closed stall, 08/12 night: boxes 89-230 px wide whose top is the first row of the frame
+    dets = [
+        det("hot160", (500.0, 0.0, 200.0, 90.0)),
+        det("original145", (900.0, 300.0, 70.0, 100.0)),
+        det("bbq150", (100.0, 1.6, 100.0, 60.0)),
+        det("cheese145", (300.0, 2.0, 90.0, 50.0)),  # on the limit: dropped
+        det("cheese145", (700.0, 2.4, 90.0, 50.0)),  # just under it: kept
+        det("sourcream150", (1200.0, 113.0, 68.0, 100.0)),  # the first row of the display
+    ]
+    out = off_top_edge(dets, 2.0)
+    assert [d.box[0] for d in out] == [900.0, 700.0, 1200.0]
+
+
+def test_off_top_edge_of_zero_drops_nothing():
+    dets = [det("hot160", (500.0, 0.0, 200.0, 90.0)), det("original145", (900.0, 300.0, 70.0, 100.0))]
+    assert off_top_edge(dets, 0.0) == dets
+
+
+def test_top_edge_setting_is_a_number_of_pixels_and_off_when_left_out():
+    assert top_edge_px(None) == 0.0
+    assert top_edge_px("") == 0.0
+    assert top_edge_px("0") == 0.0
+    assert top_edge_px(" 2 ") == 2.0
+    assert top_edge_px("2.5") == 2.5
+    for bad in ("-1", "nan", "inf", "two"):
+        with pytest.raises(ValueError, match="MILK_SLIDE_TOP_EDGE"):
+            top_edge_px(bad)
+
+
+class _Column:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def tolist(self):
+        return self._rows
+
+
+class _FakeYolo:
+    """Stands in for ultralytics.YOLO: one box on the top edge of the image, one can lower down."""
+
+    names = {0: "original145", 3: "hot160"}
+
+    def __init__(self, weights):
+        self.weights = weights
+
+    def predict(self, image, **settings):
+        boxes = SimpleNamespace(
+            cls=_Column([3.0, 0.0]),
+            conf=_Column([0.9, 0.8]),
+            xyxy=_Column([[500.0, 0.0, 700.0, 90.0], [900.0, 300.0, 970.0, 400.0]]),
+        )
+        return [SimpleNamespace(boxes=boxes)]
+
+
+def _slide_pipeline(monkeypatch, tmp_path, **settings):
+    from milk.slide_adapter import SlidePipeline
+
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=_FakeYolo))
+    weights = tmp_path / "slide.pt"
+    weights.write_bytes(b"")
+    return SlidePipeline(env={"MILK_SLIDE_WEIGHTS": str(weights), "MILK_DEVICE": "cpu", **settings})
+
+
+def test_slide_pipeline_reads_every_box_when_the_release_names_no_top_edge(monkeypatch, tmp_path):
+    found = _slide_pipeline(monkeypatch, tmp_path).detect(None)
+    assert [d.sku_id for d in found] == ["hot160", "original145"]
+
+
+def test_slide_pipeline_drops_top_edge_boxes_when_the_release_asks(monkeypatch, tmp_path):
+    found = _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_TOP_EDGE="2").detect(None)
+    assert [(d.sku_id, d.box) for d in found] == [("original145", (900.0, 300.0, 70.0, 100.0))]
+
+
+def test_slide_pipeline_refuses_a_top_edge_that_is_not_a_number(monkeypatch, tmp_path):
+    with pytest.raises(ValueError, match="MILK_SLIDE_TOP_EDGE"):
+        _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_TOP_EDGE="top")
 
 
 def test_every_slide_class_has_a_product_name():
