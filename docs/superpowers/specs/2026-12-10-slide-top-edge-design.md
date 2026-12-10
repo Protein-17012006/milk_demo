@@ -47,8 +47,10 @@ benchmark.
 ## Thiết kế
 
 - `server/milk/slide_adapter.py`:
-  - `top_edge_px(raw)`: đọc thiết lập. Thiếu hoặc rỗng → 0. Không phải số, số âm, `nan`, `inf` → `ValueError` khi nạp
-    pipeline (candidate ghi sai thì dừng với lỗi, không chạy tiếp với luật bị tắt).
+  - `top_edge_px(raw)`: đọc thiết lập. Thiếu hoặc rỗng → 0. Không phải số, số âm, `nan`, `inf`, hoặc lớn hơn 32 px
+    → `ValueError` khi nạp pipeline, trước khi nạp weights (candidate ghi sai **giá trị** thì dừng với lỗi, không
+    chạy tiếp với luật bị tắt hay với các lon ở hàng đầu của kệ bị bỏ). Giới hạn 32 px: hộp có đỉnh xa mép hơn thế
+    thì không còn là "chạm mép".
   - `off_top_edge(dets, px)`: bỏ hộp có `y <= px`; `px = 0` giữ nguyên danh sách.
   - `SlidePipeline.detect` gọi `off_top_edge` sau `to_detections`, tức sau bước gộp hộp trùng: benchmark đo trên hộp
     đã gộp, nên luật áp đúng chỗ đã đo.
@@ -70,3 +72,14 @@ benchmark.
   chứa các phần chưa được duyệt cài lên worker.
 - Khởi động lại `milk-worker` giữa hai cửa sổ lấy mẫu. `milk-ops` không cần khởi động lại (không đổi `ops/`).
 - Release mới của R1 có thêm khóa này. R1 không có khóa đang chạy song song; release mới chờ tới khi bản đó dừng.
+- Release có khóa chỉ được tạo sau khi worker đã chạy code mới. Code cũ hơn commit này bỏ qua khóa mà không báo gì:
+  nếu phải lùi code trong lúc một release có khóa đang live hoặc đang chạy song song thì lùi release đó trước, vì
+  cùng một `model_version` sẽ đọc lại có hộp ở mép trên.
+
+## Ghi lại từ review (10/12), chưa làm
+
+- Gõ sai **tên** khóa (ví dụ `MILK_SLIDE_TOPEDGE`) thì release vẫn nạp được và luật tắt: `release.load_release` chỉ
+  kiểm tra tiền tố `MILK_SLIDE_`. Bước chấm benchmark trước khi tạo release (con số của luật hộp ban đêm phải là
+  0,0) bắt được lỗi này. Kiểm tra tên khóa trong `load_release` là việc riêng.
+- `training/store_view/evaluate.py` `apply_env` chỉ xóa các khóa `MILK_LONG_*` giữa hai lần đo, nên một khóa
+  `MILK_SLIDE_*` đặt cho bản mới còn lại cho bản cũ. Công cụ offline; đúng với mọi khóa Slide từ trước.
