@@ -108,10 +108,14 @@ def test_off_top_edge_of_zero_drops_nothing():
 def test_top_edge_setting_is_a_number_of_pixels_and_off_when_left_out():
     assert top_edge_px(None) == 0.0
     assert top_edge_px("") == 0.0
+    assert top_edge_px(" ") == 0.0
     assert top_edge_px("0") == 0.0
+    assert top_edge_px("-0") == 0.0
     assert top_edge_px(" 2 ") == 2.0
     assert top_edge_px("2.5") == 2.5
-    for bad in ("-1", "nan", "inf", "two"):
+    assert top_edge_px("32") == 32.0
+    # a large number would take the cans of the display too (its first row starts at y = 113)
+    for bad in ("-1", "nan", "inf", "infinity", "1e309", "two", "2px", "33", "200", "99999"):
         with pytest.raises(ValueError, match="MILK_SLIDE_TOP_EDGE"):
             top_edge_px(bad)
 
@@ -125,7 +129,8 @@ class _Column:
 
 
 class _FakeYolo:
-    """Stands in for ultralytics.YOLO: one box on the top edge of the image, one can lower down."""
+    """Stands in for ultralytics.YOLO: a box on the top edge of the image, the same object once more a little
+    lower and less sure (the duplicate step drops it in favour of the first), and one can lower down."""
 
     names = {0: "original145", 3: "hot160"}
 
@@ -134,9 +139,9 @@ class _FakeYolo:
 
     def predict(self, image, **settings):
         boxes = SimpleNamespace(
-            cls=_Column([3.0, 0.0]),
-            conf=_Column([0.9, 0.8]),
-            xyxy=_Column([[500.0, 0.0, 700.0, 90.0], [900.0, 300.0, 970.0, 400.0]]),
+            cls=_Column([3.0, 3.0, 0.0]),
+            conf=_Column([0.9, 0.6, 0.8]),
+            xyxy=_Column([[500.0, 0.0, 700.0, 90.0], [500.0, 3.0, 700.0, 90.0], [900.0, 300.0, 970.0, 400.0]]),
         )
         return [SimpleNamespace(boxes=boxes)]
 
@@ -156,13 +161,46 @@ def test_slide_pipeline_reads_every_box_when_the_release_names_no_top_edge(monke
 
 
 def test_slide_pipeline_drops_top_edge_boxes_when_the_release_asks(monkeypatch, tmp_path):
+    # the rule works on the boxes left by the duplicate step, as it was measured: the less sure copy of the
+    # top-edge object (top at 3 px) must not come back once the surer one is dropped
     found = _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_TOP_EDGE="2").detect(None)
     assert [(d.sku_id, d.box) for d in found] == [("original145", (900.0, 300.0, 70.0, 100.0))]
+
+
+def test_slide_pipeline_reads_the_top_edge_of_the_live_release_from_the_process_environment(monkeypatch, tmp_path):
+    from milk.slide_adapter import SlidePipeline
+
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=_FakeYolo))
+    weights = tmp_path / "slide.pt"
+    weights.write_bytes(b"")
+    monkeypatch.setenv("MILK_SLIDE_WEIGHTS", str(weights))
+    monkeypatch.setenv("MILK_DEVICE", "cpu")
+    monkeypatch.delenv("MILK_SLIDE_TOP_EDGE", raising=False)
+    assert [d.sku_id for d in SlidePipeline().detect(None)] == ["hot160", "original145"]
+    monkeypatch.setenv("MILK_SLIDE_TOP_EDGE", "2")
+    assert [d.sku_id for d in SlidePipeline().detect(None)] == ["original145"]
 
 
 def test_slide_pipeline_refuses_a_top_edge_that_is_not_a_number(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="MILK_SLIDE_TOP_EDGE"):
         _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_TOP_EDGE="top")
+
+
+def test_slide_pipeline_refuses_a_wrong_top_edge_before_it_loads_the_weights(monkeypatch, tmp_path):
+    loaded = []
+
+    class Counted(_FakeYolo):
+        def __init__(self, weights):
+            loaded.append(weights)
+
+    from milk.slide_adapter import SlidePipeline
+
+    monkeypatch.setitem(sys.modules, "ultralytics", SimpleNamespace(YOLO=Counted))
+    weights = tmp_path / "slide.pt"
+    weights.write_bytes(b"")
+    with pytest.raises(ValueError):
+        SlidePipeline(env={"MILK_SLIDE_WEIGHTS": str(weights), "MILK_DEVICE": "cpu", "MILK_SLIDE_TOP_EDGE": "200"})
+    assert loaded == []
 
 
 def test_every_slide_class_has_a_product_name():

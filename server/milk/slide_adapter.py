@@ -33,6 +33,7 @@ from .cvoutput import Detection
 from .pipeline import dedupe
 
 DEFAULT_WEIGHTS = "~/Desktop/Datagent/slide_pilot/runs_v3/best.pt"
+TOP_EDGE_MAX = 32.0  # px: a box whose top lies further from the edge than this does not touch it
 
 
 def to_detections(classes, scores, boxes_xyxy, names: dict[int, str], product: dict[str, str]) -> list[Detection]:
@@ -47,17 +48,17 @@ def to_detections(classes, scores, boxes_xyxy, names: dict[int, str], product: d
 
 
 def top_edge_px(raw: str | None) -> float:
-    """MILK_SLIDE_TOP_EDGE as a number of pixels; left out or empty is 0 (off). Anything else than a number of 0 or
-    more is refused when the pipeline is loaded, so a mistyped release stops as a candidate instead of reading on
-    with the rule off (or, for "nan", with every box gone)."""
+    """MILK_SLIDE_TOP_EDGE as a number of pixels; left out or empty is 0 (off). Anything else than a number from 0
+    to TOP_EDGE_MAX is refused when the pipeline is loaded, so a mistyped release stops as a candidate instead of
+    reading on with the rule off or, for "nan" or a large number, with the cans of the display gone."""
     if raw is None or not raw.strip():
         return 0.0
     try:
         px = float(raw)
     except ValueError:
         px = math.nan
-    if not (math.isfinite(px) and px >= 0):
-        raise ValueError(f"MILK_SLIDE_TOP_EDGE must be a number of pixels, 0 or more, not {raw!r}")
+    if not (math.isfinite(px) and 0 <= px <= TOP_EDGE_MAX):
+        raise ValueError(f"MILK_SLIDE_TOP_EDGE must be a number of pixels from 0 to {TOP_EDGE_MAX:g}, not {raw!r}")
     return px
 
 
@@ -77,13 +78,13 @@ class SlidePipeline:
 
         # a release's own settings (a candidate loaded beside the live one), or the process environment
         env = os.environ if env is None else env
+        self._top_edge = top_edge_px(env.get("MILK_SLIDE_TOP_EDGE"))  # before the weights: a wrong value costs no load
         weights = Path(env.get("MILK_SLIDE_WEIGHTS") or DEFAULT_WEIGHTS).expanduser()
         if not weights.is_file():
             raise FileNotFoundError(f"Slide weights not found: {weights}; set MILK_SLIDE_WEIGHTS")
         self._model = YOLO(str(weights))
         self._imgsz = int(env.get("MILK_SLIDE_IMGSZ", "2560"))
         self._conf = float(env.get("MILK_SLIDE_CONF", "0.25"))
-        self._top_edge = top_edge_px(env.get("MILK_SLIDE_TOP_EDGE"))
         self.device = env.get("MILK_DEVICE") or ("cuda" if _cuda() else "cpu")
         self._product = product_names()
         self._model.predict(
