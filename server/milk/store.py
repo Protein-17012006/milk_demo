@@ -13,6 +13,8 @@ import queue
 import threading
 import time
 
+from .results import File, candidate_file, capture_files
+
 log = logging.getLogger(__name__)
 
 RETENTION_DAYS = 30
@@ -65,33 +67,17 @@ class Persistence(threading.Thread):
 
     def _save_candidate(self, payload: dict) -> None:
         """One file and nothing else: the hub's own table and dashboard know only the live release."""
-        self._s3.put_object(
-            Bucket=self._bucket,
-            Key=candidate_key(payload),
-            Body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            ContentType="application/json",
-        )
+        self._put(candidate_file(payload))
 
     def _save(self, record: dict, jpeg: bytes | None) -> None:
-        prefix = f"{record['camera_id']}/{record['capture_timestamp'][:10]}"
-        image_key = ""
-        if jpeg:
-            image_key = f"frames/{prefix}/{record['image_filename']}"
-            self._s3.put_object(Bucket=self._bucket, Key=image_key, Body=jpeg, ContentType="image/jpeg")
-        body = json.dumps({**record, "image_key": image_key}, ensure_ascii=False).encode("utf-8")
-        self._s3.put_object(
-            Bucket=self._bucket,
-            Key=f"results/{prefix}/{record['capture_id']}.json",
-            Body=body,
-            ContentType="application/json",
-        )
+        image_key, files = capture_files(record, jpeg)
+        for file in files:
+            self._put(file)
         self._table.put_item(Item=table_item(record, image_key, int(time.time()) + RETENTION_DAYS * 86400))
 
-
-def candidate_key(payload: dict) -> str:
-    """Beside the capture's result file, under the same results/ prefix that is announced to the backend."""
-    day = payload["capture_timestamp"][:10]
-    return f"results/{payload['camera_id']}/{day}/{payload['capture_id']}.candidate.json"
+    def _put(self, file: File) -> None:
+        key, body, content_type = file
+        self._s3.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=content_type)
 
 
 def table_item(record: dict, image_key: str, expires_at: int) -> dict:

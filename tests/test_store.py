@@ -7,7 +7,8 @@ from conftest import BUCKET, REGION, TABLE
 
 from milk import reindex as reindex_module
 from milk.cvoutput import CaptureIdAllocator, Detection, build_capture, counts_of
-from milk.store import Persistence, candidate_key
+from milk.results import candidate_key
+from milk.store import Persistence
 
 ICT = timezone(timedelta(hours=7))
 JPEG = b"\xff\xd8\xff\xe0fake"

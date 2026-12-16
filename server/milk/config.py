@@ -97,6 +97,7 @@ class Settings:
     sample_every_s: float = 0.0
     sample_for_s: float = 30.0
     box_looks: bool = False  # every stored box also carries its colour as text (look.py)
+    results_bucket: str | None = None  # the worker writes captures straight to this bucket; None = through the hub
 
 
 def _sampling() -> tuple[float, float]:
@@ -184,4 +185,5 @@ def load(env_file: str | None = None) -> Settings:
         sample_every_s=sample_every_s,
         sample_for_s=sample_for_s,
         box_looks=_flag("MILK_BOX_LOOKS", False),
+        results_bucket=_env("MILK_RESULTS_BUCKET"),
     )

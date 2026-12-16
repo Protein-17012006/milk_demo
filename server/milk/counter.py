@@ -1,8 +1,8 @@
-"""Counting worker: newest frame -> model -> CV Output rows -> results to the hub.
+"""Counting worker: newest frame -> model -> CV Output rows -> results to S3, or to the hub.
 
-The same program runs on the hub itself (CPU fallback) or on a GPU machine elsewhere,
-such as Long's RTX 5090. It needs only the stream URL, the hub URL and the internal token;
-it never holds AWS keys, because the hub stores frames and results.
+Runs on a GPU machine. With MILK_RESULTS_BUCKET set it writes each capture straight to the data bucket with the
+machine's own AWS key (infra/gpu-access.yaml). Without it, it needs only the stream URL, the hub URL and the internal
+token: the hub stores the captures and shows the live picture.
 
     python -m milk.counter --env worker.env
 """
@@ -30,6 +30,7 @@ from .display import DisplayCheck
 from .look import with_looks
 from .pipeline import load_pipeline
 from .privacy import load_blurrer
+from .results import open_results
 from .sampling import Sampler
 from .smoothing import CountSmoother
 from .stream import LatestFrameReader
@@ -165,6 +166,7 @@ def main(argv: list[str] | None = None) -> None:
     if releases_dir:  # the models are loaded: say so, for the job runner that asked for this start
         release.write_worker_status(Path(releases_dir), s.model_version, candidate.version if candidate else None)
     hub = HubClient(s.hub_url, s.internal_token)
+    results = open_results(s.results_bucket, s.region, hub)
     smoother = CountSmoother(s.smooth_window)
     ids = CaptureIdAllocator()
     worker_name = os.environ.get("MILK_WORKER_NAME") or socket.gethostname()
@@ -172,12 +174,12 @@ def main(argv: list[str] | None = None) -> None:
     min_gap = 1.0 / s.max_fps if s.max_fps > 0 else 0.0
     publish_gap = 1.0 / s.publish_fps if s.publish_fps > 0 else 0.0
     log.info(
-        "camera %s, pipeline %s on %s, blur %s, hub %s, %s",
+        "camera %s, pipeline %s on %s, blur %s, results to %s, %s",
         s.camera_id,
         pipeline.name,
         device,
         "on" if blurrer else "OFF",
-        s.hub_url,
+        f"the hub {s.hub_url}" if results.live_page else "S3",
         "stream read continuously"
         if sampler.continuous
         else f"stream read for {s.sample_for_s:g} s every {s.sample_every_s:g} s",
@@ -190,7 +192,7 @@ def main(argv: list[str] | None = None) -> None:
 
     def post_status(reader, now: float) -> None:
         nonlocal last_status
-        if now - last_status < 2.0:
+        if not results.live_page or now - last_status < 2.0:
             return
         hub.post(
             "/internal/status",
@@ -220,7 +222,7 @@ def main(argv: list[str] | None = None) -> None:
             if candidate:  # one frame per turn, so the status above keeps going out while it reads
                 sent = candidate.flush(candidate_deadline(sampler.next_start(now)), limit=1)
                 for payload in sent:
-                    hub.post("/internal/candidate", payload)
+                    results.save_candidate(payload)
                 if sent:
                     continue
             time.sleep(max(0.05, min(1.0, sampler.next_start(now) - now)))
@@ -271,7 +273,7 @@ def main(argv: list[str] | None = None) -> None:
 
             since_publish = time.time() - last_publish
             since_persist = time.time() - last_persist
-            publish = changed or since_publish >= publish_gap
+            publish = results.live_page and (changed or since_publish >= publish_gap)
             persist = since_persist >= s.persist_every_s or (changed and since_persist >= 2.0)
             if not sampler.continuous and sampler.frames_in_window < s.smooth_window:
                 # Sampled counting stores nothing from a window's first smooth_window - 1 frames: the dashboard's
@@ -327,8 +329,7 @@ def main(argv: list[str] | None = None) -> None:
                 record = persist_record(log_line, rows, counts, latency_ms, detections, s.model_version)
                 record["display_score"] = display_score
                 record["display_visible"] = display_visible
-                payload = {"record": record, "jpeg_b64": base64.b64encode(full).decode("ascii") if full else None}
-                if hub.post("/internal/persist", payload):
+                if results.save(record, full):
                     last_persist = time.time()
                     if candidate:  # the frame as the live release saw it: before any blur, kept in memory only
                         candidate.hold(

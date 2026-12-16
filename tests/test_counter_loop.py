@@ -8,6 +8,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import BUCKET
 from test_release import write_release
 
 from milk import candidate, counter, release
@@ -80,7 +81,7 @@ class ShadePipeline:
         return [Detection("original145", "Slide Original 145g", 0.9, (int(image[0, 0, 0]), 10, 20, 30))]
 
 
-def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False):
+def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False, results_bucket=""):
     write_release(tmp_path, "v1", env={"MILK_PIPELINE": "null"}, kind="baseline")
     write_release(tmp_path, "v2", env={"MILK_PIPELINE": "null"}, kind="rules", parent="v1")
     release.write_pointer(tmp_path, release.Pointer(live="v1", candidate="v2"))
@@ -96,6 +97,7 @@ def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False):
         "MILK_PERSON_MODEL": "",
         "MILK_HUB_URL": "http://hub.invalid",
         "MILK_INTERNAL_TOKEN": "token",
+        "MILK_RESULTS_BUCKET": results_bucket,
     }
     for key, value in settings.items():
         monkeypatch.setenv(key, value)
@@ -138,6 +140,19 @@ def test_the_candidate_reads_the_frames_the_live_release_stored_and_never_the_ot
     assert status["windows"] >= 1
     started = release.read_worker_status(tmp_path)
     assert (started["live"], started["candidate"]) == ("v1", "v2")
+
+
+def test_with_a_results_bucket_the_captures_go_to_s3_and_nothing_to_the_hub(tmp_path, monkeypatch, aws):
+    s3, _ = aws
+    hub = run_worker(tmp_path, monkeypatch, ShadePipeline("candidate"), results_bucket=BUCKET)
+    assert hub.posts == []
+    keys = [o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET).get("Contents", [])]
+    live = [k for k in keys if k.endswith(".json") and not k.endswith(".candidate.json")]
+    assert len(live) >= 2 and all(k.startswith("results/") for k in live)
+    again = [k.replace(".candidate.json", ".json") for k in keys if k.endswith(".candidate.json")]
+    assert again == live
+    record = json.loads(s3.get_object(Bucket=BUCKET, Key=live[0])["Body"].read())
+    assert record["model_version"] == "v1" and record["detections"]
 
 
 def test_a_candidate_that_breaks_stops_itself_and_the_live_release_goes_on(tmp_path, monkeypatch):
