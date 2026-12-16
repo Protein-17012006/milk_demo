@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: >-
     Serverless REST API (Platform B: AWS WAF + API Gateway REST API + Lambda Python 3.12 +
-    Cognito with MFA + DynamoDB + S3/Glue/Athena) in ap-southeast-1 (Singapore).
+    Cognito with MFA + DynamoDB + S3) in ap-southeast-1 (Singapore).
 servers:
   - url: https://{apiId}.execute-api.ap-southeast-1.amazonaws.com/v1
     variables:

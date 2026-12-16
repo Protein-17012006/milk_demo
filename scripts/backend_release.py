@@ -7,8 +7,8 @@
     python scripts/backend_release.py verify                each Lambda's CodeSha256 and the stack's status
 
 The code comes from git, not from the working tree. A zip holds handler.py and, beside it, every backend module it
-imports, directly or through another. The template is the commit's infra/backend.yaml; every parameter but the two
-code keys keeps its live value. To roll back, execute a release of the earlier commit.
+imports, directly or through another, and goes to the stack's own bucket. The template is the commit's
+infra/backend.yaml; every other parameter keeps its live value. To roll back, execute a release of the earlier commit.
 
 Never pass tags to this stack: it has none, and adding them would make the API, the WAF and the queue mapping
 conditional replacements. A release needs hoang's OK each time (AGENTS.md).
@@ -84,25 +84,31 @@ def package(sources: dict[str, bytes], say: Callable[[str], None] = print) -> di
     return zips
 
 
+def stack_parameters(live: list[str], wanted: list[str], bucket: str, prefix: str) -> list[dict]:
+    """The change set's parameters: where the code is, and the live value of every other one the template still takes.
+    A parameter the template has dropped must not be passed, and one it has gained starts at its default."""
+    code = {"CodeBucket": bucket, **{key: f"{prefix}/{zip_name}" for key, zip_name in CODE_KEYS.items()}}
+    kept = [key for key in live if key in wanted and key not in code]
+    return [{"ParameterKey": key, "UsePreviousValue": True} for key in kept] + [
+        {"ParameterKey": key, "ParameterValue": value} for key, value in code.items()
+    ]
+
+
 def create(session, sha: str) -> None:
     stack = session.client("cloudformation")
-    parameters = stack.describe_stacks(StackName=STACK)["Stacks"][0]["Parameters"]
-    bucket = next(p["ParameterValue"] for p in parameters if p["ParameterKey"] == "CodeBucket")
+    live = stack.describe_stacks(StackName=STACK)["Stacks"][0]
+    bucket = next(o["OutputValue"] for o in live["Outputs"] if o["OutputKey"] == "AnalyticsBucketName")
     prefix = f"releases/backend/{sha}"
     for zip_name, body in package(commit_files(sha)).items():
         session.client("s3").put_object(Bucket=bucket, Key=f"{prefix}/{zip_name}", Body=body)
     template = _git("show", f"{sha}:infra/backend.yaml").decode()
+    wanted = [p["ParameterKey"] for p in stack.validate_template(TemplateBody=template)["Parameters"]]
     stack.create_change_set(
         StackName=STACK,
         ChangeSetName=f"rel-{sha}",
         TemplateBody=template,
         Capabilities=["CAPABILITY_IAM", "CAPABILITY_NAMED_IAM"],
-        Parameters=[
-            {"ParameterKey": p["ParameterKey"], "UsePreviousValue": True}
-            for p in parameters
-            if p["ParameterKey"] not in CODE_KEYS
-        ]
-        + [{"ParameterKey": key, "ParameterValue": f"{prefix}/{zip_name}"} for key, zip_name in CODE_KEYS.items()],
+        Parameters=stack_parameters([p["ParameterKey"] for p in live["Parameters"]], wanted, bucket, prefix),
     )
     stack.get_waiter("change_set_create_complete").wait(StackName=STACK, ChangeSetName=f"rel-{sha}")
     show(session, sha)

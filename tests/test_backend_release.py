@@ -43,3 +43,15 @@ def test_a_module_reached_only_through_another_is_packaged():
 def test_the_same_files_give_the_same_zip():
     files = backend_release.lambda_files(_working_tree(), "ingest")
     assert backend_release.zipped(files) == backend_release.zipped(dict(files))
+
+
+def test_a_release_passes_only_the_parameters_its_template_takes():
+    live = ["Env", "CodeBucket", "ApiCodeKey", "IngestCodeKey", "AlertEmail", "Dropped"]
+    wanted = ["Env", "CodeBucket", "ApiCodeKey", "IngestCodeKey", "AlertEmail", "Gained"]
+    assert backend_release.stack_parameters(live, wanted, "own-bucket", "releases/backend/abc") == [
+        {"ParameterKey": "Env", "UsePreviousValue": True},
+        {"ParameterKey": "AlertEmail", "UsePreviousValue": True},
+        {"ParameterKey": "CodeBucket", "ParameterValue": "own-bucket"},
+        {"ParameterKey": "ApiCodeKey", "ParameterValue": "releases/backend/abc/api_lambda.zip"},
+        {"ParameterKey": "IngestCodeKey", "ParameterValue": "releases/backend/abc/ingest_lambda.zip"},
+    ]

@@ -388,7 +388,8 @@ def _count_down_missing(
 
 
 def _write_official_to_s3(s3_client, record: dict[str, Any], mapped_rows: list[dict[str, Any]]) -> None:
-    """Write partitioned JSONL records for Glue / Athena & S3 Tables."""
+    """The official capture's rows and log line as JSON lines, one folder a day: the lasting record of what was read
+    (a capture's table row goes after CAPTURE_TTL_DAYS)."""
     ts_str = record["capture_timestamp"][:10]  # YYYY-MM-DD
     parts = ts_str.split("-")
     year, month, day = (parts + ["2026", "11", "21"])[:3]

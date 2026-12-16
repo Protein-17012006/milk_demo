@@ -3,7 +3,7 @@ Description: >-
   Project A — Serverless Website Backend (Platform B, NHAT-P01):
   Cognito User Pool + MFA + 3 RBAC groups, REST API Gateway + Cognito Authorizer + AWS WAFv2,
   Python 3.12 API & Ingest Lambdas, SQS + DLQ + EventBridge hourly official selector,
-  7 DynamoDB tables (PITR + SSE), Private S3 Analytics Bucket + Glue Catalog + Athena Workgroup.
+  7 DynamoDB tables (PITR + SSE), Private S3 Analytics Bucket.
   Region: ap-southeast-1 (Singapore).
 
 Parameters:
@@ -17,7 +17,9 @@ Parameters:
       - production
   CodeBucket:
     Type: String
-    Description: Existing S3 bucket storing Lambda deployment zip packages.
+    Description: >-
+      Bucket of the Lambda packages, under releases/backend/<commit>/. scripts/backend_release.py passes this stack's
+      own AnalyticsBucket; only a first stack needs another bucket.
   ApiCodeKey:
     Type: String
     Description: S3 key for api_lambda.zip
@@ -28,10 +30,6 @@ Parameters:
     Type: String
     Default: milk-demo-base-databucket-xh85udq9bhrr
     Description: Hub S3 bucket (read-only access for blurred frames & result ingestion).
-  HubCapturesTable:
-    Type: String
-    Default: milk-demo-base-CapturesTable-1623FFBNLNMQO
-    Description: Existing hub DynamoDB captures table (read-only backfill source).
   AllowedOrigins:
     Type: String
     Default: "https://main.d2k8euxy0yoiv8.amplifyapp.com,http://localhost:3000"
@@ -396,7 +394,7 @@ Resources:
         Enabled: true
 
   # =========================================================================
-  # 3. PRIVATE S3 ANALYTICS BUCKET + GLUE CATALOG + ATHENA WORKGROUP
+  # 3. PRIVATE S3 ANALYTICS BUCKET
   # =========================================================================
   AnalyticsBucket:
     Type: AWS::S3::Bucket
@@ -430,10 +428,6 @@ Resources:
             Status: Enabled
             Prefix: uploads/
             ExpirationInDays: 7
-          - Id: expire-athena-results-14d
-            Status: Enabled
-            Prefix: athena-results/
-            ExpirationInDays: 14
           # CSV files the API writes for a download link that lives 10 minutes
           - Id: expire-exports-1d
             Status: Enabled
@@ -465,88 +459,6 @@ Resources:
             Condition:
               Bool:
                 aws:SecureTransport: "false"
-
-  GlueDatabase:
-    Type: AWS::Glue::Database
-    Properties:
-      CatalogId: !Ref AWS::AccountId
-      DatabaseInput:
-        Name: !Sub "milk_backend_${Env}"
-        Description: "Data Dictionary tables for Project A Shelf Analytics (NHAT-P01)"
-
-  GlueCvOutputTable:
-    Type: AWS::Glue::Table
-    Properties:
-      CatalogId: !Ref AWS::AccountId
-      DatabaseName: !Ref GlueDatabase
-      TableInput:
-        Name: cv_output
-        TableType: EXTERNAL_TABLE
-        Parameters:
-          classification: json
-        StorageDescriptor:
-          Location: !Sub "s3://${AnalyticsBucket}/warehouse/cv_output/"
-          InputFormat: org.apache.hadoop.mapred.TextInputFormat
-          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
-          SerdeInfo:
-            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
-          Columns:
-            - { Name: reading_id, Type: string }
-            - { Name: capture_id, Type: string }
-            - { Name: store_id, Type: string }
-            - { Name: camera_id, Type: string }
-            - { Name: capture_timestamp, Type: string }
-            - { Name: capture_source, Type: string }
-            - { Name: image_filename, Type: string }
-            - { Name: sku_id, Type: string }
-            - { Name: sku_name, Type: string }
-            - { Name: unit_count, Type: int }
-            - { Name: confidence_score, Type: double }
-            - { Name: detection_method, Type: string }
-            - { Name: bounding_box, Type: string }
-            - { Name: is_flagged, Type: boolean }
-            - { Name: flag_reason, Type: string }
-            - { Name: processing_time_ms, Type: int }
-
-  GlueCaptureLogTable:
-    Type: AWS::Glue::Table
-    Properties:
-      CatalogId: !Ref AWS::AccountId
-      DatabaseName: !Ref GlueDatabase
-      TableInput:
-        Name: capture_log
-        TableType: EXTERNAL_TABLE
-        Parameters:
-          classification: json
-        StorageDescriptor:
-          Location: !Sub "s3://${AnalyticsBucket}/warehouse/capture_log/"
-          InputFormat: org.apache.hadoop.mapred.TextInputFormat
-          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
-          SerdeInfo:
-            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
-          Columns:
-            - { Name: capture_id, Type: string }
-            - { Name: store_id, Type: string }
-            - { Name: camera_id, Type: string }
-            - { Name: capture_timestamp, Type: string }
-            - { Name: capture_source, Type: string }
-            - { Name: image_filename, Type: string }
-            - { Name: rows_written, Type: int }
-            - { Name: units_found, Type: int }
-            - { Name: flagged_rows, Type: int }
-            - { Name: processing_time_ms, Type: int }
-
-  AthenaWorkGroup:
-    Type: AWS::Athena::WorkGroup
-    Properties:
-      Name: !Sub "milk-backend-${Env}"
-      State: ENABLED
-      WorkGroupConfiguration:
-        EnforceWorkGroupConfiguration: true
-        ResultConfiguration:
-          OutputLocation: !Sub "s3://${AnalyticsBucket}/athena-results/"
-          EncryptionConfiguration:
-            EncryptionOption: SSE_S3
 
   # =========================================================================
   # 4. SQS INGEST QUEUE + DLQ
@@ -721,13 +633,6 @@ Resources:
                 Resource:
                   - !GetAtt ShelfTable.Arn
                   - !GetAtt ShelfEventsTable.Arn
-              - Effect: Allow
-                Action:
-                  - dynamodb:Scan
-                  - dynamodb:Query
-                  - dynamodb:GetItem
-                Resource:
-                  - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${HubCapturesTable}"
               - Effect: Allow
                 Action:
                   - s3:GetObject
@@ -1053,7 +958,3 @@ Outputs:
     Value: !Ref IngestLambda
   ApiLambdaName:
     Value: !Ref ApiLambda
-  GlueDatabaseName:
-    Value: !Ref GlueDatabase
-  AthenaWorkGroupName:
-    Value: !Ref AthenaWorkGroup
