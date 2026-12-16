@@ -84,7 +84,12 @@ A new hub has a new self-signed certificate: copy it to the counting machine (wo
 
 ## Daily check (reads only)
 
+```bash
+python scripts/live_check.py        # a line with "!" needs a look; exit code 0 all well, 1 something to look at, 2 no AWS
+```
+
 - Windows: one every 5 minutes while the hub is on; 0 to 3 missing in a day is normal.
-- `model_version` of the newest capture equals the live release on the Model page; no unknown candidate.
-- The runner was seen within the last minutes (Model page); Lambda errors 0; dead-letter queue empty.
+- The newest capture is read by the live release; a candidate is one somebody started on the Model page.
+- The runner was seen within the last 5 minutes; Lambda errors 0; dead-letter queue empty.
+- What it does not see: the GPU machine's tasks, logs and disk, and whether the Dashboard's numbers make sense.
 - The last line of the backup log says 0 failed.
