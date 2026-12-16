@@ -241,7 +241,7 @@ Bucket phân tích private: `milk-backend-<env>-<account_id>` (Block Public Acce
 
 1. **Đường vào đã chọn `(đề xuất)`**: **`Hub S3 Event (results/<camera>/<date>/<capture_id>.json) → SQS IngestQueue → IngestLambda`** *(nguồn: `Architecture design mục 3; Hướng dẫn thiết kế p.9`)*.
    - **Ưu điểm**: Không phải sửa code worker trên máy `long` hay hub `store.py`; giữ tuyệt đối ràng buộc *worker không giữ AWS key, không mở cổng* (`HOANG-P08 quyết định 2`); có SQS buffer chống mất bản ghi khi traffic tăng.
-   - **Phụ thuộc chéo**: Cần mở ticket **`NHAT-T001`** (reviewer `hoang`) để thêm S3 Event Notification prefix `results/` trên bucket `milk-demo-base-databucket-xh85udq9bhrr` trỏ tới ARN của `IngestQueue` (và hạ `RetentionDays` của hub từ 30 xuống 7 ngày). Trong lúc chờ `NHAT-T001`, `IngestLambda` hỗ trợ chế độ `backfill_from_table` đọc read-only từ `milk-demo-base-CapturesTable-1623FFBNLNMQO` để nạp dữ liệu thật.
+   - **Phụ thuộc chéo**: Cần mở ticket **`NHAT-T001`** (reviewer `hoang`) để thêm S3 Event Notification prefix `results/` trên bucket `milk-demo-base-databucket-xh85udq9bhrr` trỏ tới ARN của `IngestQueue` (và hạ `RetentionDays` của hub từ 30 xuống 7 ngày). Trong lúc chờ `NHAT-T001`, `IngestLambda` hỗ trợ chế độ `backfill_from_table` đọc read-only từ `<hub captures table>` để nạp dữ liệu thật.
 2. **Thứ tự xử lý trong `IngestLambda`** ([backend/ingest/handler.py](file:///F:/milk_demo/backend/ingest/handler.py)):
    - **Bước 1 — Validate schema**: Kiểm tra đủ **16 cột** `CV Output` và **10 cột** `Capture Log`. Bản ghi sai schema ném `ValueError` → SQS retry 3 lần (`maxReceiveCount: 3`) → đẩy sang **`IngestDLQ`** (giữ 14 ngày) và kích hoạt CloudWatch Alarm → **SNS Alert** để xử lý & replay *(nguồn: `Architecture design mục 5`)*.
    - **Bước 2 — Chống trùng (Idempotency)**: Ghi vào `captures` bằng `ConditionExpression="attribute_not_exists(capture_id)"`. Nếu `ConditionalCheckFailedException`, trả `duplicate_skipped` — đảm bảo chạy lại cùng một ảnh không bao giờ sinh dòng trùng.
@@ -327,7 +327,7 @@ Bucket phân tích private: `milk-backend-<env>-<account_id>` (Block Public Acce
    - `milk-backend-staging` (nhánh `staging`, `MfaConfiguration=ON`, chạy E2E test).
    - `milk-backend-production` (nhánh `main`, `MfaConfiguration=ON`, **bắt buộc manual approval trên GitHub Environment** trước khi deploy).
 3. **Tích hợp pipeline của Khang (Ticket `NHAT-T002`)**:
-   - Không tự sửa workflow trong folder/code của Khang (`Claude rule mục 8`). Mở ticket **`NHAT-T002`** (reviewer: `Khang`) để thêm job `deploy-backend` vào GitHub Actions: chạy `pytest tests/test_backend_api.py tests/test_backend_integration_moto.py tests/test_cvoutput.py`, đóng gói `api_lambda.zip` & `ingest_lambda.zip` lên `s3://milk-<env>-754361433393/releases/backend/<sha>/`, và gọi `aws cloudformation deploy --stack-name milk-backend-<env> --template-file infra/backend.yaml --capabilities CAPABILITY_NAMED_IAM`.
+   - Không tự sửa workflow trong folder/code của Khang (`Claude rule mục 8`). Mở ticket **`NHAT-T002`** (reviewer: `Khang`) để thêm job `deploy-backend` vào GitHub Actions: chạy `pytest tests/test_backend_api.py tests/test_backend_integration_moto.py tests/test_cvoutput.py`, đóng gói `api_lambda.zip` & `ingest_lambda.zip` lên `s3://milk-<env>-<account-id>/releases/backend/<sha>/`, và gọi `aws cloudformation deploy --stack-name milk-backend-<env> --template-file infra/backend.yaml --capabilities CAPABILITY_NAMED_IAM`.
 4. **Nơi giữ Secret**:
    - CI/CD xác thực vào AWS qua **GitHub OIDC IAM Role** (không lưu static `AWS_ACCESS_KEY_ID` lâu dài trong repo).
    - Tham số công khai của frontend (`NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_COGNITO_USER_POOL_ID`, `NEXT_PUBLIC_COGNITO_CLIENT_ID`) đặt trong **Amplify Hosting Environment Variables** theo từng nhánh — không chứa secret.
@@ -453,13 +453,13 @@ tests/test_cvoutput.py::test_counts_use_unrecognized_key PASSED          [100%]
 ### 13.2. Bằng chứng triển khai Live trên AWS Singapore (`milk-backend-development`)
 
 - **CloudFormation Stack (`2026-11-21 22:00 +07:00`)**: `milk-backend-development` → **`CREATE_COMPLETE`** (`ap-southeast-1`):
-  - `ApiBaseUrl`: `https://qq20q6drmi.execute-api.ap-southeast-1.amazonaws.com/v1`
-  - `CognitoUserPoolId`: `ap-southeast-1_6MvmrWNmd` (3 groups: `team_admin`, `field_team`, `datagent`; `SoftwareTokenMfaConfiguration.Enabled = true`)
-  - `CognitoClientId`: `60l85r4c624741f2mr9hecr81d`
-  - `AnalyticsBucketName`: `milk-backend-development-754361433393`
+  - `ApiBaseUrl`: `https://<api-id>.execute-api.ap-southeast-1.amazonaws.com/v1`
+  - `CognitoUserPoolId`: `<user-pool-id>` (3 groups: `team_admin`, `field_team`, `datagent`; `SoftwareTokenMfaConfiguration.Enabled = true`)
+  - `CognitoClientId`: `<client-id>`
+  - `AnalyticsBucketName`: `milk-backend-development-<account-id>`
   - `GlueDatabaseName`: `milk_backend_development` (tables: `cv_output`, `capture_log`)
   - `AthenaWorkGroupName`: `milk-backend-development`
-  - `WAFv2 WebACL`: `milk-backend-development-waf` gắn trực tiếp vào `arn:aws:apigateway:ap-southeast-1::/restapis/qq20q6drmi/stages/v1`
+  - `WAFv2 WebACL`: `milk-backend-development-waf` gắn trực tiếp vào `arn:aws:apigateway:ap-southeast-1::/restapis/<api-id>/stages/v1`
 
 - **Kiểm chứng HTTP qua WAF + REST API Gateway (`2026-11-21 22:02 +07:00`)**:
 ```text
@@ -470,7 +470,7 @@ tests/test_cvoutput.py::test_counts_use_unrecognized_key PASSED          [100%]
 HTTP Status: 401
 ```
 
-- **Kiểm chứng Backfill dữ liệu thật từ hub `milk-demo-base-CapturesTable-1623FFBNLNMQO` (read-only) & Chống trùng (`2026-11-21 22:02 +07:00`)**:
+- **Kiểm chứng Backfill dữ liệu thật từ hub `<hub captures table>` (read-only) & Chống trùng (`2026-11-21 22:02 +07:00`)**:
 ```json
 {"action": "backfill_from_table", "scanned": 281, "ingested": 231, "skipped_duplicates": 50, "official_hourly_written": 2}
 ```
@@ -495,13 +495,13 @@ CSV Header: reading_id,capture_id,store_id,camera_id,capture_timestamp,capture_s
    - **`NHAT-T001`** (reviewer `hoang`): Bật S3 Event Notification (`results/`) trên bucket hub `milk-demo-base-databucket-xh85udq9bhrr` trỏ vào `IngestQueue` và hạ `RetentionDays` của hub từ 30 xuống 7 ngày.
    - **`NHAT-T002`** (reviewer `Khang`): Tích hợp `infra/backend.yaml` và bộ test `pytest` + `moto` vào pipeline CI/CD 4 môi trường (`KHANG-T001`).
    - **`NHAT-T003`** (reviewer `hoang`): Bổ sung `unit_detail` (điểm từng hộp) vào payload `/internal/persist` của worker để phục vụ chi tiết Validation Card.
-3. Kết nối `frontend/` (Next.js trên Amplify Hosting) với Cognito User Pool (`ap-southeast-1_6MvmrWNmd`) và REST API Gateway (`https://qq20q6drmi.execute-api.ap-southeast-1.amazonaws.com/v1`), thay thế dần dữ liệu giả bằng API thật trên môi trường `development` trước mốc demo `02/12`.
+3. Kết nối `frontend/` (Next.js trên Amplify Hosting) với Cognito User Pool (`<user-pool-id>`) và REST API Gateway (`https://<api-id>.execute-api.ap-southeast-1.amazonaws.com/v1`), thay thế dần dữ liệu giả bằng API thật trên môi trường `development` trước mốc demo `02/12`.
 
 ---
 
 ## Nhật ký
 
-- **`2026-11-21 21:40 +07:00`**: Khảo sát đầy đủ AWS account `754361433393` (`ap-southeast-1`), đọc toàn bộ tài liệu đầu vào (`Data Dictionary`, `Định dạng output model`, `Thiết kế backend 21/11`, `Hướng dẫn thiết kế cho Nhật`) và mã nguồn `server/milk/*`, `infra/base.yaml`, `tests/test_cvoutput.py`.
+- **`2026-11-21 21:40 +07:00`**: Khảo sát đầy đủ AWS account `<account-id>` (`ap-southeast-1`), đọc toàn bộ tài liệu đầu vào (`Data Dictionary`, `Định dạng output model`, `Thiết kế backend 21/11`, `Hướng dẫn thiết kế cho Nhật`) và mã nguồn `server/milk/*`, `infra/base.yaml`, `tests/test_cvoutput.py`.
 - **`2026-11-21 21:53 +07:00`**: Hoàn thiện `backend/common.py`, `backend/api/handler.py`, `backend/ingest/handler.py`, `backend/openapi.yaml`, `infra/backend.yaml`; vượt qua `aws cloudformation validate-template` HTTP 200.
 - **`2026-11-21 21:54 +07:00`**: Lần deploy đầu gặp rollback do `ApiWafAssociation` thiếu `DependsOn: ApiStage`; đã bổ sung `DependsOn: ApiStage` và tham chiếu `${ApiStage}` trong `infra/backend.yaml`.
 - **`2026-11-21 22:00 +07:00`**: `pytest` pass **21/21** (10 unit tests + 1 `moto` integration test + 10 `cvoutput` contract tests). CloudFormation stack **`milk-backend-development`** đạt **`CREATE_COMPLETE`** tại `ap-southeast-1`.

@@ -1,0 +1,165 @@
+# Architecture
+
+State of 16/12/2026, checked against the code and the live stacks. The diagrams are Mermaid text: edit them here, in the
+same branch as the change they describe. Design reasons are in the specs ([specs.md](specs.md)).
+
+1. [The system](#1-the-system) · 2. [One reading](#2-one-reading) · 3. [How the model learns](#3-how-the-model-learns) ·
+4. [The code](#4-the-code) · 5. [Where data lives](#5-where-data-lives)
+
+## 1. The system
+
+AWS relays the camera, stores and serves data. Counting and training run on the team's GPU machine.
+
+```mermaid
+flowchart LR
+  cam["Store camera<br/>2560x1440, RTSP"]
+
+  subgraph aws["AWS Singapore"]
+    subgraph hubbox["Hub: one EC2, on 05:45 to 23:00"]
+      mtx["MediaMTX<br/>stream relay"]
+      hub["milk.web<br/>receives results"]
+    end
+    s3hub[("S3 hub bucket<br/>frames, results, 30 days")]
+    sqs["SQS"]
+    ingest["Ingest Lambda"]
+    ddb[("DynamoDB<br/>12 tables")]
+    s3an[("S3 analytics bucket<br/>CV Output, photos")]
+    api["API Lambda<br/>behind WAF + API Gateway"]
+    cog["Cognito + MFA"]
+    amp["Amplify<br/>static website"]
+  end
+
+  subgraph gpu["GPU machine (Windows)"]
+    worker["milk-worker<br/>milk.counter"]
+    runner["milk-ops<br/>ops.runner, every minute"]
+    harvest["milk-harvest<br/>daily 12:30"]
+    cycle["ops.cycle<br/>training run"]
+    rel[("releases/<br/>live.json")]
+  end
+
+  people(["Viewers and the team"])
+
+  cam -->|RTSP| mtx
+  mtx -->|"RTSPS, 30 s every 5 min"| worker
+  worker -->|"HTTPS: counts, frames with people blurred"| hub
+  hub --> s3hub
+  s3hub -->|new result file| sqs --> ingest
+  ingest --> ddb
+  ingest --> s3an
+  api <--> ddb
+  api --> s3an
+  people --> amp
+  people -->|sign in| cog
+  amp -->|REST /v1| api
+  rel --> worker
+  runner <--> rel
+  runner -->|starts| cycle
+  runner <-->|requests, status| ddb
+  harvest --> s3hub
+  cycle -->|new release folder| rel
+```
+
+- **Schedules.** EventBridge runs the ingest Lambda every 5 minutes (the shelf tick) and every hour (official capture,
+  frames to label, model health). The hub starts at 05:45 and stops at 23:00, Vietnam time.
+- **What the store site needs:** only the camera. The hub pulls its stream while someone reads it.
+- **The worker holds no AWS key.** It sends results to the hub with a token; the hub writes to S3.
+
+## 2. One reading
+
+```mermaid
+flowchart TD
+  w["Window: 30 s of stream every 5 min<br/>sampling.py, stream.py"] --> f["Newest frame"]
+  f --> m["long_adapter: milk cartons<br/>detector + look-up database"]
+  f --> s["slide_adapter: Slide cans, 5 flavours<br/>one detector; boxes on the frame's top edge left out"]
+  m --> j["pipeline.py: one list of boxes,<br/>no object counted twice"]
+  s --> j
+  j --> c["Count per product; flags:<br/>low confidence, unrecognised"]
+  f --> d["display.py: is the cabinet in view?"]
+  c --> p["privacy.py: people and faces blurred"]
+  d --> p
+  p -->|3 or 4 captures a window| h["Hub, then S3"]
+  h --> i["ingest_captures.py<br/>names from the SKU Master, no capture twice"]
+  i --> l["Latest stock:<br/>lower median of the last 3 captures"]
+  i --> q["Review queue: flagged readings"]
+  l --> t["ingest_shelf.py, every 5 min, rules in shelf.py"]
+  t --> v{"Shelf in view?"}
+  v -->|no| n["Not in view: nothing is measured, never a 0"]
+  v -->|yes| o["In stock, low, out of stock<br/>events with photos; hour and day rollups"]
+  o --> web["Website: Dashboard, Products, Reports"]
+  n --> web
+```
+
+- The live release on 16/12/2026 is `long-store-v1-det+slide-r1-topedge-20261210`. `releases/live.json` on the GPU
+  machine is the truth, and the Model page shows it.
+- Every capture keeps the release's name in `model_version`, so numbers can be compared before and after a change.
+- A **candidate** release reads the same stored frames after each window. Its results are kept apart and never shown as
+  stock (`candidate.py`, `backend/compare.py`).
+
+## 3. How the model learns
+
+```mermaid
+flowchart TD
+  live["Live release counts"] --> pick["ingest_frames.py, each camera-hour:<br/>1 scoring frame AUD, 1 teaching frame TRN;<br/>CMP frames while a candidate runs"]
+  pick --> lab["People label in the label studio<br/>names of look-alike flavours hidden"]
+  lab --> score["audit_scoring.py: the Model page's numbers<br/>AUD frames are never trained on"]
+  lab --> start{"14 days since the last run,<br/>or 300 new clean labels"}
+  start -->|ops.runner| s1["Stage 1: gather frames, propose cans at night,<br/>decide them with the colour gallery"]
+  s1 --> g1{"Gate 1: are the machine's<br/>own labels right?"}
+  g1 -->|no| stop["Stopped, with the reason,<br/>on the Model page"]
+  g1 -->|yes| rev["At most 20 review frames to people"]
+  rev --> s2["Stage 2, at night: write labels,<br/>build the set, train from the live weights"]
+  s2 --> gc{"Gate C: not worse<br/>than the live model?"}
+  gc -->|no| stop
+  gc -->|yes| cand["New release folder:<br/>runs beside the live one for days"]
+  cand --> ver["Model page: verdict from<br/>the frames people scored"]
+  ver --> adm{"Team admin"}
+  adm -->|Put live| live
+  adm -->|Discard| stop
+```
+
+- Nothing goes live by itself, and no step calls a language model.
+- The steps of both stages are listed in `ops/cycle_steps.py`; a run's files are described in `worker/README.md`.
+- Switches are in `training/<camera>/settings.json` on the GPU machine; defaults in `training/store_view/cameras/`.
+- The benchmark (`training/store_view/bench_*.py`) compares any two detectors on labelled frames, outside the loop.
+
+## 4. The code
+
+Arrows mean "imports". `python scripts/code_map.py <folder>` prints every module with what it does.
+
+```mermaid
+flowchart LR
+  subgraph lambdas["backend/ (2 Lambdas)"]
+    ah["api/handler.py<br/>router"] --> ar["api/api_*.py"]
+    ih["ingest/handler.py<br/>router"] --> ir["ingest/ingest_*.py"]
+    ar --> rules["shared rules: common, shelf,<br/>audit_scoring, compare, keep,<br/>model_health, label_*"]
+    ir --> rules
+  end
+  subgraph machine["GPU machine"]
+    ops["ops/<br/>runner, decide, cycle_*"] --> tsv["training/store_view/"]
+    ops --> milk["server/milk/"]
+    tsv --> milk
+  end
+  ops --> rules
+  tsv --> rules
+  fe["frontend/lib/api.ts"] -. REST .-> ah
+```
+
+- `frontend/`: a page in `app/` shows one component of `components/<page>/`; what it computes is in `lib/*.ts`, which
+  has no React and has tests.
+- `server/milk/` never imports `ops` or `training`.
+
+## 5. Where data lives
+
+| Store | Holds | Kept |
+|---|---|---|
+| S3 hub bucket | `frames/` (blurred), `results/` (one JSON per capture) | 30 days |
+| DynamoDB `captures`, `latest-stock`, `review-queue`, `corrections` | Readings, stock now, flagged readings, people's corrections | captures expire |
+| DynamoDB `shelf`, `shelf-events` | 5-minute checks, hour and day rollups, the shelf plan; events with people's verdicts | expire |
+| DynamoDB `audits` | Frames to label and their answers (`AUD-`, `TRN-`, `CMP-`, `REV-`) | kept |
+| DynamoDB `model-versions`, `model-health` | Releases and requests (row `#state`), hourly health | health expires |
+| DynamoDB `sku-master`, `store-list`, `user-prefs` | Catalogue, stores and cameras, settings | kept |
+| S3 analytics bucket | CV Output and Capture Log (one official capture an hour), event photos, frames to label, Lambda code | photos 90 days |
+| GPU machine | `releases/`, `training/<camera>/` (frames, proposals, runs, held-out days) | kept |
+
+Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).
+The backend's first design, with table contracts and reasons, is [NHAT-P01.md](NHAT-P01.md) (21/11/2026).

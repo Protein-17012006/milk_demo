@@ -111,7 +111,7 @@ liệu, train lâu.
 **a) Gom ảnh (làm ngay, trước 30/11):**
 - **Nguồn:**
   - mọi frame của CAM-S01-A trên hub: 8.358 frame (khoảng 8 GB) tính đến trưa 25/11, cộng thêm mỗi ngày;
-  - ảnh AUD và TRN trong bucket `milk-backend-development-754361433393`;
+  - ảnh AUD và TRN trong bucket `milk-backend-development-<account-id>`;
   - manifest lấy từ bảng `milk-backend-development-captures`: `capture_id`, `capture_timestamp`, `image_key`,
     `display_visible`, `detections_json`.
 - **Bỏ trùng** theo `capture_id`.

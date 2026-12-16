@@ -1,0 +1,62 @@
+# Runbook
+
+How to test and release each part. Every step marked **live** changes a running system: it needs the owner's OK for that
+exact release, at that time. Names of buckets, apps and machines are not in this public repo; the team's vault has them,
+with the history of releases and the incidents behind these rules.
+
+## Before any release
+
+1. The branch is merged into `main` and the tests pass ([AGENTS.md](../AGENTS.md), Commands).
+2. Know what runs now and that your commit contains it. A release built from an older base removes what others put live.
+3. Keep what you need to go back: the last commit, the last website zip, the last release id.
+
+## Backend (2 Lambdas and the stack)
+
+```bash
+python scripts/backend_release.py verify            # what runs now: code hashes, stack status (read only)
+python scripts/backend_release.py create <sha>      # package from git, upload, make the change set, print it
+python scripts/backend_release.py execute <sha>     # live: run the change set, wait, verify
+```
+
+- Read the printed changes. A code release modifies `ApiLambda` and `IngestLambda` only. Anything replaced: stop.
+- The script keeps every stack parameter and never passes tags.
+- Back: `create` then `execute` with the commit that ran before.
+- After: open `/v1/health`, Dashboard, Products, Model; the two Lambdas show no errors; the dead-letter queue is empty;
+  the shelf state moves on at the next 5-minute tick.
+- Do not save a shelf plan over a long past period: the recompute can pass the Lambda's 60 seconds.
+
+## Website
+
+1. `cd frontend && npm ci && npm test && npm run build` writes `out/`.
+2. Look at it with real data: serve `out/` on `http://localhost:3000` (the API allows that origin) and sign in.
+3. Zip the **contents** of `out/`. **Live:** Amplify `create-deployment`, upload the zip, `start-deployment`.
+4. With a backend release in the same batch: website first, then backend.
+5. Back: deploy the previous zip the same way.
+
+## Counting machine (worker, ops, training loop)
+
+The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop's files and switches.
+
+- The machine's clone is on a deploy branch. To update it (**live**): make a `backup/` branch there, bring the new
+  commit as a git bundle, check that the live release's settings are known to the new code, restart the task
+  `milk-worker` just after a window (second 40 to 100 of the 5 minutes).
+- Run `tests/test_torch_first.py` there after any change of torch or pyarrow. Never upgrade torch in `.venv`.
+- A new model is a release folder (`python -m ops.make_release`), then the Model page. Back: `Roll back` on that page.
+- Going back with both a release and the clone: the release first, then the clone.
+
+## Hub
+
+```powershell
+.\infra\deploy.ps1                 # live: secrets in SSM, the stacks. Read the change set: never replace the server
+.\infra\release.ps1                # live: upload server/ and apply it on the hub
+.\infra\server-power.ps1 -Start    # start or stop by hand; it starts 05:45 and stops 23:00 by itself
+.\infra\remote-run.ps1 "journalctl -u milk-web -n 50 --no-pager"
+```
+
+A new hub has a new self-signed certificate: copy it to the counting machine (worker/README.md).
+
+## Daily check (reads only)
+
+- Windows: one every 5 minutes while the hub is on; 0 to 3 missing in a day is normal.
+- `model_version` of the newest capture equals the live release on the Model page; no unknown candidate.
+- The runner was seen within the last minutes (Model page); Lambda errors 0; dead-letter queue empty.

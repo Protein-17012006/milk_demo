@@ -1,3 +1,4 @@
+// The client of the REST API: one function per route, the session token, errors as ApiError. Types: api-types.ts.
 "use client";
 
 import { AWS_CONFIG } from "./config";
