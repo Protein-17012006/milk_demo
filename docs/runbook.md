@@ -69,6 +69,9 @@ The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop
 - **Results straight to S3** (**live**): `boto3` in the worker's `.venv` (`pip install --no-deps boto3 botocore
   s3transfer jmespath`; nothing else there may change), then in `worker.env` `MILK_RESULTS_BUCKET`, `AWS_PROFILE` and
   `AWS_SHARED_CREDENTIALS_FILE`, and restart `milk-worker` just after a window. Back: take `MILK_RESULTS_BUCKET` out.
+- **Boxes of the training loop** (**live**): `"box_source": "sam3"` in the loop's `settings.json` makes the proposers find
+  the cans with SAM 3; it needs `.venv-sam3` (transformers 5) and the weights as real files in `_sam3\sam3`, since the
+  task runs as SYSTEM and sees no user's Hugging Face cache. No restart. Back: take the key out (YOLOE).
 - **Backup.** The task `milk-backup` runs at 23:30 (`worker/windows/register-backup-task.ps1`) and sends
   only between 23:00 and 05:30 (by hand at another hour: `run-backup.ps1 -AnyTime`); its log is
   `logs\backup-<month>.log`. The machine's key cannot read the backup: get files back with a person's own key.

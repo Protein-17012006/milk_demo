@@ -126,6 +126,8 @@ flowchart TD
 
 - Nothing goes live by itself, and no step calls a language model.
 - The steps of both stages are listed in `ops/cycle_steps.py`; a run's files are described in `worker/README.md`.
+- Cans are proposed by two sources: the live Slide detector (boxes and flavours) and one that only finds boxes, YOLOE or
+  SAM 3 (`proposers.py`, `sam3_boxes.py`, setting `box_source`).
 - Switches are in `training/<camera>/settings.json` on the GPU machine; defaults in `training/store_view/cameras/`.
 - The benchmark (`training/store_view/bench_*.py`) compares any two detectors on labelled frames, outside the loop.
 
