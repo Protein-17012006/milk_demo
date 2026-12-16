@@ -7,7 +7,8 @@ Receives captures from:
    - {"action": "backfill_from_table", "source_table": "...", "source_bucket": "...", "limit": 50}
    - {"action": "select_hourly_official"} (EventBridge hourly); with "hour_prefix": "YYYY-MM-DDTHH" by hand,
      the official capture of that past hour only
-   - {"action": "shelf_tick", "now": <ISO, optional>} (EventBridge every 5 minutes: Dashboard shelf metrics)
+   - {"action": "shelf_tick", "now": <ISO, optional>} (EventBridge every 5 minutes: Dashboard shelf metrics, and an
+     e-mail when an open store stops sending captures)
    - {"action": "shelf_recompute", "store_id": "...", "days": 15, "now": <ISO, optional>}
 """
 
@@ -23,7 +24,8 @@ from ingest_captures import _normalize_record, ingest_candidate, ingest_capture,
 from ingest_core import PHOTO_S3_CONFIG, _aws_clients, _now_of, previous_hour
 from ingest_frames import _handle_backfill_health, _run_hour
 from ingest_official import _handle_backfill, _handle_hourly_official
-from ingest_shelf import shelf_recompute, shelf_tick
+from ingest_recompute import shelf_recompute
+from ingest_tick import shelf_tick
 
 
 def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:

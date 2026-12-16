@@ -8,7 +8,7 @@ from typing import Any
 
 import compare
 import shelf
-from api_core import AUDITS_TABLE, LATEST_STOCK_TABLE, SHELF_TABLE, STORE_LIST_TABLE, _now
+from api_core import AUDITS_TABLE, CAPTURES_TABLE, LATEST_STOCK_TABLE, SHELF_TABLE, STORE_LIST_TABLE, _now
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 from common import from_dynamodb, query_all, scan_all
@@ -88,6 +88,44 @@ def _done_audits(ddb, stores: list[dict[str, Any]], days: int) -> list[dict[str,
 def _hours(checks: int) -> float:
     """Hours of that many 5-minute checks, 1 decimal."""
     return round(checks * shelf.BUCKET_MINUTES / 60, 1)
+
+
+CAPTURES_KEPT_DAYS = 7  # the ingest's CAPTURE_TTL_DAYS: a store without a capture for longer is not active
+
+
+def _last_captures(ddb, stores: list[dict[str, Any]]) -> dict[str, str]:
+    """Each store's newest capture time, for stores that sent one in the last CAPTURES_KEPT_DAYS days. Ingest keeps it
+    on the cameras' display# items: one small query a store, where the captures table took a scan of 30 MB."""
+    since = (_now() - timedelta(days=CAPTURES_KEPT_DAYS)).isoformat(timespec="seconds")
+    newest: dict[str, str] = {}
+    for store in stores:
+        cond = Key("store_id").eq(store["store_id"]) & Key("key").begins_with("display#")
+        rows = query_all(ddb.Table(SHELF_TABLE), KeyConditionExpression=cond)
+        last = max((str(r.get("updated_at") or "") for r in rows), default="")
+        if last >= since:  # both ISO in UTC+7, so they compare as text
+            newest[store["store_id"]] = last
+    return newest
+
+
+def _processing_times(ddb, stores: list[dict[str, Any]], hours: int = 24) -> list[int]:
+    """processing_time_ms of every capture of these stores in the last `hours` hours, found by capture id
+    (CAP-<store code>-<YYYYMMDD>-<HHMMSS>), not by a scan."""
+    start = (_now() - timedelta(hours=hours)).strftime("%Y%m%d-%H%M%S")
+    times: list[int] = []
+    for store in stores:
+        rows = query_all(ddb.Table(LATEST_STOCK_TABLE), KeyConditionExpression=Key("store_id").eq(store["store_id"]))
+        ids = {r["camera_id"]: str(r.get("capture_id", "")).split("-") for r in rows if r.get("camera_id")}
+        for camera, parts in ids.items():
+            if len(parts) < 3 or parts[0] != "CAP":
+                continue
+            found = Key("capture_id").between(f"CAP-{parts[1]}-{start}", f"CAP-{parts[1]}-~")
+            captures = query_all(
+                ddb.Table(CAPTURES_TABLE),
+                KeyConditionExpression=Key("camera_id").eq(camera) & found,
+                ProjectionExpression="processing_time_ms",
+            )
+            times += [int(c.get("processing_time_ms") or 0) for c in captures]
+    return times
 
 
 def _display_statuses(ddb, stores: list[dict[str, Any]]) -> list[dict[str, Any]]:

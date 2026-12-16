@@ -10,7 +10,6 @@ from typing import Any
 import shelf
 from api_core import (
     ANALYTICS_BUCKET,
-    CAPTURES_TABLE,
     ICT,
     LATEST_STOCK_TABLE,
     SHELF_EVENTS_TABLE,
@@ -22,7 +21,7 @@ from api_core import (
     _presign_frame,
 )
 from api_products import _load_products_catalog, _no_reliability, _not_in_view_by_store, _reliability_by_name
-from api_reads import _display_statuses, _done_audits, _hours, _stores_for
+from api_reads import _display_statuses, _done_audits, _hours, _last_captures, _processing_times, _stores_for
 from api_shelf_plan import _shelf_plan_view
 from audit_scoring import by_day, kpis
 from boto3.dynamodb.conditions import Key
@@ -32,12 +31,10 @@ from common import MILK_FLAG_THRESHOLD, UNRECOGNIZED, from_dynamodb, query_all, 
 
 def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
     products, unrecognized_units, total_stores = _load_products_catalog(ddb)
-    # only the two fields used: the full items (rows, boxes) are ~18 MB and took ~9 s per call to read
-    captures = scan_all(ddb.Table(CAPTURES_TABLE), ProjectionExpression="store_id, processing_time_ms")
-    active_stores = len({c.get("store_id") for c in captures if c.get("store_id")})
-
-    # Per A7 (doc p.7): avg_processing_time_ms = mean of one value per capture from capture_log
-    proc_times = [int(c.get("processing_time_ms", 0)) for c in captures if int(c.get("processing_time_ms", 0)) > 0]
+    every_store = _stores_for(ddb, {})
+    # Per A7 (doc p.7): avg_processing_time_ms = mean of one value per capture, here of the last 24 hours
+    read_times = _processing_times(ddb, every_store)
+    proc_times = [ms for ms in read_times if ms > 0]  # 0 = unknown
     avg_proc_ms = round(sum(proc_times) / len(proc_times)) if proc_times else 0
     params = event.get("queryStringParameters") or {}
     hidden = _not_in_view_by_store(ddb, _stores_for(ddb, params))
@@ -49,13 +46,13 @@ def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
     return _json_response(
         200,
         {
-            "active_stores_monitored": active_stores,
+            "active_stores_monitored": len(_last_captures(ddb, every_store)),
             "total_stores": total_stores,
             "total_on_shelf_units": total_units,
             "unrecognized_units": unrecognized_units,
             "avg_processing_time_ms": avg_proc_ms,
             "top_50_scope_note": TOP_50_NOTE,
-            "captures_count": len(captures),
+            "captures_count": len(read_times),
             "flag_threshold": MILK_FLAG_THRESHOLD,
             "displays": _display_statuses(ddb, _stores_for(ddb, params)),
             **_shelf_kpis(ddb, params),

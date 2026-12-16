@@ -582,7 +582,8 @@ Resources:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
 
-  # Results that failed three times sit in the DLQ: tell someone (HOANG-P10 Nextstep 10).
+  # Results that failed five times sit in the DLQ: tell someone (HOANG-P10 Nextstep 10). When nothing arrives at all,
+  # nothing fails: the five-minute tick watches for that (backend/ingest/ingest_watch.py) and writes to the same topic.
   AlertTopic:
     Type: AWS::SNS::Topic
     Properties:
@@ -601,7 +602,7 @@ Resources:
     Properties:
       AlarmName: !Sub "milk-backend-${Env}-ingest-dlq-not-empty"
       AlarmDescription: >-
-        Hub results failed ingestion three times and wait in the DLQ. Read the ingest Lambda log,
+        Hub results failed ingestion five times and wait in the DLQ. Read the ingest Lambda log,
         fix the cause, then move the messages back to the ingest queue.
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible
@@ -613,6 +614,53 @@ Resources:
       EvaluationPeriods: 1
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # The tick is what warns about a silent store, so something must warn about a silent tick.
+  IngestSilentAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "milk-backend-${Env}-ingest-silent"
+      AlarmDescription: >-
+        The ingest Lambda has not run for 15 minutes; its schedule runs it every 5. The Dashboard stands still and no
+        warning about missing images can go out. Look at the EventBridge rule and at the Lambda.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestLambda
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  IngestErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "milk-backend-${Env}-ingest-errors"
+      AlarmDescription: >-
+        The ingest Lambda failed three times or more in 15 minutes. Read its log; captures that fail are tried five
+        times and then wait in the DLQ.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestLambda
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions:
         - !Ref AlertTopic
@@ -696,6 +744,9 @@ Resources:
                   - sqs:GetQueueAttributes
                 Resource:
                   - !GetAtt IngestQueue.Arn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopic
 
   ApiLambda:
     Type: AWS::Lambda::Function
@@ -705,7 +756,7 @@ Resources:
       Handler: handler.lambda_handler
       Role: !GetAtt LambdaExecutionRole.Arn
       Timeout: 30
-      MemorySize: 256
+      MemorySize: 1024  # CPU comes with memory: at 256 MB a Lambda has a seventh of a core
       Code:
         S3Bucket: !Ref CodeBucket
         S3Key: !Ref ApiCodeKey
@@ -737,7 +788,7 @@ Resources:
       Handler: handler.lambda_handler
       Role: !GetAtt LambdaExecutionRole.Arn
       Timeout: 60
-      MemorySize: 256
+      MemorySize: 1024  # as the API; a recompute replays whole days inside the 60 s
       Code:
         S3Bucket: !Ref CodeBucket
         S3Key: !Ref IngestCodeKey
@@ -756,6 +807,7 @@ Resources:
           MODEL_VERSIONS_TABLE: !Ref ModelVersionsTable
           ANALYTICS_BUCKET: !Ref AnalyticsBucket
           CAPTURE_TTL_DAYS: "7"
+          ALERT_TOPIC_ARN: !Ref AlertTopic  # unset, no store is watched
 
   IngestEventSourceMapping:
     Type: AWS::Lambda::EventSourceMapping

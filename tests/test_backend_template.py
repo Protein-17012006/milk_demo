@@ -59,3 +59,20 @@ def test_the_api_function_takes_label_keep_and_label_keep_lost_from_two_paramete
     assert (lost["Type"], lost["Default"], lost["AllowedValues"]) == ("String", "1", ["0", "1"])
     ingest = template["Resources"]["IngestLambda"]["Properties"]["Environment"]["Variables"]
     assert not {"LABEL_KEEP", "LABEL_KEEP_LOST"} & set(ingest)
+
+
+def test_the_ingest_function_can_write_to_the_alert_topic():
+    # ingest_watch.py tells when a store stops sending captures; without the address or the right it stays silent
+    resources = _resources()
+    assert resources["IngestLambda"]["Properties"]["Environment"]["Variables"]["ALERT_TOPIC_ARN"] == "AlertTopic"
+    (policy,) = resources["LambdaExecutionRole"]["Properties"]["Policies"]
+    rights = [s for s in policy["PolicyDocument"]["Statement"] if s["Action"] == "sns:Publish"]
+    assert [s["Resource"] for s in rights] == ["AlertTopic"]
+
+
+def test_every_alarm_tells_the_alert_topic():
+    alarms = {k: r["Properties"] for k, r in _resources().items() if r["Type"] == "AWS::CloudWatch::Alarm"}
+    assert set(alarms) == {"IngestDlqAlarm", "IngestSilentAlarm", "IngestErrorsAlarm"}
+    assert all(a["AlarmActions"] == ["AlertTopic"] and a["OKActions"] == ["AlertTopic"] for a in alarms.values())
+    # no datapoint at all is how a stopped schedule looks
+    assert alarms["IngestSilentAlarm"]["TreatMissingData"] == "breaching"

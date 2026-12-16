@@ -14,7 +14,6 @@ import shelf
 from api_audits import _choices_of
 from api_core import (
     AUDITS_TABLE,
-    CAPTURES_TABLE,
     CORRECTIONS_TABLE,
     ICT,
     LATEST_STOCK_TABLE,
@@ -27,7 +26,7 @@ from api_core import (
     _parse_body,
     _presign_frame,
 )
-from api_reads import _display_statuses, _done_audits, _shelf_states, _stores_for
+from api_reads import _display_statuses, _done_audits, _last_captures, _shelf_states, _stores_for
 from api_shelf_plan import _suggested_skus
 from audit_scoring import sku_reliability
 from botocore.exceptions import ClientError
@@ -437,14 +436,7 @@ def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], s3, ddb) 
 
 def _handle_get_stores(event: dict[str, Any], ddb) -> dict[str, Any]:
     stores = scan_all(ddb.Table(STORE_LIST_TABLE))
-    # only the two fields used: the full items (rows, boxes) are ~18 MB and took ~9 s per call to read
-    captures = scan_all(ddb.Table(CAPTURES_TABLE), ProjectionExpression="store_id, capture_timestamp")
-    last_by_store: dict[str, str] = {}
-    for c in captures:
-        sid = c.get("store_id", "")
-        ts = str(c.get("capture_timestamp", ""))
-        if ts > last_by_store.get(sid, ""):
-            last_by_store[sid] = ts
+    last_by_store = _last_captures(ddb, stores)
 
     enriched = []
     for st in stores:

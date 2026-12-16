@@ -273,50 +273,56 @@ def test_a_correction_with_the_items_key_checks_it_off_and_keeps_the_mismatch_ty
     assert saved["discrepancy_category"] == "Not on the shelf (false reading)"
 
 
+def _no_scan_of_captures(monkeypatch: pytest.MonkeyPatch, api) -> None:
+    """The captures table holds a week of boxes (30 MB on 16/12/2026): a page must never scan it."""
+    real = api.scan_all
+
+    def scan_all(table, **kwargs):
+        assert table.name != "test-captures"
+        return real(table, **kwargs)
+
+    monkeypatch.setattr(api, "scan_all", scan_all)
+
+
 @mock_aws
-def test_kpi_capture_numbers_read_only_store_and_processing_time(monkeypatch: pytest.MonkeyPatch):
-    """/kpi scans captures for two fields only (ProjectionExpression); the numbers must not change."""
-    api, _ = _backend(monkeypatch)
-    _at(api, monkeypatch, NOW)
-    captures = _table("test-captures")
-    for i, ms in enumerate((20, 40, 0)):  # 0 = unknown time, left out of the mean
-        captures.put_item(
-            Item={
-                "camera_id": "CAM-S01-A",
-                "capture_id": f"CAP-S01-20261128-11{i}000",
-                "store_id": "DEMO-S01",
-                "processing_time_ms": ms,
-                "rows_json": "[]",
-            }
+def test_kpi_capture_numbers_are_of_the_last_day(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _no_scan_of_captures(monkeypatch, api)
+    for hhmmss in ("110010", "130010", "130510", "131010"):
+        _ingest(ingest, "CAM-S01-A", hhmmss, [("cheese145", 2)])
+    for capture, ms in (("110010", 900), ("130010", 20), ("130510", 40), ("131010", 0)):  # 0 = unknown time
+        _table("test-captures").update_item(
+            Key={"camera_id": "CAM-S01-A", "capture_id": f"CAP-S01-20261121-{capture}"},
+            UpdateExpression="SET processing_time_ms = :ms",
+            ExpressionAttributeValues={":ms": ms},
         )
+    _at(api, monkeypatch, "2026-11-22T12:00:00+07:00")  # the capture of 11:00 is over a day old
     kpi = _kpi(api)
     assert (kpi["captures_count"], kpi["active_stores_monitored"], kpi["avg_processing_time_ms"]) == (3, 1, 30)
+    _at(api, monkeypatch, "2026-11-29T12:00:00+07:00")  # nothing for over a week
+    kpi = _kpi(api)
+    assert (kpi["captures_count"], kpi["active_stores_monitored"], kpi["avg_processing_time_ms"]) == (0, 0, 0)
 
 
 @mock_aws
-def test_stores_last_capture_reads_only_store_and_timestamp(monkeypatch: pytest.MonkeyPatch):
-    """/stores scans captures for two fields only (ProjectionExpression); the latest capture must not change."""
-    api, _ = _backend(monkeypatch)
-    _table("test-store-list").put_item(Item={"store_id": "DEMO-S01", "store_name": "Demo Store S01"})
+def test_stores_tell_their_newest_capture(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _no_scan_of_captures(monkeypatch, api)
     _table("test-store-list").put_item(Item={"store_id": "DEMO-S02", "store_name": "Demo Store S02"})
-    for ts in ("2026-11-24T08:45:10+07:00", "2026-11-24T09:05:40+07:00", "2026-11-23T22:00:28+07:00"):
-        _table("test-captures").put_item(
-            Item={
-                "camera_id": "CAM-S01-A",
-                "capture_id": f"CAP-S01-{ts[:10].replace('-', '')}-{ts[11:19].replace(':', '')}",
-                "store_id": "DEMO-S01",
-                "capture_timestamp": ts,
-                "rows_json": "[]",
-            }
-        )
-    status, body = _call(api, "GET", "/v1/stores", groups="datagent")
-    by_id = {s["store_id"]: s for s in body["items"]}
-    assert status == 200
-    assert (by_id["DEMO-S01"]["last_capture_timestamp"], by_id["DEMO-S01"]["has_recent_capture"]) == (
-        "2026-11-24T09:05:40+07:00",
-        True,
-    )
-    assert (by_id["DEMO-S02"]["last_capture_timestamp"], by_id["DEMO-S02"]["has_recent_capture"]) == (None, False)
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 2)])
+    _ingest(ingest, "CAM-S01-B", "140510", [], display_visible=False)  # a camera that sees no shelf still sends
+    _ingest(ingest, "CAM-S01-A", "135510", [("cheese145", 2)])  # an older one, delivered late
+
+    def stores(now: str) -> dict[str, tuple]:
+        _at(api, monkeypatch, now)
+        status, body = _call(api, "GET", "/v1/stores", groups="datagent")
+        assert status == 200
+        assert body["active_monitored"] == sum(s["has_recent_capture"] for s in body["items"])
+        return {s["store_id"]: (s["last_capture_timestamp"], s["has_recent_capture"]) for s in body["items"]}
+
+    found = stores("2026-11-21T14:10:00+07:00")
+    assert (found["DEMO-S01"], found["DEMO-S02"]) == (("2026-11-21T14:05:10+07:00", True), (None, False))
+    assert stores("2026-11-29T14:10:00+07:00")["DEMO-S01"] == (None, False)  # gone after a week, as before
 
 
 @mock_aws

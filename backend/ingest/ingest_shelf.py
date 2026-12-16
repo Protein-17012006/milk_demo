@@ -1,5 +1,5 @@
-"""The shelf every five minutes (spec docs/superpowers/specs/2026-11-24-dashboard-shelf-metrics-design.md): checks,
-events with their photos, hourly and daily rollups, and the recompute of past days."""
+"""A store's shelf every five minutes (spec docs/superpowers/specs/2026-11-24-dashboard-shelf-metrics-design.md):
+checks, events with their photos, hourly and daily rollups. Past days: ingest_recompute."""
 
 from __future__ import annotations
 
@@ -14,8 +14,7 @@ from typing import Any
 import shelf
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import BotoCoreError, ClientError
-from common import from_dynamodb, query_all, scan_all, to_dynamodb_safe
-from ingest_captures import master_aliases
+from common import from_dynamodb, query_all, to_dynamodb_safe
 from ingest_core import (
     ANALYTICS_BUCKET,
     CAPTURE_TTL_DAYS,
@@ -23,7 +22,6 @@ from ingest_core import (
     ICT,
     SHELF_EVENTS_TABLE,
     SHELF_TABLE,
-    STORE_LIST_TABLE,
     _store_cameras,
 )
 
@@ -182,7 +180,7 @@ PHOTO_KEYS = ("photo_before_key", "photo_after_key")
 BOX_KEYS = ("boxes_before", "boxes_after")
 
 
-Checks = Mapping[str, dict[str, Any]]  # a recompute's checks by bucket, as it replays them
+Checks = Mapping[str, dict[str, Any]]  # the checks of the day a recompute replays, by bucket
 
 
 def _gives_before_photo(check: dict[str, Any]) -> bool:
@@ -193,26 +191,25 @@ def _gives_before_photo(check: dict[str, Any]) -> bool:
 def _before_check(table, store_id: str, event: dict[str, Any], checks: Checks | None = None) -> dict[str, Any] | None:
     """The check the event's "before" photo comes from. After a gap that is the last measured check before it
     (gap_from, where level_before was read), when it kept a frame; otherwise the newest open, measured check with a
-    frame among the BEFORE_LOOKBACK checks before that point. checks: the recompute's checks, read instead of the
-    stored items; None reads the stored items (the tick)."""
+    frame among the BEFORE_LOOKBACK checks before that point. checks: the day a recompute is replaying, looked at
+    before the stored items; None reads the stored items only (the tick)."""
     bound = event["at"]
     if event.get("after_gap") and event.get("gap_from"):
         bound = event["gap_from"]
-        if checks is not None:
-            exact = checks.get(bound)
-        else:
+        exact = (checks or {}).get(bound)
+        if exact is None:
             exact = from_dynamodb(table.get_item(Key={"store_id": store_id, "key": f"check#{bound}"}).get("Item"))
         if exact and exact.get("image_key"):
             return exact
-    if checks is not None:
-        earlier = [checks[b] for b in heapq.nlargest(BEFORE_LOOKBACK, (b for b in checks if b < bound))]
-    else:
+    earlier = [checks[b] for b in heapq.nlargest(BEFORE_LOOKBACK, (b for b in checks if b < bound))] if checks else []
+    if len(earlier) < BEFORE_LOOKBACK:  # the days before the one being replayed are stored
+        before = min(bound, min(checks)) if checks else bound
         resp = table.query(
-            KeyConditionExpression=Key("store_id").eq(store_id) & Key("key").lt(f"check#{bound}"),
+            KeyConditionExpression=Key("store_id").eq(store_id) & Key("key").lt(f"check#{before}"),
             ScanIndexForward=False,
-            Limit=BEFORE_LOOKBACK,
+            Limit=BEFORE_LOOKBACK - len(earlier),
         )
-        earlier = [c for c in from_dynamodb(resp.get("Items", [])) if str(c["key"]).startswith("check#")]
+        earlier += [c for c in from_dynamodb(resp.get("Items", [])) if str(c["key"]).startswith("check#")]
     return next((c for c in earlier if _gives_before_photo(c)), None)
 
 
@@ -224,9 +221,9 @@ def _event_photos(
     photo_after_key of the photos copied now, or found already copied, each left out when there is no photo; and
     with each photo boxes_before / boxes_after, the event's product in that frame (from the check's frame_boxes).
 
-    checks: the recompute's checks by bucket. It writes its check items in a batch, so until the batch is sent the
-    table holds the old items (or none) and the photos must come from the checks it is replaying. None reads the
-    stored items, which the tick has just written."""
+    checks: the day a recompute is replaying, by bucket. It writes the day's check items in a batch, so until the
+    batch is sent the table holds the old items (or none) and the photos must come from the checks in memory; the
+    days before are stored. None reads the stored items, which the tick has just written."""
     wanted = [name for name in ("before", "after") if not event.get(f"photo_{name}_key")]
     if not ANALYTICS_BUCKET or not wanted:
         return {}
@@ -274,7 +271,7 @@ def _write_rollups(ddb_resource, store_id: str, hours: set[str]) -> None:
         table.put_item(Item=to_dynamodb_safe({**item, "expires_at": _expires(start, shelf.ROLLUP_TTL_DAYS)}))
 
 
-def _shelf_store_tick(
+def shelf_store_tick(
     s3_client,
     ddb_resource,
     store: dict[str, Any],
@@ -284,21 +281,6 @@ def _shelf_store_tick(
     """Work the store's closed buckets after the last one done (at most MAX_BUCKETS_PER_TICK); returns checks made.
     aliases: the SKU Master's model labels, so boxes are named as ingest named the rows."""
     store_id = store["store_id"]
-    flag = store.get("shelf_recompute_requested_at")
-    if flag:
-        done = shelf_recompute(s3_client, ddb_resource, store_id, shelf.RECOMPUTE_DAYS, now_utc, aliases)
-        try:
-            ddb_resource.Table(STORE_LIST_TABLE).update_item(
-                Key={"store_id": store_id},
-                UpdateExpression="REMOVE shelf_recompute_requested_at",
-                ConditionExpression="shelf_recompute_requested_at = :flag",
-                ExpressionAttributeValues={":flag": flag},
-            )
-        except ClientError as exc:  # saved again meanwhile: the next tick recomputes once more
-            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-                raise
-        return done["checks"]
-
     cameras = _store_cameras(ddb_resource, store_id)
     if not cameras:
         return 0
@@ -366,121 +348,3 @@ def _shelf_store_tick(
         raise
     _write_rollups(ddb_resource, store_id, hours)
     return made
-
-
-def shelf_tick(s3_client, ddb_resource, now_utc: datetime) -> dict[str, Any]:
-    """Every 5 minutes: each store's new checks, shelf state, events and rollups."""
-    stores = scan_all(ddb_resource.Table(STORE_LIST_TABLE))
-    aliases = master_aliases(ddb_resource)
-    return {
-        "action": "shelf_tick",
-        "stores": {s["store_id"]: _shelf_store_tick(s3_client, ddb_resource, s, now_utc, aliases) for s in stores},
-    }
-
-
-def shelf_recompute(
-    s3_client,
-    ddb_resource,
-    store_id: str,
-    days: int,
-    now_utc: datetime,
-    aliases: dict[str, tuple[str, str]] | None = None,
-) -> dict[str, Any]:
-    """Rebuild a store's last `days` days with its current shelf plan: checks from captures still kept, older
-    checks as stored, then state, events and rollups replayed from scratch. Two things carry over from the old
-    state: when SKUs that started before these days started (since), and the plan's products that are not in view
-    since before these days, as stored (the move that put them out of view is in none of the checks replayed).
-
-    An event that comes back with the same key keeps the photo keys it had, with no S3 call. A missing photo is
-    copied from the checks being replayed, and only for events newer than the hub keeps frames (CAPTURE_TTL_DAYS):
-    older frames are gone, and the 60 s Lambda must not spend its time on them."""
-    store = from_dynamodb(ddb_resource.Table(STORE_LIST_TABLE).get_item(Key={"store_id": store_id}).get("Item"))
-    store = store or {"store_id": store_id}
-    table = ddb_resource.Table(SHELF_TABLE)
-    events_table = ddb_resource.Table(SHELF_EVENTS_TABLE)
-    now_ict = now_utc.astimezone(ICT)
-    first = (now_ict - timedelta(days=days)).strftime("%Y%m%d") + "-0000"
-    last = _last_closed_bucket(now_utc)
-
-    checks = {
-        c["bucket"]: c
-        for c in query_all(table, KeyConditionExpression=_shelf_range(store_id, f"check#{first}", f"check#{last}"))
-    }
-    cameras = _store_cameras(ddb_resource, store_id)
-    if cameras:
-        if aliases is None:
-            aliases = master_aliases(ddb_resource)
-        kept_from = max(first, shelf.bucket_of((now_utc - timedelta(days=CAPTURE_TTL_DAYS)).isoformat()))
-        for bucket, caps in _captures_by_bucket(ddb_resource, cameras, kept_from, last).items():
-            if first <= bucket <= last:
-                checks[bucket] = shelf.build_check(bucket, caps, aliases)
-
-    stale = query_all(table, KeyConditionExpression=_shelf_range(store_id, f"day#{first[:8]}", f"day#{last[:8]}"))
-    stale += query_all(table, KeyConditionExpression=_shelf_range(store_id, f"hour#{first[:11]}", f"hour#{last[:11]}"))
-    old_events = query_all(
-        events_table, KeyConditionExpression=Key("store_id").eq(store_id) & Key("event_key").between(first, f"{last}~")
-    )
-    kept_photos = {
-        e["event_key"]: {**{k: e[k] for k in PHOTO_KEYS if e.get(k)}, **{k: e[k] for k in BOX_KEYS if k in e}}
-        for e in old_events
-    }
-    # SKUs that started before these days stay started; the others start again from the checks replayed
-    old_state = from_dynamodb(table.get_item(Key={"store_id": store_id, "key": "state"}).get("Item")) or {}
-    since = {sku: bucket for sku, bucket in (old_state.get("since") or {}).items() if bucket < first}
-    frames_from = shelf.bucket_of((now_utc - timedelta(days=CAPTURE_TTL_DAYS)).isoformat())
-    with table.batch_writer() as writer:
-        for item in [*stale, {"key": "state"}]:
-            writer.delete_item(Key={"store_id": store_id, "key": item["key"]})
-    with events_table.batch_writer() as writer:
-        for item in old_events:
-            writer.delete_item(Key={"store_id": store_id, "event_key": item["event_key"]})
-
-    if store.get("expected_skus"):
-        expected = sorted(store["expected_skus"])
-    else:
-        suggest_from = shelf.bucket_of((now_utc - timedelta(days=shelf.SUGGEST_DAYS)).isoformat())
-        expected = sorted({s for b, c in checks.items() if b >= suggest_from for s in c.get("confident_skus") or []})
-
-    # A product not in view since before these days stays so, as stored: no check replayed holds its move, and the
-    # arrangements start empty, so started in view its empty place would read out of stock (spec 3). It comes back
-    # in view the usual way, seen surely in a measured check.
-    skus_state: dict[str, Any] = {
-        sku: state
-        for sku, state in (old_state.get("skus") or {}).items()
-        if sku in expected and not shelf.in_view(state) and state.get("not_in_view_since", first) < first
-    }
-    arrangements: dict[str, dict] = {}
-    last_measured: str | None = None
-    hours: set[str] = set()
-    replayed: dict[str, dict[str, Any]] = {}  # the checks as this run writes them, for the event photos
-    # what a check knew of the display; checks stored before the display check have none of these
-    display_fields = (
-        "captures_visible",
-        "measurable",
-        "unmeasured_reason",
-        "image_key",
-        "source_bucket",
-        "frame_boxes",
-        "positions",
-        "confident_by_camera",
-        "captures_zone",
-    )
-    with table.batch_writer() as writer, events_table.batch_writer() as event_writer:
-        for bucket in sorted(checks):
-            stored = checks[bucket]
-            check = {k: stored[k] for k in ("bucket", "counts", "captures", "cameras", "confident_skus")}
-            check.update({k: stored[k] for k in display_fields if k in stored})
-            events, last_measured = _apply_check(check, store, expected, skus_state, last_measured, since, arrangements)
-            replayed[bucket] = check
-            for event in events:
-                event.update(kept_photos.get(event["event_key"], {}))
-                if event["at"] >= frames_from:
-                    event.update(_event_photos(s3_client, ddb_resource, store_id, event, replayed))
-                event_writer.put_item(Item=_event_item(store_id, event))
-                hours.add(event["at"][:11])
-            writer.put_item(Item=_check_item(store_id, check))
-            hours.add(bucket[:11])
-    state = {"store_id": store_id, "key": "state", "last_bucket": last, "last_measured_bucket": last_measured}
-    table.put_item(Item=to_dynamodb_safe({**state, "skus": skus_state, "since": since, "arrangements": arrangements}))
-    _write_rollups(ddb_resource, store_id, hours)
-    return {"action": "shelf_recompute", "store_id": store_id, "checks": len(checks), "hours": len(hours)}

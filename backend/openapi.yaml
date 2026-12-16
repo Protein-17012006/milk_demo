@@ -230,7 +230,7 @@ paths:
       summary: Return Reports KPI summary (active stores, total smoothed units, avg processing_time_ms)
       responses:
         "200":
-          description: KPI metrics object
+          description: KPI metrics object; captures_count and avg_processing_time_ms cover the last 24 hours
   /reports/series:
     get:
       summary: Daily stock time series aggregated from persisted captures
