@@ -765,7 +765,7 @@ def test_stage1_commands_carry_their_inputs(tmp_path):
     push = flags(steps.argv("push"))
     assert push["--review"] == str(r / "review_prev.json") and push["--model-version"] == LIVE
     assert push["--out-json"] == str(r / "pushed.json") and push["--camera"] == CAMERA
-    assert push["--analytics-bucket"] == "milk-backend-development-754361433393"
+    assert "--analytics-bucket" not in push  # the push finds the backend's bucket itself
     assert push["--table"] == "milk-backend-development-audits"
 
 

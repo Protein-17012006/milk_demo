@@ -41,7 +41,6 @@ from training.store_view.holdout_days import capture_time
 
 CAPTURES_TABLE = "milk-backend-development-captures"
 AUDITS_TABLE = "milk-backend-development-audits"
-ANALYTICS_BUCKET = "milk-backend-development-754361433393"
 ICT = timezone(timedelta(hours=7))
 CAPTURE_FIELDS = (
     "capture_id, capture_timestamp, image_key, source_bucket, display_visible, display_score, detections_json"
@@ -262,6 +261,13 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(BUSY_EXIT) from None
 
 
+def analytics_bucket(session) -> str:
+    """The backend's bucket that holds the label frames: MILK_ANALYTICS_BUCKET, or the development stack's bucket, which
+    is named after the AWS account."""
+    named = os.environ.get("MILK_ANALYTICS_BUCKET")
+    return named or f"milk-backend-development-{session.client('sts').get_caller_identity()['Account']}"
+
+
 def _harvest(args: argparse.Namespace, out: Path) -> None:
     import boto3
     from boto3.dynamodb.conditions import Attr, Key
@@ -297,8 +303,8 @@ def _harvest(args: argparse.Namespace, out: Path) -> None:
     audits = [
         a for a in all_audits if args.first <= frame_relpath(a["capture_id"], a["capture_timestamp"])[:10] <= args.last
     ]
-    rows = merge_rows(rows_from_captures(captures), rows_from_audits(audits, ANALYTICS_BUCKET))
     s3 = session.client("s3")
+    rows = merge_rows(rows_from_captures(captures), rows_from_audits(audits, analytics_bucket(session)))
 
     def fetch(row: dict) -> str:
         dest = out / row["path"]

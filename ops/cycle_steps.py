@@ -11,7 +11,7 @@ from pathlib import Path
 
 from milk import release
 from ops.cycle_state import Layout, RunState, read_run
-from training.store_view.harvest import ANALYTICS_BUCKET, AUDITS_TABLE
+from training.store_view.harvest import AUDITS_TABLE
 from training.store_view.holdout_days import read_entries
 from training.store_view.label_free import held_out_day_for, settings_of
 
@@ -323,7 +323,7 @@ def _push(layout, state, settings):
         *("training.store_view.auto_label_review", "push", "--proposals", _r(layout, state, "proposals")),
         *("--frames", str(layout.frames), "--truth", str(layout.truth), "--segments", _all_segments(layout, settings)),
         *("--rows", _r(layout, state, "rows.json"), "--review", _r(layout, state, "review_prev.json")),
-        *(*_group(layout, settings), "--camera", layout.camera, "--analytics-bucket", ANALYTICS_BUCKET),
+        *(*_group(layout, settings), "--camera", layout.camera),
         *("--table", AUDITS_TABLE, "--model-version", live_id(layout), "--out-json", _r(layout, state, "pushed.json")),
     ]
 

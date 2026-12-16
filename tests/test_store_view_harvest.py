@@ -223,7 +223,7 @@ def fake_store(aws, monkeypatch, tmp_path):
     )
     monkeypatch.setattr(harvest, "CAPTURES_TABLE", TABLE)
     monkeypatch.setattr(harvest, "AUDITS_TABLE", "milk-test-audits")
-    monkeypatch.setattr(harvest, "ANALYTICS_BUCKET", BUCKET)
+    monkeypatch.setenv("MILK_ANALYTICS_BUCKET", BUCKET)
 
     class Clock(datetime):
         @classmethod
@@ -442,3 +442,14 @@ def test_the_manifest_write_gives_up_after_ten_tries(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         harvest._write_manifest(tmp_path / "manifest.jsonl", [])
     assert len(calls) == 10 and naps == [0.5] * 9
+
+
+def test_the_label_bucket_is_named_after_the_account_unless_the_setting_names_it(aws, monkeypatch):
+    import boto3
+
+    monkeypatch.delenv("MILK_ANALYTICS_BUCKET", raising=False)
+    session = boto3.Session(region_name=REGION)
+    account = session.client("sts").get_caller_identity()["Account"]
+    assert harvest.analytics_bucket(session) == f"milk-backend-development-{account}"
+    monkeypatch.setenv("MILK_ANALYTICS_BUCKET", "another")
+    assert harvest.analytics_bucket(session) == "another"

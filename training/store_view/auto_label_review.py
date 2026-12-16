@@ -13,7 +13,7 @@ only those that teach a flavour of the group give a flavour.
 
     python -m training.store_view.auto_label_review push --proposals P --frames F --truth T --segments S ^
         --config C [--group slide] [--rows rows.json] [--review review.json] --camera CAM-S01-A ^
-        --analytics-bucket B --table milk-backend-development-audits --model-version V [--out-json pushed.json]
+        [--analytics-bucket B] --table milk-backend-development-audits --model-version V [--out-json pushed.json]
     python -m training.store_view.auto_label_review export --config C [--group slide] ^
         (--table milk-backend-development-audits | --audits-file audits.json) --out review.json ^
         [--proposals P]
@@ -435,8 +435,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--queue", type=Path, help="default: <proposals>/queue.json")
     p.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     p.add_argument("--review", type=Path, help="the review file of the frames already answered (export)")
-    for name in ("--camera", "--analytics-bucket", "--table", "--model-version"):
+    for name in ("--camera", "--table", "--model-version"):
         p.add_argument(name, required=True)
+    p.add_argument("--analytics-bucket", help="default: harvest.analytics_bucket")
     p.add_argument("--out-json", type=Path, help="writes the created and existing review audits and the time")
     e = sub.add_parser("export")
     source = e.add_mutually_exclusive_group(required=True)
@@ -476,6 +477,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     import boto3
 
+    from training.store_view.harvest import analytics_bucket
+
     pushed = push(
         args.proposals,
         args.queue or args.proposals / "queue.json",
@@ -487,7 +490,7 @@ def main(argv: list[str] | None = None) -> None:
         args.config,
         args.group,
         args.camera,
-        args.analytics_bucket,
+        args.analytics_bucket or analytics_bucket(boto3.Session(region_name=REGION_NAME)),
         args.table,
         args.model_version,
         boto3.client("s3", region_name=REGION_NAME),
