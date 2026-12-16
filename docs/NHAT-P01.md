@@ -99,7 +99,7 @@ flowchart LR
 
 ## 2. Danh sách API (`/v1/*`) & OpenAPI Contract
 
-Tài liệu hợp đồng API chuẩn OpenAPI 3.1 nằm tại repo: [backend/openapi.yaml](file:///F:/milk_demo/backend/openapi.yaml) `(đề xuất)`.
+Tài liệu hợp đồng API chuẩn OpenAPI 3.1 nằm tại repo: [backend/openapi.yaml](../backend/openapi.yaml) `(đề xuất)`.
 
 | Method | Path | Trang Frontend | Bảng đọc / ghi | Nhóm Cognito |
 | :--- | :--- | :--- | :--- | :--- |
@@ -242,7 +242,7 @@ Bucket phân tích private: `milk-backend-<env>-<account_id>` (Block Public Acce
 1. **Đường vào đã chọn `(đề xuất)`**: **`Hub S3 Event (results/<camera>/<date>/<capture_id>.json) → SQS IngestQueue → IngestLambda`** *(nguồn: `Architecture design mục 3; Hướng dẫn thiết kế p.9`)*.
    - **Ưu điểm**: Không phải sửa code worker trên máy `long` hay hub `store.py`; giữ tuyệt đối ràng buộc *worker không giữ AWS key, không mở cổng* (`HOANG-P08 quyết định 2`); có SQS buffer chống mất bản ghi khi traffic tăng.
    - **Phụ thuộc chéo**: Cần mở ticket **`NHAT-T001`** (reviewer `hoang`) để thêm S3 Event Notification prefix `results/` trên bucket `milk-demo-base-databucket-xh85udq9bhrr` trỏ tới ARN của `IngestQueue` (và hạ `RetentionDays` của hub từ 30 xuống 7 ngày). Trong lúc chờ `NHAT-T001`, `IngestLambda` hỗ trợ chế độ `backfill_from_table` đọc read-only từ `<hub captures table>` để nạp dữ liệu thật.
-2. **Thứ tự xử lý trong `IngestLambda`** ([backend/ingest/handler.py](file:///F:/milk_demo/backend/ingest/handler.py)):
+2. **Thứ tự xử lý trong `IngestLambda`** ([backend/ingest/handler.py](../backend/ingest/handler.py)):
    - **Bước 1 — Validate schema**: Kiểm tra đủ **16 cột** `CV Output` và **10 cột** `Capture Log`. Bản ghi sai schema ném `ValueError` → SQS retry 3 lần (`maxReceiveCount: 3`) → đẩy sang **`IngestDLQ`** (giữ 14 ngày) và kích hoạt CloudWatch Alarm → **SNS Alert** để xử lý & replay *(nguồn: `Architecture design mục 5`)*.
    - **Bước 2 — Chống trùng (Idempotency)**: Ghi vào `captures` bằng `ConditionExpression="attribute_not_exists(capture_id)"`. Nếu `ConditionalCheckFailedException`, trả `duplicate_skipped` — đảm bảo chạy lại cùng một ảnh không bao giờ sinh dòng trùng.
    - **Bước 3 — Đổi nhãn qua bảng Alias**: Chuyển nhãn model (`TMP-MLK-TH-01..12`, `original145`, …) sang `sku_id` = tên sản phẩm chính thức in trên bao bì (`hoang, 21/11`). SKU lạ chưa có trong `sku_master` vẫn được chấp nhận & hiển thị; dòng `sku_id = null` (Unrecognized) vẫn được giữ nguyên.
@@ -320,7 +320,7 @@ Bucket phân tích private: `milk-backend-<env>-<account_id>` (Block Public Acce
 
 ## 7. Triển khai IaC, CI/CD 4 môi trường & Quản lý Secret
 
-1. **Hạ tầng bằng code (IaC)**: Sử dụng **AWS CloudFormation** ([infra/backend.yaml](file:///F:/milk_demo/infra/backend.yaml)) để đồng bộ hoàn toàn với stack hiện có của team (`infra/base.yaml`, `milk-platform`, `milk-{development,test,staging,production}` trong `KHANG-T001`).
+1. **Hạ tầng bằng code (IaC)**: Sử dụng **AWS CloudFormation** ([infra/backend.yaml](../infra/backend.yaml)) để đồng bộ hoàn toàn với stack hiện có của team (`infra/base.yaml`, `milk-platform`, `milk-{development,test,staging,production}` trong `KHANG-T001`).
 2. **4 Môi trường theo `KHANG-T001`**:
    - `milk-backend-development` (nhánh `develop` / `Frontend`, `MfaConfiguration=OPTIONAL`, deploy tự động sau khi pass pytest).
    - `milk-backend-test` (nhánh `test`, chạy smoke test + moto integration test).
@@ -411,9 +411,9 @@ Bucket phân tích private: `milk-backend-<env>-<account_id>` (Block Public Acce
 
 ### 13.1. Bộ kiểm thử tự động (Unit Test + Integration Test `moto` + Contract Test `cvoutput`)
 
-- **Unit tests** ([tests/test_backend_api.py](file:///F:/milk_demo/tests/test_backend_api.py)): kiểm tra ánh xạ alias `TMP-MLK-*` → tên sản phẩm, làm mượt `lower_median`, quy tắc `Validation Card Result`, kiểm đủ 16/10 cột, UTF-8 BOM CSV, RBAC chặn user chưa có nhóm (`403 PENDING_ROLE_ASSIGNMENT`), RBAC chặn `datagent` gọi import (`403`), CORS allowlist, và luật chọn 1 capture chính thức mỗi giờ.
-- **Integration tests với AWS giả (`moto`)** ([tests/test_backend_integration_moto.py](file:///F:/milk_demo/tests/test_backend_integration_moto.py)): khớp cách làm của `KHANG-T001` — dựng 7 bảng DynamoDB + S3 bucket giả, chạy trọn vòng đời `seed → ingest → dedupe → GET /v1/products (tiếng Việt URL-encoded) → GET /v1/review-queue → POST /v1/corrections → GET /v1/exports/cv-output.csv (16 cột)`.
-- **Contract tests** ([tests/test_cvoutput.py](file:///F:/milk_demo/tests/test_cvoutput.py)): xác minh định dạng xuất khớp từng byte với file mẫu `17/10`.
+- **Unit tests** ([tests/test_backend_api.py](../tests/test_backend_api.py)): kiểm tra ánh xạ alias `TMP-MLK-*` → tên sản phẩm, làm mượt `lower_median`, quy tắc `Validation Card Result`, kiểm đủ 16/10 cột, UTF-8 BOM CSV, RBAC chặn user chưa có nhóm (`403 PENDING_ROLE_ASSIGNMENT`), RBAC chặn `datagent` gọi import (`403`), CORS allowlist, và luật chọn 1 capture chính thức mỗi giờ.
+- **Integration tests với AWS giả (`moto`)** ([tests/test_backend_integration_moto.py](../tests/)): khớp cách làm của `KHANG-T001` — dựng 7 bảng DynamoDB + S3 bucket giả, chạy trọn vòng đời `seed → ingest → dedupe → GET /v1/products (tiếng Việt URL-encoded) → GET /v1/review-queue → POST /v1/corrections → GET /v1/exports/cv-output.csv (16 cột)`.
+- **Contract tests** ([tests/test_cvoutput.py](../tests/test_cvoutput.py)): xác minh định dạng xuất khớp từng byte với file mẫu `17/10`.
 
 **Bằng chứng chạy `pytest` (nguyên văn, `2026-11-21 22:00 +07:00`)**:
 
