@@ -25,7 +25,7 @@ STATUSES = (
     "failed",
 )
 
-_VENVS = {"ops": ".venv-ops", "label": ".venv-label", "worker": ".venv"}
+_VENVS = {"ops": ".venv-ops", "label": ".venv-label", "sam3": ".venv-sam3", "worker": ".venv"}
 
 
 @dataclass(frozen=True)
@@ -84,6 +84,11 @@ class Layout:
     @property
     def yoloe(self) -> Path:
         return self.root / "_sam3" / "yoloe-11l-seg.pt"
+
+    @property
+    def sam3(self) -> Path:
+        """The folder of SAM 3's weights: a copy on disk, as SYSTEM sees no user's Hugging Face cache."""
+        return self.root / "_sam3" / "sam3"
 
     @property
     def releases(self) -> Path:

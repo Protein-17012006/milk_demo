@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from collections import Counter
 from datetime import datetime, time
 
 import cv2
@@ -936,6 +937,38 @@ def test_only_also_without_also_frames_is_refused_before_any_model_loads(tmp_pat
     args += ["--slide-weights", "w", "--yoloe", "y", "--out", str(tmp_path / "o"), "--split", "train", "--only-also"]
     with pytest.raises(SystemExit, match="--only-also needs --also-frames"):
         main(args)
+
+
+PROPOSE = ["propose", "--config", "c", "--segments", "s", "--frames", "f", "--gallery", "g", "--slide-weights", "w"]
+PROPOSE += ["--out", "o", "--split", "holdout"]
+
+
+def test_propose_takes_one_box_source(capsys):
+    for sources in ([], ["--yoloe", "y", "--sam3", "d", "--prompts-from", "p"]):
+        with pytest.raises(SystemExit):
+            main([*PROPOSE, *sources])
+        assert "--sam3" in capsys.readouterr().err
+
+
+def test_yoloe_without_its_prompt_keyframes_is_refused_before_any_model_loads():
+    with pytest.raises(SystemExit, match="--yoloe needs --prompts-from"):
+        main([*PROPOSE, "--yoloe", "y"])
+
+
+def test_propose_with_sam3_needs_no_prompts_and_hands_its_folder_to_the_sources(tmp_path, monkeypatch):
+    import training.store_view.auto_label_run as run
+    import training.store_view.proposers as proposers
+
+    region, got = [818, 113, 1520, 720], {}
+    monkeypatch.setattr(run, "load_group", lambda config, group: {"region": region})
+    monkeypatch.setattr(run, "_paths", lambda frames: {})
+    monkeypatch.setattr(run, "_prompts", lambda *a: pytest.fail("the prompt keyframes are YOLOE's"))
+    monkeypatch.setattr(run.Gallery, "load", lambda path: gallery())
+    monkeypatch.setattr(run, "propose", lambda *a, **k: Counter(segments=0))
+    monkeypatch.setattr(proposers, "Sources", lambda *a, **k: got.update(args=a, **k))
+    (tmp_path / "s.json").write_text("[]")
+    main([*PROPOSE, "--segments", str(tmp_path / "s.json"), "--sam3", "weights"])
+    assert got == {"args": ("w", None, [], [], region), "sam3": "weights"}
 
 
 def test_also_frames_that_are_no_capture_id_file_are_refused_before_any_model_loads(tmp_path):

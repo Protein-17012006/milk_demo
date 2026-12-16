@@ -183,7 +183,9 @@ chừng hay khi máy khởi động lại.
 ```
 settings.json             cờ bật/tắt, và các khoá ghi đè khối "training" của cấu hình camera; "mask_ghosts": true =
                           nhãn tô xám lon bị loại vì ghost và cổng 1 tính chúng là đã phủ (mỗi lượt giữ giá trị
-                          cổng 1 đã dùng, ghi trong gate1.json, dù công tắc đổi giữa hai chặng)
+                          cổng 1 đã dùng, ghi trong gate1.json, dù công tắc đổi giữa hai chặng); "box_source":
+                          "sam3" = bước propose tìm lon bằng SAM 3 (trọng số ở _sam3\sam3, chạy trong .venv-sam3),
+                          bỏ khoá này hay ghi "yoloe" = YOLOE như trước; đoạn đã có file đề xuất thì giữ nguyên
 holdout_days.json         các ngày giữ riêng đã rút: chỉ thêm, không bao giờ xoá
 runs\<id>\state.json      trạng thái lần chạy: status, bước đang chạy, các bước đã xong, nhịp sống, lỗi, kết quả
 runs\<id>\run.json        sổ của lần chạy (spec 5.11), ghi lại mỗi khi một chặng dừng

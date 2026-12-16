@@ -2,12 +2,13 @@
 
 A: the Slide detector the worker runs (milk.slide_adapter.SlidePipeline), at confidence 0.05 and imgsz 2560: boxes
    with a flavour.
-B: YOLOE with visual prompts, the boxes people drew on the camera's prompt keyframes, run on the crop of the product
-   region at imgsz 640 and confidence 0.3: boxes without a flavour. One run per prompt keyframe; the union is thinned
-   by non-maximum suppression.
+B: boxes without a flavour, from one of two models on the crop of the product region:
+   - YOLOE with visual prompts, the boxes people drew on the camera's prompt keyframes, at imgsz 640 and confidence
+     0.3. One run per prompt keyframe; the union is thinned by non-maximum suppression.
+   - SAM 3 with the word "can" (sam3_boxes.py), when `sam3` names its weights folder: no prompt keyframes.
 
 Only boxes whose centre lies in the region are kept. Boxes are x, y, width, height in frame pixels. Runs in a venv of
-its own (.venv-label on the counting machine), never in the worker's.
+its own on the counting machine (.venv-label, or .venv-sam3 with SAM 3), never in the worker's.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ def ensure_server_path() -> None:
 
 @dataclass(frozen=True)
 class Proposal:
-    source: str  # "A" (Slide detector) or "B" (YOLOE)
+    source: str  # "A" (Slide detector) or "B" (YOLOE or SAM 3)
     box: tuple[float, float, float, float]  # x, y, w, h in frame pixels
     conf: float
     sku: str | None  # the detector's flavour (A only)
@@ -79,12 +80,13 @@ class Sources:
     def __init__(
         self,
         slide_weights: str | None,
-        yoloe_weights: str,
+        yoloe_weights: str | None,
         prompt_images: list[np.ndarray],
         prompt_boxes: list[np.ndarray],
         region: tuple[int, int, int, int],
+        sam3: str | None = None,
     ) -> None:
-        self._slide = None  # without Slide weights, YOLOE alone (draft boxes for any product group)
+        self._slide = None  # without Slide weights, source B alone (draft boxes for any product group)
         if slide_weights:
             os.environ["MILK_SLIDE_WEIGHTS"] = slide_weights
             os.environ["MILK_SLIDE_CONF"] = SLIDE_CONF
@@ -93,6 +95,11 @@ class Sources:
             from milk.slide_adapter import SlidePipeline
 
             self._slide = SlidePipeline()
+        self._sam3 = None
+        if sam3:  # after the Slide detector: milk loads torch first on Windows (milk/torch_first.py)
+            from training.store_view import sam3_boxes
+
+            self._sam3 = sam3_boxes.Sam3Boxes(sam3, region)
         self._yoloe_weights = yoloe_weights
         x0, y0, x1, y1 = region
         self._prompts = [
@@ -125,4 +132,5 @@ class Sources:
     def frame(self, image: np.ndarray) -> list[Proposal]:
         detections = self._slide.detect(image) if self._slide else []
         a = [Proposal("A", tuple(float(v) for v in d.box), float(d.confidence), d.sku_id) for d in detections]
-        return [p for p in a + self._yoloe(image) if in_region(p.box, self._region)]
+        b = self._sam3.frame(image) if self._sam3 else self._yoloe(image)
+        return [p for p in a + b if in_region(p.box, self._region)]

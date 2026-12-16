@@ -3,15 +3,15 @@
     python -m ops.cycle --root C:\\Users\\huyho\\Datagent --camera CAM-S01-A --run train-20261130-2200 --stage 1
 
 milk-ops starts it detached at Idle priority; a person may run a stage by hand the same way. Each step is one
-`python -m ...` command in its own venv (.venv-ops, .venv-label or the worker's .venv), run from the repo at Idle
-priority with the held-out days file in MILK_HOLDOUT_DAYS. A step that is done is never run again, so a stage started
+`python -m ...` command in its own venv (.venv-ops, .venv-label, .venv-sam3 or the worker's .venv), run from the repo at
+Idle priority with the held-out days file in MILK_HOLDOUT_DAYS. A step that is done is never run again, so a stage started
 again, after a pause or a restart of the machine, goes on from its first step not done. A step that uses the GPU starts
 only at night, and not after its start limit. Exit codes of a step: 0 done; 3 the stage pauses until another night
 (the night is over, the GPU is busy); 4 a gate failed, 5 the data failed: the run is done with that outcome; any other
 code fails the run. While a step runs, the heartbeat in state.json is renewed every minute (milk-ops restarts a stage
 whose heartbeat stopped); a step running past its kill time (kill_hours) is killed with every process it started and
 fails the run. Stage 2 reads live.json once, when it starts: it trains from that release, its base, to the end.
-Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Four optional settings, absent
+Every run of a stage ends by writing the run's record, runs/<id>/run.json (spec 5.11). Five optional settings, absent
 by default (a `null` value means the key is off). `label_release`: the proposers use that release's Slide weights and its own folders proposals/<group>@<release>
 and proposals/<group>_holdout@<release>. The value is fixed for a run when its stage 1 first starts (no step done yet,
 kept in state.json); a change takes effect at the next run. Review answers are then placed by position on the run's own
@@ -20,7 +20,8 @@ as a folder proposals/<group>@... exists, so that folder is not a cache and must
 names a benchmark file (a path under the root) that the dataset step passes as --bench, so benchmark frames stay out of
 the training set. `closed_stall_hours`: ["22:00", "06:00"] writes the closed-stall negative frames of those hours as
 whole windows (its own key: the `night` setting is the loop's GPU hours and may be widened for scheduling).
-`light_share` adds light-changed copies of the training frames.
+`light_share` adds light-changed copies of the training frames. `box_source`: "sam3" makes the proposers find the cans
+with SAM 3 (the weights folder _sam3/sam3, in .venv-sam3) in the place of YOLOE; segments already proposed keep theirs.
 
 This process never writes live.json, never restarts the worker and never writes DynamoDB: only the steps it launches
 read AWS, and only push writes to it (the review frames). Standard library only, like milk-ops' venv: no numpy, cv2 or
@@ -161,7 +162,8 @@ def _attempt(layout, state, step, settings, call, now, every_s, save, env) -> tu
     """Builds the step's command and runs it with a heartbeat; (None, reason) when it could not be run."""
     run_dir = layout.runs / state.id
     try:
-        argv = [str(layout.python(step.venv)), "-m", *step.args(layout, state, settings)]
+        venv = step.venv(settings) if callable(step.venv) else step.venv
+        argv = [str(layout.python(venv)), "-m", *step.args(layout, state, settings)]
     except Exception as exc:  # an input the steps before should have made is missing or unreadable
         return None, _describe(exc)
     start = now()

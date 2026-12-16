@@ -512,6 +512,9 @@ def test_every_command_parses_with_its_own_cli(tmp_path, monkeypatch):
     steps = Steps(layout)
     run(layout, 1, steps, clock=NIGHT1)
     cycle.run_stage(layout, RUN_ID, 2, {**SETTINGS, "bench_file": "bench.json"}, call=steps, now=at(NIGHT2))
+    sam3 = make_layout(tmp_path / "sam3")
+    with_sam3 = Steps(sam3)
+    cycle.run_stage(sam3, RUN_ID, 1, {**SETTINGS, "box_source": "sam3"}, call=with_sam3, now=at(NIGHT1))
 
     class Parsed(Exception):
         pass
@@ -522,8 +525,8 @@ def test_every_command_parses_with_its_own_cli(tmp_path, monkeypatch):
         raise Parsed(parse(self, args, namespace))
 
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parsed)
-    for name in STAGE1_STEPS + STAGE2_STEPS:
-        module, *rest = steps.argv(name)
+    commands = [steps.argv(name) for name in STAGE1_STEPS + STAGE2_STEPS]
+    for module, *rest in [*commands, with_sam3.argv("propose_train"), with_sam3.argv("propose_holdout")]:
         with pytest.raises(Parsed):
             importlib.import_module(module).main(rest)
 
@@ -711,6 +714,39 @@ def test_a_run_with_no_step_done_takes_the_label_release_of_its_next_start(tmp_p
     assert flags(steps.argv("propose_train"))["--slide-weights"] == LABELLER_WEIGHTS
     assert flags(steps.argv("redecide_holdout"))["--proposals"] == str(layout.proposals / f"slide_holdout@{LABELLER}")
     assert flags(steps.argv("review_prev"))["--proposals"] == str(layout.runs / RUN_ID / "proposals")
+
+
+def test_with_box_source_sam3_both_proposers_run_sam3_in_its_own_venv(tmp_path):
+    """hoang 16/12: SAM 3 finds the boxes, the fewest cans missed. Everything else of the stage stays as it is."""
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "box_source": "sam3"}, call=steps, now=at(NIGHT1))
+    assert steps.names == STAGE1_STEPS
+    for name, argv, _, _ in steps.runs:
+        venv = "sam3" if name in ("propose_train", "propose_holdout") else VENVS[name]
+        assert argv[0] == str(layout.python(venv)), name
+    for name, folder in (("propose_train", "slide"), ("propose_holdout", "slide_holdout")):
+        got = flags(steps.argv(name))
+        assert got["--sam3"] == str(layout.sam3) and "--yoloe" not in got and "--prompts-from" not in got
+        assert got["--slide-weights"] == LIVE_WEIGHTS and got["--out"] == str(layout.training / "proposals" / folder)
+    assert flags(steps.argv("negatives"))["--yoloe"] == str(layout.yoloe)
+
+
+def test_box_source_yoloe_or_null_is_the_loop_of_before(tmp_path):
+    for n, value in enumerate(("yoloe", None)):
+        layout = make_layout(tmp_path / str(n))
+        steps = Steps(layout)
+        cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "box_source": value}, call=steps, now=at(NIGHT1))
+        _, argv, _, _ = next(r for r in steps.runs if r[0] == "propose_train")
+        assert argv[0] == str(layout.python("label")) and flags(steps.argv("propose_train"))["--yoloe"]
+
+
+def test_an_unknown_box_source_fails_the_run_and_never_falls_back(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    state = cycle.run_stage(layout, RUN_ID, 1, {**SETTINGS, "box_source": "sam4"}, call=steps, now=at(NIGHT1))
+    assert (state.status, state.step) == ("failed", "propose_train") and "propose_train" not in steps.names
+    assert "box_source" in state.error and "sam4" in state.error
 
 
 def test_stage1_commands_carry_their_inputs(tmp_path):

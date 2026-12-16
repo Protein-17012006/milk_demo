@@ -37,7 +37,7 @@ class Step:
 
     name: str
     gpu: bool
-    venv: str
+    venv: str | Callable[[dict], str]  # a function of the settings for the proposers (box_source)
     args: Callable[[Layout, RunState, dict], list[str]]
     detail: str | None = None
     start_by: Callable[[dict], str] | None = None
@@ -225,15 +225,31 @@ def _gallery_check(layout, state, settings):
     return argv
 
 
+def box_source(settings: dict) -> str:
+    """Setting box_source: the model that finds the proposers' boxes, "yoloe" (also when absent or null) or "sam3"."""
+    source = settings.get("box_source") or "yoloe"
+    if source not in ("yoloe", "sam3"):
+        raise ValueError(f"setting box_source is {source!r}: expected 'yoloe' or 'sam3'")
+    return source
+
+
+def _propose_venv(settings: dict) -> str:
+    return "sam3" if box_source(settings) == "sam3" else "label"
+
+
 def _propose(split: str):
     def args(layout, state, settings):
         folder = proposals_dir(layout, settings, "" if split == "train" else "_holdout")
         argv = [
             *("training.store_view.auto_label_run", "propose", *_group(layout, settings)),
             *("--segments", _all_segments(layout, settings), "--frames", str(layout.frames)),
-            *("--prompts-from", str(layout.truth), "--gallery", _r(layout, state, "gallery.npz")),
-            *("--slide-weights", label_weights(layout, settings), "--yoloe", str(layout.yoloe), "--split", split),
+            *("--gallery", _r(layout, state, "gallery.npz")),
+            *("--slide-weights", label_weights(layout, settings), "--split", split),
         ]
+        if box_source(settings) == "sam3":
+            argv += ["--sam3", str(layout.sam3)]
+        else:
+            argv += ["--yoloe", str(layout.yoloe), "--prompts-from", str(layout.truth)]
         if split == "holdout":
             argv += ["--keyframes-in", str(layout.truth)]
         argv += ["--out", str(folder), "--until", night_until(settings)]
@@ -443,8 +459,8 @@ STAGE1: list[Step] = [
     Step("rows", False, "ops", _clean_rows("audits.json", "rows.json", "missed.json")),
     Step("gallery", False, "label", _gallery),
     Step("gallery_check", False, "label", _gallery_check),
-    Step("propose_train", True, "label", _propose("train"), start_by=night_until, stops_at=night_until),
-    Step("propose_holdout", True, "label", _propose("holdout"), start_by=night_until, stops_at=night_until),
+    Step("propose_train", True, _propose_venv, _propose("train"), start_by=night_until, stops_at=night_until),
+    Step("propose_holdout", True, _propose_venv, _propose("holdout"), start_by=night_until, stops_at=night_until),
     Step("negatives", True, "label", _negatives, start_by=night_until, stops_at=night_until),
     Step("redecide_train", False, "label", _redecide("", "proposals")),
     Step("redecide_holdout", False, "label", _redecide("_holdout", "proposals_holdout")),

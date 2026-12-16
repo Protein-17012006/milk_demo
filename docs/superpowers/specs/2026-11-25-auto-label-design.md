@@ -160,6 +160,12 @@ frames của một đoạn ban ngày (đã loại AUD, giữ riêng, frame có n
 - Chạy trên ảnh cắt vùng Slide, `imgsz 640`, ngưỡng 0,3.
 - Chỉ cho box, không cho vị.
 
+**Nguồn B thay thế: SAM 3 (thêm ngày 16/12, hoang chọn vì ít sót lon nhất).** Bật bằng `"box_source": "sam3"` trong `settings.json` của vòng, mặc định vẫn là YOLOE.
+- Tìm mọi lon bằng chữ "can" trên cùng ảnh cắt vùng Slide, giữ box có điểm từ 0,6. Không cần keyframe mẫu. Chỉ cho box, không cho vị.
+- Mức 0,6 được chọn trên chính 10 đoạn giữ riêng của lượt `train-20261213-1636`; ảnh cắt cố định nên kệ bị dời ra ngoài vùng thì không thấy.
+- Chạy trong `.venv-sam3` cùng tiến trình với nguồn A; trọng số là một thư mục trên đĩa, không tải từ mạng.
+- Bước `negatives` và `draft-keyframes` vẫn dùng YOLOE.
+
 **Ghép:** trong một frame, box A và box B có IoU ≥ 0,5 là cùng một lon.
 
 ### 5.3 Cụm theo đoạn
@@ -327,6 +333,8 @@ Các ngưỡng 30%, 60% và 80% được chọn trên các đoạn phía train c
 | Lon trong đáp án được phủ (chấp nhận, đưa vào review hoặc nhận lại quyết định; khi bật `mask_ghosts` thì cả lon bị loại vì "ghost", vì nhãn sẽ tô xám nó thay vì dạy thành nền — hoang, 16/12) | ≥ 95% |
 | Đoạn cần một frame review **mới**, sau khi đã dùng lại quyết định (5.4b) | ≤ 40% |
 | Quyết định dùng lại đúng (5.4b) | ≥ 99% |
+
+**Ghép lon với đáp án (sửa ngày 16/12):** trong các dòng đáp án chứa tâm của lon, lấy dòng chồng lên lon nhiều nhất (IoU). Trước đó lấy dòng đầu tiên, nên hai lon đứng che nhau có thể bị đọc chéo vị của nhau.
 
 **Cách đo khi dùng lại quyết định (thêm ngày 26/11):**
 - **Mô phỏng người:**

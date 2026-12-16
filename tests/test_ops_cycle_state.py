@@ -53,10 +53,12 @@ def test_layout_paths(tmp_path):
     assert layout.frames == tmp_path / "store_frames" / CAMERA
     assert layout.truth == tmp_path / "store_labels" / "slide" / "truth.json"
     assert layout.yoloe == tmp_path / "_sam3" / "yoloe-11l-seg.pt"
+    assert layout.sam3 == tmp_path / "_sam3" / "sam3"
     assert layout.synthetic == [tmp_path / "slide_synth" / "dataset_v2", tmp_path / "slide_synth" / "dataset_v3"]
     assert layout.camera_config == tmp_path / "milk_demo" / "training" / "store_view" / "cameras" / f"{CAMERA}.json"
     assert layout.python("ops") == tmp_path / ".venv-ops" / "Scripts" / "python.exe"
     assert layout.python("label") == tmp_path / ".venv-label" / "Scripts" / "python.exe"
+    assert layout.python("sam3") == tmp_path / ".venv-sam3" / "Scripts" / "python.exe"
     assert layout.python("worker") == tmp_path / ".venv" / "Scripts" / "python.exe"
     with pytest.raises(ValueError):
         layout.python("other")

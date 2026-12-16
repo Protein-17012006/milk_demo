@@ -1,4 +1,5 @@
-"""The auto-labeller's commands (auto-label design 5.1, 5.4b). Runs on the counting machine in .venv-label.
+"""The auto-labeller's commands (auto-label design 5.1, 5.4b). Runs on the counting machine in .venv-label
+(propose with --sam3: in .venv-sam3).
 
 propose          each day segment of a split: both sources on up to --per-segment of its frames (never a scoring
                  frame), gallery reads, colours, cans, decisions -> <out>/<segment>.json
@@ -26,8 +27,8 @@ queue, labels and gate1 read people's files for one product group (--config, --g
 another product's flavour is never reused nor taught. --class-order names each class of the group once.
 
 python -m training.store_view.auto_label_run propose --config cameras\\CAM-S01-A.json --group slide ^
-    --segments S --frames F --prompts-from truth.json --gallery G.npz --slide-weights W --yoloe Y ^
-    --split holdout --out DIR
+    --segments S --frames F --gallery G.npz --slide-weights W --split holdout --out DIR ^
+    (--sam3 FOLDER | --yoloe Y --prompts-from truth.json)
     [--until 05:30] [--keyframes-in truth.json] [--also-frames F [--only-also]]
     (a segment with a file in DIR is not proposed again; exit 3 at --until; --also-frames: the capture ids of a list,
     a benchmark file or a README.json join each segment's sample, scoring frames too; --only-also: only the segments
@@ -291,13 +292,15 @@ def main(argv: list[str] | None = None) -> None:
         "--config",
         "--segments",
         "--frames",
-        "--prompts-from",
         "--gallery",
         "--slide-weights",
-        "--yoloe",
         "--out",
     ):
         p.add_argument(name, type=Path, required=True)
+    b = p.add_mutually_exclusive_group(required=True)
+    b.add_argument("--yoloe", type=Path, help="source B: YOLOE's weights, prompted with the boxes of --prompts-from")
+    b.add_argument("--sam3", type=Path, help="source B: the folder of SAM 3's weights (no prompts; .venv-sam3)")
+    p.add_argument("--prompts-from", type=Path, help="the truth.json that holds YOLOE's prompt keyframes")
     p.add_argument("--group", default="slide")
     p.add_argument("--split", choices=["train", "holdout"], required=True)
     p.add_argument("--per-segment", type=int, default=30)
@@ -445,6 +448,8 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(dict(done)), "->", args.out)
         return
 
+    if args.yoloe and not args.prompts_from:
+        raise SystemExit("propose: --yoloe needs --prompts-from")
     if args.only_also and not args.also_frames:
         raise SystemExit("propose: --only-also needs --also-frames")
     also: frozenset[str] = frozenset()
@@ -461,9 +466,11 @@ def main(argv: list[str] | None = None) -> None:
     from training.store_view.proposers import Sources
 
     group = load_group(args.config, args.group)
-    paths = _paths(args.frames)
-    images, boxes = _prompts(group, args.prompts_from, paths)
-    sources = Sources(str(args.slide_weights), str(args.yoloe), images, boxes, group["region"])
+    if args.sam3:
+        sources = Sources(str(args.slide_weights), None, [], [], group["region"], sam3=str(args.sam3))
+    else:
+        images, boxes = _prompts(group, args.prompts_from, _paths(args.frames))
+        sources = Sources(str(args.slide_weights), str(args.yoloe), images, boxes, group["region"])
     gallery = Gallery.load(args.gallery)
     segments = json.loads(args.segments.read_text(encoding="utf-8"))
     keyframes = set(json.loads(args.keyframes_in.read_text(encoding="utf-8"))) if args.keyframes_in else None
