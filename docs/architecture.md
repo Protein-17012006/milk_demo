@@ -48,9 +48,9 @@ flowchart LR
   ingest --> s3an
   api <--> ddb
   api --> s3an
-  people --> amp
+  amp -->|page files| people
   people -->|sign in| cog
-  amp -->|REST /v1| api
+  people -->|"REST /v1, from the browser"| api
   rel --> worker
   runner <--> rel
   runner -->|starts| cycle
@@ -62,7 +62,8 @@ flowchart LR
 - **Schedules.** EventBridge runs the ingest Lambda every 5 minutes (the shelf tick) and every hour (official capture,
   frames to label, model health). The hub starts at 05:45 and stops at 23:00, Vietnam time.
 - **What the store site needs:** only the camera. The hub pulls its stream while someone reads it.
-- **The worker holds no AWS key.** It sends results to the hub with a token; the hub writes to S3.
+- **The worker uses no AWS key.** It sends results to the hub with a token; the hub writes to S3. `milk-ops`,
+  `milk-harvest` and `ops.cycle` on the same machine do use one (AWS profile `milk`).
 
 ## 2. One reading
 
@@ -158,7 +159,8 @@ flowchart LR
 | DynamoDB `audits` | Frames to label and their answers (`AUD-`, `TRN-`, `CMP-`, `REV-`) | kept |
 | DynamoDB `model-versions`, `model-health` | Releases and requests (row `#state`), hourly health | health expires |
 | DynamoDB `sku-master`, `store-list`, `user-prefs` | Catalogue, stores and cameras, settings | kept |
-| S3 analytics bucket | CV Output and Capture Log (one official capture an hour), event photos, frames to label, Lambda code | photos 90 days |
+| S3 analytics bucket | CV Output and Capture Log (one official capture an hour), event photos, frames to label | photos 90 days |
+| S3 code bucket (stack parameter `CodeBucket`) | Lambda packages. No stack manages this bucket: never delete it | kept |
 | GPU machine | `releases/`, `training/<camera>/` (frames, proposals, runs, held-out days) | kept |
 
 Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).
