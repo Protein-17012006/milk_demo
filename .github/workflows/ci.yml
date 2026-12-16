@@ -1,4 +1,4 @@
-# Four required checks on every pull request to main (branch protection names them exactly):
+# Four required checks on every pull request to main (keep the names: a branch protection rule would name them):
 #   lint      ruff check, ruff format --check, actionlint, shellcheck
 #   test      pytest; at least 80% line coverage on the hub code that ships in the image
 #   cfn-lint  every CloudFormation template in infra/

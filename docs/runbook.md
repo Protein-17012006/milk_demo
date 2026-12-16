@@ -18,7 +18,9 @@ python scripts/backend_release.py create <sha>      # package from git, upload, 
 python scripts/backend_release.py execute <sha>     # live: run the change set, wait, verify
 ```
 
-- Read the printed changes. A code release modifies `ApiLambda` and `IngestLambda` only. Anything replaced: stop.
+- Read the printed changes. A code release changes the `Code` of `ApiLambda` and `IngestLambda` directly. The API methods,
+  rules and permissions are also listed, some as `Conditional`: dynamic references, normal. `Replacement: True`, or any
+  change to `RestApi`, a table or a queue: stop.
 - The script keeps every stack parameter and never passes tags.
 - Back: `create` then `execute` with the commit that ran before.
 - After: open `/v1/health`, Dashboard, Products, Model; the two Lambdas show no errors; the dead-letter queue is empty;
