@@ -46,3 +46,10 @@ desktop.ini
 .ruff_cache/
 coverage.xml
 .coverage
+
+# Agent files: only these belong in a public repo; the team's other skills live in its private vault
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/merge-code/

@@ -21,7 +21,8 @@ is **public**. The team's decisions, partners and machine details are in a priva
 | `training/slide_synth/` | Blender renders of cans for training | GPU machine, by hand |
 | `worker/` | Windows tasks and the guide of the counting machine | GPU machine |
 | `infra/` | CloudFormation: `backend.yaml`, `base.yaml`, `server.yaml`, `server-start.yaml`, `gpu-access.yaml`; hub scripts | AWS Singapore |
-| `scripts/` | `backend_release.py` (package and release the Lambdas), `code_map.py`, measuring tools | laptop |
+| `scripts/` | `backend_release.py` and `website_release.py` (package, check, release, go back), `live_check.py` (the daily check, reads only), `code_map.py`, measuring tools | laptop |
+| `.claude/` | For Claude Code: the `merge-code` skill, and the live commands that always ask a person first. Nothing else goes there: the repo is public | laptop |
 | `tests/` | One file per module or per topic; `backend_loader.py` loads a Lambda, `backend_support.py` has the fixtures | laptop, CI |
 
 | To change | Start at |
@@ -66,6 +67,9 @@ cd frontend && npm ci && npm test && npm run build && npx tsc --noEmit    # tsc 
 
 ## Keeping it cheap to work in
 
+- One session, one piece of work. Done, changing subject, or near 200,000 tokens: write down where you are, start anew.
+- A small, clear change (three files or fewer): do it with its test, without a design, a plan or subagents.
+- A subagent is for work of many calls. Give it paths, a commit range and the spec section, not pasted text.
 - A module does one thing and stays under about 600 lines. When it grows past that, split it by topic, and move code
   without changing it in a commit of its own.
 - Every module starts with a docstring whose first sentence says what it is: `code_map.py` prints it, a test checks it.
