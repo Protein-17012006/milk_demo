@@ -7,8 +7,9 @@ import cv2
 import numpy as np
 
 from training.store_view.auto_label import Decision, Track
+from training.store_view.auto_label_files import _segment_json
 from training.store_view.auto_label_labels import frame_labels
-from training.store_view.auto_label_run import LabelInputs, SegmentInput, _segment_json
+from training.store_view.auto_label_write import LabelInputs, SegmentInput
 from training.store_view.bench_eval import Can
 from training.store_view.label_audit import STATUSES, Fate, audit, blame, frame_fates, main, table
 from training.store_view.proposers import Proposal

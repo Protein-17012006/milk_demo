@@ -10,19 +10,11 @@ import pytest
 
 from training.store_view import clean_labels
 from training.store_view.auto_label import Decision, Track
+from training.store_view.auto_label_files import _segment_json, _track_from, _track_json, load_group
 from training.store_view.auto_label_labels import apply_review
 from training.store_view.auto_label_review import review_file
-from training.store_view.auto_label_run import (
-    _segment_json,
-    _track_from,
-    _track_json,
-    human_precedents,
-    load_group,
-    main,
-    propose,
-    redecide,
-    run_segment,
-)
+from training.store_view.auto_label_run import main, propose, redecide, run_segment
+from training.store_view.auto_label_write import human_precedents
 from training.store_view.clean_labels import LabelRow, MissedPoint, save_points, save_rows
 from training.store_view.dataset import spread
 from training.store_view.holdout_days import HOLDOUT_DAYS_ENV, reload_holdout_days
@@ -136,7 +128,7 @@ def test_config_classes_come_from_the_file_not_the_code(tmp_path):
 
 
 def test_the_detector_window_is_native_size_and_holds_the_region():
-    from training.store_view.auto_label_run import window_around
+    from training.store_view.auto_label_files import window_around
 
     assert window_around((760, 0, 1200, 320)) == (760, 0, 2040, 1280)
     assert window_around((880, 120, 1520, 720)) == (880, 120, 2160, 1400)

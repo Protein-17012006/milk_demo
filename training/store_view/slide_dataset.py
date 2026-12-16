@@ -40,7 +40,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import random
 import re
 import shutil
@@ -52,8 +51,9 @@ from pathlib import Path
 
 import numpy as np
 
+from training.files import region_arg, write_whole
 from training.store_view import train_light
-from training.store_view.auto_label_run import window_around
+from training.store_view.auto_label_files import window_around
 from training.store_view.bench_manifest import capture_ids
 from training.store_view.dataset import (
     _link_or_copy,
@@ -502,12 +502,6 @@ def resolve_until(text: str, now: datetime) -> datetime:
     return at if at > now else at + timedelta(days=1)
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def night_negatives(
     frames_dir: Path,
     out_dir: Path,
@@ -560,7 +554,7 @@ def night_negatives(
         if unreadable:
             print(f"{day.replace('-', '')}: {unreadable} of {len(chosen)} frames unreadable")
             continue
-        _write_atomic(target, json.dumps(kept))
+        write_whole(target, json.dumps(kept))
         done[day] = len(kept)
     return {"nights": done, "stopped": stopped}
 
@@ -590,13 +584,9 @@ def _synth_mix(args) -> None:
     print(synth_mix(paths(args.train), paths(args.val), args.names.split(","), args.out))
 
 
-def _region(text: str) -> tuple[int, int, int, int]:
-    x0, y0, x1, y1 = (int(v) for v in text.split(","))
-    return x0, y0, x1, y1
-
-
 def _negatives(args) -> None:
-    from training.store_view.auto_label_run import _paths, _prompts, load_group
+    from training.store_view.auto_label_files import _paths, load_group
+    from training.store_view.auto_label_run import _prompts
     from training.store_view.proposers import Sources
 
     group = load_group(args.config, args.group)
@@ -660,7 +650,7 @@ def main(argv: list[str] | None = None) -> None:
     b = sub.add_parser("build")
     for name in ("--labels", "--segments-dir", "--frames", "--negatives-dir", "--out"):
         b.add_argument(name, type=Path, required=True)
-    b.add_argument("--region", type=_region, required=True)
+    b.add_argument("--region", type=region_arg, required=True)
     b.add_argument("--synthetic", default="", help="DIR[,DIR]")
     b.add_argument("--names", required=True, help="a,b,c,d: the model.names of the weights trained on")
     b.add_argument("--previous", type=Path, help="the README.json of the previous set")

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
@@ -28,7 +27,8 @@ from pathlib import Path
 
 import numpy as np
 
-from training.store_view.auto_label_run import load_group
+from training.files import write_whole
+from training.store_view.auto_label_files import load_group
 from training.store_view.dataset import spread
 from training.store_view.harvest import frame_relpath
 from training.store_view.holdout_days import ICT, capture_time
@@ -179,13 +179,6 @@ def _loader(frames_dir: Path, paths: dict[str, str]) -> Callable[[str], np.ndarr
     return load
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    """The result file is whole or absent: written beside, then moved over."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _pct(x: float | None) -> str:
     return "-" if x is None else f"{100 * x:.0f}%"
 
@@ -229,7 +222,7 @@ def main(argv: list[str] | None = None) -> None:
         days = [(args.first + timedelta(days=i)).isoformat() for i in range((args.last - args.first).days + 1)]
         usable = [r for r in rows if r["capture_id"] in on_disk]
         result = measure_days(usable, _loader(args.frames, paths), gallery, classes, days, s)
-        _write_atomic(args.out, json.dumps(result, indent=2))
+        write_whole(args.out, json.dumps(result, indent=2))
         print(_table(result))
         return
     captures = json.loads(args.captures.read_text(encoding="utf-8"))
@@ -238,7 +231,7 @@ def main(argv: list[str] | None = None) -> None:
     result = parallel_result(
         captures, _loader(args.frames, paths), gallery, classes, args.candidate, args.started_at, args.days, s
     )
-    _write_atomic(args.out, json.dumps(result, indent=2))
+    write_whole(args.out, json.dumps(result, indent=2))
     print(f"{result['where']}: {result['frames']} frames, {'passed' if result['passed'] else 'FAILED'}")
     for line in result["failures"]:
         print("  " + line)

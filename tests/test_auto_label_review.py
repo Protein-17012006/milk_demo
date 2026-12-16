@@ -14,6 +14,7 @@ from moto import mock_aws
 
 from training.store_view import auto_label_run
 from training.store_view.auto_label import Decision, Track
+from training.store_view.auto_label_files import _track_json
 from training.store_view.auto_label_review import (
     REVIEW_CAP,
     audit_id,
@@ -28,7 +29,6 @@ from training.store_view.auto_label_review import (
     review_file,
     review_item,
 )
-from training.store_view.auto_label_run import _track_json
 from training.store_view.clean_labels import LabelRow, save_rows
 from training.store_view.proposers import Proposal
 

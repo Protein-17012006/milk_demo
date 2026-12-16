@@ -34,7 +34,7 @@ from botocore.exceptions import ClientError
 from model_versions import STATE_ID, request_running
 
 from milk import release
-from ops.audit_facts import Facts, scan_audits
+from ops.audit_facts import Facts, _plain, scan_audits
 from ops.audit_facts import facts as read_facts
 from ops.close_frames import apply as close_frames
 from ops.close_frames import close_due, close_settings
@@ -82,17 +82,6 @@ SETTINGS_SAID_EVERY_S = 60 * 60  # a settings block that does not read is said a
 RUNNING = ("stage1_running", "stage2_running")
 FINISHED = ("done", "failed")
 LASTING_ERRORS = ("ResourceNotFoundException", "ValidationException")  # mark_fed_back says them once (R60)
-
-
-def _plain(value):
-    """DynamoDB's numbers as Python's."""
-    if isinstance(value, Decimal):
-        return int(value) if value == value.to_integral_value() else float(value)
-    if isinstance(value, dict):
-        return {k: _plain(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_plain(v) for v in value]
-    return value
 
 
 def _for_table(value):

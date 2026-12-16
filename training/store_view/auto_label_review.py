@@ -374,8 +374,9 @@ def push(
     them)}: a push run again after a restart creates nothing and still names the run's review frames."""
     from botocore.exceptions import ClientError
 
+    from training.store_view.auto_label_files import load_proposals
     from training.store_view.auto_label_reuse import REUSE_MIN_SIM, queue
-    from training.store_view.auto_label_run import load_proposals, reuse_precedents
+    from training.store_view.auto_label_write import reuse_precedents
     from training.store_view.dataset import read_scoring_frames
 
     props = {p["segment"]: p for p in load_proposals(proposals_dir)}
@@ -458,7 +459,7 @@ def main(argv: list[str] | None = None) -> None:
             audits = json.loads(args.audits_file.read_text(encoding="utf-8"))
             decisions = review_file(audits, classes, look_alikes)
             if args.proposals:
-                from training.store_view.auto_label_run import load_proposals
+                from training.store_view.auto_label_files import load_proposals
 
                 decisions, counts = placed(decisions, audits, load_proposals(args.proposals))
         else:

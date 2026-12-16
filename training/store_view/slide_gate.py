@@ -47,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.files import region_arg, write_json
 from training.store_view.clean_labels import answer_kind, look_alikes_of
 from training.store_view.evaluate import frame_result, summarize
 from training.store_view.evaluate import gate as th_gate
@@ -398,13 +399,6 @@ def label_free_block(
     return {"day": day, "frames": frames, "live": live, "new": new, "failures": rules(live, new, day, s)}
 
 
-def _write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _show(value: float | None, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
@@ -564,7 +558,7 @@ def run(args: argparse.Namespace, smi=None) -> int:
     if block is not None:  # its lines go first: the Stopped row keeps only the first 300 characters
         result["label_free"] = block
         result["failures"] = block["failures"] + result["failures"]
-    _write_json(args.out, result)
+    write_json(args.out, result)
 
     counts = {part: len(rows) for part, rows in scored["new"].items()}
     print("frames " + "  ".join(f"{part} {n}" for part, n in counts.items()), end="")
@@ -587,11 +581,6 @@ def run(args: argparse.Namespace, smi=None) -> int:
     return GATE_FAILED_EXIT if result["failures"] else 0
 
 
-def _region(text: str) -> tuple[int, int, int, int]:
-    x0, y0, x1, y1 = (int(v) for v in text.split(","))
-    return x0, y0, x1, y1
-
-
 def main(argv: list[str] | None = None, smi=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
@@ -606,7 +595,7 @@ def main(argv: list[str] | None = None, smi=None) -> int:
     for name in ("--frames", "--negatives-dir", "--th-segments", "--th-labels", "--config", "--out"):
         r.add_argument(name, type=Path, required=True)
     r.add_argument("--group", default="slide")
-    r.add_argument("--truth-region", type=_region, required=True, help="x0,y0,x1,y1: S1 extra boxes count inside it")
+    r.add_argument("--truth-region", type=region_arg, required=True, help="x0,y0,x1,y1: S1 extra boxes count inside it")
     r.add_argument("--per-segment", type=int, default=PER_SEGMENT, help="TH frames per held-out segment")
     r.add_argument("--th-day", default=TH_DAY, help="YYYY-MM-DD: TH is scored on held-out segments starting that day")
     r.add_argument("--min-free-gb", type=float, default=18, help="GPU memory needed free, else exit 3 (pause)")

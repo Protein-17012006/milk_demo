@@ -33,9 +33,10 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from training.files import region_arg
 from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_labels import FRAME_SIZE, frame_labels
-from training.store_view.auto_label_run import LabelInputs, _region, _segment_inputs
+from training.store_view.auto_label_write import LabelInputs, _segment_inputs
 from training.store_view.bench_eval import Can, _in_region, _slices, _where, markdown, match_cans, unit_of
 from training.store_view.bench_manifest import load
 from training.store_view.labels import from_yolo
@@ -238,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--class-order", required=True, help="a,b,c,d: the model.names of the weights trained on")
     ap.add_argument("--group", default="slide")
     ap.add_argument("--mask-ghosts", action="store_true", help="grey the cans dropped as ghosts (never a labelled box)")
-    ap.add_argument("--region", type=_region, required=True, help="x0,y0,x1,y1: the kept region")
+    ap.add_argument("--region", type=region_arg, required=True, help="x0,y0,x1,y1: the kept region")
     ap.add_argument("--name", required=True)
     ap.add_argument("--sealed", action="store_true", help="audit the sealed records instead of the dev records")
     args = ap.parse_args(argv)

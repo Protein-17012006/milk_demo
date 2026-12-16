@@ -21,7 +21,7 @@ import pytest
 from test_release import write_release
 
 from milk import release
-from ops import cycle, cycle_result
+from ops import cycle, cycle_process, cycle_record, cycle_result, cycle_steps
 from ops.cycle_state import Layout, RunState, load_settings, read_run, write_run
 from training.store_view.holdout_days import ICT
 from training.store_view.label_free import settings_of
@@ -173,7 +173,7 @@ def test_the_names_step_passes_the_classes_in_config_order_and_the_new_class_bas
     config["groups"]["slide"]["classes"] = order
     layout.camera_config.write_text(json.dumps(config), encoding="utf-8")
     settings = {**SETTINGS, "new_class_base": "slide_synth/base_bbq150/slide.pt"}
-    argv = cycle._base_names(layout, replace(read_run(layout, RUN_ID), base_release=LIVE), settings)[2:]
+    argv = cycle_steps._base_names(layout, replace(read_run(layout, RUN_ID), base_release=LIVE), settings)[2:]
     assert flags(argv)["--classes"] == ",".join(order)  # the config's list order, not a set's
     assert flags(argv)["--new-class-base"] == str(layout.root / "slide_synth/base_bbq150/slide.pt")
     assert flags(argv)["--out-base"] == str(layout.runs / RUN_ID / "base.json")
@@ -182,12 +182,16 @@ def test_the_names_step_passes_the_classes_in_config_order_and_the_new_class_bas
 def test_the_train_step_uses_base_json_and_falls_back_to_the_base_release(tmp_path):
     layout = make_layout(tmp_path)
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
-    assert cycle.train_base(layout, state) == LIVE_WEIGHTS == flags(cycle._train(layout, state, SETTINGS))["--base"]
+    assert (
+        cycle_steps.train_base(layout, state)
+        == LIVE_WEIGHTS
+        == flags(cycle_steps._train(layout, state, SETTINGS))["--base"]
+    )
     writes("base.json", {"weights": "D:/base/slide.pt", "reason": "classes not in the live weights: bbq150"})(
         layout.runs / RUN_ID
     )
-    assert cycle.train_base(layout, state) == "D:/base/slide.pt"
-    assert flags(cycle._train(layout, state, SETTINGS))["--base"] == "D:/base/slide.pt"
+    assert cycle_steps.train_base(layout, state) == "D:/base/slide.pt"
+    assert flags(cycle_steps._train(layout, state, SETTINGS))["--base"] == "D:/base/slide.pt"
 
 
 def test_dataset_takes_the_synthetic_sets_from_the_config(tmp_path):
@@ -196,9 +200,9 @@ def test_dataset_takes_the_synthetic_sets_from_the_config(tmp_path):
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
     sets = ["slide_synth/dataset_v2", "slide_synth/dataset_v3", "slide_synth/dataset_bbq"]
     settings = {**SETTINGS, "synthetic": sets}
-    argv = cycle._dataset(layout, state, settings)
+    argv = cycle_steps._dataset(layout, state, settings)
     assert flags(argv)["--synthetic"] == ",".join(str(layout.root / p) for p in sets)
-    assert cycle.synthetic_sets(layout, settings) == [layout.root / p for p in sets]
+    assert cycle_steps.synthetic_sets(layout, settings) == [layout.root / p for p in sets]
 
 
 def test_dataset_keeps_the_two_default_sets_without_config(tmp_path):
@@ -206,9 +210,9 @@ def test_dataset_keeps_the_two_default_sets_without_config(tmp_path):
     writes("names.json", NAMES)(layout.runs / RUN_ID)
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
     assert "synthetic" not in SETTINGS
-    argv = cycle._dataset(layout, state, SETTINGS)
+    argv = cycle_steps._dataset(layout, state, SETTINGS)
     assert flags(argv)["--synthetic"] == ",".join(str(p) for p in layout.synthetic)
-    assert cycle.synthetic_sets(layout, SETTINGS) == layout.synthetic
+    assert cycle_steps.synthetic_sets(layout, SETTINGS) == layout.synthetic
 
 
 def test_dataset_asks_for_real_boxes_of_the_classes_the_gallery_must_hold(tmp_path):
@@ -216,12 +220,12 @@ def test_dataset_asks_for_real_boxes_of_the_classes_the_gallery_must_hold(tmp_pa
     layout = make_layout(tmp_path)
     writes("names.json", NAMES)(layout.runs / RUN_ID)
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
-    assert flags(cycle._dataset(layout, state, SETTINGS))["--need-real"] == "bbq150"
+    assert flags(cycle_steps._dataset(layout, state, SETTINGS))["--need-real"] == "bbq150"
     two = {**SETTINGS, "min_gallery_cans": {"bbq150": 20, "chili150": 5}}
-    assert flags(cycle._dataset(layout, state, two))["--need-real"] == "bbq150,chili150"
+    assert flags(cycle_steps._dataset(layout, state, two))["--need-real"] == "bbq150,chili150"
     without = {k: v for k, v in SETTINGS.items() if k != "min_gallery_cans"}
     for settings in (without, {**SETTINGS, "min_gallery_cans": {}}):
-        assert "--need-real" not in cycle._dataset(layout, state, settings)
+        assert "--need-real" not in cycle_steps._dataset(layout, state, settings)
 
 
 def test_dataset_is_strict_about_the_synthetic_sets_the_config_names(tmp_path):
@@ -230,8 +234,8 @@ def test_dataset_is_strict_about_the_synthetic_sets_the_config_names(tmp_path):
     writes("names.json", NAMES)(layout.runs / RUN_ID)
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
     settings = {**SETTINGS, "synthetic": ["slide_synth/dataset_v3", "slide_synth/dataset_bbq"]}
-    assert flags(cycle._dataset(layout, state, settings))["--strict-synthetic"] is True
-    assert "--strict-synthetic" not in cycle._dataset(layout, state, SETTINGS)
+    assert flags(cycle_steps._dataset(layout, state, settings))["--strict-synthetic"] is True
+    assert "--strict-synthetic" not in cycle_steps._dataset(layout, state, SETTINGS)
 
 
 def at(text):
@@ -275,7 +279,7 @@ def test_a_gpu_step_waits_for_the_night(tmp_path):
     assert state.heartbeat_at == "2026-11-30T14:00:00+07:00" and state.error is None
     later = run(layout, 1, steps, clock=NIGHT1)
     assert steps.names == STAGE1_STEPS and later.status == "stage1_done"
-    assert {s.name for s in cycle.STAGE1 + cycle.STAGE2 if s.gpu} == {
+    assert {s.name for s in cycle_steps.STAGE1 + cycle_steps.STAGE2 if s.gpu} == {
         "propose_train",
         "propose_holdout",
         "negatives",
@@ -553,10 +557,10 @@ def test_the_proposers_use_the_label_release_and_its_own_folders(tmp_path):
 def test_review_answers_are_placed_once_a_label_release_is_or_was_used(tmp_path):
     layout = labeller_layout(tmp_path)
     state = read_run(layout, RUN_ID)
-    export = cycle._review_export("audits.json", "review_prev.json")
-    read_by_queue = flags(cycle._queue(layout, state, SETTINGS))["--proposals"]
+    export = cycle_steps._review_export("audits.json", "review_prev.json")
+    read_by_queue = flags(cycle_steps._queue(layout, state, SETTINGS))["--proposals"]
     assert "--proposals" not in flags(export(layout, state, SETTINGS))
-    assert not cycle.places_answers(layout, SETTINGS)
+    assert not cycle_steps.places_answers(layout, SETTINGS)
     with_release = export(layout, state, {**SETTINGS, "label_release": LABELLER})
     assert flags(with_release)["--proposals"] == read_by_queue and with_release[-2] == "--proposals"
     (layout.proposals / f"{SETTINGS['group']}@{LABELLER}").mkdir(parents=True)
@@ -597,8 +601,8 @@ def test_dataset_passes_the_benchmark_file_only_when_the_settings_name_it(tmp_pa
     layout = make_layout(tmp_path)
     writes("names.json", NAMES)(layout.runs / RUN_ID)
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
-    assert "--bench" not in flags(cycle._dataset(layout, state, SETTINGS))
-    relative = flags(cycle._dataset(layout, state, {**SETTINGS, "bench_file": "_robust_bench/bench.json"}))
+    assert "--bench" not in flags(cycle_steps._dataset(layout, state, SETTINGS))
+    relative = flags(cycle_steps._dataset(layout, state, {**SETTINGS, "bench_file": "_robust_bench/bench.json"}))
     assert relative["--bench"] == str(layout.root / "_robust_bench" / "bench.json")
     assert list(relative)[-1] == "--out"
 
@@ -607,22 +611,22 @@ def test_dataset_passes_closed_stall_hours_and_light_only_when_the_settings_name
     layout = make_layout(tmp_path)
     writes("names.json", NAMES)(layout.runs / RUN_ID)
     state = replace(read_run(layout, RUN_ID), base_release=LIVE)
-    plain = flags(cycle._dataset(layout, state, SETTINGS))
+    plain = flags(cycle_steps._dataset(layout, state, SETTINGS))
     assert not {"--negative-windows", "--night", "--light"} & set(plain)
     settings = {**SETTINGS, "closed_stall_hours": ["22:30", "05:00"], "light_share": 0.5}
-    named = flags(cycle._dataset(layout, state, settings))
+    named = flags(cycle_steps._dataset(layout, state, settings))
     assert named["--negative-windows"] == "whole" and named["--night"] == "22:30,05:00" and named["--light"] == "0.5"
     assert named["--night"] != ",".join(SETTINGS["night"])  # not the hours the loop may use the GPU
     assert list(named)[-1] == "--out"
-    only_light = flags(cycle._dataset(layout, state, {**SETTINGS, "light_share": 0.25}))
+    only_light = flags(cycle_steps._dataset(layout, state, {**SETTINGS, "light_share": 0.25}))
     assert only_light["--light"] == "0.25" and "--negative-windows" not in only_light and "--night" not in only_light
-    text = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": "22:30-05:00"}))
+    text = flags(cycle_steps._dataset(layout, state, {**SETTINGS, "closed_stall_hours": "22:30-05:00"}))
     assert text["--night"] == "22:30-05:00"  # passed as it is: the build command stops on it
-    numbers = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": [22, 5]}))
+    numbers = flags(cycle_steps._dataset(layout, state, {**SETTINGS, "closed_stall_hours": [22, 5]}))
     assert numbers["--night"] == "22,5"  # a list of non-strings reaches the build's own message
-    off = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": None, "light_share": None}))
+    off = flags(cycle_steps._dataset(layout, state, {**SETTINGS, "closed_stall_hours": None, "light_share": None}))
     assert not {"--negative-windows", "--night", "--light"} & set(off)  # null: the key is off
-    half = flags(cycle._dataset(layout, state, {**SETTINGS, "closed_stall_hours": None, "light_share": 0.5}))
+    half = flags(cycle_steps._dataset(layout, state, {**SETTINGS, "closed_stall_hours": None, "light_share": 0.5}))
     assert half["--light"] == "0.5" and "--night" not in half
 
 
@@ -632,7 +636,7 @@ def test_the_run_record_names_the_label_release(tmp_path):
     state = read_run(layout, RUN_ID)
 
     def record():
-        return json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))
+        return json.loads(cycle_record.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))
 
     assert "label_release" not in record()
     layout.settings_file.write_text(json.dumps({"label_release": LABELLER}), encoding="utf-8")
@@ -959,7 +963,7 @@ def test_the_run_record_gathers_inputs_and_numbers(tmp_path):
     state = read_run(layout, RUN_ID)
     state.cutoff, state.outcome = "2026-12-01T21:00:00+07:00", {"result": "passed", "step": "result", "detail": {}}
 
-    path = cycle.write_run_record(layout, state, "abc123")
+    path = cycle_record.write_run_record(layout, state, "abc123")
     record = json.loads(path.read_text(encoding="utf-8"))
     assert path == r / "run.json"
     assert (record["id"], record["group"], record["trigger"], record["commit"]) == (RUN_ID, "slide", "labels", "abc123")
@@ -979,7 +983,7 @@ def test_the_run_record_gathers_inputs_and_numbers(tmp_path):
     assert record["region"] == [818, 113, 1520, 720] and record["outcome"] == state.outcome
     assert "base_weights" not in record  # no base.json: the run trained from the base release
     writes("base.json", {"weights": "D:/base/slide.pt", "reason": "classes not in the live weights: bbq150"})(r)
-    record = json.loads(cycle.write_run_record(layout, state, "abc123").read_text(encoding="utf-8"))
+    record = json.loads(cycle_record.write_run_record(layout, state, "abc123").read_text(encoding="utf-8"))
     assert record["base_weights"] == "D:/base/slide.pt"
     assert record["base_reason"] == "classes not in the live weights: bbq150"
     assert "train" not in record and "gate1" not in record  # files not there yet are left out
@@ -1006,7 +1010,7 @@ def test_run_idle_returns_the_exit_code_and_the_last_20_lines(tmp_path, capsys):
     script = "import os, sys\nfor i in range(30): print('line', i)\nprint(os.environ['MARK'], file=sys.stderr)\n"
     script += "open('here.txt', 'w').close()\nsys.exit(7)"
     env = {**os.environ, "MARK": "the end", "PYTHONUNBUFFERED": "1"}
-    code, tail = cycle.run_idle([sys.executable, "-c", script], tmp_path, env)
+    code, tail = cycle_process.run_idle([sys.executable, "-c", script], tmp_path, env)
     lines = tail.splitlines()
     assert code == 7 and len(lines) == 20
     assert lines[0] == "line 11" and lines[-1] == "the end"  # stderr too
@@ -1031,9 +1035,9 @@ def test_run_idle_starts_steps_at_idle_priority_on_windows(tmp_path, monkeypatch
         def wait(self):
             return 0
 
-    monkeypatch.setattr(cycle.subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(cycle.sys, "platform", "win32")
-    assert cycle.run_idle(["python", "-m", "x"], tmp_path, {"A": "1"}) == (0, "one\ntwo")
+    monkeypatch.setattr(cycle_process.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(cycle_process.sys, "platform", "win32")
+    assert cycle_process.run_idle(["python", "-m", "x"], tmp_path, {"A": "1"}) == (0, "one\ntwo")
     assert seen["creationflags"] == 0x40 and seen["cwd"] == tmp_path and seen["env"] == {"A": "1"}
     assert seen["start_new_session"] is False  # POSIX only: there the step gets a process group of its own
 
@@ -1105,9 +1109,9 @@ def test_a_step_past_its_timeout_is_killed_and_fails_the_run(tmp_path, monkeypat
         pids.append(pid)
         killed.set()
 
-    monkeypatch.setattr(cycle.subprocess, "Popen", Hanging)
+    monkeypatch.setattr(cycle_process.subprocess, "Popen", Hanging)
     settings = {**SETTINGS, "step_timeout_hours": 0.0001}  # 0.36 s
-    call = functools.partial(cycle.run_idle, kill=kill)
+    call = functools.partial(cycle_process.run_idle, kill=kill)
     state = cycle.run_stage(layout, RUN_ID, 1, settings, call=call, now=at(NIGHT1), beat_every_s=0.01)
     assert (state.status, state.step, state.error) == ("failed", "harvest", "timed out after 0.0001 h")
     assert state.ended_at == NIGHT1
@@ -1123,8 +1127,10 @@ def test_run_idle_kills_the_whole_step_at_its_timeout(tmp_path):
     grandchild = "import time; open('grandchild.txt', 'w').close(); time.sleep(120)"
     script = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {grandchild!r}])\ntime.sleep(120)"
     started = time.monotonic()
-    with pytest.raises(cycle.StepTimedOut):
-        cycle.run_idle([sys.executable, "-c", script], tmp_path, {**os.environ, "PYTHONUNBUFFERED": "1"}, timeout_s=3)
+    with pytest.raises(cycle_process.StepTimedOut):
+        cycle_process.run_idle(
+            [sys.executable, "-c", script], tmp_path, {**os.environ, "PYTHONUNBUFFERED": "1"}, timeout_s=3
+        )
     assert (tmp_path / "grandchild.txt").exists()  # it had started before the kill
     assert time.monotonic() - started < 60  # had the grandchild lived, its pipe would have kept this for 120 s
 
@@ -1137,9 +1143,9 @@ def test_the_stage_process_imports_neither_numpy_nor_cv2():
 
 
 def test_the_commit_comes_from_git_or_is_empty(tmp_path):
-    commit = cycle.head_commit(REPO)
+    commit = cycle_record.head_commit(REPO)
     assert len(commit) == 40 and int(commit, 16) >= 0
-    assert cycle.head_commit(tmp_path) == ""
+    assert cycle_record.head_commit(tmp_path) == ""
 
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -1149,7 +1155,7 @@ def without_git(monkeypatch):
     def missing(*args, **kwargs):
         raise FileNotFoundError(2, "git is not on PATH")
 
-    monkeypatch.setattr(cycle.subprocess, "run", missing)
+    monkeypatch.setattr(cycle_record.subprocess, "run", missing)
 
 
 @pytest.mark.parametrize(
@@ -1168,7 +1174,7 @@ def test_without_git_on_path_the_commit_is_read_from_the_git_folder(tmp_path, mo
         (tmp_path / ".git" / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / ".git" / name).write_text(text, encoding="utf-8")
     without_git(monkeypatch)
-    assert cycle.head_commit(tmp_path) == found
+    assert cycle_record.head_commit(tmp_path) == found
 
 
 def test_the_cli_runs_one_stage_with_the_camera_settings(tmp_path, monkeypatch):
@@ -1188,14 +1194,14 @@ def test_the_cli_runs_one_stage_with_the_camera_settings(tmp_path, monkeypatch):
 
 
 def test_gallery_check_runs_right_after_the_gallery(tmp_path):
-    names = [s.name for s in cycle.STAGE1]
+    names = [s.name for s in cycle_steps.STAGE1]
     assert names[names.index("gallery") + 1] == "gallery_check"
     layout = make_layout(tmp_path)
-    argv = cycle._gallery_check(layout, read_run(layout, RUN_ID), SETTINGS)
+    argv = cycle_steps._gallery_check(layout, read_run(layout, RUN_ID), SETTINGS)
     assert argv[:2] == ["training.store_view.slide_gallery", "check"]
     assert flags(argv)["--gallery"] == str(layout.runs / RUN_ID / "gallery.npz")
     assert argv[argv.index("--min") + 1] == "bbq150=20"
-    plain = cycle._gallery_check(
+    plain = cycle_steps._gallery_check(
         layout, read_run(layout, RUN_ID), {k: v for k, v in SETTINGS.items() if k != "min_gallery_cans"}
     )
     assert "--min" not in plain
@@ -1246,7 +1252,7 @@ def test_the_label_free_day_is_null_when_no_day_was_drawn_before_stage_2(tmp_pat
     run_both_stages(layout, SWITCHES_ON, steps)
     layout.holdout_file.write_text("[]", encoding="utf-8")
     state = read_run(layout, RUN_ID)
-    assert json.loads(flags(cycle._gate(layout, state, SWITCHES_ON))["--label-free"])["day"] is None
+    assert json.loads(flags(cycle_steps._gate(layout, state, SWITCHES_ON))["--label-free"])["day"] is None
 
 
 def test_every_command_parses_with_the_switches_on(tmp_path, monkeypatch):

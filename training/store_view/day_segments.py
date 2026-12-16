@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections import defaultdict
 from datetime import datetime
@@ -24,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.files import write_json
 from training.store_view.holdout_days import ICT
 from training.store_view.segments import signature, split
 
@@ -66,13 +66,6 @@ def inside_share(
             total += 1
             inside += x0 <= x + w / 2 <= x1 and y0 <= y + h / 2 <= y1
     return inside / total if total else None
-
-
-def _write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def _read_days(folder: Path) -> dict:
@@ -132,12 +125,12 @@ def main(argv: list[str] | None = None) -> None:
             continue  # frames not synced yet: write nothing, try again on the next run
         share = inside_share(rows, region)
         days[key] = {"inside_share": share, "usable": share is None or share >= USABLE_SHARE}
-        _write_json(args.out / "days.json", days)  # before the day file: the day file marks the day as done
-        _write_json(args.out / f"{key}.json", segment_day(rows, sigs, key, truth_keys))
+        write_json(args.out / "days.json", days)  # before the day file: the day file marks the day as done
+        write_json(args.out / f"{key}.json", segment_day(rows, sigs, key, truth_keys))
 
-    _write_json(args.out / "days.json", days)
+    write_json(args.out / "days.json", days)
     everything = load_all(args.out)
-    _write_json(args.out / "all.json", everything)
+    write_json(args.out / "all.json", everything)
     print(f"{len(days)} days known, {len(everything)} segments of usable days")
     if not any(s["kind"] == "day" and s["split"] == "train" for s in everything):
         print("no usable day")
