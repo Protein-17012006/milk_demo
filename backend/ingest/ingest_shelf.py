@@ -233,9 +233,8 @@ def _event_photos(
     sources: dict[str, dict[str, Any] | None] = {}
     try:
         if "after" in wanted:
-            if checks is not None:
-                sources["after"] = checks.get(event["at"])
-            else:
+            sources["after"] = (checks or {}).get(event["at"])
+            if sources["after"] is None:
                 item = table.get_item(Key={"store_id": store_id, "key": f"check#{event['at']}"}).get("Item")
                 sources["after"] = from_dynamodb(item)
         if "before" in wanted:

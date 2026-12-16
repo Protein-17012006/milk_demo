@@ -53,6 +53,10 @@ def _next_day(day: str) -> str:
     return (datetime.strptime(day, "%Y%m%d") + timedelta(days=1)).strftime("%Y%m%d")
 
 
+def _previous_day(day: str) -> str:
+    return (datetime.strptime(day, "%Y%m%d") - timedelta(days=1)).strftime("%Y%m%d")
+
+
 def _kept_from(now_utc: datetime) -> str:
     """The oldest bucket whose captures, and frames in the hub's bucket, are still there."""
     return shelf.bucket_of((now_utc - timedelta(days=CAPTURE_TTL_DAYS)).isoformat())
@@ -74,7 +78,8 @@ def _planned(table, ddb_resource, store: dict[str, Any], cameras, aliases, now_u
 
 def _begin(table, ddb_resource, store: dict, flag: str, days: int, cameras, aliases, now_utc: datetime) -> dict:
     """The place before the first day. The first day is the oldest one whose checks are all still kept: with
-    CHECK_TTL_DAYS kept, a day further back has lost its morning, and its numbers would be rebuilt too low.
+    CHECK_TTL_DAYS kept, a day further back has lost its morning, and its numbers would be rebuilt too low. What is
+    left of that day is stepped through and not written, so the first day's first checks have something to differ from.
 
     Two things carry over from the old state: when SKUs that started before these days started (since), and the
     plan's products that are not in view since before these days. No check replayed holds the move that put them out
@@ -84,8 +89,9 @@ def _begin(table, ddb_resource, store: dict, flag: str, days: int, cameras, alia
     first = f"{day}-0000"
     expected = _planned(table, ddb_resource, store, cameras, aliases, now_utc)
     old = from_dynamodb(table.get_item(Key={"store_id": store["store_id"], "key": "state"}).get("Item")) or {}
-    return {
+    place = {
         "flag": flag,
+        "first": first,
         "next_day": day,
         "expected": expected,
         "since": {sku: bucket for sku, bucket in (old.get("since") or {}).items() if bucket < first},
@@ -97,38 +103,37 @@ def _begin(table, ddb_resource, store: dict, flag: str, days: int, cameras, alia
         "arrangements": {},
         "last_measured_bucket": None,
         "checks": 0,
+        "unsettled": {},
     }
+    before = _previous_day(day)
+    _step_checks(_day_checks(ddb_resource, store, before, f"{before}-2355", cameras, aliases, now_utc), store, place)
+    return place
 
 
-def _replay_day(s3_client, ddb_resource, store: dict, place: dict, last: str, cameras, aliases, now_utc) -> None:
-    """Rebuild the day place["next_day"] up to bucket `last`: checks from captures still kept, older checks as
-    stored; then events and rollups. place (the state between days) is stepped in memory.
-
-    An event that comes back with the same key keeps the photo keys it had, with no S3 call. A missing photo is
-    copied only for events newer than the hub keeps frames: older frames are gone."""
-    store_id, day = store["store_id"], place["next_day"]
+def _day_checks(ddb_resource, store: dict, day: str, end: str, cameras, aliases, now_utc: datetime) -> dict[str, dict]:
+    """The day's checks up to bucket `end`, by bucket: from captures still kept, older checks as stored."""
+    first, frames_from = f"{day}-0000", _kept_from(now_utc)
     table = ddb_resource.Table(SHELF_TABLE)
-    events_table = ddb_resource.Table(SHELF_EVENTS_TABLE)
-    first, end = f"{day}-0000", min(f"{day}-2355", last)
-    frames_from = _kept_from(now_utc)
-
-    stored = query_all(table, KeyConditionExpression=_shelf_range(store_id, f"check#{first}", f"check#{end}"))
+    stored = query_all(table, KeyConditionExpression=_shelf_range(store["store_id"], f"check#{first}", f"check#{end}"))
     checks = {c["bucket"]: c for c in stored}
     if cameras and frames_from <= end:
         found = _captures_by_bucket(ddb_resource, cameras, max(first, frames_from), end)
         for bucket, captures in found.items():
             if first <= bucket <= end:
                 checks[bucket] = shelf.build_check(bucket, captures, aliases)
+    return checks
 
-    in_day = Key("store_id").eq(store_id) & Key("event_key").between(first, f"{end}~")
-    old_events = {e["event_key"]: e for e in query_all(events_table, KeyConditionExpression=in_day)}
-    replayed: dict[str, dict[str, Any]] = {}  # the checks as this run writes them, for the event photos
+
+def _step_checks(checks: dict[str, dict], store: dict, place: dict) -> tuple[dict[str, dict], list[dict[str, Any]]]:
+    """Step the place through the checks in time order. Returns the checks as they are to be stored, and the events
+    found, but for those timed before the first day: the days before are left as they are."""
+    replayed: dict[str, dict[str, Any]] = {}
     events: list[dict[str, Any]] = []
     for bucket in sorted(checks):
         source = checks[bucket]
         check = {k: source[k] for k in ("bucket", "counts", "captures", "cameras", "confident_skus")}
         check.update({k: source[k] for k in DISPLAY_FIELDS if k in source})
-        found_events, place["last_measured_bucket"] = _apply_check(
+        found, place["last_measured_bucket"] = _apply_check(
             check,
             store,
             place["expected"],
@@ -138,25 +143,56 @@ def _replay_day(s3_client, ddb_resource, store: dict, place: dict, last: str, ca
             place["arrangements"],
         )
         replayed[bucket] = check
-        for event in found_events:
-            old = old_events.get(event["event_key"], {})
-            event.update({k: old[k] for k in PHOTO_KEYS if old.get(k)})
-            event.update({k: old[k] for k in BOX_KEYS if k in old})
-            if event["at"] >= frames_from:
-                event.update(_event_photos(s3_client, ddb_resource, store_id, event, replayed))
-            events.append(event)
+        events += [event for event in found if event["at"] >= place["first"]]
+    return replayed, events
+
+
+def _unsettled(events: dict[str, dict], skus_state: dict[str, dict]) -> dict[str, dict]:
+    """The events the next day may still bring back: a change is timed at the first of two checks in a row, and for
+    one timed at its product's last check, the second is the next day's."""
+    return {key: e for key, e in events.items() if e["at"] == (skus_state.get(e["sku_id"]) or {}).get("prev_bucket")}
+
+
+def _replay_day(s3_client, ddb_resource, store: dict, place: dict, last: str, cameras, aliases, now_utc) -> None:
+    """Rebuild the day place["next_day"] up to bucket `last`: its checks, then events and rollups. place (the state
+    between days) is stepped in memory.
+
+    An event that comes back with the same key keeps the photo keys it had, with no S3 call. A missing photo is
+    copied only for events newer than the hub keeps frames: older frames are gone. An old event that the next day may
+    still bring back (_unsettled) stays until that day is done, in the table and, with its photos, in the place."""
+    store_id, day = store["store_id"], place["next_day"]
+    table = ddb_resource.Table(SHELF_TABLE)
+    events_table = ddb_resource.Table(SHELF_EVENTS_TABLE)
+    end = min(f"{day}-2355", last)
+    frames_from = _kept_from(now_utc)
+
+    checks = _day_checks(ddb_resource, store, day, end, cameras, aliases, now_utc)
+    in_day = Key("store_id").eq(store_id) & Key("event_key").between(f"{day}-0000", f"{end}~")
+    old_events = {e["event_key"]: e for e in query_all(events_table, KeyConditionExpression=in_day)}
+    old_events.update(place.get("unsettled") or {})
+    replayed, events = _step_checks(checks, store, place)
+    for event in events:
+        old = old_events.get(event["event_key"], {})
+        event.update({k: old[k] for k in PHOTO_KEYS if old.get(k)})
+        event.update({k: old[k] for k in BOX_KEYS if k in old})
+        if event["at"] >= frames_from:
+            event.update(_event_photos(s3_client, ddb_resource, store_id, event, replayed))
+    new_keys = {event["event_key"] for event in events}
+    gone = {key: event for key, event in old_events.items() if key not in new_keys}
+    place["unsettled"] = _unsettled(gone, place["skus"]) if day < last[:8] else {}
+    gone = {key: event for key, event in gone.items() if key not in place["unsettled"]}
 
     with table.batch_writer() as writer:
         for check in replayed.values():
             writer.put_item(Item=_check_item(store_id, check))
-    new_keys = {event["event_key"] for event in events}
     with events_table.batch_writer() as writer:
         for event in events:
             writer.put_item(Item=_event_item(store_id, event))
-        for key in old_events.keys() - new_keys:
+        for key in gone:
             writer.delete_item(Key={"store_id": store_id, "event_key": key})
 
     hours = {bucket[:11] for bucket in checks} | {event["at"][:11] for event in events}
+    hours |= {event["at"][:11] for event in gone.values() if event["at"][:8] < day}  # an earlier day counted it
     rollups = _shelf_range(store_id, f"hour#{day}-00", f"hour#{day}-23")
     with table.batch_writer() as writer:  # an hour without a check any more must be gone before the day adds up
         for item in query_all(table, KeyConditionExpression=rollups, ProjectionExpression="store_id, #k", **_KEY_NAME):

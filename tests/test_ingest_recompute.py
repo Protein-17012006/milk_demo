@@ -156,6 +156,58 @@ def test_the_tick_goes_on_while_a_recompute_is_under_way(monkeypatch: pytest.Mon
     assert _event_keys() == [f"20261121-1410#{CHEESE}#OOS", f"20261121-1420#{CHEESE}#RESTOCKED"]
 
 
+def _stored(bucket: str, units: int) -> None:
+    fields = {"bucket": bucket, "counts": {CHEESE: units}, "captures": 1, "cameras": ["CAM-S01-A"]}
+    _put_shelf(f"check#{bucket}", **fields, confident_skus=[CHEESE] if units else [])
+
+
+def _old_event(at: str, kind: str, **fields) -> None:
+    item = {"store_id": "DEMO-S01", "event_key": f"{at}#{CHEESE}#{kind}", "at": at, "type": kind, "sku_id": CHEESE}
+    _table("test-shelf-events").put_item(Item={**item, "delta": -5, "level_before": 5, "level_after": 0, **fields})
+
+
+@mock_aws
+def test_an_event_confirmed_the_next_morning_keeps_its_photos_and_is_never_missing(monkeypatch: pytest.MonkeyPatch):
+    # real data, 04/12: gone at the day's last check, confirmed by the next day's first one
+    _, ingest = _backend(monkeypatch)
+    for bucket, units in (("20261119-2145", 5), ("20261119-2150", 5), ("20261119-2155", 0)):
+        _stored(bucket, units)
+    for bucket in ("20261120-0600", "20261120-0605"):
+        _stored(bucket, 0)
+    photos = {"photo_before_key": "kept-before.jpg", "photo_after_key": "kept-after.jpg"}
+    boxes = {"boxes_before": [[1, 2, 3, 4]], "boxes_after": []}
+    _old_event("20261119-2155", "OOS", **photos, **boxes)
+    _old_event("20261119-2155", "LOW_STOCK")  # the new plan's replay does not find this one
+    _ask(expected=(CHEESE,))
+    _one_day_a_step(monkeypatch, ingest)
+    seen = []
+    while "shelf_recompute_requested_at" in _store():
+        _tick(ingest)
+        seen.append(_event_keys())
+        assert len(seen) < 20
+    key = f"20261119-2155#{CHEESE}#OOS"
+    assert all(key in keys for keys in seen)
+    assert seen[-1] == [key]
+    event = _table("test-shelf-events").get_item(Key={"store_id": "DEMO-S01", "event_key": key})["Item"]
+    assert {k: event[k] for k in (*photos, *boxes)} == {**photos, **boxes}
+    assert _shelf("hour#20261119-21")["skus"][CHEESE]["oos_started"] == 1
+    assert _shelf("day#20261119")["skus"][CHEESE]["oos_started"] == 1
+
+
+@mock_aws
+def test_the_first_day_starts_from_the_day_before_which_is_left_alone(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    for bucket, units in (("20261118-2145", 5), ("20261118-2150", 5), ("20261119-0600", 0), ("20261119-0605", 0)):
+        _stored(bucket, units)
+    _put_shelf("day#20261118", checks=190, max_total=20, confident_skus=[CHEESE], skus={})
+    _old_event("20261118-2150", "LOW_STOCK")
+    _shelf_plan()
+    asked = {"action": "shelf_recompute", "store_id": "DEMO-S01", "days": 3, "now": "2026-11-21T14:22:00+07:00"}
+    assert ingest.lambda_handler(asked)["done"]
+    assert _event_keys() == [f"20261118-2150#{CHEESE}#LOW_STOCK", f"20261119-0600#{CHEESE}#OOS"]
+    assert _shelf("day#20261118")["checks"] == 190
+
+
 @mock_aws
 def test_a_day_whose_checks_have_started_to_expire_is_left_alone(monkeypatch: pytest.MonkeyPatch):
     # checks are kept 15 days: on 21/11 at 14:22 the morning of 06/11 is gone, the afternoon is not
