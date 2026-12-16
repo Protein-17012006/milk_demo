@@ -1,7 +1,7 @@
 // Unit tests for the Label page's words and numbers (run: npm test). Expected values are worked out by hand.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ApiLabelDid, ApiLabelJob } from "./api.ts";
+import type { ApiLabelDid, ApiLabelJob } from "./api-types.ts";
 import {
   dayLabel,
   didTiles,

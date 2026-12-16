@@ -4,7 +4,7 @@
  * these only say what to show.
  */
 // Imports are type-only so Node can run the unit tests without the Next.js path aliases.
-import type { ApiVerdict, ApiVersionTally, ApiVersionsState } from "./api";
+import type { ApiVerdict, ApiVersionTally, ApiVersionsState } from "./api-types";
 
 const STATUS: Record<string, string> = {
   candidate: "Waiting to start",

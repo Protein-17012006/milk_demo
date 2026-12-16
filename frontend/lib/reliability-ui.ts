@@ -2,7 +2,7 @@
 // The badge is worked out by the backend from the labelled scoring frames of the last 14 days
 // (docs/superpowers/specs/2026-11-24-reliability-design.md, 1.3); this file only says it in words.
 
-import type { ApiReliability, ReliabilityBadge } from "./api";
+import type { ApiReliability, ReliabilityBadge } from "./api-types";
 
 const LABELS: Record<ReliabilityBadge, string> = {
   high: "High",

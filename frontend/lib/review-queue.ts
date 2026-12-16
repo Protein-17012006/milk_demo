@@ -4,7 +4,7 @@
  * ("Đã xác nhận") or saves a correction ("Đã sửa"). A new flagged reading sets its item back to "Chờ duyệt".
  */
 // Imports are type-only so Node can run the unit tests without the Next.js path aliases.
-import type { ApiReviewQueueItem } from "./api";
+import type { ApiReviewQueueItem } from "./api-types";
 import type { SkuProduct } from "./products-ui";
 
 const CHECKED = new Set(["Đã xác nhận", "Đã sửa"]);

@@ -1,7 +1,7 @@
 // Unit tests for the Model page's Live health chart (run: npm test). Expected values are worked out by hand.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ApiModelHealthItem } from "./api";
+import type { ApiModelHealthItem } from "./api-types";
 import { formatHealth, healthChart, latestHealth } from "./health-ui.ts";
 
 /** One camera-hour as GET /model/health returns it; fields the test does not set are absent, as for an hour with no box. */

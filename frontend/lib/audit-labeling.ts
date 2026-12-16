@@ -4,7 +4,7 @@
  * (components/label/LabelStudio.tsx, lib/label-studio.ts).
  */
 
-import type { ApiAuditListItem } from "./api";
+import type { ApiAuditListItem } from "./api-types";
 
 /** The keys that pick a flavour for a box without a suggestion: the n-th key picks its n-th look-alike. */
 export const FLAVOUR_KEYS: readonly string[] = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];

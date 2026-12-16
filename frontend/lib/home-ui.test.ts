@@ -14,7 +14,7 @@ import {
   type HomeSearchProduct,
 } from "./home-ui.ts";
 import { WAITING_TEXT } from "./shell-ui.ts";
-import type { ApiKpiResponse, ApiStore } from "./api.ts";
+import type { ApiKpiResponse, ApiStore } from "./api-types.ts";
 
 const PRODUCTS: HomeSearchProduct[] = [
   {

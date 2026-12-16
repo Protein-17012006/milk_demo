@@ -3,7 +3,7 @@
 // The numbers are the latest reading of each product (GET /products), the same ones the Category page lists. The
 // backend says which products are on the shelf plan and how each one's stock stands; nothing here recomputes that.
 // Imports are type-only so Node can run the unit tests without the Next.js path aliases.
-import type { ReliabilityBadge } from "./api";
+import type { ReliabilityBadge } from "./api-types";
 import type { Box } from "./frame-geometry";
 
 export type StockStatus = "OOS" | "LOW" | "IN_STOCK" | "NOT_IN_VIEW";

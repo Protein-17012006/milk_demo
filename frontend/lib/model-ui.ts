@@ -12,7 +12,7 @@ import type {
   ApiPeriodSku,
   ApiStat,
   DayPeriod,
-} from "./api";
+} from "./api-types";
 
 export interface KpiValue {
   value: number | null;

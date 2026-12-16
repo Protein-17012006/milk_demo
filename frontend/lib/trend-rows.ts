@@ -1,5 +1,5 @@
 // How the trend chart turns API points into rows. A separate file with no runtime imports so node can test it.
-import type { ApiTrendPoint } from "./api";
+import type { ApiTrendPoint } from "./api-types";
 
 /** "2026-11-27" → "27/11"; "20261128-09" → "09h". */
 const pointLabel = (t: string) => (t.includes("-") && t.length === 10 ? `${t.slice(8, 10)}/${t.slice(5, 7)}` : `${t.slice(9, 11)}h`);

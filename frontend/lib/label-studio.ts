@@ -7,7 +7,7 @@
  * filled in by the server (spec docs/superpowers/specs/2026-12-02-label-studio-design.md, 5.5 and 5.7).
  */
 
-import type { ApiStudioDayFrame, ApiStudioFrame, ApiStudioSave } from "./api";
+import type { ApiStudioDayFrame, ApiStudioFrame, ApiStudioSave } from "./api-types";
 import { FLAVOUR_KEYS } from "./audit-labeling.ts";
 
 /** A product label, or "not_ours", "not_goods", "cant_tell". */

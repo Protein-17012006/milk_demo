@@ -1,7 +1,7 @@
 // Labels and row types for the Products (category) page.
 // Every product row comes from the live API (GET /products); this file holds no shelf data.
 
-import type { ApiReliability } from "./api";
+import type { ApiReliability } from "./api-types";
 
 /** The SKU Master's category of a product ("Other" when it has none), lib/category-ui.ts: any name, not a fixed list. */
 export type PrimaryCategory = string;

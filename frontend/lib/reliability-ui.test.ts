@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { badgeLabel, badgePillText, reliabilityText } from "./reliability-ui.ts";
-import type { ApiReliability } from "./api";
+import type { ApiReliability } from "./api-types";
 
 function rel(over: Partial<ApiReliability>): ApiReliability {
   return {

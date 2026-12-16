@@ -1,7 +1,7 @@
 // Pure helpers and types for the Cloudflare-inspired Home page.
 // Zero runtime React/Next imports so Node can unit-test this module directly.
 
-import type { ApiDisplayStatus, ApiKpiResponse, ApiProduct, ApiStore, TrendMetric } from "./api";
+import type { ApiDisplayStatus, ApiKpiResponse, ApiProduct, ApiStore, TrendMetric } from "./api-types";
 import { WAITING_TEXT } from "./shell-ui.ts";
 
 export interface HomeSearchProduct {

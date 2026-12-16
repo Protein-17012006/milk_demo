@@ -3,7 +3,7 @@
  * line a blocked card shows. Definitions: docs/superpowers/specs/2026-11-24-dashboard-shelf-metrics-design.md.
  */
 
-import type { ApiAlertAccuracy, ApiCoverage, ApiDisplayStatus, ApiShelfEvent, BlockedReason, ShelfEventType } from "./api";
+import type { ApiAlertAccuracy, ApiCoverage, ApiDisplayStatus, ApiShelfEvent, BlockedReason, ShelfEventType } from "./api-types";
 
 export const TIMEFRAMES: { label: string; days: number }[] = [
   { label: "Today", days: 1 },

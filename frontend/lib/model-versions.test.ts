@@ -12,7 +12,7 @@ import {
   verdictText,
   versionLabelsText,
 } from "./model-versions.ts";
-import type { ApiVerdict, ApiVersionsState } from "./api.ts";
+import type { ApiVerdict, ApiVersionsState } from "./api-types.ts";
 
 const verdict = (state: ApiVerdict["state"], missing: string[] = []): ApiVerdict => ({
   state,

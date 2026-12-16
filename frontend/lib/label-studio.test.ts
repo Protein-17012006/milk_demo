@@ -39,7 +39,7 @@ import {
   undo,
   walkOn,
 } from "./label-studio.ts";
-import type { ApiStudioFrame } from "./api.ts";
+import type { ApiStudioFrame } from "./api-types.ts";
 
 type Studio = ApiStudioFrame["studio"];
 

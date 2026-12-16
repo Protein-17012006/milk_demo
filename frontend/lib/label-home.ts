@@ -5,7 +5,7 @@
  * 5.6. Nothing here ever puts an audit id into a text: some frames are hidden test frames.
  */
 
-import type { ApiLabelDid, ApiLabelJob } from "./api";
+import type { ApiLabelDid, ApiLabelJob } from "./api-types";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

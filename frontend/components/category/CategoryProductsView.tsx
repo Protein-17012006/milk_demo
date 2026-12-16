@@ -1,43 +1,29 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  Search,
-  X,
-} from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, Search, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import {
-  createApiClient,
-  type ApiProduct,
-  type ApiDisplayStatus,
-  type ApiReviewQueueItem,
-  type ApiStore,
-} from "@/lib/api";
+import { createApiClient, type ApiDisplayStatus, type ApiReviewQueueItem, type ApiStore } from "@/lib/api";
 import { LIVE_REFRESH_MS } from "@/lib/config";
-import { productThumbnail } from "@/lib/product-thumbnail";
+import { flagReasonOf, mapApiProductToSkuProduct, statusOf } from "@/lib/product-from-api";
 import {
   ALL_STORES_LABEL,
-  MILK_FLAG_THRESHOLD,
-  NO_BARCODE,
   STATUS_FILTER_OPTIONS,
   categoryColumns,
   emptyProductsText,
   showStoreFilter,
   sortOptions,
-  type CategoryColumns,
   type CategoryFilterOption,
   type SkuProduct,
   type SortOption,
   type StatusFilterOption,
 } from "@/lib/products-ui";
-import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
+import { categoryFilterOptions } from "@/lib/category-ui";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductDetailsModal } from "./ProductDetailsModal";
 import { ProductRow } from "./ProductRow";
+import { ProductRowSkeleton } from "./ProductRowSkeleton";
+import { ToolbarDropdown } from "./ToolbarDropdown";
 import { ProductGroupRow } from "./ProductGroupRow";
 import { ReviewBanner, ReviewQueueDialog } from "./ReviewQueue";
 import { cardFromQueueItem, correctionToast, queueKeyForReading } from "@/lib/review-queue";
@@ -45,216 +31,6 @@ import { groupProducts, type ProductGroup } from "@/lib/product-groups";
 import { displayBanner } from "@/lib/shelf-ui";
 import { splitByPlan } from "@/lib/shelf-now";
 import { Skeleton } from "@/components/ui/Skeleton";
-
-interface ToolbarDropdownProps<T extends string> {
-  label: string;
-  value: T;
-  options: T[];
-  onChange: (val: T) => void;
-}
-
-function ToolbarDropdown<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: ToolbarDropdownProps<T>) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    if (open) document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [open]);
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        className="flex h-[36px] items-center gap-[6px] rounded-[8px] border border-[#E5E7EB] bg-white pl-[12px] pr-[10px] text-[12px] transition-colors hover:border-[#D1D5DB] cursor-pointer"
-      >
-        <span className="font-normal text-[#6B7280]">{label}</span>
-        <span className="font-semibold text-[#111827] whitespace-nowrap">
-          {value}
-        </span>
-        <ChevronDown
-          className={`h-[14px] w-[14px] shrink-0 text-[#6B7280] transition-transform duration-150 ${
-            open ? "rotate-180" : ""
-          }`}
-          strokeWidth={1.8}
-        />
-      </button>
-
-      {open && (
-        <ul
-          role="listbox"
-          className="absolute right-0 top-[42px] z-30 min-w-[200px] rounded-[10px] border border-[#E5E7EB] bg-white p-1 shadow-[0_8px_22px_rgba(0,0,0,0.08)]"
-        >
-          {options.map((opt) => {
-            const active = opt === value;
-            return (
-              <li key={opt}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => {
-                    onChange(opt);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between gap-3 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
-                    active
-                      ? "bg-[#FFF5EC] font-semibold text-[#EE730A]"
-                      : "text-[#111827] hover:bg-[#F7F8FA]"
-                  }`}
-                >
-                  <span className="whitespace-nowrap">{opt}</span>
-                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/** A row while the first read is on its way: skeleton cells on the columns the table header shows. */
-function ProductRowSkeleton({ columns }: { columns: CategoryColumns }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-[68px] items-center rounded-[10px] border border-[#EFF0F6] bg-white px-[16px]"
-    >
-      <div className="flex flex-[2.4] min-w-[240px] items-center gap-[12px] pr-[12px]">
-        <Skeleton className="h-[40px] w-[40px] shrink-0 rounded-[8px]" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <Skeleton className="h-[13px] w-[65%]" />
-          <Skeleton className="h-[11px] w-[40%]" />
-        </div>
-      </div>
-      <div className="w-[126px] shrink-0 pr-[12px]">
-        <Skeleton className="h-[22px] w-[72px] rounded-full" />
-      </div>
-      <div className="w-[82px] shrink-0 pr-[12px]">
-        <Skeleton className="h-[12px] w-[52px]" />
-      </div>
-      {columns.skuCode && (
-        <div className="w-[152px] shrink-0 pr-[12px]">
-          <Skeleton className="h-[12px] w-[108px]" />
-        </div>
-      )}
-      <div className="w-[140px] shrink-0 pr-[12px]">
-        <div className="flex flex-col gap-1.5">
-          <Skeleton className="h-[12px] w-[56px]" />
-          <Skeleton className="h-[5px] w-[96px] rounded-full" />
-        </div>
-      </div>
-      {columns.confidence && (
-        <div className="w-[140px] shrink-0 pr-[12px]">
-          <Skeleton className="h-[22px] w-[64px] rounded-full" />
-        </div>
-      )}
-      {columns.stores && (
-        <div className="w-[128px] shrink-0 pr-[12px]">
-          <Skeleton className="h-[12px] w-[60px]" />
-        </div>
-      )}
-      <div className="flex w-[64px] shrink-0 justify-end">
-        <Skeleton className="h-[28px] w-[54px] rounded-[6px]" />
-      </div>
-    </div>
-  );
-}
-
-function statusOf(isFlagged: boolean, confidence: number): SkuProduct["status"] {
-  if (!isFlagged) return "Not flagged";
-  return confidence < MILK_FLAG_THRESHOLD ? "Low Confidence" : "Needs Review";
-}
-
-function flagReasonOf(isFlagged: boolean, reason: string): string {
-  if (!isFlagged) return "";
-  return reason === "Unrecognized" ? "Unrecognized" : "Low Confidence";
-}
-
-function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
-  // The SKU Master's own category, so a product of a new category is listed under it (none: "Other")
-  const primaryCategory = categoryOf(p.category);
-
-  const status = statusOf(p.is_flagged, p.confidence_score);
-
-  return {
-    id: p.sku_id,
-    name: p.sku_name,
-    modelAlias: p.model_alias || p.sku_id,
-    thumbnail: productThumbnail(p.image_url),
-    categories: [primaryCategory, p.subcategory || p.brand || "SKU"].filter(
-      Boolean
-    ),
-    primaryCategory,
-    brand: p.brand,
-    subcategory: p.subcategory,
-    packType: p.pack_type || "Carton",
-    packSize: p.pack_size || "—",
-    skuCode: p.model_alias || p.sku_id,
-    barcode: p.barcode || NO_BARCODE,
-    brandManufacturer: p.manufacturer || p.brand || "Unassigned",
-    categoryPath: [primaryCategory, p.subcategory]
-      .filter(Boolean)
-      .join(" / "),
-    onShelfStock: p.unit_count,
-    confidence: p.confidence_score,
-    storesAvailable: p.stores_available,
-    storesTotal: p.stores_total,
-    storeRegion: "DEMO-S01",
-    status,
-    detailFetchedAt: null,
-    cvOutput: {
-      reading_id: p.capture_id ? `RD-${p.capture_id}` : "—",
-      capture_id: p.capture_id || "—",
-      store_id: "DEMO-S01",
-      camera_id: "CAM-S01-A",
-      capture_timestamp: p.capture_timestamp || "—",
-      capture_source: "CCTV",
-      image_filename: p.capture_id ? `${p.capture_id}.jpg` : "—",
-      sku_id: p.sku_id,
-      sku_name: p.sku_name,
-      unit_count: p.unit_count,
-      confidence_score: p.confidence_score,
-      detection_method: "Visual",
-      bounding_box: [],
-      is_flagged: p.is_flagged,
-      flag_reason: flagReasonOf(p.is_flagged, p.flag_reason),
-      processing_time_ms: p.processing_time_ms || 0,
-      image_key: "",
-      frame_w: 2560,
-      frame_h: 1440,
-      faces_blurred: 0,
-      pipeline: "long",
-      frame_url: null,
-    },
-    audit: {
-      accuracy: null,
-      expectedLabel: p.sku_id,
-      mismatchType: "None",
-      reviewedAt: null,
-    },
-    reliability: p.reliability,
-    inShelfPlan: p.in_shelf_plan === true,
-    notInView: p.stock_status === "NOT_IN_VIEW",
-    notInViewInfo:
-      p.stock_status === "NOT_IN_VIEW" && p.not_in_view ? { since: p.not_in_view.since } : undefined,
-  };
-}
 
 export function CategoryProductsView() {
   const { isLoading: authLoading, isApproved, hasGroup, getIdToken } = useAuth();

@@ -1,7 +1,7 @@
 // Unit tests for the Dashboard's shelf text helpers (run: npm test). Expected strings follow the Figma card.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ApiShelfEvent } from "./api";
+import type { ApiShelfEvent } from "./api-types";
 import { alertAccuracyByTypeText, alertAccuracyText, blockedText, coverageText, dashboardQuery, displayBanner, gapText, eventLabel, eventText, oosDurationText, pctChange, ptsChange, timeAgo,
   restockDefinition,
 } from "./shelf-ui.ts";

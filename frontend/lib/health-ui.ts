@@ -3,7 +3,7 @@
  * GET /model/health, worked out per camera-hour by backend/model_health.py from the captures.
  */
 
-import type { ApiModelHealthItem } from "./api";
+import type { ApiModelHealthItem } from "./api-types";
 
 export type HealthMetric = "conf_median" | "flagged_row_pct" | "jitter" | "processing_ms_median" | "captures";
 
