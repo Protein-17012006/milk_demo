@@ -1,8 +1,6 @@
-# One image per commit, the same in every environment.
+# The hub as one image: for local runs and for the CI check `image`. Nothing deploys it today.
 #   default command: the hub (dashboard + API) on port 8000, one process (state lives in memory)
-#   one-off jobs run by the pipeline with another command:
-#     python -m milk.selfcheck   end-to-end check of a deployed hub (test environment)
-#     python -m milk.reindex     rebuild the captures table from the result files in S3
+#   python -m milk.reindex     rebuild the captures table from the result files in S3
 # The counting worker (GPU, ffmpeg) and MediaMTX are not in this image.
 FROM python:3.12-slim-bookworm
 

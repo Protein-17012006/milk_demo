@@ -37,7 +37,7 @@ jobs:
       - name: actionlint (also shellchecks every run block)
         run: actionlint
       - name: shellcheck
-        run: shellcheck -x -P scripts/ci scripts/ci/*.sh infra/remote/*.sh
+        run: shellcheck -x infra/remote/*.sh
 
   test:
     name: test
@@ -56,10 +56,10 @@ jobs:
         run: pip install -r requirements-dev.txt
       # S3 and DynamoDB are faked with moto inside the tests, so no service container is needed.
       # Coverage is gated on the modules that run in the deployed image; the counting worker
-      # (counter, stream, privacy, long_adapter) runs on the GPU machine, not through this pipeline.
+      # (counter, stream, privacy, long_adapter) runs on the GPU machine, not in this image.
       - name: pytest
         run: >-
-          pytest
+          pytest -n auto --dist loadfile
           --cov=milk.web --cov=milk.store --cov=milk.reindex --cov=milk.cvoutput
           --cov=milk.config --cov=milk.smoothing
           --cov-report=term-missing --cov-report=xml:coverage.xml

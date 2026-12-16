@@ -41,8 +41,8 @@ data/
 Thumbs.db
 desktop.ini
 
-# CI/CD: cicd.env holds the pipeline's AWS key (covered by *.env above); local tool output
-cicd.env
-locust-out/
+# Local tool output
+.superpowers/
+.ruff_cache/
 coverage.xml
 .coverage
