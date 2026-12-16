@@ -803,6 +803,23 @@ def test_gate1_ignores_tracks_outside_the_truth_region(tmp_path):
     assert (got["flavour"], got["real"], got["coverage"], got["counts"]["rows"]) == (1.0, 1.0, 1.0, 1)
 
 
+def test_gate1_counts_a_ghost_as_covered_only_with_mask_ghosts(tmp_path):
+    rows = [{"box": list(CAN1), "sku": "cheese145", "kind": "face"}]
+    args = gate1_args(tmp_path, rows, [(CAN1, "cheese145")])
+    props = tmp_path / "props" / "seg-1.json"
+    seg = json.loads(props.read_text())
+    seg["decisions"] = {k: ["drop", None, "ghost"] for k in seg["decisions"]}  # the labeller dropped it as a ghost
+    props.write_text(json.dumps(seg))
+    plain, masked = tmp_path / "plain.json", tmp_path / "masked.json"
+    with pytest.raises(SystemExit):
+        main([*args, "--json-out", str(plain)])
+    with pytest.raises(SystemExit):  # real stays unmeasured: nothing was accepted by the machine
+        main([*args, "--mask-ghosts", "--json-out", str(masked)])
+    assert json.loads(plain.read_text())["coverage"] == 0.0
+    got = json.loads(masked.read_text())
+    assert got["coverage"] == 1.0 and got["mask_ghosts"] is True
+
+
 def test_gate1_exits_4_when_it_fails(tmp_path):
     # a can where the truth has none: real 0; and nothing was reused, so reuse_right is not measured
     args = gate1_args(tmp_path, [], [(CAN1, "cheese145")])

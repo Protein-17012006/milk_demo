@@ -683,6 +683,11 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--rows", type=Path, help="clean labels (clean_labels --out-rows)")
     g.add_argument("--score-region", type=_region, help="x0,y0,x1,y1: only cans centred in it are scored")
     g.add_argument("--json-out", type=Path, help="the summary and its failures, as JSON")
+    g.add_argument(
+        "--mask-ghosts",
+        action="store_true",
+        help="the labels grey ghosts (the loop's switch): a ghost counts as covered",
+    )
     rp = sub.add_parser("reuse-pairs")
     for name in ("--truth", "--segments", "--frames"):
         rp.add_argument(name, type=Path, required=True)
@@ -716,7 +721,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "gate1":
         props = load_proposals(args.proposals)
         truth = json.loads(args.truth.read_text(encoding="utf-8"))
-        summary = simulate(props, truth, _people(args, props)[2], REUSE_MIN_SIM, args.score_region)
+        summary = simulate(
+            props, truth, _people(args, props)[2], REUSE_MIN_SIM, args.score_region, mask_ghosts=args.mask_ghosts
+        )
         print(
             "  ".join(
                 f"{k} {summary[k]:.3f}" if summary[k] is not None else f"{k} -"

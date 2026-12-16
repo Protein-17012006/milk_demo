@@ -7,7 +7,9 @@ whose box holds its centre (cans the machine accepted are matched before the oth
     real          cans the machine accepted on its own (reason "agree") that match a truth row of any kind (ignore and
                   lower tier included); reused and human decisions are scored by reuse_right instead
     flavour       those machine-accepted cans matching a row with a known flavour that have that flavour
-    coverage      truth rows (not ignore) matched by a can that is accepted, masked or sent to review
+    coverage      truth rows (not ignore) matched by a can that is accepted, masked or sent to review; with
+                  mask_ghosts also by a can dropped as a ghost, since the labels then grey it instead of teaching it
+                  as background (hoang, 16/12)
     review_share  segments that need a new review frame (after reusing decisions, design 5.4b), among segments not too
                   short to decide; without that list, segments with any can sent to review. Reported, not blocking
                   (hoang, 30/11): held-out days cannot reuse answers from held-out captures, so it stays high though the
@@ -32,6 +34,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from training.store_view.auto_label import Decision, Track
+from training.store_view.auto_label_labels import is_ghost
 from training.store_view.auto_label_reuse import NOT_PRODUCT, OUT_OF_SCOPE, Precedent, queue
 
 GATE1 = {
@@ -69,7 +72,11 @@ def score(
     keyframe_of: dict[str, str],
     new_frames: set[str] | None = None,
     score_region: tuple[int, int, int, int] | None = None,
+    mask_ghosts: bool = False,
 ) -> dict:
+    def covers(d: Decision | None) -> bool:
+        return d is not None and (d.status in COVERED or (mask_ghosts and is_ghost(d)))
+
     n = {
         "accepted": 0,
         "real": 0,
@@ -94,13 +101,7 @@ def score(
         rows = truth[key]
         taken = [False] * len(rows)
         order = sorted(
-            (
-                t
-                for t in tracks
-                if decisions.get(t.id)
-                and decisions[t.id].status in COVERED
-                and _in_region(t.box_in(key) or t.box, score_region)
-            ),
+            (t for t in tracks if covers(decisions.get(t.id)) and _in_region(t.box_in(key) or t.box, score_region)),
             key=lambda t: decisions[t.id].reason != "agree",
         )
         for t in order:
@@ -176,9 +177,11 @@ def simulate(
     precedents: Sequence[Precedent],
     min_sim: float,
     score_region: tuple[int, int, int, int] | None = None,
+    mask_ghosts: bool = False,
 ) -> dict:
     """Gate 1 with decisions reused (see the module text). With score_region (x0, y0, x1, y1), a can whose box at the
-    keyframe has its centre outside is neither scored nor counted for coverage, nor are truth rows outside."""
+    keyframe has its centre outside is neither scored nor counted for coverage, nor are truth rows outside. With
+    mask_ghosts (the loop's switch, as the labels step gets it), a can dropped as a ghost counts as covered."""
 
     def box_at(p: dict, t: Track):
         key = p.get("keyframe")
@@ -195,7 +198,9 @@ def simulate(
         {p["segment"]: p["keyframe"] for p in proposals},
         set(r.new_frames),
         score_region,
+        mask_ghosts,
     )
+    summary["mask_ghosts"] = mask_ghosts
     by_seg = {p["segment"]: p for p in proposals}
     kinds: Counter = Counter()
     to_check = []

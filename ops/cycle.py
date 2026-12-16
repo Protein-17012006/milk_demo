@@ -307,12 +307,15 @@ def _redecide(suffix: str, out: str):
 
 
 def _gate1(layout, state, settings):
-    return [
+    argv = [
         *("training.store_view.auto_label_run", "gate1", "--proposals", _r(layout, state, "proposals_holdout")),
         *("--truth", str(layout.truth), "--segments", _all_segments(layout, settings), "--frames", str(layout.frames)),
         *("--rows", _r(layout, state, "rows.json"), *_group(layout, settings)),
         *("--score-region", _box(layout, settings, "truth_region"), "--json-out", _r(layout, state, "gate1.json")),
     ]
+    if settings.get("mask_ghosts"):  # the labels grey the ghosts, so gate 1 counts them as covered (hoang, 16/12)
+        argv += ["--mask-ghosts"]
+    return argv
 
 
 def places_answers(layout: Layout, settings: dict) -> bool:

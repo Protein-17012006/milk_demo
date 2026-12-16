@@ -324,7 +324,7 @@ Các ngưỡng 30%, 60% và 80% được chọn trên các đoạn phía train c
 |---|---|
 | Box được chấp nhận không qua người là lon thật | ≥ 99% |
 | Box được chấp nhận không qua người đúng vị | ≥ 98% |
-| Lon trong đáp án được phủ (chấp nhận, đưa vào review hoặc nhận lại quyết định) | ≥ 95% |
+| Lon trong đáp án được phủ (chấp nhận, đưa vào review hoặc nhận lại quyết định; khi bật `mask_ghosts` thì cả lon bị loại vì "ghost", vì nhãn sẽ tô xám nó thay vì dạy thành nền — hoang, 16/12) | ≥ 95% |
 | Đoạn cần một frame review **mới**, sau khi đã dùng lại quyết định (5.4b) | ≤ 40% |
 | Quyết định dùng lại đúng (5.4b) | ≥ 99% |
 

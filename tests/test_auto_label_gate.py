@@ -103,6 +103,26 @@ def test_masked_counts_as_covered():
     assert one([can("t0", CAN)], {"t0": Decision("masked", None, "out_of_scope")}, [ROW])["coverage"] == 1.0
 
 
+def test_with_the_ghost_mask_a_can_dropped_as_a_ghost_counts_as_covered():
+    # hoang 16/12: with mask_ghosts on, the labels grey a ghost instead of teaching it as background
+    seg = {"s1": ([can("t0", CAN)], {"t0": Decision("drop", None, "ghost")})}
+    assert score(seg, {KEY: [ROW]}, {"s1": KEY})["coverage"] == 0.0
+    assert score(seg, {KEY: [ROW]}, {"s1": KEY}, mask_ghosts=True)["coverage"] == 1.0
+
+
+def test_the_ghost_mask_leaves_a_can_dropped_for_another_reason_uncovered():
+    seg = {"s1": ([can("t0", CAN)], {"t0": Decision("drop", None, "gallery_none")})}
+    assert score(seg, {KEY: [ROW]}, {"s1": KEY}, mask_ghosts=True)["coverage"] == 0.0
+
+
+def test_simulate_hands_the_ghost_mask_to_the_score():
+    p = tracked("s1", "K1", YELLOW)
+    p["decisions"] = {"s1-t0": Decision("drop", None, "ghost")}
+    assert simulate([p], {"K1": [ROW]}, [], 0.95)["coverage"] == 0.0
+    s = simulate([p], {"K1": [ROW]}, [], 0.95, mask_ghosts=True)
+    assert s["coverage"] == 1.0 and s["mask_ghosts"] is True
+
+
 def test_review_share_counts_only_segments_that_need_a_new_frame():
     t = can("t0", CAN)
     review = {"t0": Decision("review", None, "disagree")}

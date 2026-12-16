@@ -1219,7 +1219,7 @@ def test_the_switches_reach_their_steps_only_when_on(tmp_path):
     off = make_layout(tmp_path / "off")
     steps = Steps(off)
     run_both_stages(off, SETTINGS, steps)
-    assert "--mask-ghosts" not in steps.argv("labels")
+    assert "--mask-ghosts" not in steps.argv("labels") and "--mask-ghosts" not in steps.argv("gate1")
     assert not {"--gallery", "--label-free"} & set(flags(steps.argv("gate")))
     assert "--label-free-check" not in steps.argv("result")
 
@@ -1236,7 +1236,7 @@ def test_the_switches_reach_their_steps_only_when_on(tmp_path):
     only_mask = make_layout(tmp_path / "mask")
     steps = Steps(only_mask)
     run_both_stages(only_mask, {**SETTINGS, "mask_ghosts": True}, steps)
-    assert "--mask-ghosts" in steps.argv("labels")
+    assert "--mask-ghosts" in steps.argv("labels") and "--mask-ghosts" in steps.argv("gate1")  # gate 1 counts it
     assert "--gallery" not in flags(steps.argv("gate")) and "--label-free-check" not in steps.argv("result")
 
 
