@@ -99,6 +99,15 @@ def test_a_dry_run_sends_nothing(s3, tmp_path: Path):
     assert in_bucket(s3, BUCKET) == {}
 
 
+def test_it_stops_when_its_hours_are_over_and_goes_on_the_next_night(s3, tmp_path: Path):
+    for name in ("releases/a.json", "releases/b.json", "releases/c.json"):
+        _write(tmp_path, name)
+    minutes = iter(range(0, 600, 60))
+    done = backup(s3, BUCKET, tmp_path, _now(), seconds=150, clock=lambda: next(minutes))
+    assert (done["files"], done["sent"], done["failed"]) == (3, 2, 0)
+    assert backup(s3, BUCKET, tmp_path, _now())["sent"] == 1
+
+
 def test_one_file_that_cannot_be_sent_does_not_stop_the_rest(s3, tmp_path: Path):
     _write(tmp_path, "releases/a.json")
     _write(tmp_path, "releases/b.json")

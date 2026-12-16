@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   23:30, when the store is closed. A night the machine was off is made up at the next start
-  (StartWhenAvailable). -Start also starts it now: the first run sends everything and takes hours.
+  (StartWhenAvailable). The first run sends everything and may take
+  more than one night: ops.backup stops after 6 hours and goes on the next night. -Start also starts it now.
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File worker\windows\register-backup-task.ps1 -Root C:\Users\huyho\Datagent
@@ -23,7 +24,7 @@ $action = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -Root `"$Root`""
 $trigger = New-ScheduledTaskTrigger -Daily -At $At
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 20) -AllowStartIfOnBatteries `
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 8) -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName "milk-backup" -Action $action -Trigger $trigger -Principal $principal `
     -Settings $settings -Force | Out-Null

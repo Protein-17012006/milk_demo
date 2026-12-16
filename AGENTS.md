@@ -16,11 +16,11 @@ is **public**. The team's decisions, partners and machine details are in a priva
 | `backend/` | Website backend. `api/handler.py` and `ingest/handler.py` are routers; routes live in `api_*.py`, `ingest_*.py`; shared rules sit beside them (`shelf`, `audit_scoring`, `keep`, `compare`...) | 2 AWS Lambdas, imports by bare name (a flat zip) |
 | `frontend/` | Website: Next.js 16, static export. Logic in `lib/*.ts` with a test beside it; screens in `components/<page>/` | Amplify |
 | `server/milk/` | The counting worker (`counter.py`) and the hub (`web/app.py`): one package, two programs | GPU machine; hub (EC2) |
-| `ops/` | `runner.py` starts and switches releases; `cycle*.py` runs one training cycle; `close_frames.py` | GPU machine, scheduled tasks |
+| `ops/` | `runner.py` starts and switches releases; `cycle*.py` runs one training cycle; `close_frames.py`; `backup.py` (nightly copy to S3) | GPU machine, scheduled tasks |
 | `training/store_view/` | Harvest, auto-labelling (`auto_label_*`), data set, training, gates, benchmark (`bench_*`) | GPU machine |
 | `training/slide_synth/` | Blender renders of cans for training | GPU machine, by hand |
 | `worker/` | Windows tasks and the guide of the counting machine | GPU machine |
-| `infra/` | CloudFormation: `backend.yaml`, `base.yaml`, `server.yaml`, `server-start.yaml`; hub scripts | AWS Singapore |
+| `infra/` | CloudFormation: `backend.yaml`, `base.yaml`, `server.yaml`, `server-start.yaml`, `gpu-access.yaml`; hub scripts | AWS Singapore |
 | `scripts/` | `backend_release.py` (package and release the Lambdas), `code_map.py`, measuring tools | laptop |
 | `tests/` | One file per module or per topic; `backend_loader.py` loads a Lambda, `backend_support.py` has the fixtures | laptop, CI |
 
@@ -28,7 +28,9 @@ is **public**. The team's decisions, partners and machine details are in a priva
 |---|---|
 | An API route | the router `backend/api/handler.py`, then the `api_*.py` it names; `backend/openapi.yaml`; `frontend/lib/api.ts` + `api-types.ts` |
 | What happens to a new capture | `backend/ingest/ingest_captures.py` |
-| In stock / out of stock / not in view | `backend/shelf.py` (rules), `backend/ingest/ingest_shelf.py` (the 5-minute tick) |
+| In stock / out of stock / not in view | `backend/shelf.py` (rules), `backend/ingest/ingest_shelf.py` (the 5-minute tick), `ingest_recompute.py` (past days after a new plan) |
+| The e-mail when a camera goes quiet | `backend/ingest/ingest_watch.py` |
+| What the GPU machine may do in AWS | `infra/gpu-access.yaml`: a program that makes a new AWS call needs it there first |
 | Which frames people label | `backend/ingest/ingest_frames.py`, `backend/label_signals.py` |
 | The label studio | `backend/api/api_label.py`, `backend/keep*.py`, `frontend/components/label/`, `frontend/lib/label-studio.ts` |
 | How a can or carton is read | `server/milk/pipeline.py`, `slide_adapter.py`, `long_adapter.py`; settings of a release: `server/milk/release.py` |
@@ -50,7 +52,7 @@ cd frontend && npm ci && npm test && npm run build && npx tsc --noEmit    # tsc 
 - **Live systems.** Any change to AWS, the website, the hub or the GPU machine needs the owner's OK for that exact
   change, at that time. An earlier OK does not carry over. Checks that only read are fine. How: `docs/runbook.md`.
 - **Never:** pass `--tags` to the backend stack; update the hub stack without a change set (it can replace the hub);
-  delete the bucket that holds the Lambda code; save a shelf plan on the live site (`docs/runbook.md`); run two counting workers at once; upgrade torch in the worker's venv;
+  delete a bucket that holds Lambda code; run two counting workers at once; upgrade torch in the worker's venv;
   put this repo's `main` on the GPU machine without checking that its live release still loads.
 - **Public repo.** No keys, passwords, IP addresses, account ids, bucket names, store images or model weights. Look at
   the whole diff before a push.

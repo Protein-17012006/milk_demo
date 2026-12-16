@@ -3,7 +3,9 @@
 Kiến trúc hybrid: AWS là hub (nhận luồng từ tiệm, dashboard, lưu trữ), còn việc đếm chạy trên GPU của một máy
 trong team. Từ 23/11/2026 đó là máy HUYHOANG (Windows, xem mục "Chạy trên Windows"); trước đó là máy long
 (Linux, systemd). Worker kéo luồng từ hub qua RTSPS, đếm, rồi gửi kết quả về hub qua HTTPS kèm token. Máy chạy
-worker **không mở cổng nào, không giữ key AWS, không lưu ảnh**: ảnh đã che mặt do hub lưu lên S3.
+worker **không mở cổng nào, không lưu ảnh**: ảnh đã che mặt do hub lưu lên S3. Đặt `MILK_RESULTS_BUCKET` thì worker tự
+ghi đúng những file đó lên S3 bằng key AWS riêng của máy (quyền hẹp, `infra/gpu-access.yaml`), không gửi gì cho hub nữa;
+cách bật và cách quay lại ở `docs/runbook.md`.
 
 ```
 camera -> relay tại tiệm -> hub AWS (MediaMTX) --RTSPS--> worker trên máy GPU

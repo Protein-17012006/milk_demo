@@ -3,9 +3,10 @@ and the models (S3 keeps a store frame 30 days; this machine keeps them all).
 
 Once a day it lists what is in the bucket and sends each file that is missing there, has another size, or changed here
 since it was sent. It never deletes in the bucket: a file removed here stays there, and the bucket keeps a replaced
-file's old version for a while (infra/backend.yaml). Settings files (*.env*) and keys are never sent.
+file's old version for a while (infra/backend.yaml). Settings files (*.env*) and keys are never sent. After --hours it
+stops, so that it is off the line when the store's stream starts; the next night goes on with what is left.
 
-    python -m ops.backup --root C:\\Users\\huyho\\Datagent [--dry-run]
+    python -m ops.backup --root C:\\Users\\huyho\\Datagent [--hours 6] [--dry-run]
 
 Runs as the scheduled task milk-backup (worker/windows/run-backup.ps1) with the machine's AWS profile.
 """
@@ -17,7 +18,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatch
@@ -43,6 +44,7 @@ WHAT = (
 )
 SKIP_FILES = ("*.env*", "*.pem", "*.key", "credentials*", "*.part", "*.tmp", "*.pyc")
 SKIP_DIRS = ("__pycache__", ".git", ".venv", ".venv-ops", "node_modules")
+HOURS = 6.0  # from 23:30 to 05:30: the hub, and with it the store's stream, starts at 05:45
 SETTLED_S = 60  # a file changed in the last minute may still be being written: it goes the next day
 
 
@@ -99,13 +101,26 @@ def to_send(files: Iterator[LocalFile], there: dict[str, tuple[int, float]], now
     return out
 
 
-def backup(s3, bucket: str, root: Path, now: float, prefix: str = PREFIX, dry_run: bool = False) -> dict[str, int]:
-    """Send what is missing. A file that cannot be read or sent is logged and counted, and the rest goes on."""
+def backup(
+    s3,
+    bucket: str,
+    root: Path,
+    now: float,
+    prefix: str = PREFIX,
+    dry_run: bool = False,
+    seconds: float = HOURS * 3600,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, int]:
+    """Send what is missing, starting no file after `seconds`. A file that cannot be read or sent is logged and counted,
+    and the rest goes on."""
+    started = clock()
     files = to_send(local_files(root, prefix), in_bucket(s3, bucket, prefix), now)
     out = {"files": len(files), "bytes": sum(file.size for file in files), "sent": 0, "failed": 0}
     if dry_run:
         return out
     for file in files:
+        if clock() - started >= seconds:
+            break
         try:
             s3.upload_file(str(file.path), bucket, file.key)
             out["sent"] += 1
@@ -124,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, required=True, help="the folder with releases, training, store_frames")
     parser.add_argument("--bucket", help="default: MILK_ANALYTICS_BUCKET, or the website backend's bucket")
     parser.add_argument("--region", default=REGION)
+    parser.add_argument("--hours", type=float, default=HOURS, help="start no file after this long")
     parser.add_argument("--dry-run", action="store_true", help="count what would be sent, send nothing")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -132,9 +148,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     session = boto3.Session(region_name=args.region)
     started = time.time()
-    done = backup(
-        session.client("s3"), args.bucket or analytics_bucket(session), args.root, started, dry_run=args.dry_run
-    )
+    bucket = args.bucket or analytics_bucket(session)
+    done = backup(session.client("s3"), bucket, args.root, started, dry_run=args.dry_run, seconds=args.hours * 3600)
     log.info(
         "%s: %d files to send (%.2f GB), %d sent, %d failed, %.0f s",
         "dry run" if args.dry_run else datetime.fromtimestamp(started, UTC).strftime("%Y-%m-%d"),

@@ -77,7 +77,7 @@ function StorePlan({
     setSaving(true);
     try {
       adopt(await api.saveShelfPlan(store.store_id, { open_time: openTime, close_time: closeTime, expected_skus: [...selected] }));
-      showToast("Saved. The last 15 days are recomputed within 5 minutes.");
+      showToast("Saved. The last 15 days are recomputed in the next few minutes.");
     } catch (err) {
       showToast(err instanceof ApiError ? (ERRORS[err.code] ?? err.message) : "Could not save the shelf plan.");
     } finally {

@@ -21,12 +21,14 @@ python scripts/backend_release.py execute <sha>     # live: run the change set, 
 - Read the printed changes. A code release changes the `Code` of `ApiLambda` and `IngestLambda` directly. The API methods,
   rules and permissions are also listed, some as `Conditional`: dynamic references, normal. `Replacement: True`, or any
   change to `RestApi`, a table or a queue: stop.
-- The script keeps every stack parameter and never passes tags.
+- The script puts the packages in the stack's own bucket, keeps every other stack parameter and never passes tags. A
+  parameter the commit's template no longer has is dropped.
 - Back: `create` then `execute` with the commit that ran before.
 - After: open `/v1/health`, Dashboard, Products, Model; the two Lambdas show no errors; the dead-letter queue is empty;
   the shelf state moves on at the next 5-minute tick.
-- **Do not save a shelf plan** (Settings) on the live site until this is fixed: every save makes the next tick delete the
-  shelf's rollups and recompute 15 days, which does not fit the Lambda's 60 seconds (`shelf_recompute`, `ingest_shelf.py`).
+- **Saving a shelf plan** (Settings) makes the next ticks rebuild the last 15 days, one day at a time
+  (`ingest_recompute.py`). It is done when the store has no `shelf_recompute_requested_at` any more. A backend older than
+  that module cannot do it in the Lambda's 60 seconds and leaves the Dashboard empty: do not save a plan on one.
 - An import of the SKU Master or the store list, and `/admin/seed`, replace whole rows: fields the file does not carry are
   lost (`merged_into`, a store's shelf plan).
 
@@ -48,6 +50,15 @@ The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop
 - Run `tests/test_torch_first.py` there after any change of torch or pyarrow. Never upgrade torch in `.venv`.
 - A new model is a release folder (`python -m ops.make_release`), then the Model page. Back: `Roll back` on that page.
 - Going back with both a release and the clone: the release first, then the clone.
+- **AWS key.** The machine uses the user of `infra/gpu-access.yaml`, not a person's. New key (**live**): make it with
+  `aws iam create-access-key` and write it straight into the `[milk]` section of the machine's credentials file, never
+  to a screen or a file elsewhere; look at the runner, harvest and worker logs; then deactivate the old key, and delete
+  it a few days later. A program that gets `AccessDenied` needs its call added to that template first.
+- **Results straight to S3** (**live**): `boto3` in the worker's `.venv` (`pip install --no-deps boto3 botocore
+  s3transfer jmespath`; nothing else there may change), then in `worker.env` `MILK_RESULTS_BUCKET`, `AWS_PROFILE` and
+  `AWS_SHARED_CREDENTIALS_FILE`, and restart `milk-worker` just after a window. Back: take `MILK_RESULTS_BUCKET` out.
+- **Backup.** The task `milk-backup` runs at 23:30 (`worker/windows/register-backup-task.ps1`); its log is
+  `logs\backup-<month>.log`. The machine's key cannot read the backup: get files back with a person's own key.
 
 ## Hub
 
@@ -65,3 +76,4 @@ A new hub has a new self-signed certificate: copy it to the counting machine (wo
 - Windows: one every 5 minutes while the hub is on; 0 to 3 missing in a day is normal.
 - `model_version` of the newest capture equals the live release on the Model page; no unknown candidate.
 - The runner was seen within the last minutes (Model page); Lambda errors 0; dead-letter queue empty.
+- The last line of the backup log says 0 failed.

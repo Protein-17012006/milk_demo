@@ -62,8 +62,14 @@ flowchart LR
 - **Schedules.** EventBridge runs the ingest Lambda every 5 minutes (the shelf tick) and every hour (official capture,
   frames to label, model health). The hub starts at 05:45 and stops at 23:00, Vietnam time.
 - **What the store site needs:** only the camera. The hub pulls its stream while someone reads it.
-- **The worker uses no AWS key.** It sends results to the hub with a token; the hub writes to S3. `milk-ops`,
-  `milk-harvest` and `ops.cycle` on the same machine do use one (AWS profile `milk`).
+- **Two ways for results.** Without `MILK_RESULTS_BUCKET` the worker sends them to the hub with a token, and the hub
+  writes to S3 (as drawn). With it the worker writes the same files to S3 itself (`server/milk/results.py`).
+- **The GPU machine's AWS user** (`infra/gpu-access.yaml`, profile `milk`) may only do what its programs do: read and
+  write the labelling tables, read frames, write captures, review frames and its backup. It cannot write where the
+  Lambda packages are.
+- **When something goes quiet:** the five-minute tick e-mails when a store has sent no capture for 20 minutes in
+  opening hours (`ingest_watch.py`); alarms in `infra/backend.yaml` cover the tick itself, its errors and the
+  dead-letter queue.
 
 ## 2. One reading
 
@@ -160,7 +166,8 @@ flowchart LR
 | DynamoDB `model-versions`, `model-health` | Releases and requests (row `#state`), hourly health | health expires |
 | DynamoDB `sku-master`, `store-list`, `user-prefs` | Catalogue, stores and cameras, settings | kept |
 | S3 analytics bucket | CV Output and Capture Log (one official capture an hour), event photos, frames to label | photos 90 days |
-| S3 code bucket (stack parameter `CodeBucket`) | Lambda packages. No stack manages this bucket: never delete it | kept |
+| S3 analytics bucket, `releases/` | Lambda packages (stack parameter `CodeBucket`) | kept |
+| S3 analytics bucket, `backup/gpu/` | What the GPU machine alone holds, every night (`ops/backup.py`) | kept; replaced files 30 days |
 | GPU machine | `releases/`, `training/<camera>/` (frames, proposals, runs, held-out days) | kept |
 
 Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).
