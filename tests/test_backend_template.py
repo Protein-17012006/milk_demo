@@ -24,9 +24,12 @@ def _tagged(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node):
 _CloudFormationLoader.add_multi_constructor("!", _tagged)
 
 
+def load_template(name: str) -> dict:
+    return yaml.load((ROOT / "infra" / name).read_text(encoding="utf-8"), Loader=_CloudFormationLoader)
+
+
 def _template() -> dict:
-    text = (ROOT / "infra" / "backend.yaml").read_text(encoding="utf-8")
-    return yaml.load(text, Loader=_CloudFormationLoader)
+    return load_template("backend.yaml")
 
 
 def _resources() -> dict:

@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Milk shelf demo, the GPU machine's own AWS user: only the calls its programs make (worker, job runner, harvest,
+  training run, backup). It cannot change a Lambda, read a secret, delete anything, or write under releases/.
+
+# The access key is made by hand and goes straight into the machine's credentials file (docs/runbook.md): a key made
+# here would stand in the stack's outputs. A program that needs a new call gets it here first.
+
+Parameters:
+  Env:
+    Type: String
+    Default: development
+    Description: The website backend whose tables the machine reads (milk-backend-<Env>-*).
+  AnalyticsBucket:
+    Type: String
+    Description: The website backend's bucket (stack milk-backend-<Env>, output AnalyticsBucketName).
+  HubBucket:
+    Type: String
+    Description: The data bucket (stack milk-demo-base, output BucketName).
+
+Resources:
+  GpuMachine:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Sub milk-gpu-${Env}
+      Policies:
+        - PolicyName: milk-gpu-machine
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Audits # job runner, close turn, harvest, proposals for labelling
+                Effect: Allow
+                Action: [dynamodb:Scan, dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/milk-backend-${Env}-audits
+              - Sid: ModelVersions # job runner
+                Effect: Allow
+                Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/milk-backend-${Env}-model-versions
+              - Sid: Corrections # job runner: marks the corrections a training run has used
+                Effect: Allow
+                Action: [dynamodb:Scan, dynamodb:UpdateItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/milk-backend-${Env}-corrections
+              - Sid: Captures # night rule, harvest
+                Effect: Allow
+                Action: [dynamodb:Query, dynamodb:GetItem]
+                Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/milk-backend-${Env}-captures
+              - Sid: ListBuckets # also makes S3 answer 404, not 403, for a frame that has expired
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${AnalyticsBucket}
+                  - !Sub arn:${AWS::Partition}:s3:::${HubBucket}
+              - Sid: ReadFrames # harvest
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${HubBucket}/frames/*
+                  - !Sub arn:${AWS::Partition}:s3:::${AnalyticsBucket}/frames/*
+                  - !Sub arn:${AWS::Partition}:s3:::${AnalyticsBucket}/audits/frames/*
+              - Sid: WriteReviewFrames # proposals for labelling
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::${AnalyticsBucket}/audits/frames/*
+              - Sid: WriteCaptures # worker (MILK_RESULTS_BUCKET)
+                Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub arn:${AWS::Partition}:s3:::${HubBucket}/frames/*
+                  - !Sub arn:${AWS::Partition}:s3:::${HubBucket}/results/*
+              - Sid: WriteBackup # ops.backup; getting files back needs a person's own key
+                Effect: Allow
+                Action: [s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub arn:${AWS::Partition}:s3:::${AnalyticsBucket}/backup/*
+      Tags:
+        - Key: project
+          Value: milk-demo
+
+Outputs:
+  UserName:
+    Value: !Ref GpuMachine

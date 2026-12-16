@@ -441,6 +441,12 @@ Resources:
             ExpirationInDays: 1
             NoncurrentVersionExpiration:
               NoncurrentDays: 1
+          # the GPU machine's nightly copy (ops.backup): a file it replaced can be had back for 30 days
+          - Id: expire-replaced-backups-30d
+            Status: Enabled
+            Prefix: backup/
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
 
   AnalyticsBucketPolicy:
     Type: AWS::S3::BucketPolicy
