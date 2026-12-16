@@ -253,18 +253,21 @@ def _event_photos(
 
 
 def _write_rollups(ddb_resource, store_id: str, hours: set[str]) -> None:
-    """Rebuild hour# from the hour's checks and events, then day# from the day's hours. SET, so reruns agree."""
+    """Rebuild hour# from the hour's checks and events, then day# from the day's hours. SET, so reruns agree. They were
+    written a moment ago, so the reads are consistent ones: a past day added up from older items would stay wrong."""
     table = ddb_resource.Table(SHELF_TABLE)
     events_table = ddb_resource.Table(SHELF_EVENTS_TABLE)
     for hour in sorted(hours):
-        checks = query_all(table, KeyConditionExpression=_shelf_range(store_id, f"check#{hour}00", f"check#{hour}59"))
+        cond = _shelf_range(store_id, f"check#{hour}00", f"check#{hour}59")
+        checks = query_all(table, KeyConditionExpression=cond, ConsistentRead=True)
         cond = Key("store_id").eq(store_id) & Key("event_key").between(f"{hour}00", f"{hour}59~")
-        events = query_all(events_table, KeyConditionExpression=cond)
+        events = query_all(events_table, KeyConditionExpression=cond, ConsistentRead=True)
         start = datetime.strptime(hour, "%Y%m%d-%H").replace(tzinfo=ICT)
         item = {**shelf.rollup(checks, events), "store_id": store_id, "key": f"hour#{hour}"}
         table.put_item(Item=to_dynamodb_safe({**item, "expires_at": _expires(start, shelf.ROLLUP_TTL_DAYS)}))
     for day in sorted({hour[:8] for hour in hours}):
-        hour_items = query_all(table, KeyConditionExpression=_shelf_range(store_id, f"hour#{day}-00", f"hour#{day}-23"))
+        cond = _shelf_range(store_id, f"hour#{day}-00", f"hour#{day}-23")
+        hour_items = query_all(table, KeyConditionExpression=cond, ConsistentRead=True)
         start = datetime.strptime(day, "%Y%m%d").replace(tzinfo=ICT)
         item = {**shelf.merge(hour_items), "store_id": store_id, "key": f"day#{day}"}
         table.put_item(Item=to_dynamodb_safe({**item, "expires_at": _expires(start, shelf.ROLLUP_TTL_DAYS)}))

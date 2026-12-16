@@ -544,13 +544,13 @@ Resources:
     Properties:
       AlarmName: !Sub "milk-backend-${Env}-ingest-silent"
       AlarmDescription: >-
-        The ingest Lambda has not run for 15 minutes; its schedule runs it every 5. The Dashboard stands still and no
+        The five-minute schedule has not run the ingest Lambda for 15 minutes. The Dashboard stands still and no
         warning about missing images can go out. Look at the EventBridge rule and at the Lambda.
-      Namespace: AWS/Lambda
+      Namespace: AWS/Events  # the Lambda's own count also has new captures and the hourly run in it
       MetricName: Invocations
       Dimensions:
-        - Name: FunctionName
-          Value: !Ref IngestLambda
+        - Name: RuleName
+          Value: !Ref ShelfTickRule
       Statistic: Sum
       Period: 900
       EvaluationPeriods: 1

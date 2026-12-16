@@ -3,9 +3,8 @@
   Registers the scheduled task "milk-backup" that runs run-backup.ps1 every night as SYSTEM. Run once, elevated.
 
 .DESCRIPTION
-  23:30, when the store is closed. A night the machine was off is made up at the next start
-  (StartWhenAvailable). The first run sends everything and may take
-  more than one night: ops.backup stops after 6 hours and goes on the next night. -Start also starts it now.
+  23:30, when the store is closed. ops.backup sends only between 23:00 and 05:30: the first copy may take more than
+  one night, and a start made up later (StartWhenAvailable) sends nothing by day. -Start also starts it now.
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File worker\windows\register-backup-task.ps1 -Root C:\Users\huyho\Datagent
@@ -24,7 +23,7 @@ $action = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$script`" -Root `"$Root`""
 $trigger = New-ScheduledTaskTrigger -Daily -At $At
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 8) -AllowStartIfOnBatteries `
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 7) -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName "milk-backup" -Action $action -Trigger $trigger -Principal $principal `
     -Settings $settings -Force | Out-Null

@@ -88,12 +88,13 @@ class S3Results:
 
 
 def open_results(bucket: str | None, region: str, hub) -> HubResults | S3Results:
-    """S3 when a bucket is named, else the hub. Without boto3 the hub too: a wrong set-up must not stop the count."""
+    """S3 when a bucket is named, else the hub. The hub too when S3 cannot be set up (no boto3, no such AWS profile): a
+    wrong set-up must not stop the count."""
     through_hub = HubResults(hub)
     if not bucket:
         return through_hub
     try:
         return S3Results(bucket, region, through_hub)
-    except ImportError as exc:
-        log.error("MILK_RESULTS_BUCKET is set but boto3 is not installed (%s): results go through the hub", exc)
+    except Exception as exc:  # noqa: BLE001
+        log.error("MILK_RESULTS_BUCKET is set but S3 cannot be used, results go through the hub: %r", exc)
         return through_hub

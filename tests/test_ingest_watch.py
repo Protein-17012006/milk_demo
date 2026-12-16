@@ -86,7 +86,12 @@ def test_a_store_that_never_sent_anything_is_not_watched(monkeypatch: pytest.Mon
 
 
 @mock_aws
-def test_an_email_that_cannot_go_out_does_not_cost_the_tick_and_is_tried_again(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize(
+    "failure", [ClientError({"Error": {"Code": "AuthorizationError"}}, "Publish"), KeyError("open_time")]
+)
+def test_an_email_that_cannot_go_out_does_not_cost_the_tick_and_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+):
     ingest, sent = _watched(monkeypatch)
     _shelf_plan()
     for hhmmss, units in (("135510", 5), ("140010", 5), ("140510", 0), ("141010", 0)):
@@ -94,7 +99,7 @@ def test_an_email_that_cannot_go_out_does_not_cost_the_tick_and_is_tried_again(m
     working = ingest._send
 
     def refused(_subject, _text):
-        raise ClientError({"Error": {"Code": "AuthorizationError"}}, "Publish")
+        raise failure
 
     monkeypatch.setattr(ingest, "_send", refused)
     assert "watch" not in _tick(ingest, now=_at("14:31"))
@@ -112,3 +117,30 @@ def test_without_a_topic_nothing_is_watched(monkeypatch: pytest.MonkeyPatch):
     _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 5)])
     assert "watch" not in _tick(ingest, now=_at("15:00"))
     assert _shelf("alert#no-captures") is None
+
+
+@mock_aws
+def test_captures_that_come_in_late_do_not_say_the_images_are_back(monkeypatch: pytest.MonkeyPatch):
+    # the line drops at 14:00; what the worker or the queue kept back arrives one by one, half an hour old
+    ingest, sent = _watched(monkeypatch)
+    _shelf_plan()
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 5)])
+    _tick(ingest, now=_at("14:24"))
+    for hhmmss, now in (("140510", "14:34"), ("141010", "14:39"), ("141510", "14:44")):
+        _ingest(ingest, "CAM-S01-A", hhmmss, [("cheese145", 5)])
+        assert "watch" not in _tick(ingest, now=_at(now))
+    assert len(sent) == 1
+    _ingest(ingest, "CAM-S01-A", "145010", [("cheese145", 5)])
+    assert _tick(ingest, now=_at("14:54"))["watch"] == {"DEMO-S01": "back"}
+
+
+@mock_aws
+def test_the_email_has_seconds_not_the_whole_tick(monkeypatch: pytest.MonkeyPatch):
+    ingest, _ = _watched(monkeypatch)
+    config = ingest.SEND_CONFIG
+    assert config.connect_timeout + config.read_timeout < 10
+    assert config.retries == {"total_max_attempts": 1}
+    used, real = [], boto3.client
+    monkeypatch.setattr(boto3, "client", lambda name, **kw: (used.append(kw.get("config")), real(name, **kw))[1])
+    ingest._send("subject", "text")
+    assert used == [config]

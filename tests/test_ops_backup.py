@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import boto3
@@ -11,7 +12,8 @@ import pytest
 from moto import mock_aws
 from test_backend_template import load_template
 
-from ops.backup import PREFIX, backup, in_bucket, local_files
+import ops.backup
+from ops.backup import PREFIX, at_night, backup, in_bucket, local_files, main
 
 BUCKET = "test-backup-bucket"
 
@@ -99,13 +101,41 @@ def test_a_dry_run_sends_nothing(s3, tmp_path: Path):
     assert in_bucket(s3, BUCKET) == {}
 
 
-def test_it_stops_when_its_hours_are_over_and_goes_on_the_next_night(s3, tmp_path: Path):
+def test_it_stops_when_the_night_is_over_and_goes_on_the_next_one(s3, tmp_path: Path):
     for name in ("releases/a.json", "releases/b.json", "releases/c.json"):
         _write(tmp_path, name)
-    minutes = iter(range(0, 600, 60))
-    done = backup(s3, BUCKET, tmp_path, _now(), seconds=150, clock=lambda: next(minutes))
+    night = iter([True, True, False])
+    done = backup(s3, BUCKET, tmp_path, _now(), may_send=lambda: next(night))
     assert (done["files"], done["sent"], done["failed"]) == (3, 2, 0)
     assert backup(s3, BUCKET, tmp_path, _now())["sent"] == 1
+
+
+@pytest.mark.parametrize(
+    ("hhmm", "night"),
+    [
+        ("22:59", False),
+        ("23:00", True),
+        ("23:30", True),
+        ("00:10", True),
+        ("05:29", True),
+        ("05:30", False),
+        ("12:00", False),
+    ],
+)
+def test_the_night_is_by_the_clock_in_vietnam(hhmm: str, night: bool):
+    now = datetime.fromisoformat(f"2026-12-17T{hhmm}:00+07:00")
+    assert at_night(now) is night
+    assert at_night(now.astimezone(UTC)) is night
+
+
+def test_a_run_made_up_by_day_sends_nothing_unless_asked(s3, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _write(tmp_path, "releases/a.json")
+    monkeypatch.setattr(ops.backup, "at_night", lambda now: False)
+    args = ["--root", str(tmp_path), "--bucket", BUCKET]
+    assert main(args) == 0
+    assert in_bucket(s3, BUCKET) == {}
+    assert main([*args, "--any-time"]) == 0
+    assert list(in_bucket(s3, BUCKET)) == [f"{PREFIX}/releases/a.json"]
 
 
 def test_one_file_that_cannot_be_sent_does_not_stop_the_rest(s3, tmp_path: Path):

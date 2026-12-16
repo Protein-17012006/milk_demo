@@ -14,13 +14,15 @@ from typing import Any
 import boto3
 import shelf
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.config import Config
 from common import from_dynamodb, query_all
 from ingest_core import ICT, REGION, SHELF_TABLE
 
 ALERT_TOPIC_ARN = os.environ.get("ALERT_TOPIC_ARN", "")  # unset: nothing is watched
 QUIET_MINUTES = 20  # four readings missed in a row; one or two a day is normal
 WATCH_KEY = "alert#no-captures"
+# one try and 7 s at most: the tick has 60 s for the shelf, and an e-mail that did not go out is tried at the next one
+SEND_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={"total_max_attempts": 1})
 
 
 def newest_capture(table, store_id: str) -> datetime | None:
@@ -31,7 +33,8 @@ def newest_capture(table, store_id: str) -> datetime | None:
 
 
 def _send(subject: str, text: str) -> None:
-    boto3.client("sns", region_name=REGION).publish(TopicArn=ALERT_TOPIC_ARN, Subject=subject, Message=text)
+    sns = boto3.client("sns", region_name=REGION, config=SEND_CONFIG)
+    sns.publish(TopicArn=ALERT_TOPIC_ARN, Subject=subject, Message=text)
 
 
 def _quiet_text(store_id: str, newest: datetime, minutes: int) -> str:
@@ -53,7 +56,7 @@ def watch_captures(ddb_resource, store: dict[str, Any], now_utc: datetime) -> st
         return None
     try:
         return _watch(ddb_resource.Table(SHELF_TABLE), store, now_utc.astimezone(ICT))
-    except (ClientError, BotoCoreError) as exc:
+    except Exception as exc:  # noqa: BLE001
         print(json.dumps({"watch_failed": store.get("store_id"), "error": repr(exc)}))
         return None
 
@@ -66,7 +69,9 @@ def _watch(table, store: dict[str, Any], now: datetime) -> str | None:
     newest = newest.astimezone(ICT)
     key = {"store_id": store_id, "key": WATCH_KEY}
     told = from_dynamodb(table.get_item(Key=key).get("Item"))
-    if told and newest > datetime.fromisoformat(told["newest"]):
+    # captures kept back while the line was down come in late: newer than the one told of, but not yet "back"
+    sends_again = now - newest < timedelta(minutes=QUIET_MINUTES)
+    if told and sends_again and newest > datetime.fromisoformat(told["newest"]):
         _send(
             f"Milk: images are back from store {store_id}",
             f"Cửa hàng {store_id} đã gửi ảnh lại, ảnh mới nhất lúc {newest:%H:%M ngày %d/%m/%Y}.",

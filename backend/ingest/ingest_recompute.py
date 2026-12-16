@@ -2,7 +2,8 @@
 
 Each day is written before its old events and hours are removed, and the place reached is kept in the shelf table
 (item `recompute`). A run that is cut off loses at most the day it was on: the next tick goes on from there, and until
-then every other day keeps its numbers, old or new. (On 29/11/2026 the recompute deleted 15 days first, ran out of its
+then every other day keeps its numbers, old or new. The tick of the same run has just written today's items, so what is
+read of the shelf here is read consistently. (On 29/11/2026 the recompute deleted 15 days first, ran out of its
 60 seconds, and left the Dashboard empty.) The five-minute tick goes on as usual in between.
 """
 
@@ -88,7 +89,8 @@ def _begin(table, ddb_resource, store: dict, flag: str, days: int, cameras, alia
     day = (now_utc.astimezone(ICT) - timedelta(days=days - 1)).strftime("%Y%m%d")
     first = f"{day}-0000"
     expected = _planned(table, ddb_resource, store, cameras, aliases, now_utc)
-    old = from_dynamodb(table.get_item(Key={"store_id": store["store_id"], "key": "state"}).get("Item")) or {}
+    key = {"store_id": store["store_id"], "key": "state"}
+    old = from_dynamodb(table.get_item(Key=key, ConsistentRead=True).get("Item")) or {}
     place = {
         "flag": flag,
         "first": first,
@@ -114,7 +116,8 @@ def _day_checks(ddb_resource, store: dict, day: str, end: str, cameras, aliases,
     """The day's checks up to bucket `end`, by bucket: from captures still kept, older checks as stored."""
     first, frames_from = f"{day}-0000", _kept_from(now_utc)
     table = ddb_resource.Table(SHELF_TABLE)
-    stored = query_all(table, KeyConditionExpression=_shelf_range(store["store_id"], f"check#{first}", f"check#{end}"))
+    cond = _shelf_range(store["store_id"], f"check#{first}", f"check#{end}")
+    stored = query_all(table, KeyConditionExpression=cond, ConsistentRead=True)
     checks = {c["bucket"]: c for c in stored}
     if cameras and frames_from <= end:
         found = _captures_by_bucket(ddb_resource, cameras, max(first, frames_from), end)
@@ -168,7 +171,8 @@ def _replay_day(s3_client, ddb_resource, store: dict, place: dict, last: str, ca
 
     checks = _day_checks(ddb_resource, store, day, end, cameras, aliases, now_utc)
     in_day = Key("store_id").eq(store_id) & Key("event_key").between(f"{day}-0000", f"{end}~")
-    old_events = {e["event_key"]: e for e in query_all(events_table, KeyConditionExpression=in_day)}
+    found = query_all(events_table, KeyConditionExpression=in_day, ConsistentRead=True)
+    old_events = {event["event_key"]: event for event in found}
     old_events.update(place.get("unsettled") or {})
     replayed, events = _step_checks(checks, store, place)
     for event in events:
@@ -193,9 +197,10 @@ def _replay_day(s3_client, ddb_resource, store: dict, place: dict, last: str, ca
 
     hours = {bucket[:11] for bucket in checks} | {event["at"][:11] for event in events}
     hours |= {event["at"][:11] for event in gone.values() if event["at"][:8] < day}  # an earlier day counted it
-    rollups = _shelf_range(store_id, f"hour#{day}-00", f"hour#{day}-23")
+    cond = _shelf_range(store_id, f"hour#{day}-00", f"hour#{day}-23")
+    rollups = query_all(table, KeyConditionExpression=cond, ConsistentRead=True, **_ONLY_KEY)
     with table.batch_writer() as writer:  # an hour without a check any more must be gone before the day adds up
-        for item in query_all(table, KeyConditionExpression=rollups, ProjectionExpression="store_id, #k", **_KEY_NAME):
+        for item in rollups:
             if item["key"].split("#", 1)[1] not in hours:
                 writer.delete_item(Key={"store_id": store_id, "key": item["key"]})
         if not hours:
@@ -204,7 +209,7 @@ def _replay_day(s3_client, ddb_resource, store: dict, place: dict, last: str, ca
     place["checks"] += len(checks)
 
 
-_KEY_NAME = {"ExpressionAttributeNames": {"#k": "key"}}
+_ONLY_KEY = {"ProjectionExpression": "store_id, #k", "ExpressionAttributeNames": {"#k": "key"}}
 
 
 def recompute_step(
@@ -227,7 +232,7 @@ def recompute_step(
     cameras = _store_cameras(ddb_resource, store_id)
     if cameras and aliases is None:
         aliases = master_aliases(ddb_resource)
-    place = from_dynamodb(table.get_item(Key=progress).get("Item"))
+    place = from_dynamodb(table.get_item(Key=progress, ConsistentRead=True).get("Item"))
     if not place or place.get("flag") != flag:
         place = _begin(table, ddb_resource, store, flag, days, cameras, aliases, now_utc)
 

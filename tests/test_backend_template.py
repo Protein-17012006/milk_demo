@@ -78,4 +78,10 @@ def test_every_alarm_tells_the_alert_topic():
     assert set(alarms) == {"IngestDlqAlarm", "IngestSilentAlarm", "IngestErrorsAlarm"}
     assert all(a["AlarmActions"] == ["AlertTopic"] and a["OKActions"] == ["AlertTopic"] for a in alarms.values())
     # no datapoint at all is how a stopped schedule looks
-    assert alarms["IngestSilentAlarm"]["TreatMissingData"] == "breaching"
+    silent = alarms["IngestSilentAlarm"]
+    assert silent["TreatMissingData"] == "breaching"
+    # the schedule's own count: new captures and the hourly run also call the Lambda, and would hide a stopped tick
+    assert (silent["Namespace"], silent["Dimensions"]) == (
+        "AWS/Events",
+        [{"Name": "RuleName", "Value": "ShelfTickRule"}],
+    )

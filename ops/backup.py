@@ -3,10 +3,11 @@ and the models (S3 keeps a store frame 30 days; this machine keeps them all).
 
 Once a day it lists what is in the bucket and sends each file that is missing there, has another size, or changed here
 since it was sent. It never deletes in the bucket: a file removed here stays there, and the bucket keeps a replaced
-file's old version for a while (infra/backend.yaml). Settings files (*.env*) and keys are never sent. After --hours it
-stops, so that it is off the line when the store's stream starts; the next night goes on with what is left.
+file's old version for a while (infra/backend.yaml). Settings files (*.env*) and keys are never sent. It sends only at
+night (FROM to UNTIL), to be off the line while the store's stream and the training jobs use it; the next night goes on
+with what is left.
 
-    python -m ops.backup --root C:\\Users\\huyho\\Datagent [--hours 6] [--dry-run]
+    python -m ops.backup --root C:\\Users\\huyho\\Datagent [--any-time] [--dry-run]
 
 Runs as the scheduled task milk-backup (worker/windows/run-backup.ps1) with the machine's AWS profile.
 """
@@ -20,9 +21,12 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
+from datetime import time as clock_time
 from fnmatch import fnmatch
 from pathlib import Path
+
+from training.store_view.holdout_days import ICT
 
 log = logging.getLogger("ops.backup")
 REGION = "ap-southeast-1"
@@ -44,7 +48,7 @@ WHAT = (
 )
 SKIP_FILES = ("*.env*", "*.pem", "*.key", "credentials*", "*.part", "*.tmp", "*.pyc")
 SKIP_DIRS = ("__pycache__", ".git", ".venv", ".venv-ops", "node_modules")
-HOURS = 6.0  # from 23:30 to 05:30: the hub, and with it the store's stream, starts at 05:45
+FROM, UNTIL = clock_time(23, 0), clock_time(5, 30)  # in ICT; the hub, and with it the store's stream, starts at 05:45
 SETTLED_S = 60  # a file changed in the last minute may still be being written: it goes the next day
 
 
@@ -101,6 +105,11 @@ def to_send(files: Iterator[LocalFile], there: dict[str, tuple[int, float]], now
     return out
 
 
+def at_night(now: datetime) -> bool:
+    at = now.astimezone(ICT).time()
+    return at >= FROM or at < UNTIL
+
+
 def backup(
     s3,
     bucket: str,
@@ -108,18 +117,16 @@ def backup(
     now: float,
     prefix: str = PREFIX,
     dry_run: bool = False,
-    seconds: float = HOURS * 3600,
-    clock: Callable[[], float] = time.monotonic,
+    may_send: Callable[[], bool] = lambda: True,
 ) -> dict[str, int]:
-    """Send what is missing, starting no file after `seconds`. A file that cannot be read or sent is logged and counted,
-    and the rest goes on."""
-    started = clock()
+    """Send what is missing, as long as may_send() says so (asked before each file). A file that cannot be read or sent
+    is logged and counted, and the rest goes on."""
     files = to_send(local_files(root, prefix), in_bucket(s3, bucket, prefix), now)
     out = {"files": len(files), "bytes": sum(file.size for file in files), "sent": 0, "failed": 0}
     if dry_run:
         return out
     for file in files:
-        if clock() - started >= seconds:
+        if not may_send():
             break
         try:
             s3.upload_file(str(file.path), bucket, file.key)
@@ -139,20 +146,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, required=True, help="the folder with releases, training, store_frames")
     parser.add_argument("--bucket", help="default: MILK_ANALYTICS_BUCKET, or the website backend's bucket")
     parser.add_argument("--region", default=REGION)
-    parser.add_argument("--hours", type=float, default=HOURS, help="start no file after this long")
+    parser.add_argument("--any-time", action="store_true", help=f"not only from {FROM:%H:%M} to {UNTIL:%H:%M}")
     parser.add_argument("--dry-run", action="store_true", help="count what would be sent, send nothing")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not args.root.is_dir():
         log.error("not a folder: %s", args.root)
         return 2
+
+    def may_send() -> bool:
+        return args.any_time or at_night(datetime.now(ICT))
+
+    if not (args.dry_run or may_send()):  # a night made up by day, after the machine was off
+        log.info("not between %s and %s: nothing sent, the next night goes on", f"{FROM:%H:%M}", f"{UNTIL:%H:%M}")
+        return 0
     session = boto3.Session(region_name=args.region)
     started = time.time()
     bucket = args.bucket or analytics_bucket(session)
-    done = backup(session.client("s3"), bucket, args.root, started, dry_run=args.dry_run, seconds=args.hours * 3600)
+    done = backup(session.client("s3"), bucket, args.root, started, dry_run=args.dry_run, may_send=may_send)
     log.info(
         "%s: %d files to send (%.2f GB), %d sent, %d failed, %.0f s",
-        "dry run" if args.dry_run else datetime.fromtimestamp(started, UTC).strftime("%Y-%m-%d"),
+        "dry run" if args.dry_run else datetime.fromtimestamp(started, ICT).strftime("%Y-%m-%d"),
         done["files"],
         done["bytes"] / 1e9,
         done["sent"],

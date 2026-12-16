@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import boto3
 import pytest
 from backend_support import (
     CHEESE,
@@ -257,3 +261,66 @@ def test_a_recompute_of_a_store_that_is_not_there_makes_none(monkeypatch: pytest
     out = ingest.lambda_handler({"action": "shelf_recompute", "store_id": "NOPE"})
     assert out["error"] == "no such store"
     assert "Item" not in _table("test-store-list").get_item(Key={"store_id": "NOPE"})
+
+
+@mock_aws
+def test_a_recompute_that_fails_costs_no_store_its_numbers_of_now(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _cheese_then_empty(ingest)
+    _ask(expected=(CHEESE,))
+
+    def broken(*_args, **_kw):
+        raise TimeoutError("a day that cannot be read")
+
+    monkeypatch.setattr(ingest, "recompute_step", broken)
+    with pytest.raises(TimeoutError):  # the run still fails, so the errors alarm tells of it
+        _tick(ingest)
+    assert _event_keys() == [f"20261121-1410#{CHEESE}#OOS"]
+    assert _shelf("day#20261121")["checks"] == 4
+
+
+@mock_aws
+def test_the_recomputes_of_one_tick_share_its_time(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _ask()
+    _table("test-store-list").put_item(Item={**_store(), "store_id": "DEMO-S02"})
+    now, given = [0.0], []
+    monkeypatch.setattr(ingest, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def step(_s3, _ddb, store, _now, _aliases, seconds):
+        given.append(seconds)
+        now[0] += takes
+        return {"done": False, "checks": 0}
+
+    monkeypatch.setattr(ingest, "recompute_step", step)
+    takes = 10.0
+    _tick(ingest)
+    assert given == [25.0, 15.0]
+    given.clear()
+    takes = 30.0  # the first used it all: the second store's turn is the next tick
+    _tick(ingest)
+    assert given == [25.0]
+
+
+@mock_aws
+def test_totals_are_added_up_from_consistent_reads(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _stored_days()
+    _cheese_then_empty(ingest)
+    _ask()
+    reads, real = [], ingest.query_all
+
+    def query_all(table, **kw):
+        if table.name in ("test-shelf", "test-shelf-events"):
+            reads.append(kw.get("ConsistentRead"))
+        return real(table, **kw)
+
+    monkeypatch.setattr(ingest, "query_all", query_all)
+    ingest._write_rollups(boto3.resource("dynamodb"), "DEMO-S01", {"20261120-14"})
+    assert reads == [True] * 3
+    reads.clear()
+    store = {**_store(), "expected_skus": [CHEESE, HOT]}
+    ingest.recompute_step(
+        boto3.client("s3"), boto3.resource("dynamodb"), store, datetime(2026, 11, 21, 7, 22, tzinfo=UTC)
+    )
+    assert len(reads) > 15 and all(reads)

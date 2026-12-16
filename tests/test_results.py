@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import json
 
+import boto3
 import pytest
 from conftest import BUCKET, REGION, TABLE
 from test_store import ICT, JPEG, capture, datetime
@@ -68,6 +69,14 @@ def test_what_s3_refuses_goes_through_the_hub(aws):
 
 def test_a_capture_neither_takes_is_not_called_saved(aws):
     assert not S3Results("no-such-bucket", REGION, HubResults(Hub(answer=False))).save(record(), JPEG)
+
+
+def test_a_wrong_profile_name_does_not_stop_the_worker(monkeypatch):
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+    monkeypatch.setenv("AWS_PROFILE", "no-such-profile")
+    hub = Hub()
+    assert open_results(BUCKET, REGION, hub).save(record(), JPEG)
+    assert [path for path, _ in hub.posts] == ["/internal/persist"]
 
 
 def test_without_a_bucket_or_boto3_the_hub_gets_everything(monkeypatch):
