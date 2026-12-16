@@ -1,12 +1,8 @@
 """Which capture of an hour becomes the training frame (operations-loop design 5.4, signals 3 and 5)."""
 
 import random
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-from label_signals import count_jumps, pick_training, windows  # noqa: E402
+from label_signals import count_jumps, pick_training, windows
 
 
 def cap(hhmmss: str, **counts: int) -> dict:

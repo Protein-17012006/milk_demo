@@ -342,10 +342,6 @@ def test_the_system_is_not_one_of_the_people_a_release_was_trained_by():
 
 
 def test_the_systems_name_is_the_one_the_backend_uses():
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
     import keep
 
     from ops.cycle_result import SYSTEM_LABELLER

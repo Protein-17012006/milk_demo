@@ -1,12 +1,7 @@
 """Boxes shown without the model's name, and the answers people give on them (spec
 docs/superpowers/specs/2026-11-28-blind-flavour-labels-design.md)."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-from blind_labels import (  # noqa: E402
+from blind_labels import (
     NONE,
     find_group,
     group_name,

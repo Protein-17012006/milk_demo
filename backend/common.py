@@ -405,3 +405,22 @@ def compute_validation_result(sku_match_correct: bool | None, discrepancy_catego
     if sku_match_correct and discrepancy_category in ("Exact Match", "Minor"):
         return "Đạt"
     return "Không đạt"
+
+
+def scan_all(table, **kwargs) -> list[dict[str, Any]]:
+    """Every page of a DynamoDB scan, as plain Python values."""
+    return _all_pages(table.scan, kwargs)
+
+
+def query_all(table, **kwargs) -> list[dict[str, Any]]:
+    """Every page of a DynamoDB query, as plain Python values."""
+    return _all_pages(table.query, kwargs)
+
+
+def _all_pages(read, kwargs: dict[str, Any]) -> list[dict[str, Any]]:
+    resp = read(**kwargs)
+    items = resp.get("Items", [])
+    while "LastEvaluatedKey" in resp:
+        resp = read(ExclusiveStartKey=resp["LastEvaluatedKey"], **kwargs)
+        items.extend(resp.get("Items", []))
+    return from_dynamodb(items)

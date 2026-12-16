@@ -3,14 +3,8 @@
 Every expected number is counted by hand from the answers below: a unit is a box of the frame, a missed mark of the
 key, or a mark of the labeller that matches none of the key's."""
 
-import sys
-from pathlib import Path
-
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-from label_agreement import MATCH_PX, compare, week_of, weekly  # noqa: E402
+from label_agreement import MATCH_PX, compare, week_of, weekly
 
 KEY_V = [{"box_id": 1, "verdict": "correct"}, {"box_id": 2, "verdict": "wrong_sku", "true_sku_id": "original145"}]
 KEY_M = [{"sku_id": "hot160", "x": 900, "y": 500}]

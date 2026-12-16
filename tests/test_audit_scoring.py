@@ -6,16 +6,11 @@ from __future__ import annotations
 
 import random
 import statistics
-import sys
 import time
-from pathlib import Path
 
+import audit_scoring
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-import audit_scoring  # noqa: E402
-from audit_scoring import (  # noqa: E402
+from audit_scoring import (
     BOOTSTRAP_SAMPLES,
     BOOTSTRAP_SEED,
     MIN_DAYS,

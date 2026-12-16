@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-from model_health import capture_boxes, hour_stats  # noqa: E402
+from model_health import capture_boxes, hour_stats
 
 NEW = {
     "capture_timestamp": "2026-11-23T13:30:00+07:00",

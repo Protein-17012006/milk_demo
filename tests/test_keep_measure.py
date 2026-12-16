@@ -3,12 +3,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import blind_labels  # noqa: E402
-import keep_measure  # noqa: E402
-from test_keep import A, B, _box, _frame  # noqa: E402
+import blind_labels
+import keep_measure
+from test_keep import A, B, _box, _frame
 
 GROUP = ("cheese145", "hot160", "original145")
 ALIKE = blind_labels.LookAlikes(groups={label: GROUP for label in GROUP})

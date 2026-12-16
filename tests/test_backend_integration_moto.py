@@ -3,35 +3,20 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
 import json
 import random
 import re
-import sys
 import urllib.parse
+from datetime import UTC
 from decimal import Decimal
-from pathlib import Path
 
 import boto3
+import common
+import label_checks
 import pytest
+from backend_loader import load_api, load_ingest
 from botocore.exceptions import ClientError
 from moto import mock_aws
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-
-from datetime import UTC
-
-import common  # noqa: E402
-import label_checks  # noqa: E402
-
-
-def _load_module(name: str, file_path: Path):
-    spec = importlib.util.spec_from_file_location(name, str(file_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _auth_event(
@@ -122,8 +107,8 @@ def _backend(monkeypatch: pytest.MonkeyPatch):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     _create_mock_infra(region)
-    api = _load_module("moto_api_handler", ROOT / "backend" / "api" / "handler.py")
-    ingest = _load_module("moto_ingest_handler", ROOT / "backend" / "ingest" / "handler.py")
+    api = load_api()
+    ingest = load_ingest()
     assert api.lambda_handler(_auth_event("POST", "/v1/admin/seed", groups="team_admin"))["statusCode"] == 200
     return api, ingest
 
@@ -1188,8 +1173,8 @@ def test_end_to_end_ingest_review_and_export_with_moto(monkeypatch: pytest.Monke
 
     _create_mock_infra(region)
 
-    api = _load_module("moto_api_handler", ROOT / "backend" / "api" / "handler.py")
-    ingest = _load_module("moto_ingest_handler", ROOT / "backend" / "ingest" / "handler.py")
+    api = load_api()
+    ingest = load_ingest()
 
     # 1. Seed store_list & sku_master as team_admin
     seed_resp = api.lambda_handler(_auth_event("POST", "/v1/admin/seed", groups="team_admin"))
@@ -3211,7 +3196,7 @@ def test_scoring_frames_are_read_by_key_for_the_window_only(monkeypatch: pytest.
         Item={"store_id": "OTHER", "audit_id": "AUD-CAM-X-20261121-10", "status": "done", "purpose": "scoring"}
     )
     read: list[str] = []
-    real_query = api._query_all
+    real_query = api.query_all
 
     def spy(table, **kwargs):
         items = real_query(table, **kwargs)
@@ -3223,9 +3208,9 @@ def test_scoring_frames_are_read_by_key_for_the_window_only(monkeypatch: pytest.
         assert table.name != "test-audits", "the audits table must not be scanned"
         return real_scan(table, **kwargs)
 
-    real_scan = api._scan_all
-    monkeypatch.setattr(api, "_query_all", spy)
-    monkeypatch.setattr(api, "_scan_all", no_scan)
+    real_scan = api.scan_all
+    monkeypatch.setattr(api, "query_all", spy)
+    monkeypatch.setattr(api, "scan_all", no_scan)
     items = {p["sku_id"]: p for p in _call(api, "GET", "/v1/products", groups="datagent")[1]["items"]}
     assert items[CHEESE]["reliability"]["frames"] == 12
     assert len(read) == 12 and all(a.startswith("AUD-CAM-S01-A-202611") and "-20261101-" not in a for a in read)
@@ -3389,8 +3374,8 @@ def test_export_capture_log_link(monkeypatch):
 def test_export_scan_is_filtered_and_projected(monkeypatch):
     api, _ = _backend(monkeypatch)
     seen = {}
-    real = api._scan_all
-    monkeypatch.setattr(api, "_scan_all", lambda table, **kw: seen.update(kw) or real(table, **kw))
+    real = api.scan_all
+    monkeypatch.setattr(api, "scan_all", lambda table, **kw: seen.update(kw) or real(table, **kw))
     _export(api, date="2026-11-24")
     assert seen["ProjectionExpression"] == "camera_id, capture_timestamp, rows_json" and "FilterExpression" in seen
     seen.clear()
@@ -3940,13 +3925,13 @@ def test_the_versions_route_reads_the_frames_of_the_run_by_key_and_only_those(mo
     other = {**judged, "audit_id": "AUD-CAM-S01-B-20261121-08", "camera_id": "CAM-S01-B"}
     for item in (before, other):
         _table("test-audits").put_item(Item=item)
-    real_scan = api._scan_all
+    real_scan = api.scan_all
 
     def never_the_audits(table, **kwargs):
         assert table.name != "test-audits", "the audits table grows for good: it is read by key, not scanned"
         return real_scan(table, **kwargs)
 
-    monkeypatch.setattr(api, "_scan_all", never_the_audits)
+    monkeypatch.setattr(api, "scan_all", never_the_audits)
     status, body = _call(api, "GET", "/v1/model/versions")
     assert status == 200
     tally = body["cameras"][0]["candidate"]["tally"]

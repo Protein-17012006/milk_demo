@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import json
-import sys
 from decimal import Decimal
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-
-from shelf import (  # noqa: E402
+from shelf import (
     add_buckets,
     bucket_of,
     build_check,

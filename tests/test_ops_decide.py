@@ -4,11 +4,10 @@ disk or the worker: next_steps only reads what it is given."""
 from __future__ import annotations
 
 import json
-import sys
 from datetime import datetime
-from pathlib import Path
 
 import pytest
+import shelf
 
 from milk.release import Pointer as P
 from ops.decide import (
@@ -22,10 +21,6 @@ from ops.decide import (
     night_rate,
     usable_result,
 )
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-import shelf  # noqa: E402
 
 
 def state(live="v1", previous=None, candidate=None, request=None, last_result=None):

@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-import keep  # noqa: E402
-import label_home  # noqa: E402
+import keep
+import label_home
 
 ME = "a@x"
 SINCE = "2026-11-26T00:00:00+07:00"

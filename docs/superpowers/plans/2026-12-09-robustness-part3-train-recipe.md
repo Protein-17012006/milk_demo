@@ -128,7 +128,9 @@ def test_dark_darkens_and_adds_noise_and_is_repeatable():
     assert np.array_equal(out, tl.apply(image, DARK))
     grey = tl.apply(np.full((40, 40, 3), 128, np.uint8), DARK)
     assert grey.std() > 2  # noise on a flat patch
-    assert np.array_equal(grey[..., 0], grey[..., 1]) and np.array_equal(grey[..., 1], grey[..., 2])  # one value a pixel
+    assert np.array_equal(grey[..., 0], grey[..., 1]) and np.array_equal(
+        grey[..., 1], grey[..., 2]
+    )  # one value a pixel
     assert not np.array_equal(out, tl.apply(image, {**DARK, "seed": 8}))
 
 
@@ -139,7 +141,9 @@ def test_flat_pulls_the_brightness_towards_its_mean():
     assert after.std() < 0.7 * before.std() and abs(after.mean() - before.mean()) < 1.5
 
 
-@pytest.mark.parametrize("spec", [{"kind": "dark", "gamma": 2.6, "noise": 0.0, "seed": 1}, {"kind": "flat", "contrast": 0.55}])
+@pytest.mark.parametrize(
+    "spec", [{"kind": "dark", "gamma": 2.6, "noise": 0.0, "seed": 1}, {"kind": "flat", "contrast": 0.55}]
+)
 def test_no_kind_moves_hue_or_saturation(spec):
     before, after = _hsv(_patches()), _hsv(tl.apply(_patches(), spec))
     assert _turn(before, after) < 2.0
@@ -159,7 +163,9 @@ def test_black_and_white_pixels_stay_in_range():
         out = tl.apply(image, spec)
         assert out.dtype == np.uint8 and out.shape == image.shape
     flat = tl.apply(image, {"kind": "flat", "contrast": 0.5})
-    assert abs(int(flat[0, 0, 0]) - 64) <= 1 and abs(int(flat[0, 7, 0]) - 191) <= 1  # black becomes the grey of its value
+    assert (
+        abs(int(flat[0, 0, 0]) - 64) <= 1 and abs(int(flat[0, 7, 0]) - 191) <= 1
+    )  # black becomes the grey of its value
 
 
 def test_apply_keeps_the_input_and_refuses_an_unknown_kind():
@@ -184,9 +190,9 @@ Expected: an import error (the module does not exist).
 
 ```python
 rng = np.random.default_rng(zlib.crc32(f"light:{capture_id}".encode()))
-if rng.random() >= share:        # first draw: chosen or not (so a higher share keeps every earlier choice)
+if rng.random() >= share:  # first draw: chosen or not (so a higher share keeps every earlier choice)
     return None
-pick = rng.random()              # second draw: the kind, by WEIGHTS in KINDS order (dark when pick < 0.7, else flat)
+pick = rng.random()  # second draw: the kind, by WEIGHTS in KINDS order (dark when pick < 0.7, else flat)
 # then, in this order -- dark: gamma, noise (rng.uniform over RANGES), seed = int(rng.integers(0, 2**31))
 #                        flat: contrast (rng.uniform over RANGES)
 ```
@@ -320,13 +326,19 @@ def test_a_closed_stall_night_frame_is_written_as_three_whole_windows_without_gr
     summary, out = _whole(tmp_path, [("NEG-1", "2026-11-23T23:10:00+07:00", [_slide(300, 400, 50, 20)])])
     negs = sorted((out / "images" / "train").glob("real_NEG-1_*.jpg"))
     assert len(negs) == 3
-    assert [p.stem for p in negs] == sorted(f"real_NEG-1_{w[0]}_{w[1]}" for w in sd.closed_windows("NEG-1", (2560, 1440)))
+    assert [p.stem for p in negs] == sorted(
+        f"real_NEG-1_{w[0]}_{w[1]}" for w in sd.closed_windows("NEG-1", (2560, 1440))
+    )
     for p in negs:
         image = cv2.imread(str(p))
         assert image.shape[:2] == (1280, 1280) and abs(int(image.min()) - 90) <= 2 and abs(int(image.max()) - 90) <= 2
         assert (out / "labels" / "train" / f"{p.stem}.txt").read_text() == ""
     counts = summary["counts"]
-    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (1, 1, 3)
+    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (
+        1,
+        1,
+        3,
+    )
     assert summary["frames"].count("NEG-1") == 1
     assert summary["negative_windows"] == "whole" and summary["night"] == ["22:00", "06:00"]
     assert summary["closed_stall_frames"] == ["NEG-1"]
@@ -344,7 +356,11 @@ def test_a_negative_by_day_or_with_a_can_shaped_box_is_cut_the_old_way(tmp_path)
         assert only.stem == f"real_{cid}_818_113" and abs(int(cv2.imread(str(only))[1200, 1200, 0]) - 127) <= 2
     assert len(list((out / "images" / "train").glob("real_NEG-3_*.jpg"))) == 3
     counts = summary["counts"]
-    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (3, 1, 3)
+    assert (counts["real_train_negative"], counts["negative_whole_frames"], counts["negative_whole_windows"]) == (
+        3,
+        1,
+        3,
+    )
     assert summary["closed_stall_frames"] == ["NEG-3"]
 
 
@@ -481,9 +497,11 @@ def test_every_chosen_train_frame_gets_one_light_copy_with_the_same_labels(tmp_p
     for copy_ in copies:
         stem, kind = copy_.stem.split("~")
         assert kind == train_light.choose(stem.split("_")[1], 1.0)["kind"]
-        assert (out / "labels" / "train" / f"{copy_.stem}.txt").read_text() == (
-            out / "labels" / "train" / f"{stem}.txt"
-        ).read_text() != ""
+        assert (
+            (out / "labels" / "train" / f"{copy_.stem}.txt").read_text()
+            == (out / "labels" / "train" / f"{stem}.txt").read_text()
+            != ""
+        )
         assert not np.array_equal(cv2.imread(str(copy_)), cv2.imread(str(out / "images" / "train" / f"{stem}.jpg")))
     by_kind = {k: summary["counts"].get(f"light_{k}", 0) for k in train_light.KINDS}
     assert sum(by_kind.values()) == 8
@@ -525,7 +543,9 @@ def test_light_is_repeatable_and_a_rebuild_without_it_leaves_no_copy(tmp_path):
     _, again = _light_set(tmp_path, 0.6, out="b")
     names = sorted(p.name for p in (first / "images" / "train").glob("*~*"))
     assert names and names == sorted(p.name for p in (again / "images" / "train").glob("*~*"))
-    assert all((first / "images" / "train" / n).read_bytes() == (again / "images" / "train" / n).read_bytes() for n in names)
+    assert all(
+        (first / "images" / "train" / n).read_bytes() == (again / "images" / "train" / n).read_bytes() for n in names
+    )
     _light_set(tmp_path, 0.0, out="a")
     assert not list((first / "images" / "train").glob("*~*")) and not list((first / "labels" / "train").glob("*~*"))
 

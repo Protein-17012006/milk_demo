@@ -5,16 +5,11 @@ Boxes are x, y, w, h in frame pixels. Every expected value was worked out by han
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 
+import compare
+import model_health
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-import compare  # noqa: E402
-import model_health  # noqa: E402
-from audit_scoring import comparison_rows, frame_tallies  # noqa: E402
+from audit_scoring import comparison_rows, frame_tallies
 
 
 def box(box_id, sku, conf, xywh):

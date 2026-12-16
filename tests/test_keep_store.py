@@ -2,22 +2,16 @@
 
 import base64
 import copy
-import importlib.util
 import json
-import sys
-from pathlib import Path
-
-import boto3
-import pytest
-from moto import mock_aws
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
 
 import audit_scoring
 import blind_labels
+import boto3
 import keep
 import keep_store
+import pytest
+from backend_loader import load_api
+from moto import mock_aws
 
 from ops import close_frames
 
@@ -140,10 +134,7 @@ def _in(frames, audit_id):
 
 def _handler():
     """The API Lambda's module, for what PUT /label/frames stores (keep_store must not import it)."""
-    spec = importlib.util.spec_from_file_location("keep_store_api_handler", ROOT / "backend" / "api" / "handler.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_api()
 
 
 def test_the_walk_closes_frames_with_nothing_new_and_stops_at_the_first_that_needs_a_person(table):

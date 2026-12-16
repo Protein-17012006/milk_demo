@@ -1,13 +1,9 @@
 """Answers ("what is this unit") and their stored form."""
 
 import base64
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-import blind_labels  # noqa: E402
-import keep  # noqa: E402
+import blind_labels
+import keep
 
 NAMED = {"box_id": 1, "sku_id": "hot160", "box": [0, 0, 10, 10]}
 BLANK = {"box_id": 2, "sku_id": None, "box": [0, 0, 10, 10]}
@@ -182,8 +178,8 @@ def test_the_limits():
 
 # --- lost boxes, kept marks, the check, a whole frame's plan ---
 
-import copy  # noqa: E402
-import hashlib  # noqa: E402
+import copy
+import hashlib
 
 PREV = _frame(
     "TRN-C-20261203-08",

@@ -2,27 +2,13 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
+import common
+from backend_loader import load_api, load_ingest
 
-import common  # noqa: E402
-
-
-def _load_module(name: str, file_path: Path):
-    spec = importlib.util.spec_from_file_location(name, str(file_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-api_handler = _load_module("milk_api_handler", ROOT / "backend" / "api" / "handler.py")
-ingest_handler = _load_module("milk_ingest_handler", ROOT / "backend" / "ingest" / "handler.py")
+api_handler = load_api()
+ingest_handler = load_ingest()
 
 
 def test_alias_resolution_maps_model_label_to_packaging_name():

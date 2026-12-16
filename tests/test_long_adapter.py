@@ -1,8 +1,8 @@
 """How the milk adapter names each box and scores it (server/milk/long_adapter.py), without the models."""
 
-import sys
 from pathlib import Path
 
+import common
 import numpy as np
 import pytest
 
@@ -19,11 +19,6 @@ from milk.long_adapter import (
     needs_lookup,
     readings,
 )
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-
-import common  # noqa: E402
 
 
 def test_unknown_to_the_database_is_unrecognized():

@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-from model_versions import STATE_ID, STATUSES, can  # noqa: E402
+from model_versions import STATE_ID, STATUSES, can
 
 
 def test_put_live_needs_a_parallel_run_and_a_verdict():

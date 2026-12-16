@@ -178,11 +178,24 @@ class Fate:
     reason: str | None  # unused: why; greyed and background: "<status>:<reason>" of the covering track, or "no_track"
 
 
-def frame_fates(record: dict, lines: list[str], masks: list[tuple[int, int, int, int]], tracks: list[Track],
-                decisions: dict[str, Decision], class_order: list[str], keep: tuple[int, int, int, int],
-                bench_region: list[int] | None) -> tuple[list[Fate], Counter]: ...
-def audit(records: list[dict], inputs: LabelInputs, segments: list[dict], keep: tuple[int, int, int, int],
-          bench_region: list[int] | None, mask_ghosts: bool) -> tuple[list[Fate], Counter]: ...
+def frame_fates(
+    record: dict,
+    lines: list[str],
+    masks: list[tuple[int, int, int, int]],
+    tracks: list[Track],
+    decisions: dict[str, Decision],
+    class_order: list[str],
+    keep: tuple[int, int, int, int],
+    bench_region: list[int] | None,
+) -> tuple[list[Fate], Counter]: ...
+def audit(
+    records: list[dict],
+    inputs: LabelInputs,
+    segments: list[dict],
+    keep: tuple[int, int, int, int],
+    bench_region: list[int] | None,
+    mask_ghosts: bool,
+) -> tuple[list[Fate], Counter]: ...
 def table(fates: list[Fate]) -> dict[str, dict]: ...
 def blame(fates: list[Fate]) -> dict[str, dict[str, int]]: ...
 def main(argv: list[str] | None = None) -> int: ...
@@ -227,7 +240,9 @@ def test_an_accepted_can_with_its_own_box_is_labelled_with_the_labels_flavour():
 
 
 def test_a_can_in_review_is_greyed_and_blames_its_track():
-    got, labels = fates(rec([can()]), [track("t0", (100, 100, 40, 80))], {"t0": Decision("review", None, "no_A_flavour")})
+    got, labels = fates(
+        rec([can()]), [track("t0", (100, 100, 40, 80))], {"t0": Decision("review", None, "no_A_flavour")}
+    )
     assert [(f.status, f.reason, f.can.found) for f in got] == [("greyed", "review:no_A_flavour", False)]
     assert not labels
 
@@ -277,10 +292,18 @@ def test_frames_the_labeller_never_writes_are_unused_with_the_reason():
     night = {"id": "seg-3", "kind": "negative", "split": "train", "members": ["NIGHT"]}
     bare = {"id": "seg-4", "kind": "day", "split": "train", "members": ["BARE"]}
     items = [
-        item(day, frames=["IN"], tracks=[track("t0", (100, 100, 40, 80), cid="IN")],
-             decisions={"t0": Decision("accept", "hot160", "agree")}),
-        item(short, frames=["SHORT"], tracks=[track("t1", (100, 100, 40, 80), cid="SHORT")],
-             decisions={"t1": Decision("too_short", None, "frames")}),
+        item(
+            day,
+            frames=["IN"],
+            tracks=[track("t0", (100, 100, 40, 80), cid="IN")],
+            decisions={"t0": Decision("accept", "hot160", "agree")},
+        ),
+        item(
+            short,
+            frames=["SHORT"],
+            tracks=[track("t1", (100, 100, 40, 80), cid="SHORT")],
+            decisions={"t1": Decision("too_short", None, "frames")},
+        ),
     ]
     records = [rec([can()], cid=c) for c in ("IN", "OUT", "SHORT", "NIGHT", "BARE", "LOST")]
     got, _ = audit(records, inputs(items), [day, short, night, bare], KEEP, None, False)
@@ -295,8 +318,14 @@ def test_frames_the_labeller_never_writes_are_unused_with_the_reason():
 
 
 def test_table_counts_each_status_per_slice_and_the_flavour_of_the_labels():
-    rows = [("labelled", "cheese145", "cheese145"), ("labelled", "cheese145", "hot160"), ("labelled", None, "hot160"),
-            ("greyed", "cheese145", None), ("background", "cheese145", None), ("unused", "cheese145", None)]
+    rows = [
+        ("labelled", "cheese145", "cheese145"),
+        ("labelled", "cheese145", "hot160"),
+        ("labelled", None, "hot160"),
+        ("greyed", "cheese145", None),
+        ("background", "cheese145", None),
+        ("unused", "cheese145", None),
+    ]
     got = table([fate(status, sku, named, tier="lower") for status, sku, named in rows])
     assert list(got)[0] == "all" and got["all"] == got["tier:lower"]
     assert {k: got["all"][k] for k in (*STATUSES, "cans", "days", "episodes", "flavour_known", "flavour_right")} == {
@@ -305,8 +334,15 @@ def test_table_counts_each_status_per_slice_and_the_flavour_of_the_labels():
 
 
 def test_blame_groups_the_unlabelled_cans_by_their_tracks_decision():
-    got = blame([fate("greyed", reason="review:weak"), fate("background", reason="drop:ghost"),
-                 fate("background", reason="drop:ghost"), fate("background", reason="no_track"), fate("labelled")])
+    got = blame(
+        [
+            fate("greyed", reason="review:weak"),
+            fate("background", reason="drop:ghost"),
+            fate("background", reason="drop:ghost"),
+            fate("background", reason="no_track"),
+            fate("labelled"),
+        ]
+    )
     assert got == {"greyed": {"review:weak": 1}, "background": {"drop:ghost": 2, "no_track": 1}}
     assert list(got["background"]) == ["drop:ghost", "no_track"]
 
@@ -483,7 +519,10 @@ def test_the_run_record_names_the_label_release(tmp_path):
     state = read_run(layout, RUN_ID)
     assert "label_release" not in json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))
     layout.settings_file.write_text(json.dumps({"label_release": LABELLER}), encoding="utf-8")
-    assert json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))["label_release"] == LABELLER
+    assert (
+        json.loads(cycle.write_run_record(layout, state, "abc").read_text(encoding="utf-8"))["label_release"]
+        == LABELLER
+    )
 ```
 
 Extend `test_every_command_parses_with_its_own_cli` so that the stage 2 run uses settings with `"bench_file": "bench.json"` (pass them to `cycle.run_stage` for that stage, as the first new test does), which proves the `dataset` argv parses with the real parser. If the missing-release error text does not name the release, make `label_weights` raise `ValueError(f"label_release {release_id}: {exc}")` so that it does.
@@ -545,7 +584,12 @@ def _exposed(tmp_path, pred_days, header_days):
         r["tags"] = ["shadow", "not-train-day"]
     bench = _bench(tmp_path, records, train_days=header_days)
     keys = {} if pred_days is None else {"train_days": pred_days}
-    assert main(["table", "--bench", str(bench), "--pred", _stamped(tmp_path, records, "m", **keys), "--out", str(tmp_path)]) == 0
+    assert (
+        main(
+            ["table", "--bench", str(bench), "--pred", _stamped(tmp_path, records, "m", **keys), "--out", str(tmp_path)]
+        )
+        == 0
+    )
     return json.loads((tmp_path / "table-m.json").read_text(encoding="utf-8"))
 
 
@@ -670,7 +714,9 @@ def test_answers_follow_their_cans_into_proposals_made_again():
     got, counts = placed(review, audits, [moved_proposal()])
     assert got["s"]["tracks"] == {"s-t1": {"verdict": "not_product"}, "s-t0": {"verdict": "sku", "sku": "hot160"}}
     assert list(got["s"]["tracks"]) == ["s-t1", "s-t0"] and counts == {"placed": 2, "unplaced": 1}
-    assert {k: v for k, v in got["s"].items() if k != "tracks"} == {k: v for k, v in review["s"].items() if k != "tracks"}
+    assert {k: v for k, v in got["s"].items() if k != "tracks"} == {
+        k: v for k, v in review["s"].items() if k != "tracks"
+    }
 
 
 def test_answers_stay_where_they_are_on_the_proposals_that_were_reviewed():
@@ -699,7 +745,9 @@ def test_two_answers_on_one_can_the_closer_takes_it():
 
 
 def test_a_segment_without_a_proposal_gives_no_answer_and_keeps_its_missed_points():
-    audits = [answered([{"box_id": 2, "verdict": "not_product"}], "REV-CAM-S01-A-old", [{"sku_id": "hot160", "x": 5, "y": 6}])]
+    audits = [
+        answered([{"box_id": 2, "verdict": "not_product"}], "REV-CAM-S01-A-old", [{"sku_id": "hot160", "x": 5, "y": 6}])
+    ]
     got, counts = placed(review_file(audits, SLIDE, SLIDE), audits, [proposal()])
     assert got["old"]["tracks"] == {} and got["old"]["missed"] == [[5, 6]] and counts == {"no_proposal": 1}
 

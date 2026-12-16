@@ -1,11 +1,6 @@
 """Answer keys and check sheets (operations-loop design 5.4): when a labeller is due a check, which key suits whom."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-
-from label_checks import (  # noqa: E402
+from label_checks import (
     CHECK_EVERY,
     can_be_key,
     due,

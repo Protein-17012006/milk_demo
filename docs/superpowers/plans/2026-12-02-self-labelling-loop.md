@@ -241,6 +241,7 @@ FAR_CASES = [
     ("too short", (3, 3, 3, ["cheese145"] * 3, ["cheese145"] * 3), ("too_short", None, "too_short")),
 ]
 
+
 @pytest.mark.parametrize("name,args,want", FAR_CASES, ids=[c[0] for c in FAR_CASES])
 def test_a_far_can_is_reviewed_unless_it_is_dropped(name, args, want):
     t, frames = track(*args)
@@ -287,10 +288,14 @@ def test_segments_with_far_cans_are_asked_first():
     assert set(cap_queue(new, 2, far={"seg-b": 1, "seg-c": 2})) == {"seg-c", "seg-b"}
     assert set(cap_queue(new, 2)) == {"seg-a", "seg-c"}  # without far cans: as before
 
+
 def test_far_counts_come_from_the_machines_own_decisions():
-    p = {"segment": "seg-1", "decisions": {"seg-1-t0": Decision("review", None, "far"),
-                                           "seg-1-t1": Decision("review", None, "disagree")}}
+    p = {
+        "segment": "seg-1",
+        "decisions": {"seg-1-t0": Decision("review", None, "far"), "seg-1-t1": Decision("review", None, "disagree")},
+    }
     assert far_counts([p], {"seg-1": ["seg-1-t0", "seg-1-t1"]}) == {"seg-1": 1}
+
 
 def test_camera_config_asks_for_five_review_frames():
     cfg = json.loads(Path("training/store_view/cameras/CAM-S01-A.json").read_text(encoding="utf-8"))
@@ -352,6 +357,7 @@ def test_cut_out_keeps_the_area_outside_every_hole():
     want[4:6, 4:6] = want[0:5, 8:10] = False
     assert (grid == want).all()
 
+
 def test_a_ghost_is_grey_where_it_was_seen_else_at_its_median_box():
     ghost = can("s-t2", ["C1"], box=(1300, 300, 60, 150), median=(1290, 300, 60, 150))
     d = {"s-t2": Decision("drop", None, "ghost")}
@@ -359,16 +365,19 @@ def test_a_ghost_is_grey_where_it_was_seen_else_at_its_median_box():
     assert frame_labels("C2", [ghost], d, CLASSES, [], mask_ghosts=True) == ([], [(1290, 300, 60, 150)])
     assert frame_labels("C1", [ghost], d, CLASSES, []) == ([], [])  # switched off: as before
 
+
 def test_a_ghost_never_greys_a_labelled_box_of_the_same_frame():
     kept, ghost = can("s-t0", ["C1"], box=(1000, 300, 70, 160)), can("s-t1", ["C1"], box=(1040, 300, 70, 160))
     d = {"s-t0": Decision("accept", "cheese145", "agree"), "s-t1": Decision("drop", None, "ghost")}
     lines, masks = frame_labels("C1", [kept, ghost], d, CLASSES, [], mask_ghosts=True)
     assert len(lines) == 1 and masks == [(1070, 300, 40, 160)]
 
+
 @pytest.mark.parametrize("reason", ["gallery_none", "human_not_product"])
 def test_other_drops_stay_background(reason):
     t = can("s-t0", ["C1"])
     assert frame_labels("C1", [t], {"s-t0": Decision("drop", None, reason)}, CLASSES, [], mask_ghosts=True) == ([], [])
+
 
 def test_mask_report_measures_the_grey_share_before_and_after():
     kept = can("s-t0", ["C1"], box=(1000, 300, 70, 160))  # median (990, 300, 70, 160): masked on C2
@@ -572,11 +581,13 @@ def test_parallel_command_writes_its_result(tmp_path):
 def lf(day, **kw):
     return ["--gallery", str(GALLERY), "--label-free", json.dumps({"day": day, **kw})]
 
+
 def test_the_label_free_check_reads_the_held_out_days_daytime_frames(layout, fake_reads):
     assert main(layout.argv + lf("2026-12-01", min_read_boxes=1)) == GATE_FAILED_EXIT  # night rule, as before
     block = json.loads(layout.out.read_text())["label_free"]
     assert (block["day"], block["frames"]) == ("2026-12-01", 3)  # A1, A2, A4; never N1, N2
     assert (block["live"]["boxes"], block["new"]["boxes"], block["failures"]) == (4, 6, [])
+
 
 def test_label_free_failures_join_the_gate_failures(layout, fake_reads):
     fake_reads.far = True
@@ -585,11 +596,16 @@ def test_label_free_failures_join_the_gate_failures(layout, fake_reads):
     line = "possible new product: 100% of Slide boxes on 2026-12-01 match no known flavour (limit 10%)"
     assert line in result["failures"] and result["label_free"]["failures"] == [line]
 
+
 def test_a_held_out_day_without_daytime_frames_cannot_be_measured(layout, fake_reads):
     main(layout.argv + lf("2026-11-29"))
     result = json.loads(layout.out.read_text())
     assert result["label_free"]["frames"] == 0
-    assert "cannot measure 2026-11-29: the gallery names 0 Slide boxes of the live version (needs 100)" in result["failures"]
+    assert (
+        "cannot measure 2026-11-29: the gallery names 0 Slide boxes of the live version (needs 100)"
+        in result["failures"]
+    )
+
 
 def test_without_a_held_out_day_the_label_free_check_fails(layout, fake_reads):
     main(layout.argv + lf(None))
@@ -682,36 +698,59 @@ CRITERIA = {"min_days": 3, "min_frames": 30, "min_diff_boxes": 0, "alpha": 0.05,
 PASSED = {"passed": True, "failures": [], "where": "2026-12-10 to 2026-12-13", "frames": 360}
 PUT = {"id": "r1", "action": "put_live", "version_id": "v2", "at": "2026-12-14T13:00:00+07:00"}
 
+
 def at(text):
     return datetime.fromisoformat(text + "+07:00")
 
+
 def door(now, *, harvested_until=None, result=None, request=None, **row_kw):
-    v2 = {**row("parallel"), "label_free_check": True, "training_run": "train-20261208-2200",
-          "parallel_started_at": STARTED, "criteria": CRITERIA, **row_kw}
-    return next_steps(P("v1", candidate="v2"), state(candidate="v2", request=request), {"v1": row("live"), "v2": v2},
-                      ["v1", "v2"], status("v2"), None, now=now, label_free=result, harvested_until=harvested_until)
+    v2 = {
+        **row("parallel"),
+        "label_free_check": True,
+        "training_run": "train-20261208-2200",
+        "parallel_started_at": STARTED,
+        "criteria": CRITERIA,
+        **row_kw,
+    }
+    return next_steps(
+        P("v1", candidate="v2"),
+        state(candidate="v2", request=request),
+        {"v1": row("live"), "v2": v2},
+        ["v1", "v2"],
+        status("v2"),
+        None,
+        now=now,
+        label_free=result,
+        harvested_until=harvested_until,
+    )
+
 
 def test_the_comparison_starts_after_three_days_once_harvested():
     assert door(at("2026-12-13T21:59"), harvested_until="2026-12-13") == []
     assert door(at("2026-12-14T13:00"), harvested_until="2026-12-13") == [("label_free_compare", "v2")]
 
+
 def test_the_comparison_waits_for_the_harvest_to_cover_the_window():
     assert door(at("2026-12-14T13:00"), harvested_until="2026-12-12") == []
     assert door(at("2026-12-20T13:00"), harvested_until=None) == []
 
+
 def test_a_passed_comparison_is_written_once():
     assert door(at("2026-12-14T13:00"), result=PASSED) == [("label_free_pass", "v2", PASSED)]
     assert door(at("2026-12-14T13:00"), result=PASSED, label_free={"passed": True}) == []
+
 
 def test_a_failed_comparison_stops_the_candidate_with_its_numbers():
     line = "possible new product: 14% of Slide boxes on 2026-12-10 to 2026-12-13 match no known flavour (limit 10%)"
     got = door(at("2026-12-14T13:00"), result={"passed": False, "failures": [line]})
     assert got == [("stop", "v2", f"label-free check: {line}")]
 
+
 def test_put_live_waits_for_the_label_free_pass():
     assert door(at("2026-12-14T13:00"), request=PUT) == [("fail", "r1", LABEL_FREE_FIRST)]
     after = door(at("2026-12-14T13:00"), request=PUT, label_free={"passed": True})
     assert after[-1] == ("confirm", "r1", "v2")
+
 
 def test_a_candidate_without_the_flag_is_judged_by_people_alone():
     got = door(at("2026-12-20T13:00"), harvested_until="2026-12-19", request=PUT, label_free_check=False)
