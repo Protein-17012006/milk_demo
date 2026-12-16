@@ -14,11 +14,12 @@ A step that fails ends the merge: say which one and why, and do not go around it
    - all of pytest, `ruff check .` and `ruff format --check .`;
    - `npm test` and `npm run build` in `frontend/` when the branch changes it;
    - `cfn-lint` when it changes `infra/*.yaml`.
-4. **Secrets.** This repo is public and a push cannot be taken back. Look at what the branch adds:
+4. **Secrets.** This repo is public, a push cannot be taken back, and it carries every commit: a line that a later commit
+   took out is still there. Look at what each commit adds, not at the difference with main:
 
    ```bash
-   git diff main...HEAD | grep -nE '^\+' | grep -niE '([0-9]{1,3}\.){3}[0-9]{1,3}|arn:aws:|\b[0-9]{12}\b|\b(AKIA|ASIA)[0-9A-Z]{16}|PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|password *=|\.ts\.net|s3://'
-   git diff --name-only main...HEAD | grep -iE '\.(env|pem|key|pt|onnx|mp4|jpe?g|png)$'
+   git log -p --cc --format=%B main..HEAD | grep -vE '^[- ]' | grep -iE '([0-9]{1,3}\.){3}[0-9]{1,3}|arn:aws:|\b[0-9]{12}\b|\b(AKIA|ASIA)[0-9A-Z]{16}|PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|password *=|\.ts\.net|amazonaws\.com|amplifyapp\.com|cloudfront\.net|s3://|bucket[a-z_]*["'\'']? *[:=] *["'\'']?[a-z0-9.-]{8}'
+   git log --name-only --format= main..HEAD | sort -u | grep -iE '\.(env|pem|key|pt|onnx|mp4|jpe?g|png)$'
    ```
 
    Read each line found: a loopback address, a version or a made-up value in a test is fine. A real address, account id,

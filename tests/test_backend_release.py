@@ -55,3 +55,13 @@ def test_a_release_passes_only_the_parameters_its_template_takes():
         {"ParameterKey": "ApiCodeKey", "ParameterValue": "releases/backend/abc/api_lambda.zip"},
         {"ParameterKey": "IngestCodeKey", "ParameterValue": "releases/backend/abc/ingest_lambda.zip"},
     ]
+
+
+def test_a_branch_name_is_released_under_its_full_commit(monkeypatch):
+    """The stack says which commit is live: a branch name there would contain every later commit of that branch."""
+    made = []
+    monkeypatch.setattr("boto3.Session", lambda **kwargs: None)
+    monkeypatch.setattr(backend_release, "create", lambda session, sha: made.append(sha))
+    backend_release.main(["create", "HEAD"])
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert made == [head]

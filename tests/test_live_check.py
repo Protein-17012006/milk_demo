@@ -159,3 +159,9 @@ def test_a_call_the_key_may_not_make_is_named(monkeypatch, capsys):
 def test_the_exit_code_says_whether_anything_is_flagged(monkeypatch, capsys, found, code):
     monkeypatch.setattr(live_check, "collect", lambda *args: found)
     assert live_check.main([]) == code
+
+
+def test_a_hub_that_never_started_is_flagged_from_its_third_window():
+    assert "3 of 3 missing" in flagged(facts("06:08", skip=3))[0]
+    assert flagged(facts("06:08", skip=2)) == []
+    assert flagged(facts("06:02", skip=2)) == []  # the first windows may still be on their way

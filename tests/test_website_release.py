@@ -15,6 +15,7 @@ from scripts import backend_release, website_release
 OK = {
     "live": "a" * 40,
     "contains_live": True,
+    "before_live": False,
     "on_github_main": True,
     "job_running": False,
     "stack_status": "UPDATE_COMPLETE",
@@ -73,16 +74,21 @@ def test_each_reason_refuses_alone(change, says):
     assert len(reasons) == 1 and says in reasons[0]
 
 
-@pytest.mark.parametrize("change", [{"contains_live": False}, {"contains_live": None}, {"live": None}])
-def test_going_back_skips_what_is_about_the_live_commit(change):
-    assert website_release.refusals(**{**OK, **change}, rollback=True) == []
+@pytest.mark.parametrize("change", [{"before_live": True}, {"before_live": None}, {"live": None, "before_live": None}])
+def test_going_back_needs_no_commit_that_contains_the_live_one(change):
+    assert website_release.refusals(**{**OK, "contains_live": False, **change}, rollback=True) == []
+
+
+def test_going_back_is_only_to_an_earlier_commit():
+    reasons = website_release.refusals(**{**OK, "contains_live": False}, rollback=True)
+    assert len(reasons) == 1 and "not an earlier version" in reasons[0]
 
 
 @pytest.mark.parametrize(
     "change", [{"on_github_main": False}, {"job_running": True}, {"stack_status": "X_IN_PROGRESS"}]
 )
 def test_going_back_keeps_the_other_checks(change):
-    assert len(website_release.refusals(**{**OK, **change}, rollback=True)) == 1
+    assert len(website_release.refusals(**{**OK, "before_live": True, **change}, rollback=True)) == 1
 
 
 def test_3_december_a_build_of_an_old_main_does_not_contain_the_live_code(commits):
@@ -151,7 +157,7 @@ SITE = "https://main.example.net"
 class Aws:
     """A session that answers as Amplify and CloudFormation do and remembers what was called."""
 
-    def __init__(self, job="SUCCEED", running="SUCCEED", stack="UPDATE_COMPLETE"):
+    def __init__(self, job="SUCCEED", running: str | None = "SUCCEED", stack="UPDATE_COMPLETE"):
         self.calls, self.job, self.running, self.stack = [], job, running, stack
 
     def client(self, name):
@@ -165,15 +171,18 @@ class Aws:
                     {"name": website_release.APP_NAME, "appId": "app", "defaultDomain": "example.net"},
                 ]
             },
-            "list_jobs": {"jobSummaries": [{"jobId": "29", "status": self.running}]},
+            "list_jobs": {"jobSummaries": [{"jobId": "29", "status": self.running}] if self.running else []},
             "describe_stacks": {"Stacks": [{"StackStatus": self.stack}]},
             "create_deployment": {"jobId": "30", "zipUploadUrl": "https://upload/secret"},
             "start_deployment": {},
-            "get_job": {"job": {"summary": {"status": self.job}}},
+            "stop_job": {},
         }
 
         def call(**kwargs):
             self.calls.append(name)
+            if name == "get_job":  # several states are given one after the other, the last one stays
+                states = self.job if isinstance(self.job, list) else [self.job]
+                return {"job": {"summary": {"status": states.pop(0) if len(states) > 1 else states[0]}}}
             return answers[name]
 
         return call
@@ -326,3 +335,73 @@ def test_an_answer_of_the_site_is_not_tried_again(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):
         website_release.fetch_url("https://x/")
     assert left == [b"page"]
+
+
+def test_the_3_december_commit_does_not_get_out_as_a_way_back(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["home"], {"index.html": b"home"})
+    aws = Aws()
+    with pytest.raises(SystemExit, match="not an earlier version"):
+        _release(aws, commits["home"], tmp_path / "r", _site_at(commits["live"]), rollback=True)
+    assert not WRITES & set(aws.calls) and not uploads
+
+
+def test_going_back_works_when_the_live_site_is_broken(commits, uploads, tmp_path, capsys):
+    _zip(tmp_path / "r", commits["home"], {"index.html": b"home"})
+    aws = Aws()
+    _release(
+        aws,
+        commits["home"],
+        tmp_path / "r",
+        _turns(aws, _answers(500), _site_at(commits["home"], {"/": b"home"})),
+        rollback=True,
+    )
+    assert "start_deployment" in aws.calls
+    assert "cannot be read" in capsys.readouterr().out
+
+
+def test_a_release_forward_stops_when_the_live_site_is_broken(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    aws = Aws()
+    with pytest.raises(urllib.error.HTTPError):
+        _release(aws, commits["merged"], tmp_path / "r", _answers(500))
+    assert not WRITES & set(aws.calls)
+
+
+def test_a_job_is_waited_for_in_every_state_that_is_not_an_end(commits, uploads, tmp_path, capsys):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    aws = Aws(job=["CREATED", "PENDING", "RUNNING", "SUCCEED"])
+    fetch = _turns(aws, _site_at(commits["live"]), _site_at(commits["merged"], {"/": b"new"}))
+    _release(aws, commits["merged"], tmp_path / "r", fetch)
+    assert "files identical" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state", ["CREATED", "PENDING", "PROVISIONING", "RUNNING", "CANCELLING"])
+def test_a_job_of_somebody_else_that_has_not_ended_refuses(commits, uploads, tmp_path, state):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    aws = Aws(running=state)
+    with pytest.raises(SystemExit, match="Amplify job"):
+        _release(aws, commits["merged"], tmp_path / "r", _site_at(commits["live"]))
+    assert not WRITES & set(aws.calls)
+
+
+def test_a_failed_upload_stops_its_own_job_so_the_next_release_is_not_blocked(commits, tmp_path, monkeypatch):
+    def broken(url, body):
+        raise ConnectionResetError(10054, "closed")
+
+    monkeypatch.setattr(website_release, "upload", broken)
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    aws = Aws()
+    with pytest.raises(ConnectionResetError):
+        _release(aws, commits["merged"], tmp_path / "r", _site_at(commits["live"]))
+    assert aws.calls[-1] == "stop_job" and "start_deployment" not in aws.calls
+
+
+def test_an_unknown_live_commit_is_refused_with_the_way_to_find_it():
+    (reason,) = website_release.refusals(**{**OK, "live": None, "contains_live": None, "before_live": None})
+    assert "compare" in reason and "never guess" in reason
+
+
+def test_a_branch_without_any_job_is_free():
+    aws = Aws(running=None)
+    assert website_release.last_job(aws, "app") == {"jobId": "-", "status": "none"}
+    assert not website_release.job_running(aws, "app")

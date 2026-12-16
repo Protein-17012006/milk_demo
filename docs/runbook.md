@@ -45,8 +45,10 @@ python scripts/website_release.py back <ref>       # live: the same, to an older
   main, or comes while an Amplify job or the backend stack is still changing. Refused? Fix the reason; do not go around it.
 - Look at the build with real data before it goes out: unzip it, serve it on `http://localhost:3000` (the API allows that
   origin) and sign in.
-- A site released before this script has no `version.json`: `compare <zip>` against the zip you think is live, then
-  `deploy <ref> --live-commit <its commit>`.
+- A site released before this script has no `version.json`. `compare <zip>` with the very zip that was released, every file
+  `identical`, names its commit: `deploy <ref> --live-commit <its commit>`. A fresh build of that commit never matches
+  (Next.js puts a random build id in it). Without that zip ask who released it; never guess, the check rests on it.
+- `back` goes only to an earlier version of the live commit. It is also the way out when the site itself cannot be read.
 - With a backend release in the same batch: website first, then backend.
 - The zips stay in `~/milk_releases`; `back` uses the one of that commit, or builds it again.
 

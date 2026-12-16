@@ -147,6 +147,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.choices["package"].add_argument("out", type=Path)
     sub.add_parser("verify")
     args = ap.parse_args(argv)
+    if args.command != "verify":  # the stack keeps this name as what is live: a branch name there says nothing
+        args.sha = _git("rev-parse", "--verify", f"{args.sha}^{{commit}}").decode().strip()
     if args.command == "package":
         args.out.mkdir(parents=True, exist_ok=True)
         for zip_name, body in package(commit_files(args.sha)).items():

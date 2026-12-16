@@ -8,8 +8,9 @@
 
 REF is a commit or a branch. The site comes from git, in a worktree of its own, never from the files being worked on, and
 carries version.json with its commit, so the next release knows what is live. On 03/12/2026 a build of an older main
-took a week of work off the site: a release whose commit does not contain the live one is refused. A site that has no
-version.json yet needs `deploy REF --live-commit REF`. A release needs hoang's OK each time (AGENTS.md).
+took a week of work off the site: a release whose commit does not contain the live one is refused, and `back` goes only to
+an earlier version of what is live. A site that has no version.json yet needs `deploy REF --live-commit REF`. A release
+needs hoang's OK each time (AGENTS.md).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ APP_NAME = "milk-demo-frontend"
 BRANCH = "main"
 RELEASES = Path.home() / "milk_releases"
 VERSION_FILE = "version.json"
-RUNNING = {"PENDING", "PROVISIONING", "RUNNING", "CANCELLING"}
+ENDED = {"SUCCEED", "FAILED", "CANCELLED"}  # a job in any other state still holds the branch
 
 
 def _git(*args: str) -> subprocess.CompletedProcess:
@@ -80,16 +81,26 @@ def refusals(
     *,
     live: str | None,
     contains_live: bool | None,
+    before_live: bool | None,
     on_github_main: bool,
     job_running: bool,
     stack_status: str,
     rollback: bool = False,
 ) -> list[str]:
-    """Why this release must not go out now. Going back to an older commit skips only what is about the live commit."""
+    """Why this release must not go out now. Going back needs an earlier version of the live commit, not one that contains
+    it; when what is live cannot be told, going back is still allowed: it is the way out of a broken site."""
     reasons = []
-    if not rollback:
+    if rollback:
+        if before_live is False:
+            reasons.append(
+                f"This commit is not an earlier version of the live commit {live}: going back to it would remove work. Use deploy."
+            )
+    else:
         if live is None:
-            reasons.append("The site does not say which commit is live. Find out, then pass it with --live-commit.")
+            reasons.append(
+                "The site does not say which commit is live. `compare` the zip of the last release: when every file is identical,"
+                " pass its commit with --live-commit. Without that zip ask who released it, never guess."
+            )
         elif contains_live is None:
             reasons.append(
                 f"This clone does not have the live commit {live}. Run git fetch; if it is still missing, ask who released it."
@@ -207,6 +218,10 @@ def last_job(amplify, app: str) -> dict:
     return jobs[0] if jobs else {"jobId": "-", "status": "none"}
 
 
+def job_running(amplify, app: str) -> bool:
+    return last_job(amplify, app)["status"] not in {*ENDED, "none"}
+
+
 def stack_status(session) -> str:
     return session.client("cloudformation").describe_stacks(StackName=STACK)["Stacks"][0]["StackStatus"]
 
@@ -225,16 +240,24 @@ def release(
     app, site = find_site(amplify)
 
     def check() -> None:
-        live = live_commit(site, fetch)
+        try:
+            live = live_commit(site, fetch)
+        except OSError as error:
+            if not rollback:
+                raise
+            print(f"{site} cannot be read ({error}): going back without knowing which commit is live")
+            live = None
         if live and live_override and live != live_override:
             raise SystemExit(f"--live-commit says {live_override}, but the site says {live}.")
         github = on_github_main(sha)  # first: the fetch may bring the live commit
         live = live or live_override
+        contains_live = contains(sha, live) if live else None
         reasons = refusals(
             live=live,
-            contains_live=contains(sha, live) if live else None,
+            contains_live=contains_live,
+            before_live=None if contains_live is None else contains(live, sha),
             on_github_main=github,
-            job_running=last_job(amplify, app)["status"] in RUNNING,
+            job_running=job_running(amplify, app),
             stack_status=stack_status(session),
             rollback=rollback,
         )
@@ -248,11 +271,16 @@ def release(
         check()  # a build takes minutes: somebody may have released meanwhile
 
     made = amplify.create_deployment(appId=app, branchName=BRANCH)
-    upload(made["zipUploadUrl"], path.read_bytes())
+    try:
+        upload(made["zipUploadUrl"], path.read_bytes())
+    except BaseException:
+        # nothing is live yet, but a job that never starts would hold the branch for hours
+        amplify.stop_job(appId=app, branchName=BRANCH, jobId=made["jobId"])
+        raise
     amplify.start_deployment(appId=app, branchName=BRANCH, jobId=made["jobId"])
     while (
         status := amplify.get_job(appId=app, branchName=BRANCH, jobId=made["jobId"])["job"]["summary"]["status"]
-    ) in RUNNING:
+    ) not in ENDED:
         time.sleep(5)
     print(f"job {made['jobId']} {status}")
     if status != "SUCCEED":

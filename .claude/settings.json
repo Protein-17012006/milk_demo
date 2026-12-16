@@ -1,14 +1,14 @@
 {
   "permissions": {
     "ask": [
-      "Bash(*website_release.py deploy*)",
-      "PowerShell(*website_release.py deploy*)",
-      "Bash(*website_release.py back*)",
-      "PowerShell(*website_release.py back*)",
-      "Bash(*backend_release.py execute*)",
-      "PowerShell(*backend_release.py execute*)",
-      "Bash(*amplify start-deployment*)",
-      "PowerShell(*amplify start-deployment*)",
+      "Bash(*website_release* deploy *)",
+      "PowerShell(*website_release* deploy *)",
+      "Bash(*website_release* back *)",
+      "PowerShell(*website_release* back *)",
+      "Bash(*backend_release* execute *)",
+      "PowerShell(*backend_release* execute *)",
+      "Bash(*amplify*start-deployment*)",
+      "PowerShell(*amplify*start-deployment*)",
       "Bash(*execute-change-set*)",
       "PowerShell(*execute-change-set*)"
     ]

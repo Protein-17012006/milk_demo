@@ -59,7 +59,8 @@ def _windows(facts: Facts) -> str:
     seen = {window_of(capture["capture_timestamp"]) for capture in facts.captures}
     missing = [window for window in expected if window not in seen]
     named = f": {', '.join(missing[:6])}{' ...' if len(missing) > 6 else ''}" if missing else ""
-    mark = "!" if len(missing) > MISSING_IS_NORMAL else " "
+    never_started = len(missing) == len(expected) >= MISSING_IS_NORMAL
+    mark = "!" if never_started or len(missing) > MISSING_IS_NORMAL else " "
     return f"{mark} windows today: {len(missing)} of {len(expected)} missing{named}"
 
 
