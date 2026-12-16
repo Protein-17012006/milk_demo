@@ -157,6 +157,15 @@ def test_one_file_that_cannot_be_sent_does_not_stop_the_rest(s3, tmp_path: Path)
     assert list(in_bucket(s3, BUCKET)) == [f"{PREFIX}/releases/b.json"]
 
 
+def test_without_a_bucket_named_it_goes_to_the_backend_s(s3, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("MILK_ANALYTICS_BUCKET", raising=False)
+    bucket = "milk-backend-development-123456789012"  # moto's account
+    s3.create_bucket(Bucket=bucket)
+    _write(tmp_path, "releases/a.json")
+    assert main(["--root", str(tmp_path), "--any-time"]) == 0
+    assert list(in_bucket(s3, bucket)) == [f"{PREFIX}/releases/a.json"]
+
+
 def _statements() -> list[dict]:
     user = load_template("gpu-access.yaml")["Resources"]["GpuMachine"]["Properties"]
     assert "ManagedPolicyArns" not in user and "Groups" not in user
