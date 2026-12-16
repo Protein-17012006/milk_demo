@@ -34,11 +34,21 @@ python scripts/backend_release.py execute <sha>     # live: run the change set, 
 
 ## Website
 
-1. `cd frontend && npm ci && npm test && npm run build` writes `out/`.
-2. Look at it with real data: serve `out/` on `http://localhost:3000` (the API allows that origin) and sign in.
-3. Zip the **contents** of `out/`. **Live:** Amplify `create-deployment`, upload the zip, `start-deployment`.
-4. With a backend release in the same batch: website first, then backend.
-5. Back: deploy the previous zip the same way.
+```bash
+python scripts/website_release.py verify           # what is live: its commit, the last Amplify job, the backend stack
+python scripts/website_release.py build <ref>      # test, build and zip a commit into ~/milk_releases
+python scripts/website_release.py deploy <ref>     # live: check, upload, start, wait, compare every file
+python scripts/website_release.py back <ref>       # live: the same, to an older commit
+```
+
+- Never release the website another way: the script refuses a commit that does not contain the live one, is not on GitHub
+  main, or comes while an Amplify job or the backend stack is still changing. Refused? Fix the reason; do not go around it.
+- Look at the build with real data before it goes out: unzip it, serve it on `http://localhost:3000` (the API allows that
+  origin) and sign in.
+- A site released before this script has no `version.json`: `compare <zip>` against the zip you think is live, then
+  `deploy <ref> --live-commit <its commit>`.
+- With a backend release in the same batch: website first, then backend.
+- The zips stay in `~/milk_releases`; `back` uses the one of that commit, or builds it again.
 
 ## Counting machine (worker, ops, training loop)
 

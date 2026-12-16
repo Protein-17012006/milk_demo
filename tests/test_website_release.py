@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import urllib.error
 import zipfile
@@ -47,6 +48,7 @@ def commits(tmp_path, monkeypatch):
     made["home"] = commit("home")
     _git(repo, "merge", "-q", "--no-edit", "live")
     made["merged"] = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "remote", "add", "origin", str(repo))  # GitHub main is this repo's own main
     monkeypatch.setattr(website_release, "REPO", repo)
     return made
 
@@ -141,3 +143,186 @@ def test_the_zip_holds_the_contents_of_out_at_its_root(tmp_path):
 
 def test_the_stack_is_the_one_the_backend_release_uses():
     assert (website_release.STACK, website_release.REGION) == (backend_release.STACK, backend_release.REGION)
+
+
+SITE = "https://main.example.net"
+
+
+class Aws:
+    """A session that answers as Amplify and CloudFormation do and remembers what was called."""
+
+    def __init__(self, job="SUCCEED", running="SUCCEED", stack="UPDATE_COMPLETE"):
+        self.calls, self.job, self.running, self.stack = [], job, running, stack
+
+    def client(self, name):
+        return self
+
+    def __getattr__(self, name):
+        answers = {
+            "list_apps": {
+                "apps": [
+                    {"name": "other", "appId": "no", "defaultDomain": "other.net"},
+                    {"name": website_release.APP_NAME, "appId": "app", "defaultDomain": "example.net"},
+                ]
+            },
+            "list_jobs": {"jobSummaries": [{"jobId": "29", "status": self.running}]},
+            "describe_stacks": {"Stacks": [{"StackStatus": self.stack}]},
+            "create_deployment": {"jobId": "30", "zipUploadUrl": "https://upload/secret"},
+            "start_deployment": {},
+            "get_job": {"job": {"summary": {"status": self.job}}},
+        }
+
+        def call(**kwargs):
+            self.calls.append(name)
+            return answers[name]
+
+        return call
+
+
+def _site_at(commit: str | None, files: dict[str, bytes] | None = None):
+    """A site built from a commit: version.json, and the files of a release."""
+
+    def fetch(url: str) -> bytes:
+        path = url.removeprefix(SITE)
+        if files and path in files:
+            return files[path]
+        if path == "/version.json" and commit:
+            return json.dumps({"commit": commit}).encode()
+        raise urllib.error.HTTPError(url, 404, "x", None, None)
+
+    return fetch
+
+
+def _zip(releases, sha: str, files: dict[str, bytes]):
+    releases.mkdir(exist_ok=True)
+    path = website_release.zip_path(sha, releases)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, body in {**files, "version.json": json.dumps({"commit": sha}).encode()}.items():
+            archive.writestr(name, body)
+    return path
+
+
+@pytest.fixture
+def uploads(monkeypatch):
+    sent = []
+    monkeypatch.setattr(website_release, "upload", lambda url, body: sent.append(body))
+    monkeypatch.setattr(website_release.time, "sleep", lambda seconds: None)
+    return sent
+
+
+def _turns(aws, before, after):
+    """The site as it is until the job starts, and as it is from then on."""
+    return lambda url: (after if "start_deployment" in aws.calls else before)(url)
+
+
+def _release(aws, sha, releases, fetch, live_override=None, rollback=False):
+    website_release.release(aws, sha, releases, live_override=live_override, rollback=rollback, fetch=fetch)
+
+
+WRITES = {"create_deployment", "start_deployment"}
+
+
+def test_a_refused_release_calls_nothing_that_writes(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["home"], {"index.html": b"home"})
+    aws = Aws()
+    with pytest.raises(SystemExit, match="does not contain the live commit"):
+        _release(aws, commits["home"], tmp_path / "r", _site_at(commits["live"]))
+    assert not WRITES & set(aws.calls) and not uploads
+
+
+def test_live_commit_by_hand_is_taken_only_when_the_site_names_none(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    aws = Aws()
+    with pytest.raises(SystemExit, match="the site says"):
+        _release(aws, commits["merged"], tmp_path / "r", _site_at(commits["live"]), live_override=commits["home"])
+    assert not WRITES & set(aws.calls)
+
+
+def test_the_first_release_takes_the_live_commit_by_hand(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    aws = Aws()
+    fetch = _turns(aws, _site_at(None), _site_at(commits["merged"], {"/": b"new"}))
+    _release(aws, commits["merged"], tmp_path / "r", fetch, live_override=commits["live"])
+    assert [name for name in aws.calls if name in WRITES] == ["create_deployment", "start_deployment"]
+    assert len(uploads) == 1
+
+
+def test_a_release_never_prints_the_upload_address(commits, uploads, tmp_path, capsys):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    _release(Aws(), commits["merged"], tmp_path / "r", _site_at(commits["merged"], {"/": b"new"}))
+    assert "upload/secret" not in capsys.readouterr().out
+
+
+def test_a_failed_job_ends_with_an_error(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    with pytest.raises(SystemExit, match="FAILED"):
+        _release(Aws(job="FAILED"), commits["merged"], tmp_path / "r", _site_at(commits["live"]))
+
+
+def test_a_site_that_is_not_the_release_afterwards_ends_with_an_error(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["merged"], {"index.html": b"new"})
+    with pytest.raises(SystemExit, match="not the release"):
+        _release(Aws(), commits["merged"], tmp_path / "r", _site_at(commits["live"], {"/": b"old"}))
+
+
+def test_going_back_takes_an_older_commit(commits, uploads, tmp_path):
+    _zip(tmp_path / "r", commits["home"], {"index.html": b"home"})
+    aws = Aws()
+    fetch = _turns(aws, _site_at(commits["merged"]), _site_at(commits["home"], {"/": b"home"}))
+    _release(aws, commits["home"], tmp_path / "r", fetch, rollback=True)
+    assert "start_deployment" in aws.calls
+
+
+def test_a_missing_zip_is_built_and_the_checks_run_again(commits, uploads, tmp_path, monkeypatch):
+    aws = Aws()
+
+    def build(sha, releases):
+        aws.running = "RUNNING"  # somebody else released during the build
+        return _zip(releases, sha, {"index.html": b"new"})
+
+    monkeypatch.setattr(website_release, "build", build)
+    with pytest.raises(SystemExit, match="Amplify job"):
+        _release(aws, commits["merged"], tmp_path / "r", _site_at(commits["live"]))
+    assert not WRITES & set(aws.calls)
+
+
+def test_compare_counts_files_that_differ_or_are_missing(tmp_path):
+    files = {"index.html": b"a", "dashboard/index.html": b"b", "x.js": b"c", "__next.!KGR.txt": b"d"}
+    path = _zip(tmp_path, "e" * 40, files)
+    fetch = _site_at("e" * 40, {"/": b"a", "/dashboard/": b"changed"})
+    assert website_release.compare(path, SITE, fetch) == {"identical": 2, "differ": 1, "missing": 1}
+
+
+def _urlopen(monkeypatch, *answers):
+    """urlopen gives these answers in turn; an exception is raised. Returns what is left to give."""
+    left = list(answers)
+
+    def urlopen(url, timeout):
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(website_release.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(website_release.time, "sleep", lambda seconds: None)
+    return left
+
+
+def test_a_dropped_connection_is_tried_again(monkeypatch):
+    dropped = urllib.error.URLError(ConnectionResetError(10054, "closed"))
+    _urlopen(monkeypatch, dropped, ConnectionResetError(10054, "closed"), b"page")
+    assert website_release.fetch_url("https://x/") == b"page"
+
+
+def test_a_connection_that_stays_down_is_an_error(monkeypatch):
+    left = _urlopen(monkeypatch, *[urllib.error.URLError("down")] * 9)
+    with pytest.raises(urllib.error.URLError):
+        website_release.fetch_url("https://x/")
+    assert len(left) == 5
+
+
+def test_an_answer_of_the_site_is_not_tried_again(monkeypatch):
+    left = _urlopen(monkeypatch, urllib.error.HTTPError("https://x/", 404, "x", None, None), b"page")
+    with pytest.raises(urllib.error.HTTPError):
+        website_release.fetch_url("https://x/")
+    assert left == [b"page"]
