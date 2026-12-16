@@ -50,7 +50,7 @@ cd frontend && npm ci && npm test && npm run build && npx tsc --noEmit    # tsc 
 - **Live systems.** Any change to AWS, the website, the hub or the GPU machine needs the owner's OK for that exact
   change, at that time. An earlier OK does not carry over. Checks that only read are fine. How: `docs/runbook.md`.
 - **Never:** pass `--tags` to the backend stack; update the hub stack without a change set (it can replace the hub);
-  delete the bucket that holds the Lambda code; run two counting workers at once; upgrade torch in the worker's venv;
+  delete the bucket that holds the Lambda code; save a shelf plan on the live site (`docs/runbook.md`); run two counting workers at once; upgrade torch in the worker's venv;
   put this repo's `main` on the GPU machine without checking that its live release still loads.
 - **Public repo.** No keys, passwords, IP addresses, account ids, bucket names, store images or model weights. Look at
   the whole diff before a push.

@@ -106,7 +106,7 @@ flowchart TD
   start -->|ops.runner| s1["Stage 1: gather frames, propose cans at night,<br/>decide them with the colour gallery"]
   s1 --> g1{"Gate 1: are the machine's<br/>own labels right?"}
   g1 -->|no| stop["Stopped, with the reason,<br/>on the Model page"]
-  g1 -->|yes| rev["At most 20 review frames to people"]
+  g1 -->|yes| rev["A few review frames to people<br/>(setting review_cap)"]
   rev --> s2["Stage 2, at night: write labels,<br/>build the set, train from the live weights"]
   s2 --> gc{"Gate C: not worse<br/>than the live model?"}
   gc -->|no| stop

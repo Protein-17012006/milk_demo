@@ -23,7 +23,10 @@ python scripts/backend_release.py execute <sha>     # live: run the change set, 
 - Back: `create` then `execute` with the commit that ran before.
 - After: open `/v1/health`, Dashboard, Products, Model; the two Lambdas show no errors; the dead-letter queue is empty;
   the shelf state moves on at the next 5-minute tick.
-- Do not save a shelf plan over a long past period: the recompute can pass the Lambda's 60 seconds.
+- **Do not save a shelf plan** (Settings) on the live site until this is fixed: every save makes the next tick delete the
+  shelf's rollups and recompute 15 days, which does not fit the Lambda's 60 seconds (`shelf_recompute`, `ingest_shelf.py`).
+- An import of the SKU Master or the store list, and `/admin/seed`, replace whole rows: fields the file does not carry are
+  lost (`merged_into`, a store's shelf plan).
 
 ## Website
 
