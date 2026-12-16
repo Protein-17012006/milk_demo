@@ -138,6 +138,7 @@ def test_simulate_scores_a_wrong_reuse_as_wrong():
     rows_sour = [{**ROW, "sku": "sourcream150"}]
     s = simulate([tracked("s1", "K1", YELLOW), tracked("s2", "K2", YELLOW)], {"K1": rows_sour, "K2": [ROW]}, [], 0.95)
     assert s["reuse_right"] == 0.0 and s["counts"]["new_frames"] == 1 and s["counts"]["reused"] == 1
+    assert s.get("reuse_to_check") == []  # a flavour the truth contradicts is counted wrong, not left to a person
 
 
 def test_simulate_scores_a_right_reuse_and_counts_it_covered():
@@ -166,9 +167,23 @@ def test_reuse_right_counts_only_a_flavour_the_truth_contradicts():
     assert s["reuse_right"] == 1.0 and s["counts"]["reuse_kinds"] == {"flavour_where_unknown": 1}
 
 
-def test_a_reused_flavour_where_the_truth_has_no_can_is_wrong():
+def test_a_reused_flavour_where_the_truth_has_no_can_is_listed_for_a_person_not_counted_wrong():
+    # hoang 16/12: the truth can miss a hidden can (run train-20261213-1636 failed on one real Cheese can that four
+    # keyframes leave out), so such a reuse is listed for a person to look at and never counted wrong
     s = simulate([tracked("s1", "K1", YELLOW), tracked("s2", "K2", YELLOW)], {"K1": [ROW], "K2": []}, [], 0.95)
-    assert s["reuse_right"] == 0.0 and s["counts"]["reuse_kinds"] == {"flavour_where_no_can": 1}
+    assert s["reuse_right"] == 1.0 and s["counts"]["reuse_kinds"] == {"flavour_where_no_can": 1}
+    assert s.get("reuse_to_check") == [
+        {
+            "segment": "s2",
+            "keyframe": "K2",
+            "track": "s2-t0",
+            "box": [100, 500, 70, 160],
+            "label": "cheese145",
+            "source": "sim:s1-t0",
+        }
+    ]
+    assert s["counts"].get("reuse_to_check") == 1
+    assert not any(f.startswith("reuse_right") for f in failures(s))
 
 
 def test_no_label_against_no_label_is_not_wrong():
