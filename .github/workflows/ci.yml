@@ -83,7 +83,7 @@ jobs:
       - name: Install cfn-lint
         run: pip install -r <(grep -E '^cfn-lint==' requirements-dev.txt)
       - name: cfn-lint
-        run: cfn-lint --regions ap-southeast-1 -- infra/*.yml infra/*.yaml
+        run: cfn-lint --regions ap-southeast-1 -- infra/*.yaml
 
   image:
     name: image

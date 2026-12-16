@@ -1,4 +1,4 @@
-# Runs the same image as the pipeline on a laptop: docker compose up --build
+# Runs the hub image that CI builds on a laptop: docker compose up --build
 # then open http://localhost:8000 and log in with the password below.
 # No S3/DynamoDB here, so saving captures and the CSV exports answer 503.
 services:
