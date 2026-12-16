@@ -93,6 +93,32 @@ ROW = {"box": [95, 495, 80, 170], "sku": "cheese145", "kind": "face"}
 CAN = (100, 500, 70, 160)
 
 
+# two cans one behind the other, as on 20261125-093528-4: each centre lies in both rows
+LEFT = {"box": [100, 100, 60, 160], "sku": "cheese145", "kind": "face"}
+RIGHT = {"box": [130, 100, 60, 160], "sku": "original145", "kind": "face"}
+
+
+def test_two_overlapping_cans_each_match_the_row_they_overlap_most():
+    # SAM 3 trial, 16/12: a can took the first row that held its centre, so both flavours were read off the other can
+    tracks = [can("t0", (128, 100, 60, 160)), can("t1", (102, 100, 60, 160))]
+    decisions = {"t0": Decision("accept", "original145", "agree"), "t1": Decision("accept", "cheese145", "agree")}
+    for rows in ([LEFT, RIGHT], [RIGHT, LEFT]):
+        s = one(tracks, decisions, rows)
+        assert (s["real"], s["flavour"], s["coverage"]) == (1.0, 1.0, 1.0)
+
+
+def test_a_can_takes_the_next_row_when_its_best_one_is_taken():
+    tracks = [can("t0", (102, 100, 60, 160)), can("t1", (104, 100, 60, 160))]
+    decisions = {t.id: Decision("review", None, "disagree") for t in tracks}
+    assert one(tracks, decisions, [LEFT, RIGHT])["coverage"] == 1.0
+
+
+def test_truth_label_reads_the_row_the_box_overlaps_most():
+    for rows in ([LEFT, RIGHT], [RIGHT, LEFT]):
+        assert truth_label(rows, (128, 100, 60, 160)) == "original145"
+        assert truth_label(rows, (102, 100, 60, 160)) == "cheese145"
+
+
 def test_reused_and_human_accepts_are_not_counted_as_machine_accepts():
     for reason in ("reused:truth:K#0", "human"):
         s = one([can("t0", CAN)], {"t0": Decision("accept", "cheese145", reason)}, [ROW])

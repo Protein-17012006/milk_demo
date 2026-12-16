@@ -1,8 +1,10 @@
 """Gate 1 (auto-label design 5.7): how good the auto-labeller's own decisions are, on the held-out segments whose
 keyframe has a hand-drawn truth. The gallery and the prompts must not have seen those segments.
 
-At the keyframe a can's box is its own box there, else its median box; it matches the first truth row not yet taken
-whose box holds its centre (cans the machine accepted are matched before the others).
+At the keyframe a can's box is its own box there, else its median box; among the truth rows not yet taken whose box
+holds its centre, it matches the one it overlaps most (cans the machine accepted are matched before the others). Two
+cans one behind the other hold each other's centres: until 16/12 the first such row was taken, which read the flavour
+of one can off the other.
 
     real          cans the machine accepted on its own (reason "agree") that match a truth row of any kind (ignore and
                   lower tier included); reused and human decisions are scored by reuse_right instead
@@ -36,6 +38,7 @@ from collections.abc import Sequence
 from training.store_view.auto_label import Decision, Track
 from training.store_view.auto_label_labels import is_ghost
 from training.store_view.auto_label_reuse import NOT_PRODUCT, OUT_OF_SCOPE, Precedent, queue
+from training.store_view.proposers import _iou
 
 GATE1 = {
     "real": (">=", 0.99),
@@ -64,6 +67,19 @@ def _in_region(box, region: tuple[int, int, int, int] | None) -> bool:
         return True
     cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
     return region[0] <= cx <= region[2] and region[1] <= cy <= region[3]
+
+
+def _best_row(rows: list[dict], box, taken: Sequence[bool] = ()) -> int | None:
+    """The truth row this box overlaps most (IoU), among the rows not taken whose box holds its centre."""
+    cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
+    holding = [
+        i
+        for i, r in enumerate(rows)
+        if not (taken and taken[i])
+        and r["box"][0] <= cx <= r["box"][0] + r["box"][2]
+        and r["box"][1] <= cy <= r["box"][1] + r["box"][3]
+    ]
+    return max(holding, key=lambda i: _iou(rows[i]["box"], box), default=None)
 
 
 def score(
@@ -106,18 +122,7 @@ def score(
         )
         for t in order:
             d = decisions[t.id]
-            x, y, w, h = t.box_in(key) or t.box
-            cx, cy = x + w / 2, y + h / 2
-            hit = next(
-                (
-                    i
-                    for i, r in enumerate(rows)
-                    if not taken[i]
-                    and r["box"][0] <= cx <= r["box"][0] + r["box"][2]
-                    and r["box"][1] <= cy <= r["box"][1] + r["box"][3]
-                ),
-                None,
-            )
+            hit = _best_row(rows, t.box_in(key) or t.box, taken)
             if hit is not None:
                 taken[hit] = True
             if d.status != "accept" or d.reason != "agree":
@@ -144,15 +149,13 @@ def score(
 
 
 def truth_label(rows: list[dict], box) -> str:
-    """The truth's label at a box: the first row holding its centre gives its flavour, or out of scope when the row's
-    flavour is unknown or the row is ignore; no row there means not a product."""
-    x, y, w, h = box
-    cx, cy = x + w / 2, y + h / 2
-    for r in rows:
-        rx, ry, rw, rh = r["box"]
-        if rx <= cx <= rx + rw and ry <= cy <= ry + rh:
-            return OUT_OF_SCOPE if r.get("kind") == "ignore" or r.get("sku") in (None, "unknown") else r["sku"]
-    return NOT_PRODUCT
+    """The truth's label at a box: the row it overlaps most, among those holding its centre, gives its flavour, or out
+    of scope when the row's flavour is unknown or the row is ignore; no row there means not a product."""
+    i = _best_row(rows, box)
+    if i is None:
+        return NOT_PRODUCT
+    r = rows[i]
+    return OUT_OF_SCOPE if r.get("kind") == "ignore" or r.get("sku") in (None, "unknown") else r["sku"]
 
 
 def reuse_kind(got: str, want: str) -> str:
