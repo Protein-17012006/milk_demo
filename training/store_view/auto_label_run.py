@@ -41,7 +41,8 @@ python -m training.store_view.auto_label_run labels --proposals DIR --frames F -
 python -m training.store_view.auto_label_run mask-report (the arguments of labels, but --region x0,y0,x1,y1
     --json-out F instead of --out)
 python -m training.store_view.auto_label_run gate1 --proposals DIR --truth truth.json --segments S --frames F ^
-    --config C [--group slide] [--rows rows.json] [--score-region x0,y0,x1,y1] [--json-out F]   (exit 4 when it fails)
+    --config C [--group slide] [--rows rows.json] [--score-region x0,y0,x1,y1] [--json-out F] [--mask-ghosts]
+    (exit 4 when it fails; --mask-ghosts: the labels grey ghosts, so a ghost counts as covered)
 python -m training.store_view.auto_label_run reuse-pairs --truth truth.json --segments S --frames F
 """
 

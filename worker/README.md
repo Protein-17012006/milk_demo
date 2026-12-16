@@ -179,7 +179,9 @@ chừng hay khi máy khởi động lại.
 **File trạng thái:** tất cả nằm dưới `C:\Users\huyho\Datagent\training\CAM-S01-A\`, không bao giờ vào repo.
 
 ```
-settings.json             cờ bật/tắt, và các khoá ghi đè khối "training" của cấu hình camera
+settings.json             cờ bật/tắt, và các khoá ghi đè khối "training" của cấu hình camera; "mask_ghosts": true =
+                          nhãn tô xám lon bị loại vì ghost và cổng 1 tính chúng là đã phủ (mỗi lượt giữ giá trị
+                          cổng 1 đã dùng, ghi trong gate1.json, dù công tắc đổi giữa hai chặng)
 holdout_days.json         các ngày giữ riêng đã rút: chỉ thêm, không bao giờ xoá
 runs\<id>\state.json      trạng thái lần chạy: status, bước đang chạy, các bước đã xong, nhịp sống, lỗi, kết quả
 runs\<id>\run.json        sổ của lần chạy (spec 5.11), ghi lại mỗi khi một chặng dừng

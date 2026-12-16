@@ -1264,16 +1264,50 @@ def test_every_command_parses_with_the_switches_on(tmp_path, monkeypatch):
 
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", parsed)
     seen = {}
-    for name in ("labels", "gate", "result"):
+    for name in ("gate1", "labels", "gate", "result"):
         module, *rest = steps.argv(name)
         with pytest.raises(Parsed) as caught:
             importlib.import_module(module).main(rest)
         seen[name] = caught.value.args[0]
-    assert seen["labels"].mask_ghosts is True
+    assert seen["gate1"].mask_ghosts is True and seen["labels"].mask_ghosts is True
     assert seen["gate"].gallery
     day, parsed_settings = seen["gate"].label_free  # the gate's own parser read the JSON
     assert day == "2026-11-30" and parsed_settings == settings_of(SWITCHES_ON)
     assert seen["result"].label_free_check is True
+
+
+def two_stages(layout, first, second, steps):
+    """Stage 1 with one set of settings, stage 2 a day later with another (the switch flipped between them)."""
+    layout.holdout_file.parent.mkdir(parents=True, exist_ok=True)
+    layout.holdout_file.write_text(json.dumps(DRAWN), encoding="utf-8")
+    cycle.run_stage(layout, RUN_ID, 1, first, call=steps, now=at(NIGHT1))
+    cycle.run_stage(layout, RUN_ID, 2, second, call=steps, now=at(NIGHT2))
+
+
+def test_the_labels_keep_the_ghost_mask_gate_1_counted_with(tmp_path):
+    # review 16/12: each stage reads the settings again, so a switch flipped between the stages must not make the labels
+    # differ from what gate 1 counted (a ghost counted as covered but taught as background, or the other way round)
+    for counted, later in ((True, False), (False, True)):
+        layout = make_layout(tmp_path / str(counted))
+        steps = Steps(layout, effects={"gate1": writes("gate1.json", {"mask_ghosts": counted, "failures": []})})
+        two_stages(layout, {**SETTINGS, "mask_ghosts": counted}, {**SETTINGS, "mask_ghosts": later}, steps)
+        assert ("--mask-ghosts" in steps.argv("gate1")) is counted
+        assert ("--mask-ghosts" in steps.argv("labels")) is counted
+
+
+def test_a_gate1_json_without_the_ghost_mask_leaves_the_labels_to_the_setting(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout, effects={"gate1": writes("gate1.json", {"failures": []})})  # written by older code
+    two_stages(layout, SETTINGS, {**SETTINGS, "mask_ghosts": True}, steps)
+    assert "--mask-ghosts" in steps.argv("labels")
+
+
+def test_only_a_true_switch_turns_the_ghost_mask_on(tmp_path):
+    layout = make_layout(tmp_path)
+    steps = Steps(layout)
+    typed = {**SETTINGS, "mask_ghosts": "false"}  # a string typed by hand is not true
+    two_stages(layout, typed, typed, steps)
+    assert "--mask-ghosts" not in steps.argv("gate1") and "--mask-ghosts" not in steps.argv("labels")
 
 
 def test_camera_config_has_the_new_switches_off():

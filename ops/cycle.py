@@ -313,9 +313,19 @@ def _gate1(layout, state, settings):
         *("--rows", _r(layout, state, "rows.json"), *_group(layout, settings)),
         *("--score-region", _box(layout, settings, "truth_region"), "--json-out", _r(layout, state, "gate1.json")),
     ]
-    if settings.get("mask_ghosts"):  # the labels grey the ghosts, so gate 1 counts them as covered (hoang, 16/12)
+    if settings.get("mask_ghosts") is True:  # the labels grey the ghosts, so gate 1 counts them covered (hoang, 16/12)
         argv += ["--mask-ghosts"]
     return argv
+
+
+def mask_ghosts_of(layout: Layout, state: RunState, settings: dict) -> bool:
+    """The ghost mask of a run's labels: the one its gate 1 counted with (gate1.json), so a switch flipped between the
+    stages never makes the labels differ from what the gate measured; the setting when gate1.json does not say."""
+    try:
+        counted = json.loads(Path(_r(layout, state, "gate1.json")).read_text(encoding="utf-8")).get("mask_ghosts")
+    except (OSError, ValueError, AttributeError):
+        counted = None
+    return counted if isinstance(counted, bool) else settings.get("mask_ghosts") is True
 
 
 def places_answers(layout: Layout, settings: dict) -> bool:
@@ -381,7 +391,7 @@ def _labels(layout, state, settings):
         *("--missed", _r(layout, state, "missed2.json"), "--review", _r(layout, state, "review.json")),
         *("--class-order", _names(layout, state), "--out", _r(layout, state, "labels")),
     ]
-    if settings.get("mask_ghosts"):  # the switch is off by default
+    if mask_ghosts_of(layout, state, settings):  # the switch is off by default; gate 1 fixed it for this run
         argv += ["--mask-ghosts"]
     return argv
 
