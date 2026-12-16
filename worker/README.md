@@ -185,7 +185,8 @@ runs\<id>\state.json      trạng thái lần chạy: status, bước đang ch�
 runs\<id>\run.json        sổ của lần chạy (spec 5.11), ghi lại mỗi khi một chặng dừng
 runs\<id>\stage<N>.log    output của tiến trình chặng N
 runs\<id>\steps.json      từng lần thử của mỗi bước: giờ bắt đầu, giờ kết thúc, mã thoát, lệnh
-runs\<id>\gate1.json      số của cổng 1
+runs\<id>\gate1.json      số của cổng 1; reuse_to_check = các lần dùng lại vị ở chỗ đáp án trống, để người xem
+                          (đáp án có thể thiếu lon bị che: thêm dòng nếu có lon, không tính là sai)
 runs\<id>\gate.json       số của cổng C
 runs\<id>\pushed.json     frame review đã đẩy, và các đoạn bị bỏ qua vì không còn frame nào
 runs\<id>\result.json     {"release": "<id>"} khi lần chạy đã tạo release

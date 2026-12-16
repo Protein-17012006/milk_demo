@@ -13,13 +13,14 @@ whose box holds its centre (cans the machine accepted are matched before the oth
                   (hoang, 30/11): held-out days cannot reuse answers from held-out captures, so it stays high though the
                   other four pass
     reuse_right   reused decisions that do not name a flavour the truth contradicts (another flavour on a can the
-                  truth holds), over reused cans in segments with a truth (hoang, 26/11). A reused "no label" never
-                  teaches background (it masks), and a flavour where the truth says unknown (a half-hidden lid) is
-                  reported in counts.reuse_kinds, not counted wrong; reuse_kinds splits every mismatch (flavour_swap,
-                  flavour_where_no_can, flavour_where_unknown, no_flavour_where_flavour, out_of_scope_vs_not_product).
-                  A flavour where the truth has no row is not counted wrong either: the truth can miss a hidden can
-                  (run train-20261213-1636 failed on one real Cheese can four keyframes leave out), so each such
-                  reuse is listed in reuse_to_check for a person to look at (hoang, 16/12)
+                  truth holds), over reused cans in segments with a truth (hoang, 26/11; narrowed 16/12). A reused
+                  "no label" never teaches background (it masks), and a flavour where the truth says unknown (a
+                  half-hidden lid) is reported in counts.reuse_kinds, not counted wrong; reuse_kinds splits every
+                  mismatch (flavour_swap, flavour_where_no_can, flavour_where_unknown, no_flavour_where_flavour,
+                  out_of_scope_vs_not_product). A flavour where the truth has no row is not counted wrong either: the
+                  truth can miss a hidden can (run train-20261213-1636 failed on one real Cheese can four keyframes
+                  leave out), so each such reuse whose box lies inside the score region (the truth is drawn only
+                  there) is listed in reuse_to_check for a person to look at (hoang, 16/12)
 
 simulate() plays the person with the truth: a can on a new review frame of a segment whose keyframe has a truth gets
 the truth's label at once, and later segments may reuse it; segments without a truth leave their cans waiting.
@@ -42,7 +43,8 @@ GATE1 = {
 REVIEW_SHARE_REPORTED_AT = 0.40  # review_share is reported, not blocking; this was its limit (hoang, 30/11)
 GATE1_NOTES = [
     f"review_share is reported, not blocking (was <= {REVIEW_SHARE_REPORTED_AT:.2f})",
-    "a reused flavour where the truth has no row is listed in reuse_to_check for a person, not counted wrong",
+    "a reused flavour where the truth has no row is not counted wrong; inside the score region it is listed in "
+    "reuse_to_check for a person to look at",
 ]
 COVERED = ("accept", "review", "masked")
 WRONG_REUSE = ("flavour_swap",)  # a reused label the truth contradicts
@@ -205,13 +207,13 @@ def simulate(
         box = box_at(p, t)
         kind = reuse_kind(label, truth_label(truth[p["keyframe"]], box))
         kinds[kind] += 1
-        if kind in TO_CHECK_REUSE:
+        if kind in TO_CHECK_REUSE and _in_region(box, score_region):  # the truth is drawn only inside the region
             to_check.append(
                 {
                     "segment": seg,
                     "keyframe": p["keyframe"],
                     "track": tid,
-                    "box": list(box),
+                    "box": [float(v) for v in box],
                     "label": label,
                     "source": source,
                 }

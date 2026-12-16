@@ -165,6 +165,7 @@ def test_reuse_right_counts_only_a_flavour_the_truth_contradicts():
     unknown = [{**ROW, "sku": "unknown"}]
     s = simulate([tracked("s1", "K1", YELLOW), tracked("s2", "K2", YELLOW)], {"K1": [ROW], "K2": unknown}, [], 0.95)
     assert s["reuse_right"] == 1.0 and s["counts"]["reuse_kinds"] == {"flavour_where_unknown": 1}
+    assert s["reuse_to_check"] == []  # the truth knows a can is there: nothing for a person to add
 
 
 def test_a_reused_flavour_where_the_truth_has_no_can_is_listed_for_a_person_not_counted_wrong():
@@ -190,6 +191,15 @@ def test_no_label_against_no_label_is_not_wrong():
     ignore = [{**ROW, "sku": "unknown", "kind": "ignore"}]
     s = simulate([tracked("s1", "K1", YELLOW), tracked("s2", "K2", YELLOW)], {"K1": [], "K2": ignore}, [], 0.95)
     assert s["reuse_right"] == 1.0 and s["counts"]["reuse_kinds"] == {"out_of_scope_vs_not_product": 1}
+    assert s["reuse_to_check"] == []  # no flavour was reused
+
+
+def test_a_reuse_outside_the_score_region_is_not_listed_for_a_person():
+    # the truth is drawn only inside the score region, so an empty spot outside it says nothing about a missed can
+    tracks = [tracked("s1", "K1", YELLOW), tracked("s2", "K2", YELLOW)]
+    s = simulate(tracks, {"K1": [ROW], "K2": []}, [], 0.95, score_region=(0, 0, 50, 50))
+    assert s["counts"]["reuse_kinds"] == {"flavour_where_no_can": 1} and s["reuse_right"] == 1.0
+    assert s["reuse_to_check"] == [] and s["counts"]["reuse_to_check"] == 0
 
 
 def test_score_region_leaves_out_tracks_and_truth_rows_outside_it():

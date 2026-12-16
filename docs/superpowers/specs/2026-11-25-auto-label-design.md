@@ -338,7 +338,7 @@ Các ngưỡng 30%, 60% và 80% được chọn trên các đoạn phía train c
     - nhận lại một vị mà đáp án ghi `unknown`, ví dụ nắp bị che một nửa;
     - nhận lại "không nhãn" mà đáp án có lon (luật mới chỉ che xám, không dạy nền);
     - "out of scope" đối với "không phải sản phẩm";
-    - nhận lại một vị ở chỗ đáp án không có dòng nào (thêm ngày 16/12). Mỗi trường hợp được ghi vào `reuse_to_check` trong `gate1.json` (đoạn, keyframe, cụm, box, vị, nguồn) để người xem.
+    - nhận lại một vị ở chỗ đáp án không có dòng nào (thêm ngày 16/12). Mỗi trường hợp có box nằm trong vùng chấm (`truth_region`, nơi duy nhất đáp án được vẽ) được ghi vào `reuse_to_check` trong `gate1.json` (đoạn, keyframe, cụm, box, vị, nguồn) để người xem. Lần dùng lại vẫn nằm ở mẫu số của `reuse_right` và tính là đúng, như các loại "báo riêng" khác.
   - hoang quyết định ngày 26/11. Cách chấm cũ (hai đầu cùng vị hoặc cùng không rõ) tính cả các chỗ đáp án tự mâu thuẫn giữa hai keyframe.
   - hoang quyết định ngày 16/12 ("làm 3 việc đề xuất"): lượt `train-20261213-1636` dừng ở cổng 1 (reuse_right 0,953) chỉ vì 4 lần nhận lại đúng một lon Cheese thật bị che gần hết, mà 4 keyframe tối 23/11 bỏ sót trong khi 3 keyframe sớm hơn cùng ngày ghi chỗ đó là `ignore`. Đáp án biết là có thể thiếu lon bị che, nên "chỗ đáp án trống" không đủ để kết luận là sai. Cùng ngày, 4 keyframe đó được thêm dòng `ignore` cho lon này (`[999, 262, 30, 68]`; sao lưu `truth.json.bak-20261216` trên cả hai máy).
 - Các cặp keyframe phía train cũng được chấm để chọn τ. Đó chỉ là đo phép so khớp, không đưa đáp án vào kho ảnh hay làm box mẫu.
