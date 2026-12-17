@@ -75,17 +75,17 @@ export function ShelfFrameViewer({ frame, onClose, onImageError }: ShelfFrameVie
       role="dialog"
       aria-modal="true"
       aria-label="Shelf photo"
-      className="fixed inset-0 z-[60] flex flex-col bg-black/80"
+      className="fixed inset-0 z-[60] flex flex-col bg-black/85"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#111827] px-5 py-3 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#111111] px-5 py-3 text-[#FAFAFA]">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-[12.5px]">
-          <span className="font-semibold">Shelf photo</span>
-          <span className="text-white/70">{when(frame.capture_timestamp)}</span>
-          <span>
+          <span className="font-medium">Shelf photo</span>
+          <span className="text-white/65">{when(frame.capture_timestamp)}</span>
+          <span className="tabular-nums text-white/85">
             {allBoxes.length} {allBoxes.length === 1 ? "box" : "boxes"}
           </span>
           {frame.faces_blurred > 0 && (
-            <span className="inline-flex items-center gap-1 text-white/80">
+            <span className="inline-flex items-center gap-1 text-white/75">
               <ShieldCheck className="h-3.5 w-3.5" />
               Faces blurred: {frame.faces_blurred}
             </span>
@@ -95,7 +95,7 @@ export function ShelfFrameViewer({ frame, onClose, onImageError }: ShelfFrameVie
           <button
             type="button"
             onClick={() => setZoomed((z) => !z)}
-            className="inline-flex items-center gap-1.5 rounded-[6px] border border-white/25 px-2.5 py-1 text-[12px] font-medium hover:bg-white/10 cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 text-[12px] font-medium text-[#FAFAFA] transition-colors hover:bg-white/15 cursor-pointer"
           >
             {zoomed ? <Maximize2 className="h-3.5 w-3.5" /> : <ZoomIn className="h-3.5 w-3.5" />}
             {zoomed ? "Full frame" : "Zoom to boxes"}
@@ -104,7 +104,7 @@ export function ShelfFrameViewer({ frame, onClose, onImageError }: ShelfFrameVie
             type="button"
             onClick={onClose}
             aria-label="Close shelf photo"
-            className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/10 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -112,25 +112,25 @@ export function ShelfFrameViewer({ frame, onClose, onImageError }: ShelfFrameVie
       </div>
 
       {/* Which colour is which product, and how many of it the reading counted in this frame */}
-      <ul data-frame-legend className="flex flex-wrap gap-x-4 gap-y-1 bg-[#1F2937] px-5 py-2 text-[12px] text-white">
-        {legend.length === 0 && <li className="text-white/70">No product was counted in this frame.</li>}
+      <ul data-frame-legend className="flex flex-wrap gap-x-4 gap-y-1 border-b border-white/10 bg-[#18181A] px-5 py-2.5 text-[12px] text-[#FAFAFA]">
+        {legend.length === 0 && <li className="text-white/65">No product was counted in this frame.</li>}
         {legend.map((item) => (
           <li key={item.name} className="inline-flex items-center gap-1.5">
             <span className="h-[10px] w-[10px] shrink-0 rounded-[2px]" style={{ backgroundColor: item.color }} />
-            <span>
+            <span className="tabular-nums">
               {item.name} × {item.count}
             </span>
           </li>
         ))}
         {legend.length > 0 && (
-          <li data-frame-note className="basis-full text-[11.5px] text-white/60">
+          <li data-frame-note className="basis-full text-[11.5px] text-white/55">
             Boxes are the ones in this photo. The numbers on the page are steadied over the last three readings, so one
             can differ from the photo by a unit.
           </li>
         )}
       </ul>
 
-      <div className="flex min-h-0 flex-1 items-center justify-center p-4">
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-[#090909]/60 p-4">
         {region && size ? (
           <svg
             viewBox={`${region.x} ${region.y} ${region.w} ${region.h}`}

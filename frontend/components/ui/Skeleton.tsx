@@ -33,10 +33,10 @@ export function SkeletonChart({
     >
       {/* Subtle horizontal guide lines */}
       <div className="pointer-events-none absolute inset-0 flex flex-col justify-between py-2">
-        <div className="h-px w-full bg-[#F3F4F6]" />
-        <div className="h-px w-full bg-[#F3F4F6]" />
-        <div className="h-px w-full bg-[#F3F4F6]" />
-        <div className="h-px w-full bg-[#F3F4F6]" />
+        <div className="h-px w-full bg-[var(--border-subtle)]" />
+        <div className="h-px w-full bg-[var(--border-subtle)]" />
+        <div className="h-px w-full bg-[var(--border-subtle)]" />
+        <div className="h-px w-full bg-[var(--border-subtle)]" />
       </div>
 
       {variant === "bars" ? (
@@ -92,7 +92,7 @@ export function SkeletonProductRow() {
   return (
     <div
       aria-hidden="true"
-      className="flex h-[68px] items-center rounded-[10px] border border-[#EFF0F6] bg-white px-[16px]"
+      className="flex h-[68px] items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-[16px]"
     >
       <div className="w-[32px] shrink-0">
         <Skeleton className="h-[16px] w-[16px] rounded-[4px]" />

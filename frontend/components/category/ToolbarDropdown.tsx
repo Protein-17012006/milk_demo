@@ -36,14 +36,14 @@ export function ToolbarDropdown<T extends string>({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        className="flex h-[36px] items-center gap-[6px] rounded-[8px] border border-[#E5E7EB] bg-white pl-[12px] pr-[10px] text-[12px] transition-colors hover:border-[#D1D5DB] cursor-pointer"
+        className="flex h-9 items-center gap-[6px] rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] pl-3 pr-2.5 text-[12.5px] transition-colors hover:border-[var(--text-muted)] cursor-pointer"
       >
-        <span className="font-normal text-[#6B7280]">{label}</span>
-        <span className="font-semibold text-[#111827] whitespace-nowrap">
+        <span className="font-normal text-[var(--text-muted)]">{label}</span>
+        <span className="font-medium text-[var(--text-primary)] whitespace-nowrap">
           {value}
         </span>
         <ChevronDown
-          className={`h-[14px] w-[14px] shrink-0 text-[#6B7280] transition-transform duration-150 ${
+          className={`h-[14px] w-[14px] shrink-0 text-[var(--text-muted)] transition-transform duration-150 ${
             open ? "rotate-180" : ""
           }`}
           strokeWidth={1.8}
@@ -53,7 +53,7 @@ export function ToolbarDropdown<T extends string>({
       {open && (
         <ul
           role="listbox"
-          className="absolute right-0 top-[42px] z-30 min-w-[200px] rounded-[10px] border border-[#E5E7EB] bg-white p-1 shadow-[0_8px_22px_rgba(0,0,0,0.08)]"
+          className="absolute right-0 top-[calc(100%+6px)] z-30 min-w-[200px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
         >
           {options.map((opt) => {
             const active = opt === value;
@@ -67,10 +67,10 @@ export function ToolbarDropdown<T extends string>({
                     onChange(opt);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-3 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
                     active
-                      ? "bg-[#FFF5EC] font-semibold text-[#EE730A]"
-                      : "text-[#111827] hover:bg-[#F7F8FA]"
+                      ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
+                      : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                   }`}
                 >
                   <span className="whitespace-nowrap">{opt}</span>

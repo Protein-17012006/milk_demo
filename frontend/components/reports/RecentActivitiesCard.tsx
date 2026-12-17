@@ -33,16 +33,16 @@ interface RecentActivitiesCardProps {
 }
 
 const VERDICTS: { id: ShelfVerdict; label: string; active: string }[] = [
-  { id: "right", label: "Right", active: "border-[#2E7D32] bg-[#E8F5E9] text-[#2E7D32]" },
-  { id: "wrong", label: "Wrong", active: "border-[#DC2626] bg-[#FEE2E2] text-[#DC2626]" },
-  { id: "unsure", label: "Unsure", active: "border-[#6B7280] bg-[#F3F4F6] text-[#374151]" },
+  { id: "right", label: "Right", active: "border-[var(--success-text)]/40 bg-[var(--success-bg)] text-[var(--success-text)]" },
+  { id: "wrong", label: "Wrong", active: "border-[var(--danger-text)]/40 bg-[var(--danger-bg)] text-[var(--danger-text)]" },
+  { id: "unsure", label: "Unsure", active: "border-[var(--border-strong)] bg-[var(--surface-pill)] text-[var(--text-primary)]" },
 ];
 
 const BADGE_STYLES: Record<ShelfEventType, string> = {
-  OOS: "bg-[#FEE2E2] text-[#DC2626]",
-  RESTOCKED: "bg-[#E8F5E9] text-[#2E7D32]",
-  DEPLETED: "bg-[#FFF3E0] text-[#E65100]",
-  LOW_STOCK: "bg-[#FEF3C7] text-[#D97706]",
+  OOS: "bg-[var(--danger-bg)] text-[var(--danger-text)]",
+  RESTOCKED: "bg-[var(--success-bg)] text-[var(--success-text)]",
+  DEPLETED: "bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]",
+  LOW_STOCK: "bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]",
 };
 
 const FILTER_OPTIONS: { id: ActivityKind; label: string }[] = [
@@ -62,41 +62,41 @@ function EventRow({ item, now, actions }: { item: ApiShelfEvent; now: Date; acti
   const gap = gapText(item);
   const chosen = actions.verdictOf(item);
   return (
-    <article data-shelf-event={item.type} className="flex flex-col gap-[4px] py-[9px]">
-      <div className="flex items-center gap-[8px]">
-        <span className={`shrink-0 rounded-full px-[10px] py-[2px] text-[11px] font-semibold leading-tight ${BADGE_STYLES[item.type]}`}>
+    <article data-shelf-event={item.type} className="flex flex-col gap-1 py-2.5">
+      <div className="flex items-center gap-2">
+        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-tight ${BADGE_STYLES[item.type]}`}>
           {eventLabel(item.type)}
         </span>
-        <h3 className="truncate text-[13px] font-semibold leading-[18px] text-[#111827]">{item.sku_name}</h3>
+        <h3 className="truncate text-[13px] font-medium leading-[18px] text-[var(--text-primary)]">{item.sku_name}</h3>
       </div>
       {/* the reliability pill sits under the name: beside it, it squeezed the name down to a few letters */}
-      <div className="flex flex-wrap items-center gap-[8px]">
-        <span className="text-[12px] leading-[16px] text-[#9CA3AF]">{timeAgo(item.at, now)}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[12px] leading-[16px] text-[var(--text-muted)]">{timeAgo(item.at, now)}</span>
         {item.badge && (
           <span
             data-reliability={item.badge}
             title="Reliability of this SKU, from the labelled frames of the last 14 days"
-            className={`shrink-0 rounded-full px-[8px] py-[1px] text-[10.5px] font-semibold leading-tight ${BADGE_COLORS[item.badge]}`}
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium leading-tight ${BADGE_COLORS[item.badge]}`}
           >
             {badgePillText(item.badge)}
           </span>
         )}
       </div>
-      <span className="text-[12px] leading-[16px] text-[#6B7280]">{item.store_name}</span>
-      <span className="text-[12px] font-medium leading-[16px] text-[#374151]">
+      <span className="text-[12px] leading-[16px] text-[var(--text-muted)]">{item.store_name}</span>
+      <span className="text-[12px] font-medium leading-[16px] text-[var(--text-secondary)]">
         {eventText(item)}
         {oosDurationText(item)}
       </span>
       {gap && (
-        <span data-shelf-event-gap className="text-[12px] leading-[16px] text-[#9CA3AF]">
+        <span data-shelf-event-gap className="text-[12px] leading-[16px] text-[var(--text-muted)]">
           {gap}
         </span>
       )}
-      <div className="mt-[2px] flex flex-wrap items-center gap-[6px]">
+      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => actions.onPhotos(item)}
-          className="rounded-full border border-[#EFF0F6] px-[10px] py-[2px] text-[11px] font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+          className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
         >
           Photos
         </button>
@@ -107,14 +107,16 @@ function EventRow({ item, now, actions }: { item: ApiShelfEvent; now: Date; acti
               type="button"
               aria-pressed={chosen === v.id}
               onClick={() => actions.onVerdict(item, v.id)}
-              className={`rounded-full border px-[10px] py-[2px] text-[11px] font-medium cursor-pointer ${
-                chosen === v.id ? `${v.active} font-semibold` : "border-[#EFF0F6] bg-white text-[#6B7280] hover:bg-[#F9FAFB]"
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                chosen === v.id
+                  ? `${v.active} font-semibold`
+                  : "border-[var(--border-subtle)] bg-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
               }`}
             >
               {v.label}
             </button>
           ))}
-        {!actions.canVerify && chosen && <span className="text-[11px] text-[#9CA3AF]">Confirmed: {chosen}</span>}
+        {!actions.canVerify && chosen && <span className="text-[11px] text-[var(--text-muted)]">Confirmed: {chosen}</span>}
       </div>
     </article>
   );
@@ -134,13 +136,13 @@ function EventFoldRow({ fold, now, actions }: { fold: EventFold<ApiShelfEvent>; 
           aria-expanded={open}
           title="The same change of this product, earlier on"
           onClick={() => setOpen((o) => !o)}
-          className="mb-[8px] rounded-full bg-[#F3F4F6] px-[10px] py-[2px] text-[11px] font-medium text-[#374151] hover:bg-[#E5E7EB] cursor-pointer"
+          className="mb-2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-pill-hover)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           {open ? "Hide earlier" : more}
         </button>
       )}
       {open && (
-        <div className="mb-[8px] ml-[10px] divide-y divide-[#EFF0F6] border-l-2 border-[#EFF0F6] pl-[10px]">
+        <div className="mb-2 ml-2.5 divide-y divide-[var(--border-subtle)] border-l-2 border-[var(--border-subtle)] pl-2.5">
           {fold.earlier.map((item) => (
             <EventRow key={`${item.store_id}|${item.event_key}`} item={item} now={now} actions={actions} />
           ))}
@@ -165,15 +167,15 @@ function PhotoSlot({ title, url, boxes, focus, onOpen }: PhotoSlotProps) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const region = size && focus.length > 0 ? focusRegion(focus, size.w, size.h) : null;
   return (
-    <figure className="flex flex-1 flex-col gap-[6px]">
-      <figcaption className="text-[12px] font-semibold text-[#374151]">{title}</figcaption>
+    <figure className="flex flex-1 flex-col gap-1.5">
+      <figcaption className="text-[12px] font-medium text-[var(--text-secondary)]">{title}</figcaption>
       {url ? (
         <button
           type="button"
           data-photo-open
           title="Open the whole photo large"
           onClick={() => onOpen(url)}
-          className="cursor-zoom-in overflow-hidden rounded-[10px] border border-[#EFF0F6] hover:border-[#D1D5DB]"
+          className="cursor-zoom-in overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#090909] transition-colors hover:border-[var(--border-strong)]"
         >
           {region && size ? (
             <svg
@@ -211,14 +213,14 @@ function PhotoSlot({ title, url, boxes, focus, onOpen }: PhotoSlotProps) {
           )}
         </button>
       ) : url === undefined ? (
-        <Skeleton className="aspect-video w-full rounded-[10px]" />
+        <Skeleton className="aspect-video w-full rounded-xl" />
       ) : (
-        <div className="flex aspect-video items-center justify-center rounded-[10px] border border-dashed border-[#E5E7EB] px-2 text-center text-[12px] text-[#9CA3AF]">
+        <div className="flex aspect-video items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2 text-center text-[12px] text-[var(--text-muted)]">
           Photo no longer kept
         </div>
       )}
       {url && focus.length > 0 && (
-        <p data-photo-boxes className="text-[11.5px] leading-[1.4] text-[#6B7280]">
+        <p data-photo-boxes className="text-[11.5px] leading-[1.4] text-[var(--text-muted)]">
           {boxes.length === 0
             ? "None of this product in view"
             : `${boxes.length} ${boxes.length === 1 ? "box" : "boxes"} of this product`}
@@ -245,23 +247,23 @@ function PhotosDialog({ item, photos, onClose }: { item: ApiShelfEvent; photos: 
     return () => document.removeEventListener("keydown", onKey);
   }, [large, onClose]);
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 dark:bg-black/60" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Event photos"
-        className="w-full max-w-[720px] rounded-[18px] border border-[#EFF0F6] bg-white p-5 shadow-[0_12px_36px_rgba(0,0,0,0.16)]"
+        className="w-full max-w-[720px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-[15px] font-semibold text-[#111827]">
+          <h3 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
             {eventLabel(item.type)} · {item.sku_name}
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close photos"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6] cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -370,33 +372,33 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
   const empty = blockedText ?? (kind === "all" ? "No shelf activity in this period." : "No matching shelf activity in this period.");
 
   return (
-    <div id="recent-shelf-activities" className="flex h-[440px] scroll-mt-4 flex-col overflow-hidden rounded-[18px] border border-[#EFF0F6] bg-white">
-      <div className="shrink-0 border-b border-[#EFF0F6] px-[20px] pt-[14px] pb-[12px]">
-        <h2 className="text-[18px] font-semibold leading-[1.3] text-[#111827]">Recent Shelf Activities</h2>
-        <p className="mt-[2px] text-[11.5px] leading-[1.4] text-[#9CA3AF]">
+    <div id="recent-shelf-activities" className="flex h-[440px] scroll-mt-4 flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)]">
+      <div className="shrink-0 border-b border-[var(--border-subtle)] px-5 pt-4 pb-3">
+        <h2 className="text-[15px] font-medium leading-[1.3] tracking-[-0.01em] text-[var(--text-primary)]">Recent Shelf Activities</h2>
+        <p className="mt-0.5 text-[11.5px] leading-[1.4] text-[var(--text-muted)]">
           Changes on the shelf that held for two checks in a row (10 minutes), opening hours only.
         </p>
         {accuracyLine && (
-          <p data-alert-accuracy className="mt-[4px] text-[12px] font-medium leading-[1.4] text-[#374151]">
+          <p data-alert-accuracy className="mt-1.5 text-[12px] font-medium leading-[1.4] text-[var(--text-secondary)]">
             {accuracyLine}
           </p>
         )}
         {accuracyByType && (
-          <p data-alert-accuracy-by-type className="text-[11.5px] leading-[1.4] text-[#6B7280]">
+          <p data-alert-accuracy-by-type className="text-[11.5px] leading-[1.4] text-[var(--text-muted)]">
             {accuracyByType}
           </p>
         )}
-        <div className="mt-[8px] flex flex-wrap items-center gap-[8px]">
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           {FILTER_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               aria-pressed={kind === opt.id}
               onClick={() => setKind(opt.id)}
-              className={`rounded-full px-[10px] py-[4px] text-[12px] leading-tight transition-colors cursor-pointer ${
+              className={`rounded-full border border-[var(--border-subtle)] px-2.5 py-1 text-[12px] leading-tight transition-colors cursor-pointer ${
                 kind === opt.id
-                  ? "bg-[#F3F4F6] font-semibold text-[#111827]"
-                  : "border border-[#EFF0F6] bg-white font-medium text-[#6B7280] hover:bg-[#F9FAFB]"
+                  ? "bg-[var(--surface-pill)] font-medium text-[var(--text-primary)]"
+                  : "bg-transparent font-normal text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
               }`}
             >
               {opt.label}
@@ -405,9 +407,9 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
         </div>
       </div>
 
-      <div data-shelf-events className="flex-1 overflow-y-auto px-[20px] py-[6px]">
+      <div data-shelf-events className="flex-1 overflow-y-auto px-5 py-1.5">
         {eventsLoading ? (
-          <div className="divide-y divide-[#EFF0F6]" aria-label="Loading shelf activity">
+          <div className="divide-y divide-[var(--border-subtle)]" aria-label="Loading shelf activity">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="flex flex-col gap-2 py-[11px]">
                 <div className="flex items-center gap-2">
@@ -424,11 +426,11 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
             ))}
           </div>
         ) : !items || items.length === 0 ? (
-          <div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-[#9CA3AF]">
+          <div className="flex h-full items-center justify-center px-4 text-center text-[13px] text-[var(--text-muted)]">
             {items === null && !blockedText ? "Shelf activity appears once your account is approved." : empty}
           </div>
         ) : (
-          <div className="divide-y divide-[#EFF0F6]">
+          <div className="divide-y divide-[var(--border-subtle)]">
             {foldEvents(items).map((fold) => (
               <EventFoldRow key={idOf(fold.head)} fold={fold} now={now} actions={actions} />
             ))}
@@ -436,7 +438,7 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
         )}
       </div>
 
-      <div className="shrink-0 border-t border-[#EFF0F6] px-[20px] py-[12px]">
+      <div className="shrink-0 border-t border-[var(--border-subtle)] px-5 py-3">
         <button
           type="button"
           disabled={!load}
@@ -444,7 +446,7 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
             setAllOpen(true);
             void loadMore();
           }}
-          className="text-[13px] font-medium text-[#6B7280] hover:text-[#111827] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+          className="text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
         >
           View all activity
         </button>
@@ -452,22 +454,22 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
 
       {allOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px] dark:bg-black/60"
           onClick={() => setAllOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="all-activity-title"
-            className="flex max-h-[80vh] w-full max-w-[640px] flex-col overflow-hidden rounded-[18px] border border-[#EFF0F6] bg-white shadow-[0_12px_36px_rgba(0,0,0,0.16)]"
+            className="flex max-h-[80vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#EFF0F6] px-5 py-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
               <div>
-                <h3 id="all-activity-title" className="text-[16px] font-semibold text-[#111827]">
+                <h3 id="all-activity-title" className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
                   All shelf activity
                 </h3>
-                <p className="text-[12px] text-[#6B7280]">
+                <p className="text-[12px] text-[var(--text-muted)]">
                   {all.length} {all.length === 1 ? "event" : "events"} shown, newest first
                 </p>
               </div>
@@ -475,24 +477,24 @@ export function RecentActivitiesCard({ load, reloadKey, authLoading = false, blo
                 type="button"
                 onClick={() => setAllOpen(false)}
                 aria-label="Close all shelf activity"
-                className="flex h-8 w-8 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 divide-y divide-[#EFF0F6] overflow-y-auto px-5 py-2">
+            <div className="flex-1 divide-y divide-[var(--border-subtle)] overflow-y-auto px-5 py-2">
               {all.length === 0 ? (
-                <p className="py-6 text-center text-[13px] text-[#6B7280]">{empty}</p>
+                <p className="py-6 text-center text-[13px] text-[var(--text-muted)]">{empty}</p>
               ) : (
                 foldEvents(all).map((fold) => <EventFoldRow key={idOf(fold.head)} fold={fold} now={now} actions={actions} />)
               )}
             </div>
             {cursor && (
-              <div className="flex justify-center border-t border-[#EFF0F6] px-5 py-3">
+              <div className="flex justify-center border-t border-[var(--border-subtle)] px-5 py-3">
                 <button
                   type="button"
                   onClick={() => void loadMore(cursor)}
-                  className="rounded-[8px] bg-[#F3F4F6] px-4 py-1.5 text-[13px] font-medium text-[#111827] hover:bg-[#E5E7EB] cursor-pointer"
+                  className="inline-flex h-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-4 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
                 >
                   Load more
                 </button>

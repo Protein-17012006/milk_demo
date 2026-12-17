@@ -26,7 +26,7 @@ interface ExportCsvButtonProps {
 type Result = { outcome: "done" | "error"; text: string };
 
 const DATE_INPUT =
-  "mt-1 h-[34px] w-full rounded-[7px] border border-[#D1D5DB] bg-white px-2 text-[12.5px] text-[#111827] outline-none focus:border-[#EE730A]";
+  "mt-1 h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--text-muted)] dark:[color-scheme:dark]";
 
 /** A CSV export: pick the first and last day, wait while the file is written, then the browser downloads it. */
 export function ExportCsvButton({ kind, label, className, request }: ExportCsvButtonProps) {
@@ -113,10 +113,10 @@ export function ExportCsvButton({ kind, label, className, request }: ExportCsvBu
           data-export-panel
           role="dialog"
           aria-label={label}
-          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[272px] rounded-[10px] border border-[#E5E7EB] bg-white p-[14px] text-left shadow-[0_8px_22px_rgba(0,0,0,0.10)]"
+          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[280px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3.5 text-left shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
-          <div className="grid grid-cols-2 gap-[10px]">
-            <label className="block text-[11.5px] font-medium text-[#374151]">
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
               From
               <input
                 type="date"
@@ -128,7 +128,7 @@ export function ExportCsvButton({ kind, label, className, request }: ExportCsvBu
                 className={DATE_INPUT}
               />
             </label>
-            <label className="block text-[11.5px] font-medium text-[#374151]">
+            <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
               To
               <input
                 type="date"
@@ -141,12 +141,12 @@ export function ExportCsvButton({ kind, label, className, request }: ExportCsvBu
               />
             </label>
           </div>
-          <p className="mt-[8px] text-[11px] leading-[1.4] text-[#6B7280]">
+          <p className="mt-2 text-[11px] leading-[1.4] text-[var(--text-muted)]">
             Times are in UTC+7. Captures are kept for {EXPORT_MAX_DAYS} days.
           </p>
 
           {error && (
-            <p role="alert" data-export-error className="mt-[8px] text-[11.5px] leading-[1.4] text-[#B91C1C]">
+            <p role="alert" data-export-error className="mt-2 text-[11.5px] leading-[1.4] text-[var(--danger-text)]">
               {error}
             </p>
           )}
@@ -156,7 +156,7 @@ export function ExportCsvButton({ kind, label, className, request }: ExportCsvBu
             data-export-download
             disabled={Boolean(error) || busy}
             onClick={() => void download()}
-            className="mt-[10px] flex h-[34px] w-full items-center justify-center gap-[6px] rounded-[8px] bg-[#EE730A] text-[12.5px] font-semibold text-white transition-colors hover:bg-[#D96504] disabled:cursor-not-allowed disabled:opacity-55 cursor-pointer"
+            className="mt-2.5 inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
           >
             {busy && <Loader2 className="h-[14px] w-[14px] animate-spin" />}
             <span>{busy ? "Preparing the file…" : "Download"}</span>
@@ -166,8 +166,8 @@ export function ExportCsvButton({ kind, label, className, request }: ExportCsvBu
             <p
               role={result.outcome === "done" ? "status" : "alert"}
               data-export-result={result.outcome}
-              className={`mt-[8px] text-[11.5px] leading-[1.4] ${
-                result.outcome === "done" ? "text-[#166534]" : "text-[#B91C1C]"
+              className={`mt-2 text-[11.5px] leading-[1.4] ${
+                result.outcome === "done" ? "text-[var(--success-text)]" : "text-[var(--danger-text)]"
               }`}
             >
               {result.text}

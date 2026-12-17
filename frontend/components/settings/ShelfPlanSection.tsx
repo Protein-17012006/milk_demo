@@ -86,9 +86,11 @@ function StorePlan({
   };
 
   return (
-    <section data-shelf-plan={store.store_id} className="rounded-[14px] border border-[#EFF0F6] bg-white p-6">
-      <h2 className="text-[15px] font-semibold text-[#111827]">Shelf plan for {store.store_name}</h2>
-      <p className="mt-1 max-w-[78ch] text-[12.5px] leading-[1.5] text-[#6B7280]">
+    <section data-shelf-plan={store.store_id} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-6">
+      <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
+        Shelf plan for {store.store_name}
+      </h2>
+      <p className="mt-1 max-w-[78ch] text-[12.5px] leading-[1.5] text-[var(--text-secondary)]">
         Opening hours and the SKUs this store should have on the shelf. The Dashboard counts on-shelf availability,
         out-of-stock and restocks only inside these hours and only for these SKUs.
       </p>
@@ -98,16 +100,16 @@ function StorePlan({
           <div className="flex flex-wrap gap-4">
             <div className="space-y-1.5">
               <Skeleton className="h-[12px] w-[82px]" />
-              <Skeleton className="h-[34px] w-[124px] rounded-[7px]" />
+              <Skeleton className="h-10 w-[124px] rounded-xl" />
             </div>
             <div className="space-y-1.5">
               <Skeleton className="h-[12px] w-[82px]" />
-              <Skeleton className="h-[34px] w-[124px] rounded-[7px]" />
+              <Skeleton className="h-10 w-[124px] rounded-xl" />
             </div>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {Array.from({ length: 2 }).map((_, i) => (
-              <div key={i} className="space-y-2.5 rounded-[10px] border border-[#EFF0F6] p-3">
+              <div key={i} className="space-y-2.5 rounded-xl border border-[var(--border-subtle)] p-3.5">
                 <Skeleton className="h-[14px] w-[140px]" />
                 <Skeleton className="h-[13px] w-[85%]" />
                 <Skeleton className="h-[13px] w-[78%]" />
@@ -118,7 +120,7 @@ function StorePlan({
         </div>
       ) : (
         <>
-          <p data-shelf-plan-source className="mt-2 text-[12px] text-[#374151]">
+          <p data-shelf-plan-source className="mt-2 text-[12px] text-[var(--text-secondary)]">
             {plan.source === "suggested"
               ? "Automatic until an administrator saves this list: the SKUs seen clearly in the last 7 days."
               : `Saved by ${plan.updated_by ?? "—"} on ${plan.updated_at?.slice(0, 16).replace("T", " ") ?? "—"}.`}
@@ -126,7 +128,7 @@ function StorePlan({
           </p>
 
           <div className="mt-4 flex flex-wrap items-end gap-4">
-            <label className="flex flex-col gap-1 text-[12px] text-[#6B7280]">
+            <label className="flex flex-col gap-1 text-[12px] text-[var(--text-secondary)]">
               Opens (UTC+7)
               <input
                 type="time"
@@ -134,10 +136,10 @@ function StorePlan({
                 value={openTime}
                 disabled={!isAdmin}
                 onChange={(e) => setOpenTime(e.target.value)}
-                className="h-[34px] rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[13px] text-[#111827] disabled:bg-[#F9FAFB]"
+                className="h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none disabled:opacity-60"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[#6B7280]">
+            <label className="flex flex-col gap-1 text-[12px] text-[var(--text-secondary)]">
               Closes (UTC+7)
               <input
                 type="time"
@@ -145,36 +147,36 @@ function StorePlan({
                 value={closeTime}
                 disabled={!isAdmin}
                 onChange={(e) => setCloseTime(e.target.value)}
-                className="h-[34px] rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[13px] text-[#111827] disabled:bg-[#F9FAFB]"
+                className="h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none disabled:opacity-60"
               />
             </label>
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             {groups.map(([line, skus]) => (
-              <fieldset key={line} className="rounded-[10px] border border-[#EFF0F6] p-3">
-                <legend className="px-1 text-[12.5px] font-semibold text-[#374151]">{line}</legend>
+              <fieldset key={line} className="rounded-xl border border-[var(--border-subtle)] p-3.5">
+                <legend className="px-1 text-[12.5px] font-medium text-[var(--text-secondary)]">{line}</legend>
                 {skus.map((p) => (
-                  <label key={p.sku_id} className="flex items-start gap-2 py-1 text-[12.5px] text-[#111827]">
+                  <label key={p.sku_id} className="flex items-start gap-2 py-1 text-[12.5px] text-[var(--text-primary)]">
                     <input
                       type="checkbox"
                       data-sku={p.sku_id}
                       checked={selected.has(p.sku_id)}
                       disabled={!isAdmin}
                       onChange={() => toggle(p.sku_id)}
-                      className="mt-[3px]"
+                      className="mt-[3px] accent-[var(--cta-bg)]"
                     />
                     <span>
                       {p.sku_name}
                       {suggested.has(p.sku_id) && (
-                        <span className="ml-2 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10.5px] font-medium text-[#047857]">
+                        <span className="ml-2 rounded-full bg-[var(--success-bg)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--success-text)]">
                           Seen in the last 7 days
                         </span>
                       )}
                       {notSeen.has(p.sku_id) && (
                         <span
                           data-not-seen={p.sku_id}
-                          className="ml-2 rounded-full bg-[#FFF7ED] px-2 py-0.5 text-[10.5px] font-medium text-[#B45309]"
+                          className="ml-2 rounded-full bg-[var(--cta-soft-bg)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--cta-soft-text)]"
                         >
                           Not seen in the last 7 days
                         </span>
@@ -190,7 +192,7 @@ function StorePlan({
             <p
               data-not-seen-warning
               role="status"
-              className="mt-4 max-w-[78ch] rounded-[8px] bg-[#FFF7ED] px-3 py-2 text-[12.5px] leading-[1.5] text-[#9A3412]"
+              className="mt-4 max-w-[78ch] rounded-xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[12.5px] leading-[1.5] text-[var(--cta-soft-text)]"
             >
               {notSeen.size === 1
                 ? "1 chosen product was not seen clearly in the last 7 days. Once saved, it shows"
@@ -204,7 +206,7 @@ function StorePlan({
               <button
                 type="button"
                 onClick={() => setSelected(new Set(suggested))}
-                className="rounded-[8px] border border-[#E5E7EB] bg-white px-3 py-1.5 text-[13px] font-medium text-[#111827] hover:bg-[#F9FAFB] cursor-pointer"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
               >
                 Use suggestion
               </button>
@@ -212,13 +214,13 @@ function StorePlan({
                 type="button"
                 disabled={saving}
                 onClick={() => void save()}
-                className="rounded-[8px] bg-[#EE730A] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-50 cursor-pointer"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
               >
                 Save shelf plan
               </button>
             </div>
           ) : (
-            <p className="mt-4 text-[12px] text-[#6B7280]">Only an administrator can change the shelf plan.</p>
+            <p className="mt-4 text-[12px] text-[var(--text-muted)]">Only an administrator can change the shelf plan.</p>
           )}
         </>
       )}

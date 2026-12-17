@@ -13,10 +13,10 @@ const LABELS: Record<ReliabilityBadge, string> = {
 
 /** Pill colours (background, text) per badge. */
 export const BADGE_COLORS: Record<ReliabilityBadge, string> = {
-  high: "bg-[#E8F5E9] text-[#2E7D32]",
-  medium: "bg-[#FEF3C7] text-[#B45309]",
-  low: "bg-[#FEE2E2] text-[#DC2626]",
-  insufficient: "bg-[#F3F4F6] text-[#6B7280]",
+  high: "bg-[var(--success-bg)] text-[var(--success-text)]",
+  medium: "bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]",
+  low: "bg-[var(--danger-bg)] text-[var(--danger-text)]",
+  insufficient: "bg-[var(--surface-pill)] text-[var(--text-secondary)]",
 };
 
 export function badgeLabel(badge: ReliabilityBadge): "High" | "Medium" | "Low" | "Not rated" {

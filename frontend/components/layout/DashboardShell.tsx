@@ -36,21 +36,22 @@ export function DashboardShell({ children }: DashboardShellProps) {
     return <>{children}</>;
   }
   if (toLogin) {
-    return <div className="h-screen w-full bg-white" aria-busy="true" />;
+    return <div className="h-screen w-full bg-[var(--shell-bg)]" aria-busy="true" />;
   }
 
   return (
     <InsideDashboardShellContext.Provider value={true}>
-      <div className="flex h-screen w-full overflow-hidden bg-white">
+      <div className="flex h-screen w-full overflow-hidden bg-[var(--shell-bg)] text-[var(--text-primary)]">
         <Sidebar />
-        <main className="flex-1 min-w-0 h-full overflow-y-auto bg-white">
+        {/* Polar's inset canvas: a rounded, hairline-bordered panel on the shell; full-bleed on a phone. */}
+        <main className="my-2 mr-2 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] shadow-[0_1px_2px_rgba(0,0,0,0.02)] max-md:m-0 max-md:rounded-none max-md:border-y-0 max-md:border-r-0">
           {state === "waiting" && (
             <div
               data-waiting-banner
               role="status"
-              className="flex flex-wrap items-center gap-2 border-b border-[#FED7AA] bg-[#FFF7ED] px-5 py-2.5 text-[12.5px] text-[#7C2D12]"
+              className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-5 py-2.5 text-[12.5px] text-[var(--cta-soft-text)]"
             >
-              <AlertTriangle className="h-4 w-4 shrink-0 text-[#C2560A]" />
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--cta-bg)]" />
               <span>
                 Signed in as <strong>{user?.email}</strong>. {WAITING_TEXT}
               </span>

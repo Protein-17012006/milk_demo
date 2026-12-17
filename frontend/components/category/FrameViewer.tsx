@@ -86,10 +86,10 @@ export function FrameViewer({
       role="dialog"
       aria-modal="true"
       aria-label={`Frame of reading ${readingId}`}
-      className="fixed inset-0 z-[60] flex flex-col bg-black/80"
+      className="fixed inset-0 z-[60] flex flex-col bg-black/85"
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#111827] px-5 py-3 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#111111] px-5 py-3 text-white">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
           <span className="font-mono text-[12px]">{readingId}</span>
           <span className="text-white/70">{captureTimestamp}</span>
@@ -111,7 +111,7 @@ export function FrameViewer({
           <button
             type="button"
             onClick={() => setZoomed((z) => !z)}
-            className="inline-flex items-center gap-1.5 rounded-[6px] border border-white/25 px-2.5 py-1 text-[12px] font-medium hover:bg-white/10 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3 py-1 text-[12px] font-medium transition-colors hover:bg-white/10 cursor-pointer"
           >
             {zoomed ? <Maximize2 className="h-3.5 w-3.5" /> : <ZoomIn className="h-3.5 w-3.5" />}
             {zoomed ? "Full frame" : "Zoom to boxes"}
@@ -120,7 +120,7 @@ export function FrameViewer({
             type="button"
             onClick={onClose}
             aria-label="Close frame"
-            className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/10 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/10 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -128,7 +128,10 @@ export function FrameViewer({
       </div>
 
       {notice && (
-        <p data-frame-notice className="bg-[#FFF7ED] px-5 py-2 text-[12.5px] text-[#7C2D12]">
+        <p
+          data-frame-notice
+          className="border-b border-white/10 bg-[#18181A] px-5 py-2 text-[12.5px] text-[#F08A54]"
+        >
           {notice}
         </p>
       )}

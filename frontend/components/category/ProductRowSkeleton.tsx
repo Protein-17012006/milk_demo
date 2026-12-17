@@ -8,10 +8,10 @@ export function ProductRowSkeleton({ columns }: { columns: CategoryColumns }) {
   return (
     <div
       aria-hidden="true"
-      className="flex h-[68px] items-center rounded-[10px] border border-[#EFF0F6] bg-white px-[16px]"
+      className="flex h-[68px] items-center bg-[var(--canvas-bg)] px-4"
     >
       <div className="flex flex-[2.4] min-w-[240px] items-center gap-[12px] pr-[12px]">
-        <Skeleton className="h-[40px] w-[40px] shrink-0 rounded-[8px]" />
+        <Skeleton className="h-[40px] w-[40px] shrink-0 rounded-[10px]" />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <Skeleton className="h-[13px] w-[65%]" />
           <Skeleton className="h-[11px] w-[40%]" />
@@ -45,7 +45,7 @@ export function ProductRowSkeleton({ columns }: { columns: CategoryColumns }) {
         </div>
       )}
       <div className="flex w-[64px] shrink-0 justify-end">
-        <Skeleton className="h-[28px] w-[54px] rounded-[6px]" />
+        <Skeleton className="h-8 w-[54px] rounded-full" />
       </div>
     </div>
   );

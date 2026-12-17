@@ -32,10 +32,10 @@ interface Asking {
 
 const RESTART_NOTE = "The counting worker restarts; counting pauses for about a minute.";
 const VERDICT_TONE: Record<string, string> = {
-  better: "text-[#15803D]",
-  worse: "text-[#B91C1C]",
-  no_difference: "text-[#374151]",
-  waiting: "text-[#6B7280]",
+  better: "text-[var(--success-text)]",
+  worse: "text-[var(--danger-text)]",
+  no_difference: "text-[var(--text-primary)]",
+  waiting: "text-[var(--text-muted)]",
 };
 
 /**
@@ -100,7 +100,7 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
   if (!data || data.length === 0) return null;
 
   return (
-    <section className="mt-4 flex flex-col gap-3">
+    <section className="flex flex-col gap-3">
       {data.map((camera) => {
         const { state, candidate, versions } = camera;
         const liveRow = versions.find((v) => v.version_id === state.live);
@@ -113,47 +113,47 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
           <div
             key={camera.camera_id}
             data-model-versions={camera.camera_id}
-            className="rounded-[10px] border border-[#E5E7EB] bg-white px-4 py-3 text-[13px] leading-[1.5] text-[#374151]"
+            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-5 text-[13px] leading-[1.5] text-[var(--text-secondary)]"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-[14px] font-semibold text-[#111827]">
+              <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
                 Model versions{data.length > 1 ? ` · ${camera.camera_id}` : ""}
               </h2>
               <p data-version-live>
-                <span className="font-semibold text-[#111827]">Live:</span>{" "}
-                <span className="font-mono text-[12px]">{state.live ?? "—"}</span>, since{" "}
+                <span className="font-medium text-[var(--text-primary)]">Live:</span>{" "}
+                <span className="font-mono text-[12px] text-[var(--text-primary)]">{state.live ?? "—"}</span>, since{" "}
                 {sinceText(liveRow?.decided_at || liveRow?.created_at)}
               </p>
             </div>
 
             {candidate ? (
-              <div data-version-candidate className="mt-2">
+              <div data-version-candidate className="mt-2.5">
                 <p>
-                  <span className="font-semibold text-[#111827]">Candidate:</span>{" "}
-                  <span className="font-mono text-[12px]">{candidate.version}</span> ·{" "}
+                  <span className="font-medium text-[var(--text-primary)]">Candidate:</span>{" "}
+                  <span className="font-mono text-[12px] text-[var(--text-primary)]">{candidate.version}</span> ·{" "}
                   {statusText(candidate.status, versions.find((v) => v.version_id === candidate.version)?.stopped_reason)} ·{" "}
                   {runLine(candidate.tally)}
                 </p>
-                <p data-version-verdict={candidate.verdict.state} className={`font-semibold ${VERDICT_TONE[candidate.verdict.state] ?? ""}`}>
+                <p data-version-verdict={candidate.verdict.state} className={`mt-1 font-medium ${VERDICT_TONE[candidate.verdict.state] ?? ""}`}>
                   {verdictText(candidate.verdict, names)}
                 </p>
                 {rows.length > 0 && (
-                  <table className="mt-2 w-full max-w-[560px] text-left text-[12.5px]">
-                    <thead className="text-[#6B7280]">
+                  <table className="mt-3 w-full max-w-[560px] text-left text-[12.5px] text-[var(--text-primary)]">
+                    <thead className="border-b border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)]">
                       <tr>
-                        <th className="py-1 pr-3 font-medium">Product</th>
-                        <th className="py-1 pr-3 text-right font-medium">Units judged</th>
-                        <th className="py-1 pr-3 text-right font-medium">Live right</th>
-                        <th className="py-1 text-right font-medium">Candidate right</th>
+                        <th className="py-1.5 pr-3 font-medium">Product</th>
+                        <th className="py-1.5 pr-3 text-right font-medium">Units judged</th>
+                        <th className="py-1.5 pr-3 text-right font-medium">Live right</th>
+                        <th className="py-1.5 text-right font-medium">Candidate right</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
                       {rows.map((r) => (
-                        <tr key={r.key} className="border-t border-[#F3F4F6]">
-                          <td className="py-1 pr-3 text-[#111827]">{r.name}</td>
-                          <td className="py-1 pr-3 text-right tabular-nums">{r.units}</td>
-                          <td className="py-1 pr-3 text-right tabular-nums">{r.liveRight}</td>
-                          <td className="py-1 text-right tabular-nums">{r.candRight}</td>
+                        <tr key={r.key} className="transition-colors hover:bg-[var(--surface-subtle)]">
+                          <td className="py-1.5 pr-3 text-[var(--text-primary)]">{r.name}</td>
+                          <td className="py-1.5 pr-3 text-right tabular-nums">{r.units}</td>
+                          <td className="py-1.5 pr-3 text-right tabular-nums">{r.liveRight}</td>
+                          <td className="py-1.5 text-right tabular-nums">{r.candRight}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -161,31 +161,31 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                 )}
               </div>
             ) : (
-              <p data-version-candidate="none" className="mt-2 text-[#6B7280]">
+              <p data-version-candidate="none" className="mt-2 text-[var(--text-muted)]">
                 No candidate version.
               </p>
             )}
 
             {quiet && (
-              <p data-runner-quiet className="mt-2 text-[#B91C1C]">
+              <p data-runner-quiet className="mt-2.5 text-[var(--danger-text)]">
                 The counting machine has not answered since {sinceText(state.runner_seen_at)}. A request waits
                 until it is back, and is dropped if that takes more than 30 minutes.
               </p>
             )}
             {request.kind === "waiting" && !quiet && (
-              <p data-version-request="waiting" className="mt-2 text-[#92400E]">
+              <p data-version-request="waiting" className="mt-2.5 text-[var(--cta-soft-text)]">
                 Waiting for the counting machine…
               </p>
             )}
             {request.kind === "failed" && (
-              <p data-version-request="failed" className="mt-2 text-[#B91C1C]">
+              <p data-version-request="failed" className="mt-2.5 text-[var(--danger-text)]">
                 {request.message}
               </p>
             )}
-            {error && <p className="mt-2 text-[#B91C1C]">{error}</p>}
+            {error && <p className="mt-2.5 text-[var(--danger-text)]">{error}</p>}
 
             {isAdmin && !askingHere && (
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3.5 flex flex-wrap gap-2">
                 {candidate && (
                   <>
                     <button
@@ -200,7 +200,7 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                           question: `Put ${candidate.version} live? ${RESTART_NOTE}`,
                         })
                       }
-                      className="rounded-[8px] bg-[#EE730A] px-3 py-1.5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
                       Put live
                     </button>
@@ -216,7 +216,7 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                           question: `Discard ${candidate.version}? It stops running in parallel; the live version is not touched.`,
                         })
                       }
-                      className="rounded-[8px] bg-[#F3F4F6] px-3 py-1.5 font-medium text-[#111827] hover:bg-[#E5E7EB] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
                       Discard
                     </button>
@@ -234,7 +234,7 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                         question: `Roll back to ${state.previous}? ${RESTART_NOTE}`,
                       })
                     }
-                    className="rounded-[8px] bg-[#F3F4F6] px-3 py-1.5 font-medium text-[#111827] hover:bg-[#E5E7EB] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                   >
                     Roll back to {state.previous}
                   </button>
@@ -242,13 +242,16 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
               </div>
             )}
             {askingHere && (
-              <div data-version-confirm className="mt-3 flex flex-wrap items-center gap-2 rounded-[8px] bg-[#FFF7ED] px-3 py-2 text-[#7C2D12]">
+              <div
+                data-version-confirm
+                className="mt-3.5 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--cta-bg)]/25 bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[var(--cta-soft-text)]"
+              >
                 <p className="min-w-0 flex-1">{askingHere.question}</p>
                 <button
                   type="button"
                   disabled={sending}
                   onClick={confirm}
-                  className="rounded-[8px] bg-[#EE730A] px-3 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-8 items-center justify-center rounded-full bg-[var(--cta-bg)] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
                 >
                   Confirm
                 </button>
@@ -256,7 +259,7 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                   type="button"
                   disabled={sending}
                   onClick={() => setAsking(null)}
-                  className="rounded-[8px] bg-white px-3 py-1.5 font-medium text-[#111827] cursor-pointer"
+                  className="inline-flex h-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -264,12 +267,14 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
             )}
 
             {versions.length > 0 && (
-              <details className="mt-3 text-[12.5px] text-[#6B7280]">
-                <summary className="cursor-pointer select-none">History</summary>
-                <ul className="mt-1 flex flex-col gap-[2px]">
+              <details className="mt-3.5 text-[12.5px] text-[var(--text-muted)]">
+                <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  History
+                </summary>
+                <ul className="mt-1.5 flex flex-col gap-1">
                   {versions.map((v) => (
                     <li key={v.version_id}>
-                      <span className="font-mono text-[12px] text-[#374151]">{v.version_id}</span> ·{" "}
+                      <span className="font-mono text-[12px] text-[var(--text-primary)]">{v.version_id}</span> ·{" "}
                       {statusText(v.status, v.stopped_reason)} · {sinceText(v.created_at).slice(0, 5)} ·{" "}
                       <span data-version-labels>{versionLabelsText(v)}</span>
                     </li>

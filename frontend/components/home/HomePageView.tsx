@@ -590,39 +590,37 @@ export function HomePageView() {
   const displayName = user?.email ? user.email.split("@")[0] : null;
 
   return (
-    <div className="flex min-h-full w-full flex-col items-center bg-white px-5 pt-10 pb-14 lg:pt-14">
-      {/* Top Status Pill (Cloudflare-style pill) */}
+    <div className="flex min-h-full w-full flex-col items-center bg-[var(--canvas-bg)] px-5 pt-10 pb-14 md:px-8 lg:pt-14">
+      {/* Top Status Pill */}
       {coreLoading ? (
         <Skeleton className="h-[32px] w-[280px] rounded-full" />
       ) : (
         <Link
           href={statusPill.href}
-          className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12px] font-medium transition-colors shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
-            statusPill.tone === "warning"
-              ? "border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7]"
-              : statusPill.tone === "attention"
-                ? "border-[#FED7AA] bg-[#FFF7ED] text-[#9A3412] hover:bg-[#FFEDD5]"
-                : "border-[#E5E7EB] bg-white text-[#374151] hover:border-[#D1D5DB] hover:bg-[#F9FAFB]"
+          className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12px] font-medium transition-colors ${
+            statusPill.tone === "warning" || statusPill.tone === "attention"
+              ? "border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)] hover:border-[var(--cta-bg)]/40"
+              : "border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-secondary)] hover:bg-[var(--surface-pill-hover)] hover:text-[var(--text-primary)]"
           }`}
         >
           {statusPill.tone === "warning" ? (
             <AlertTriangle
-              className="h-3.5 w-3.5 shrink-0 text-[#D97706]"
+              className="h-3.5 w-3.5 shrink-0 text-[var(--cta-bg)]"
               strokeWidth={2}
             />
           ) : statusPill.tone === "attention" ? (
             <Flag
-              className="h-3.5 w-3.5 shrink-0 text-[#EE730A]"
+              className="h-3.5 w-3.5 shrink-0 text-[var(--cta-bg)]"
               strokeWidth={2}
             />
           ) : statusPill.tone === "live" ? (
             <Radio
-              className="h-3.5 w-3.5 shrink-0 text-[#16A34A]"
+              className="h-3.5 w-3.5 shrink-0 text-[var(--success-text)]"
               strokeWidth={2}
             />
           ) : (
             <Cloud
-              className="h-3.5 w-3.5 shrink-0 text-[#6B7280]"
+              className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
               strokeWidth={2}
             />
           )}
@@ -632,11 +630,11 @@ export function HomePageView() {
       )}
 
       {/* Hero Heading */}
-      <h1 className="mt-5 text-center text-[30px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[34px]">
+      <h1 className="mt-5 text-center text-[24px] font-medium tracking-[-0.02em] text-[var(--text-primary)] sm:text-[28px]">
         {displayName ? `Ready when you are, ${displayName}.` : "Ready when you are."}
       </h1>
 
-      {/* Centered Search Bar + Cloudflare-style Dropdown */}
+      {/* Centered Search Bar + Popover */}
       <div
         ref={searchContainerRef}
         className="relative mt-6 w-full max-w-[780px]"
@@ -646,14 +644,14 @@ export function HomePageView() {
             inputRef.current?.focus();
             setSuggestionsOpen(true);
           }}
-          className={`flex h-[46px] w-full items-center gap-2.5 rounded-[10px] border bg-white px-3.5 transition-all ${
+          className={`flex h-[46px] w-full items-center gap-2.5 rounded-xl border bg-[var(--surface-subtle)] px-3.5 transition-all ${
             suggestionsOpen
-              ? "border-[#9CA3AF] shadow-[0_2px_10px_rgba(0,0,0,0.06)] ring-2 ring-[#EE730A]/10"
-              : "border-[#D1D5DB] shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-[#9CA3AF]"
+              ? "border-[var(--text-muted)] shadow-[0_2px_10px_rgba(0,0,0,0.06)]"
+              : "border-[var(--border-strong)] hover:border-[var(--text-muted)]"
           }`}
         >
           <Search
-            className="h-[16px] w-[16px] shrink-0 text-[#6B7280]"
+            className="h-[16px] w-[16px] shrink-0 text-[var(--text-muted)]"
             strokeWidth={1.9}
           />
           <input
@@ -676,7 +674,7 @@ export function HomePageView() {
             aria-controls="home-search-popover"
             role="combobox"
             aria-autocomplete="list"
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[#111827] placeholder:text-[#9CA3AF] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
           {query && (
             <button
@@ -688,16 +686,16 @@ export function HomePageView() {
                 inputRef.current?.focus();
               }}
               aria-label="Clear search"
-              className="rounded p-0.5 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151] cursor-pointer"
+              className="rounded-full p-0.5 text-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
           <div className="hidden shrink-0 items-center gap-1 sm:flex">
-            <kbd className="rounded-[4px] border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[#6B7280]">
+            <kbd className="rounded-md border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--text-muted)]">
               Ctrl
             </kbd>
-            <kbd className="rounded-[4px] border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[#6B7280]">
+            <kbd className="rounded-md border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--text-muted)]">
               K
             </kbd>
           </div>
@@ -708,14 +706,14 @@ export function HomePageView() {
           <div
             id="home-search-popover"
             role="listbox"
-            className="absolute left-0 right-0 top-[54px] z-30 overflow-hidden rounded-[12px] border border-[#E5E7EB] bg-white shadow-[0_12px_32px_rgba(0,0,0,0.12)]"
+            className="absolute left-0 right-0 top-[54px] z-30 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[0_12px_32px_rgba(0,0,0,0.16)]"
           >
             <div className="max-h-[380px] overflow-y-auto p-2">
               {isQueryEmpty ? (
                 <>
                   {visibleRecentsInDropdown.length > 0 && (
                     <div>
-                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                         Recents
                       </div>
                       <div className="flex flex-col gap-0.5">
@@ -734,28 +732,30 @@ export function HomePageView() {
                                   data: item,
                                 })
                               }
-                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
-                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isActive
+                                  ? "bg-[var(--surface-pill)]"
+                                  : "hover:bg-[var(--surface-subtle)]"
                               }`}
                             >
                               <span className="flex min-w-0 items-center gap-2.5">
                                 {item.kind === "product" ? (
-                                  <Box className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                  <Box className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                                 ) : item.kind === "store" ? (
-                                  <Store className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                  <Store className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                                 ) : (
-                                  <History className="h-4 w-4 shrink-0 text-[#6B7280]" />
+                                  <History className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                                 )}
-                                <span className="truncate font-medium text-[#111827]">
+                                <span className="truncate font-medium text-[var(--text-primary)]">
                                   {item.title}
                                 </span>
-                                <span className="shrink-0 text-[#9CA3AF]">—</span>
-                                <span className="truncate text-[12.5px] text-[#6B7280]">
+                                <span className="shrink-0 text-[var(--text-muted)]">—</span>
+                                <span className="truncate text-[12.5px] text-[var(--text-secondary)]">
                                   {item.section}
                                 </span>
                               </span>
                               {isActive && (
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                               )}
                             </button>
                           );
@@ -764,9 +764,9 @@ export function HomePageView() {
                     </div>
                   )}
 
-                  {/* Search Tips (Cloudflare-style prefix hints) */}
+                  {/* Search Tips (prefix hints) */}
                   <div className={visibleRecentsInDropdown.length > 0 ? "mt-2" : ""}>
-                    <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                    <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                       Search tips
                     </div>
                     <div className="flex flex-col gap-0.5">
@@ -786,22 +786,24 @@ export function HomePageView() {
                                 data: tip,
                               })
                             }
-                            className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
-                              isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                            className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
+                              isActive
+                                ? "bg-[var(--surface-pill)]"
+                                : "hover:bg-[var(--surface-subtle)]"
                             }`}
                           >
                             <span className="flex min-w-0 items-center gap-2.5">
-                              <Tag className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
-                              <span className="font-mono text-[12px] font-semibold text-[#111827]">
+                              <Tag className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                              <span className="font-mono text-[12px] font-semibold text-[var(--text-primary)]">
                                 {tip.syntax}
                               </span>
-                              <span className="text-[#9CA3AF]">—</span>
-                              <span className="truncate text-[#6B7280]">
+                              <span className="text-[var(--text-muted)]">—</span>
+                              <span className="truncate text-[var(--text-secondary)]">
                                 {tip.description}
                               </span>
                             </span>
                             {isActive && (
-                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                             )}
                           </button>
                         );
@@ -810,14 +812,14 @@ export function HomePageView() {
                   </div>
                 </>
               ) : flatDropdownItems.length === 0 ? (
-                <div className="px-3 py-8 text-center text-[13px] text-[#6B7280]">
+                <div className="px-3 py-8 text-center text-[13px] text-[var(--text-muted)]">
                   No matching products, stores, or pages for &ldquo;{query}&rdquo;
                 </div>
               ) : (
                 <>
                   {searchMatches.products.length > 0 && (
                     <div>
-                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                         Products
                       </div>
                       <div className="flex flex-col gap-0.5">
@@ -836,17 +838,19 @@ export function HomePageView() {
                                   data: product,
                                 })
                               }
-                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                                isActive
+                                  ? "bg-[var(--surface-pill)]"
+                                  : "hover:bg-[var(--surface-subtle)]"
                               }`}
                             >
                               <div className="flex min-w-0 items-center gap-2.5">
-                                <Box className="h-4 w-4 shrink-0 text-[#2563EB]" />
+                                <Box className="h-4 w-4 shrink-0 text-[var(--cta-bg)]" />
                                 <div className="min-w-0">
-                                  <p className="truncate text-[13px] font-medium text-[#111827]">
+                                  <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                                     {product.name}
                                   </p>
-                                  <p className="truncate text-[11.5px] text-[#6B7280]">
+                                  <p className="truncate text-[11.5px] text-[var(--text-secondary)]">
                                     {/* the SKU code and the flag are the team's, as on Category */}
                                     {canLabel ? `${product.sku} · ` : ""}
                                     {product.notInView ? "Not in view" : `${product.units} units`}
@@ -855,7 +859,7 @@ export function HomePageView() {
                                 </div>
                               </div>
                               {isActive && (
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                               )}
                             </button>
                           );
@@ -866,7 +870,7 @@ export function HomePageView() {
 
                   {searchMatches.stores.length > 0 && (
                     <div className={searchMatches.products.length > 0 ? "mt-2" : ""}>
-                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                         Stores
                       </div>
                       <div className="flex flex-col gap-0.5">
@@ -886,23 +890,25 @@ export function HomePageView() {
                                   data: st,
                                 })
                               }
-                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
-                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isActive
+                                  ? "bg-[var(--surface-pill)]"
+                                  : "hover:bg-[var(--surface-subtle)]"
                               }`}
                             >
                               <span className="flex min-w-0 items-center gap-2.5">
-                                <Store className="h-4 w-4 shrink-0 text-[#6B7280]" />
-                                <span className="truncate font-medium text-[#111827]">
+                                <Store className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate font-medium text-[var(--text-primary)]">
                                   {st.store_id}
                                 </span>
-                                <span className="text-[#9CA3AF]">—</span>
-                                <span className="truncate text-[12px] text-[#6B7280]">
+                                <span className="text-[var(--text-muted)]">—</span>
+                                <span className="truncate text-[12px] text-[var(--text-secondary)]">
                                   {st.store_name}
                                   {st.camera_id ? ` · ${st.camera_id}` : ""}
                                 </span>
                               </span>
                               {isActive && (
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                               )}
                             </button>
                           );
@@ -920,7 +926,7 @@ export function HomePageView() {
                           : ""
                       }
                     >
-                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[#6B7280]">
+                      <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] font-medium text-[var(--text-muted)]">
                         Pages
                       </div>
                       <div className="flex flex-col gap-0.5">
@@ -943,21 +949,23 @@ export function HomePageView() {
                                   data: pg,
                                 })
                               }
-                              className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
-                                isActive ? "bg-[#F3F4F6]" : "hover:bg-[#F9FAFB]"
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                                isActive
+                                  ? "bg-[var(--surface-pill)]"
+                                  : "hover:bg-[var(--surface-subtle)]"
                               }`}
                             >
                               <span className="flex min-w-0 items-center gap-2.5">
-                                <List className="h-4 w-4 shrink-0 text-[#6B7280]" />
-                                <span className="truncate font-medium text-[#111827]">
+                                <List className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate font-medium text-[var(--text-primary)]">
                                   {pg.section} / {pg.title}
                                 </span>
-                                <span className="truncate text-[12px] text-[#6B7280]">
+                                <span className="truncate text-[12px] text-[var(--text-secondary)]">
                                   — {pg.subtitle}
                                 </span>
                               </span>
                               {isActive && (
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                               )}
                             </button>
                           );
@@ -969,20 +977,20 @@ export function HomePageView() {
               )}
             </div>
 
-            {/* Popover Footer matching Cloudflare Screenshot 2 */}
-            <div className="flex items-center justify-between border-t border-[#F3F4F6] bg-[#FAFAFA] px-3.5 py-2 text-[11px] text-[#6B7280]">
+            {/* Popover Footer */}
+            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center gap-1">
-                  <kbd className="rounded border border-[#E5E7EB] bg-white px-1 py-0.5 font-sans text-[10px]">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-1 py-0.5 font-sans text-[10px] text-[var(--text-secondary)]">
                     ↑
                   </kbd>
-                  <kbd className="rounded border border-[#E5E7EB] bg-white px-1 py-0.5 font-sans text-[10px]">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-1 py-0.5 font-sans text-[10px] text-[var(--text-secondary)]">
                     ↓
                   </kbd>
                   <span>to navigate</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <kbd className="rounded border border-[#E5E7EB] bg-white px-1 py-0.5 font-sans text-[10px]">
+                  <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-1 py-0.5 font-sans text-[10px] text-[var(--text-secondary)]">
                     ↵
                   </kbd>
                   <span>to select</span>
@@ -995,7 +1003,7 @@ export function HomePageView() {
                     setSuggestionsOpen(false);
                     router.push("/category");
                   }}
-                  className="font-medium text-[#C2560A] hover:underline cursor-pointer"
+                  className="font-medium text-[var(--cta-soft-text)] hover:underline cursor-pointer"
                 >
                   Browse all in Category ›
                 </button>
@@ -1015,21 +1023,21 @@ export function HomePageView() {
           <div className="flex items-center justify-between pb-2">
             <Link
               href="/settings"
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#111827] transition-colors"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
             >
               <span>Stores</span>
-              <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF]" />
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             </Link>
             <Link
               href="/settings"
               aria-label="Manage stores"
-              className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151]"
+              className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] transition-colors"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </Link>
           </div>
 
-          <div className="divide-y divide-[#F3F4F6]">
+          <div className="divide-y divide-[var(--border-subtle)]">
             {coreLoading ? (
               Array.from({ length: 2 }).map((_, i) => (
                 <div key={i} className="flex h-[42px] items-center justify-between gap-2">
@@ -1041,15 +1049,15 @@ export function HomePageView() {
                 </div>
               ))
             ) : !isApproved ? (
-              <p className="py-3 text-[12px] text-[#9CA3AF]">
+              <p className="py-3 text-[12px] text-[var(--text-muted)]">
                 Stores appear once your account is approved.
               </p>
             ) : storesFailed ? (
-              <p className="py-3 text-[12px] text-[#9CA3AF]">
+              <p className="py-3 text-[12px] text-[var(--text-muted)]">
                 Stores could not be loaded. Reload the page to try again.
               </p>
             ) : sortedStores.length === 0 ? (
-              <p className="py-3 text-[12px] text-[#9CA3AF]">
+              <p className="py-3 text-[12px] text-[var(--text-muted)]">
                 No stores synced yet.
               </p>
             ) : (
@@ -1058,10 +1066,10 @@ export function HomePageView() {
                 const storeDisplays = displayByStore.get(st.store_id) ?? [];
                 const hasHiddenDisplay = storeDisplays.some((d) => !d.visible);
                 const iconColor = hasHiddenDisplay
-                  ? "text-[#D97706]"
+                  ? "text-[var(--cta-bg)]"
                   : st.has_recent_capture
-                    ? "text-[#16A34A]"
-                    : "text-[#9CA3AF]";
+                    ? "text-[var(--success-text)]"
+                    : "text-[var(--text-muted)]";
                 const statusTitle = hasHiddenDisplay
                   ? "Display not in view"
                   : st.has_recent_capture
@@ -1071,7 +1079,7 @@ export function HomePageView() {
                 return (
                   <div
                     key={st.store_id}
-                    className="group flex h-[42px] items-center justify-between gap-2 transition-colors hover:bg-[#F9FAFB] rounded-[6px] px-1 -mx-1"
+                    className="group flex h-[42px] items-center justify-between gap-2 transition-colors hover:bg-[var(--surface-subtle)] rounded-lg px-1.5 -mx-1.5"
                   >
                     <button
                       type="button"
@@ -1102,11 +1110,11 @@ export function HomePageView() {
                           />
                         )}
                       </span>
-                      <span className="truncate text-[12.5px] font-medium text-[#111827]">
+                      <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
                         {st.store_id}
                       </span>
                       {st.camera_id && (
-                        <span className="hidden truncate text-[11px] text-[#9CA3AF] xl:inline">
+                        <span className="hidden truncate text-[11px] text-[var(--text-muted)] xl:inline">
                           {st.camera_id}
                         </span>
                       )}
@@ -1120,10 +1128,10 @@ export function HomePageView() {
                             ? `Unpin ${st.store_id}`
                             : `Pin ${st.store_id}`
                         }
-                        className={`rounded p-1 transition-colors cursor-pointer ${
+                        className={`rounded-full p-1 transition-colors cursor-pointer ${
                           pinned
-                            ? "text-[#EE730A]"
-                            : "text-[#D1D5DB] opacity-70 hover:text-[#9CA3AF] group-hover:opacity-100"
+                            ? "text-[var(--cta-bg)]"
+                            : "text-[var(--border-strong)] opacity-80 hover:text-[var(--text-muted)] group-hover:opacity-100"
                         }`}
                       >
                         <Star
@@ -1131,7 +1139,7 @@ export function HomePageView() {
                           fill={pinned ? "currentColor" : "none"}
                         />
                       </button>
-                      <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#374151]" />
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-primary)]" />
                     </div>
                   </div>
                 );
@@ -1147,21 +1155,21 @@ export function HomePageView() {
           <div className="flex items-center justify-between pb-2">
             <Link
               href={canLabel ? "/category" : "/dashboard"}
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#111827] transition-colors"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
             >
               <span>Needs Attention</span>
-              <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF]" />
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             </Link>
             <Link
               href={canLabel ? "/category" : "/dashboard"}
               aria-label={canLabel ? "Open review queue" : "Open Dashboard"}
-              className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151]"
+              className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] transition-colors"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </Link>
           </div>
 
-          <div className="divide-y divide-[#F3F4F6]">
+          <div className="divide-y divide-[var(--border-subtle)]">
             {coreLoading ? (
               Array.from({ length: 3 }).map((_, i) => (
                 <div key={i} className="flex h-[42px] items-center justify-between gap-2">
@@ -1191,32 +1199,32 @@ export function HomePageView() {
                         item.href
                       )
                     }
-                    className="group flex h-[42px] w-full items-center justify-between gap-2 rounded-[6px] px-1 -mx-1 text-left transition-colors hover:bg-[#F9FAFB] cursor-pointer"
+                    className="group flex h-[42px] w-full items-center justify-between gap-2 rounded-lg px-1.5 -mx-1.5 text-left transition-colors hover:bg-[var(--surface-subtle)] cursor-pointer"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon
-                        className="h-3.5 w-3.5 shrink-0 text-[#6B7280]"
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
                         strokeWidth={1.8}
                       />
-                      <span className="truncate text-[12.5px] font-medium text-[#111827]">
+                      <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
                         {item.label}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
                           item.count === null
-                            ? "bg-[#F3F4F6] text-[#9CA3AF]"
+                            ? "bg-[var(--surface-pill)] text-[var(--text-muted)]"
                             : item.tone === "danger"
-                              ? "bg-[#FEE2E2] text-[#DC2626]"
+                              ? "bg-[var(--danger-bg)] text-[var(--danger-text)]"
                               : item.tone === "warning"
-                                ? "bg-[#FFF7ED] text-[#C2560A]"
-                                : "bg-[#F3F4F6] text-[#4B5563]"
+                                ? "bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]"
+                                : "bg-[var(--surface-pill)] text-[var(--text-secondary)]"
                         }`}
                       >
                         {item.count === null ? "—" : item.count}
                       </span>
-                      <ChevronRight className="h-3.5 w-3.5 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#374151]" />
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-primary)]" />
                     </span>
                   </button>
                 );
@@ -1228,7 +1236,7 @@ export function HomePageView() {
         {/* Column 3: Recents */}
         <div className="flex min-w-0 flex-col">
           <div className="flex items-center justify-between pb-2">
-            <span className="text-[12px] font-medium text-[#4B5563]">
+            <span className="text-[12px] font-medium text-[var(--text-secondary)]">
               Recents
             </span>
             <div ref={recentsMenuRef} className="relative">
@@ -1236,16 +1244,16 @@ export function HomePageView() {
                 type="button"
                 onClick={() => setRecentsMenuOpen((prev) => !prev)}
                 aria-label="Recent items options"
-                className="rounded p-1 text-[#9CA3AF] hover:bg-[#F3F4F6] hover:text-[#374151] cursor-pointer"
+                className="rounded-full p-1 text-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
               {recentsMenuOpen && (
-                <div className="absolute right-0 top-7 z-20 w-[140px] rounded-[8px] border border-[#E5E7EB] bg-white p-1 shadow-[0_8px_22px_rgba(0,0,0,0.08)]">
+                <div className="absolute right-0 top-7 z-20 w-[140px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
                   <button
                     type="button"
                     onClick={clearRecents}
-                    className="w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
+                    className="w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--danger-text)] hover:bg-[var(--danger-bg)] transition-colors cursor-pointer"
                   >
                     Clear recents
                   </button>
@@ -1254,9 +1262,9 @@ export function HomePageView() {
             </div>
           </div>
 
-          <div className="divide-y divide-[#F3F4F6]">
+          <div className="divide-y divide-[var(--border-subtle)]">
             {visibleRecentsInDropdown.length === 0 ? (
-              <p className="py-3 text-[12px] text-[#9CA3AF]">
+              <p className="py-3 text-[12px] text-[var(--text-muted)]">
                 Recently opened pages and SKUs appear here.
               </p>
             ) : (
@@ -1267,22 +1275,22 @@ export function HomePageView() {
                   onClick={() =>
                     handleSelectDropdownItem({ kind: "recent", data: item })
                   }
-                  className="group flex h-[42px] w-full items-center justify-between gap-2 rounded-[6px] px-1 -mx-1 text-left transition-colors hover:bg-[#F9FAFB] cursor-pointer"
+                  className="group flex h-[42px] w-full items-center justify-between gap-2 rounded-lg px-1.5 -mx-1.5 text-left transition-colors hover:bg-[var(--surface-subtle)] cursor-pointer"
                 >
                   <span className="flex min-w-0 items-center gap-2 text-[12.5px]">
                     <History
-                      className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]"
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
                       strokeWidth={1.8}
                     />
                     <span className="truncate">
-                      <span className="text-[#6B7280]">{item.section}</span>
-                      <span className="mx-1 text-[#9CA3AF]">/</span>
-                      <span className="font-medium text-[#111827]">
+                      <span className="text-[var(--text-secondary)]">{item.section}</span>
+                      <span className="mx-1 text-[var(--text-muted)]">/</span>
+                      <span className="font-medium text-[var(--text-primary)]">
                         {item.title}
                       </span>
                     </span>
                   </span>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF] transition-transform group-hover:translate-x-0.5 group-hover:text-[#374151]" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--text-primary)]" />
                 </button>
               ))
             )}
@@ -1306,23 +1314,23 @@ export function HomePageView() {
       {/* Quick Product Preview Modal */}
       {selectedProduct && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 dark:bg-black/60 p-4 backdrop-blur-[1px]"
           onClick={() => setSelectedProduct(null)}
         >
           <div
-            className="w-full max-w-[460px] rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-[0_10px_28px_rgba(0,0,0,0.12)]"
+            className="w-full max-w-[460px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 shadow-[0_16px_40px_rgba(0,0,0,0.2)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#FFF5EC] text-[#EE730A]">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]">
                   <Box className="h-5 w-5" strokeWidth={1.8} />
                 </span>
                 <div>
-                  <h3 className="text-[14px] font-semibold text-[#111827]">
+                  <h3 className="text-[15px] font-medium text-[var(--text-primary)]">
                     {selectedProduct.name}
                   </h3>
-                  <p className="text-[12px] text-[#6B7280]">
+                  <p className="text-[12px] text-[var(--text-secondary)]">
                     {canLabel ? `${selectedProduct.sku} · ` : ""}
                     {selectedProduct.manufacturer}
                   </p>
@@ -1332,7 +1340,7 @@ export function HomePageView() {
                 type="button"
                 onClick={() => setSelectedProduct(null)}
                 aria-label="Close product preview"
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] cursor-pointer"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1340,33 +1348,33 @@ export function HomePageView() {
 
             {/* the model's confidence is the team's, as on Category */}
             <div className={`mt-4 grid gap-2.5 ${canLabel ? "grid-cols-3" : "grid-cols-2"}`}>
-              <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                <p className="text-[11px] text-[#6B7280]">On-Shelf Units</p>
-                <p className="mt-1 text-[16px] font-semibold text-[#111827]">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                <p className="text-[11px] text-[var(--text-secondary)]">On-Shelf Units</p>
+                <p className="mt-1 text-[16px] font-semibold tabular-nums text-[var(--text-primary)]">
                   {selectedProduct.notInView ? "Not in view" : selectedProduct.units}
                 </p>
               </div>
               {canLabel && (
-                <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                  <p className="text-[11px] text-[#6B7280]">Confidence</p>
-                  <p className="mt-1 text-[16px] font-semibold text-[#111827]">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                  <p className="text-[11px] text-[var(--text-secondary)]">Confidence</p>
+                  <p className="mt-1 text-[16px] font-semibold tabular-nums text-[var(--text-primary)]">
                     {selectedProduct.confidence.toFixed(2)}
                   </p>
                 </div>
               )}
-              <div className="rounded-[10px] border border-[#EFF0F6] bg-[#FAFAFA] p-3">
-                <p className="text-[11px] text-[#6B7280]">Store Presence</p>
-                <p className="mt-1 text-[16px] font-semibold text-[#111827]">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-3">
+                <p className="text-[11px] text-[var(--text-secondary)]">Store Presence</p>
+                <p className="mt-1 text-[16px] font-semibold tabular-nums text-[var(--text-primary)]">
                   {selectedProduct.storesActive}/{selectedProduct.storesTotal}
                 </p>
               </div>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
-                className="rounded-[8px] border border-[#E5E7EB] px-3.5 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
               >
                 Close
               </button>
@@ -1376,7 +1384,7 @@ export function HomePageView() {
                   setSelectedProduct(null);
                   router.push("/category");
                 }}
-                className="rounded-[8px] bg-[#EE730A] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#D96504] cursor-pointer"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
               >
                 Open in Category
               </button>

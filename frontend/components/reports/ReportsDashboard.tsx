@@ -234,16 +234,16 @@ export function ReportsDashboard() {
   };
 
   return (
-    <div className="mx-auto w-full px-4 pt-6 pb-8 sm:px-6 lg:px-7">
+    <div className="mx-auto w-full max-w-[1200px] space-y-6 px-5 py-7 md:px-8">
       {/* On a phone the button sits under the title, at the right, so its panel opens inside the screen. */}
-      <header className="flex flex-col gap-[6px] border-b border-black/10 pb-[18px] sm:flex-row sm:items-center sm:justify-between">
+      <header className="flex flex-col gap-2 border-b border-[var(--border-subtle)] pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-[22px] font-normal leading-tight text-black">Dashboard</h1>
+          <h1 className="text-[24px] font-medium leading-tight tracking-[-0.02em] text-[var(--text-primary)]">Dashboard</h1>
           {isApproved && (
-            <p className="mt-1 text-[12px] text-[#6B7280]">
+            <p className="mt-1 text-[12.5px] text-[var(--text-muted)]">
               {products?.updated && (
                 <>
-                  <span data-updated className="font-semibold text-[#374151]">
+                  <span data-updated className="font-medium text-[var(--text-secondary)]">
                     {products.updated}
                   </span>
                   {" · "}
@@ -259,13 +259,13 @@ export function ReportsDashboard() {
               kind="capture-log"
               label="Download capture log"
               request={api.exportCsvLink}
-              className="inline-flex items-center gap-[6px] whitespace-nowrap rounded-[8px] px-2.5 py-1.5 text-[13px] font-semibold text-[#4D4D4D] hover:bg-black/[0.04] hover:text-black transition-colors cursor-pointer"
+              className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
             />
           </div>
         )}
       </header>
 
-      <section aria-label="Report filters" className="mt-[16px]">
+      <section aria-label="Report filters">
         <FilterBar
           timeframe={timeframe}
           store={store}
@@ -283,16 +283,16 @@ export function ReportsDashboard() {
       {waiting.length > 0 && (
         <p
           data-waiting-work
-          className="mt-[12px] flex flex-wrap items-center gap-x-[14px] gap-y-[4px] rounded-[10px] border border-[#E5E7EB] bg-[#F9FAFB] px-[14px] py-[9px] text-[12.5px] text-[#374151]"
+          className="flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]"
         >
-          <span className="font-semibold text-[#111827]">Waiting for the team:</span>
+          <span className="font-medium text-[var(--text-primary)]">Waiting for the team:</span>
           {waiting.map((item) =>
             item.href.startsWith("#") ? (
-              <a key={item.key} data-waiting={item.key} href={item.href} className="font-medium text-[#0051C3] hover:underline">
+              <a key={item.key} data-waiting={item.key} href={item.href} className="font-medium text-[var(--cta-soft-text)] underline-offset-2 hover:underline">
                 {item.text}
               </a>
             ) : (
-              <Link key={item.key} data-waiting={item.key} href={item.href} className="font-medium text-[#0051C3] hover:underline">
+              <Link key={item.key} data-waiting={item.key} href={item.href} className="font-medium text-[var(--cta-soft-text)] underline-offset-2 hover:underline">
                 {item.text}
               </Link>
             )
@@ -305,14 +305,14 @@ export function ReportsDashboard() {
         <p
           data-display-banner
           role="status"
-          className="mt-[12px] whitespace-pre-line rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] px-[14px] py-[10px] text-[12.5px] leading-[1.45] text-[#92400E]"
+          className="whitespace-pre-line rounded-xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[12.5px] leading-[1.45] text-[var(--cta-soft-text)]"
         >
           {displayLine}
         </p>
       )}
 
       {/* The table comes first on a narrow screen: it is what a viewer came for. */}
-      <section aria-label="What is on the shelf now" className="mt-[28px] grid grid-cols-1 gap-[22px] xl:grid-cols-12">
+      <section aria-label="What is on the shelf now" className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <div className="order-2 xl:order-1 xl:col-span-5">
           <KpiGrid
             summary={summary}
@@ -338,7 +338,7 @@ export function ReportsDashboard() {
         </div>
       </section>
 
-      <section aria-label="Trends and recent shelf activities" className="mt-[22px] grid grid-cols-1 gap-[22px] xl:grid-cols-12">
+      <section aria-label="Trends and recent shelf activities" className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <div className="xl:col-span-8">
           <TrendsInsightsChart
             trends={{
