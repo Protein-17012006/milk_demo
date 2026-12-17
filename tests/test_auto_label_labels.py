@@ -340,6 +340,16 @@ def test_no_grey_area_ever_covers_a_labelled_box(other, decision, missed, judged
     assert len(lines) == 1 and masks == want
 
 
+def test_grey_stops_at_every_pixel_a_labelled_box_touches():
+    """A box from x 10.6 to 20.3 and y 0.6 to 19.3 is labelled over pixel columns 10 to 20 and rows 0 to 19: the grey is
+    cut around all of them (rounding x and w apart made them columns 11 to 20 and rows 1 to 19, and left column 10 and
+    row 0 grey under the label, where the count did not look)."""
+    kept, waiting = can("s-t0", ["C1"], box=(10.6, 0.6, 9.7, 18.7)), can("s-t1", ["C1"], box=(0, 0, 40, 20))
+    d = {"s-t0": Decision("accept", "cheese145", "agree"), "s-t1": Decision("review", None, "disagree")}
+    lines, masks = frame_labels("C1", [kept, waiting], d, CLASSES, [])
+    assert len(lines) == 1 and sorted(masks) == [(0, 0, 10, 20), (21, 0, 19, 20)]
+
+
 @pytest.mark.parametrize("reason", ["gallery_none", "human_not_product"])
 def test_other_drops_stay_background(reason):
     t = can("s-t0", ["C1"])

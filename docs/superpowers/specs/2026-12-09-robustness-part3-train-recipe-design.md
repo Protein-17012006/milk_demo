@@ -12,7 +12,7 @@
 **Thứ đang chặn việc đưa model mới lên live.** Ngày 08/12 vòng vận hành tự dừng v4real vì box ban đêm nhiều hơn bản live 17,5 trên 100 khung. Trên 136 khung trống của bộ đo, v4real vẽ 62 box trên 61 khung, gần hết ở mép trên khung (thùng lạnh đỏ góc trên trái, hũ nắp cam bị cắt ở mép trên). Lý do đọc được từ code:
 
 - Worker chạy model trên **cả khung** 2560×1440 (`slide_adapter`, `imgsz` 2560).
-- Mỗi ảnh thật của tập train là **một cửa sổ 1280 ở cùng một chỗ**, mọi thứ ngoài vùng kệ (nới 40 px) tô xám (`slide_dataset.build`). Khung đêm trống cũng bị cắt và tô xám y như vậy. Model chưa từng thấy thùng lạnh, hũ, bàn, nền nhà trong ảnh thật.
+- Mỗi ảnh thật của tập train là **một cửa sổ 1280 ở cùng một chỗ**, mọi thứ ngoài vùng kệ (nới 40 px) tô xám (`slide_dataset.build`), trừ box đem dạy (từ 17/12/2026). Khung đêm trống cũng bị cắt và tô xám y như vậy. Model chưa từng thấy thùng lạnh, hũ, bàn, nền nhà trong ảnh thật.
 
 **Dòng "cửa sổ ngẫu nhiên trên toàn khung" của bản thiết kế chung không dùng được cho khung ban ngày.** Số đo và ảnh ngày 09/12 trên 2.096 khung của tập nhãn v2 (22/11–01/12):
 

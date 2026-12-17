@@ -1,7 +1,8 @@
 """The training set of the Slide can detector, and the night frames that stand for "nothing on the shelf".
 
-build        one 1280 window per labelled frame (window_around the region), the outside of the region grey, plus
-             verified-empty night frames as negatives and a capped sample of the synthetic sets. Class numbers follow
+build        one 1280 window per labelled frame (window_around the region), the outside of the region grey but for the
+             boxes labelled there (a can taught is never grey), plus verified-empty night frames as negatives and a
+             capped sample of the synthetic sets. Class numbers follow
              --names (the model.names of the weights trained on); a synthetic set whose data.yaml names are not the first ones of
              --names is not used. synth-mix writes a data.yaml of synthetic sets only (--train A,B --val B --names ... --out DIR). Scoring frames (AUD-) and held-out time never enter; `check` fails when one is there anyway (exit 5,
              check.json). Writes data.yaml and README.json (counts, boxes_per_class = real boxes only,
@@ -74,13 +75,17 @@ SURE_CONF = 0.8
 SURE_LIMIT = 3  # a frame with this many sure Slide boxes in the live reading is not empty
 
 
-def mask_outside(image: np.ndarray, keep: tuple[int, int, int, int], margin: int) -> np.ndarray:
-    """A copy of the image with everything outside `keep` widened by `margin` painted grey (127)."""
+def mask_outside(image: np.ndarray, keep: tuple[int, int, int, int], margin: int, boxes=()) -> np.ndarray:
+    """A copy of the image with everything outside `keep` widened by `margin` painted grey (127), except the labelled
+    boxes (x, y, w, h), which keep their pixels: a can taught must never be grey."""
     h, w = image.shape[:2]
     x0, y0, x1, y1 = keep
     x0, y0, x1, y1 = max(x0 - margin, 0), max(y0 - margin, 0), min(x1 + margin, w), min(y1 + margin, h)
     out = np.full_like(image, GREY)
     out[y0:y1, x0:x1] = image[y0:y1, x0:x1]
+    for bx, by, bw, bh in boxes:
+        part = slice(max(by, 0), max(by + bh, 0)), slice(max(bx, 0), max(bx + bw, 0))
+        out[part] = image[part]
     return out
 
 
@@ -366,6 +371,7 @@ def build(
         h, w = image.shape[:2]
         win = window_around(region, (w, h), WINDOW)
         lines: list[str] = []
+        taught: list[list[int]] = []
         if labelled:
             raw_lines = (labels_dir / "labels" / f"{cid}.txt").read_text().splitlines()
             good = []
@@ -385,6 +391,7 @@ def build(
                 for clipped in clip_to_window([b], win, 0.6):
                     lines += to_yolo([clipped], win[2] - win[0], win[3] - win[1], cls)
                     real_boxes[names[cls]] += 1
+                    taught.append(b)
         if not labelled and whole and closed_stall(manifest_rows.get(cid), night):  # type: ignore[arg-type]
             windows = closed_windows(cid, (w, h))
             crops = [(f"real_{cid}_{x0}_{y0}", image[y0:y1, x0:x1]) for x0, y0, x1, y1 in windows]
@@ -393,7 +400,10 @@ def build(
             counts["negative_whole_windows"] += len(windows)
         else:
             crops = [
-                (f"real_{cid}_{win[0]}_{win[1]}", mask_outside(image, region, margin)[win[1] : win[3], win[0] : win[2]])
+                (
+                    f"real_{cid}_{win[0]}_{win[1]}",
+                    mask_outside(image, region, margin, taught)[win[1] : win[3], win[0] : win[2]],
+                )
             ]
         for name, crop in crops:
             cv2.imwrite(str(out / "images" / part / f"{name}.jpg"), crop, [cv2.IMWRITE_JPEG_QUALITY, 95])

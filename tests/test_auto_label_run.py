@@ -76,15 +76,15 @@ class PieceSources(FakeSources):
         return super().frame(image) + [Proposal("B", PIECE, 0.7, None)]
 
 
-def test_a_box_mostly_inside_a_can_the_detector_found_is_masked_not_sent_to_review():
+def test_a_box_mostly_inside_a_can_the_detector_found_waits_for_a_person_marked_inside_can():
     frames = [f"F{i}" for i in range(6)]
     tracks, decisions, _ = run_segment("s1", frames, lambda cid: scene(), PieceSources(), gallery())
     by_box = {t.box: decisions[t.id] for t in tracks}
-    assert len(tracks) == 3 and by_box[PIECE] == Decision("masked", None, "inside_can")
+    assert len(tracks) == 3 and by_box[PIECE] == Decision("review", None, "inside_can")
     assert by_box[CAN1] == Decision("accept", "cheese145", "agree")
     proposal = {"segment": "s1", "keyframe": "F0", "split": "train", "frames": frames, "tracks": tracks}
     after = redecide([{**proposal, "decisions": {}}], lambda cid: scene(), gallery())[0]
-    assert {t.box: after["decisions"][t.id] for t in after["tracks"]}[PIECE] == Decision("masked", None, "inside_can")
+    assert {t.box: after["decisions"][t.id] for t in after["tracks"]}[PIECE] == Decision("review", None, "inside_can")
 
 
 def two_tone_scene():
@@ -915,6 +915,30 @@ def test_labels_stop_when_a_labelled_box_holds_grey(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as stop:
         run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])])
     assert stop.value.code not in (0, None) and "grey" in str(stop.value.code)
+    assert json.loads((tmp_path / "out" / "summary.json").read_text())["labelled_on_grey"] == 1
+
+
+WAITING_ON_CAN2 = (50, 10, 20, 40)  # a can waiting for a person, its left half over CAN2 (40, 10, 20, 40)
+
+
+def test_labels_check_every_labelled_box_of_a_frame_for_grey(tmp_path, monkeypatch):
+    """labelled_on_grey looks at each labelled box, not only the first: were the cut lost around the second of two
+    labelled cans, the labels command still stops."""
+    from training.store_view import auto_label_labels
+
+    cut = auto_label_labels.cut_out
+    monkeypatch.setattr(auto_label_labels, "cut_out", lambda area, holes: cut(area, holes[:1]))  # none around CAN2
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"])
+    cans = [
+        (CAN1, None, ["accept", "cheese145", "agree"]),
+        (CAN2, None, ["accept", "original145", "agree"]),
+        (WAITING_ON_CAN2, None, ["review", None, "disagree"]),
+    ]
+    write_proposal(props, "seg-1", ["A1"], cans)
+    with pytest.raises(SystemExit) as stop:
+        run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])])
+    assert "grey" in str(stop.value.code)
     assert json.loads((tmp_path / "out" / "summary.json").read_text())["labelled_on_grey"] == 1
 
 

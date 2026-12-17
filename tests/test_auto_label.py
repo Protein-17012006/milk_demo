@@ -116,22 +116,32 @@ WIDE = (135, 200, 140, 160)  # half of FOUND, but only a quarter of WIDE lies in
 
 def seen(tid, box, frames, source="B"):
     """A track that one source saw at one box in these frames."""
-    t = Track(tid, box)
+    return also(Track(tid, box), source, box, frames)
+
+
+def also(t, source, box, frames):
+    """The track, seen by one more source at one box in these frames."""
     for cid in frames:
-        t.seen[cid] = {source: Proposal(source, box, 0.9, "cheese145" if source == "A" else None)}
+        t.seen.setdefault(cid, {})[source] = Proposal(source, box, 0.9, "cheese145" if source == "A" else None)
     return t
 
 
-MASKED = Decision("masked", None, "inside_can")
+ACCEPTED = Decision("accept", "cheese145", "agree")
+MARKED = Decision("review", None, "inside_can")
 WAITS = Decision("review", None, "no_A_flavour")
+WEAK = Decision("review", None, "weak")
 
 
-@pytest.mark.parametrize("found_in,want", [(10, MASKED), (5, MASKED), (4, WAITS)])
-def test_a_box_inside_a_can_the_detector_found_is_masked_when_it_is_so_in_half_its_frames(found_in, want):
+@pytest.mark.parametrize("found_in,want", [(10, MARKED), (5, MARKED), (4, WAITS)])
+def test_a_box_inside_a_can_the_detector_found_still_waits_but_is_marked_when_it_is_so_in_half_its_frames(
+    found_in, want
+):
+    """It waits for a person like any can under review (a person's answer, or the reuse of one, still reaches it and
+    gate 1 still sees it); only its reason says it is a piece of a found can or a strip beside one."""
     can, piece = seen("seg-1-t0", FOUND, FRAMES[:found_in], "A"), seen("seg-1-t1", PIECE, FRAMES)
-    decisions = {can.id: Decision("accept", "cheese145", "agree"), piece.id: WAITS}
+    decisions = {can.id: ACCEPTED, piece.id: WAITS}
     out = inside_found_can([can, piece], decisions, FRAMES)
-    assert out == {can.id: decisions[can.id], piece.id: want}
+    assert out == {can.id: ACCEPTED, piece.id: want}
     assert decisions[piece.id] == WAITS  # the input is not changed
 
 
@@ -139,16 +149,78 @@ STAYS = [
     ("covers half the can but lies mostly beside it", WIDE, "B", WAITS),
     ("the detector sees it too", PIECE, "A", Decision("review", None, "disagree")),
     ("already dropped", PIECE, "B", Decision("drop", None, "gallery_none")),
+    ("in a segment too short to decide", PIECE, "B", Decision("too_short", None, "too_short")),
+    ("far from every known flavour", PIECE, "B", Decision("review", None, "far")),  # far orders the queue
 ]
 
 
 @pytest.mark.parametrize("name,box,source,decision", STAYS, ids=[s[0] for s in STAYS])
-def test_only_a_box_the_detector_does_not_see_and_that_lies_mostly_in_a_found_can_is_masked(
+def test_only_a_waiting_box_the_detector_does_not_see_and_that_lies_mostly_in_a_found_can_is_marked(
     name, box, source, decision
 ):
     can, other = seen("seg-1-t0", FOUND, FRAMES, "A"), seen("seg-1-t1", box, FRAMES, source)
-    decisions = {can.id: Decision("accept", "cheese145", "agree"), other.id: decision}
+    decisions = {can.id: ACCEPTED, other.id: decision}
     assert inside_found_can([can, other], decisions, FRAMES) == decisions
+
+
+@pytest.mark.parametrize(
+    ("a_in", "b_in", "decision", "want"),
+    [
+        (2, 10, WAITS, MARKED),
+        (3, 10, Decision("review", None, "disagree"), Decision("review", None, "disagree")),
+        (2, 4, WEAK, MARKED),
+    ],
+    ids=["detector in 2 of 10 frames", "detector in 3 of 10 frames", "detector in 2 of the 4 frames it is seen in"],
+)
+def test_a_piece_is_a_box_the_detector_sees_in_under_present_both_of_the_segments_frames(a_in, b_in, decision, want):
+    """PRESENT_BOTH (30%) of all the segment's frames, as decide() counts, not of the frames the box is seen in."""
+    can = seen("seg-1-t0", FOUND, FRAMES, "A")
+    piece = also(seen("seg-1-t1", PIECE, FRAMES[:b_in]), "A", PIECE, FRAMES[:a_in])
+    assert inside_found_can([can, piece], {can.id: ACCEPTED, piece.id: decision}, FRAMES)[piece.id] == want
+
+
+@pytest.mark.parametrize(
+    ("box", "want"), [((135, 200, 70, 160), MARKED), ((135.7, 200, 70, 160), WAITS)], ids=["half inside", "49% inside"]
+)
+def test_a_piece_lies_at_least_half_inside_the_found_can(box, want):
+    can, piece = seen("seg-1-t0", FOUND, FRAMES, "A"), seen("seg-1-t1", box, FRAMES)
+    assert inside_found_can([can, piece], {can.id: ACCEPTED, piece.id: WAITS}, FRAMES)[piece.id] == want
+
+
+@pytest.mark.parametrize(
+    ("a_in", "b_in", "decision", "want"),
+    [
+        (3, 0, Decision("review", None, "only_A"), MARKED),
+        (2, 0, Decision("drop", None, "ghost"), WEAK),
+        (2, 3, WEAK, WEAK),
+    ],
+    ids=["found in 3 of 10 frames", "a ghost", "itself weak"],
+)
+def test_only_a_can_the_detector_sees_in_present_both_of_the_frames_holds_pieces(a_in, b_in, decision, want):
+    """Two boxes the detector barely sees, one inside the other, are not a can and its piece: both stay as they are."""
+    can = also(seen("seg-1-t0", FOUND, FRAMES[:a_in], "A"), "B", FOUND, FRAMES[:b_in])
+    piece = seen("seg-1-t1", PIECE, FRAMES[:4])
+    assert inside_found_can([can, piece], {can.id: decision, piece.id: WEAK}, FRAMES) == {
+        can.id: decision,
+        piece.id: want,
+    }
+
+
+def test_only_the_detectors_own_box_of_a_found_can_holds_a_piece():
+    """On the frames where the detector missed the can and only YOLOE or SAM 3 drew it, nothing lies inside it, as on
+    the naming bench (17/12/2026), where only the detector's boxes held pieces."""
+    can = also(seen("seg-1-t0", FOUND, FRAMES[:5], "A"), "B", FOUND, FRAMES)
+    piece = seen("seg-1-t1", PIECE, FRAMES[5:])
+    assert inside_found_can([can, piece], {can.id: ACCEPTED, piece.id: WEAK}, FRAMES)[piece.id] == WEAK
+
+
+def test_the_frames_a_box_is_seen_in_count_those_the_detector_drew_it_in():
+    """Inside in half the frames it is seen in, by either source: the detector draws it in 3 of 12 frames just beside
+    the can (49% inside), SAM 3 alone in 2 more, inside: 2 of 5, not a piece."""
+    frames = [f"F{i:02d}" for i in range(12)]
+    can = seen("seg-1-t0", FOUND, frames, "A")
+    piece = also(seen("seg-1-t1", (135.7, 200, 70, 160), frames[:3], "A"), "B", PIECE, frames[3:5])
+    assert inside_found_can([can, piece], {can.id: ACCEPTED, piece.id: WEAK}, frames)[piece.id] == WEAK
 
 
 def test_a_can_is_never_inside_itself():

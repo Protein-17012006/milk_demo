@@ -13,13 +13,14 @@ those of the segment's review frame and those people marked on its training and 
 A box a person judged as a can on one of the segment's training or comparison frames is grey too, like a missed
 point, on every frame written of the segment where no track labels or masks it; where a can the machine accepted
 stands there, the person's answer wins (people_over_machine). Grey never covers a can the labels name: each grey area
-is cut around the boxes with a YOLO line on that frame (until 17/12/2026 only a ghost's was, and 7% of the boxes taught
-were mostly grey). YOLO class numbers follow the class order of the weights the labels will train (model.names), not
-the camera config.
+is cut around every pixel a box with a YOLO line on that frame touches (until 17/12/2026 only a ghost's was, and 7% of
+the boxes taught were mostly grey). YOLO class numbers follow the class order of the weights the labels will train
+(model.names), not the camera config.
 """
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from pathlib import Path
 
@@ -51,6 +52,12 @@ def _int_box(box) -> tuple[int, int, int, int]:
     return tuple(int(round(v)) for v in box)
 
 
+def _outer_box(box) -> tuple[int, int, int, int]:
+    """The whole pixels a box (x, y, w, h) touches, as (x, y, w, h): its edges rounded outward."""
+    x0, y0 = math.floor(box[0]), math.floor(box[1])
+    return x0, y0, math.ceil(box[0] + box[2]) - x0, math.ceil(box[1] + box[3]) - y0
+
+
 def frame_labels(
     capture_id: str,
     tracks: list[Track],
@@ -72,7 +79,8 @@ def frame_labels(
 
 
 def _frame(capture_id, tracks, decisions, class_order, missed, mask_radius, size, judged, mask_ghosts):
-    """frame_labels, with the boxes (x, y, w, h, whole pixels) that got a YOLO line as a third item."""
+    """frame_labels, with the boxes that got a YOLO line as a third item: (x, y, w, h), every whole pixel the box
+    touches (edges rounded outward)."""
     lines: list[str] = []
     labelled: list[tuple[int, int, int, int]] = []
     grey: list[tuple[int, int, int, int]] = []
@@ -86,7 +94,7 @@ def _frame(capture_id, tracks, decisions, class_order, missed, mask_radius, size
                 raise ValueError(f"{t.id}: flavour {d.sku!r} is not in the class order {class_order}")
             if own is not None:
                 lines += to_yolo([list(own)], *size, cls=class_order.index(d.sku))
-                labelled.append(_int_box(own))
+                labelled.append(_outer_box(own))
                 continue
         grey.append(_int_box(own if own is not None else t.box))
     for x, y in missed:

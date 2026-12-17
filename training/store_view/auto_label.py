@@ -7,7 +7,8 @@ IoU >= 0.5, or the smaller box lies (80% of it) inside the larger, as a body-onl
 YOLOE's lid-and-body box.
 
 A box only YOLOE or SAM 3 draws, lying mostly (half of it) inside a can the detector found, is a piece of that can or a
-strip beside it: it is masked, not sent to a person (auto-label design 5.4, 17/12/2026).
+strip beside it: it still waits for a person, but its reason (inside_can) says so, for the counts and for any later
+step that names cans by itself (auto-label design 5.4, 17/12/2026).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ GHOST = 0.30  # seen in fewer frames than this: not a can
 STABLE = 0.80  # a source's flavour holds in at least this share of the frames it read the can
 MIN_FRAMES = 5  # fewer frames than this in a segment: nothing is decided
 FAR = "far"  # the can's colour is far from every known flavour: a person looks, whatever the sources say
-INSIDE_SHARE = 0.5  # a box at least this share inside a detector box of another can is a piece of it
+INSIDE_SHARE = 0.5  # a box at least this share inside the detector's box of a found can is a piece of it
 INSIDE_CAN = "inside_can"
 
 
@@ -139,26 +140,28 @@ def decide(track: Track, frames: list[str], gallery_counts: dict[str, int], far:
     return Decision("review", None, "unstable")
 
 
+def _found(track: Track, frames: list[str]) -> bool:
+    """The detector sees the can in at least PRESENT_BOTH of the segment's frames."""
+    return sum("A" in track.seen.get(c, {}) for c in frames) >= PRESENT_BOTH * len(frames)
+
+
 def inside_found_can(tracks: list[Track], decisions: dict[str, Decision], frames: list[str]) -> dict[str, Decision]:
-    """The decisions, with each can sent to review that the detector does not see (in under PRESENT_BOTH of the frames)
-    and whose box lies INSIDE_SHARE inside the detector box of another can, in at least half the frames it is seen,
-    masked instead: a piece of a can, or a strip beside it, that no person needs to name. The input is not changed."""
+    """The decisions, with the reason of each can under review that the detector barely sees (in under PRESENT_BOTH of
+    the segment's frames) and whose box lies INSIDE_SHARE inside the detector's own box of a found can (one it sees in
+    PRESENT_BOTH of the frames), in at least half the frames it is seen, set to INSIDE_CAN: a piece of that can, or a
+    strip beside it. It still waits for a person; a can far from every flavour keeps its reason FAR, which orders the
+    queue. The input is not changed."""
+    found = [s for s in tracks if _found(s, frames)]
     out = dict(decisions)
     for t in tracks:
         d = decisions.get(t.id)
-        if d is None or d.status != "review":
-            continue
-        if sum("A" in t.seen.get(c, {}) for c in frames) >= PRESENT_BOTH * len(frames):
+        if d is None or d.status != "review" or d.reason == FAR or _found(t, frames):
             continue
         seen = [c for c in frames if c in t.seen]
         inside = sum(
-            any(
-                _inside(t.box_in(c), s.seen[c]["A"].box) >= INSIDE_SHARE
-                for s in tracks
-                if s is not t and "A" in s.seen.get(c, {})
-            )
+            any(_inside(t.box_in(c), s.seen[c]["A"].box) >= INSIDE_SHARE for s in found if "A" in s.seen.get(c, {}))
             for c in seen
         )
         if 2 * inside >= len(seen) > 0:
-            out[t.id] = Decision("masked", None, INSIDE_CAN)
+            out[t.id] = Decision("review", None, INSIDE_CAN)
     return out

@@ -206,12 +206,18 @@ Luật viết thành hàm thuần, có test.
 Đưa người xem nghĩa là cả nắp không nhìn ra vị cũng đến tay người. Người chấm Out of scope thì vùng đó bị che khi train.
 
 **Mảnh của lon đã thấy (thêm ngày 17/12/2026):**
-- Một cụm đang chờ người xem mà A không thấy (A ở < 30% frame), và box của nó nằm ≥ 50% diện tích trong box A của một cụm
-  khác ở ít nhất nửa số frame nó được thấy, là mảnh của lon đó hoặc dải kệ cạnh lon. Nó không vào hàng chờ: nó thành
-  `masked`, lý do `inside_can`, và bị che xám khi viết nhãn (5.6).
+- Một cụm đang chờ người xem mà A gần như không thấy (A ở < 30% số frame của đoạn), và box của nó nằm ≥ 50% diện tích
+  trong chính box A của một lon đã thấy (cụm A thấy ở ≥ 30% số frame) ở ít nhất nửa số frame nó được thấy, là mảnh của
+  lon đó hoặc dải kệ cạnh lon. Nó vẫn vào hàng chờ và vẫn bị che xám như mọi cụm `review`; chỉ lý do đổi thành
+  `inside_can`, để đếm riêng, và để một bước tự đặt tên sau này (cổng G3 của bộ đo đặt vị) không đặt tên cho nó.
+- Cụm lý do `far` giữ `far`, vì lý do này xếp thứ tự hàng chờ (`far_counts`, `cap_queue`).
+- Bản đầu (cùng ngày) cho cụm này thành `masked`. Soát code chỉ ra hai chỗ hỏng của cách đó: máy đè lên quyết định của
+  người đã có cho cụm (5.4b), và cổng 1 không thấy lon thật bị che nhầm. Quay lại `masked` chỉ là đổi một dòng trong
+  `inside_found_can`, nhưng phải giải hai chỗ đó trước.
 - Hàm `auto_label.inside_found_can` chạy sau `decide`, cả khi đề xuất lẫn khi `redecide`. Cụm đã chấp nhận, đã bỏ, hay
   được A thấy thì không đổi. Câu trả lời người đã có cho cụm đó vẫn thắng (`apply_review` chạy sau).
-- Hướng đo là phần của mảnh nằm trong lon, không phải phần của lon nằm trong mảnh: box trùm hai lon vẫn đến tay người.
+- Chỉ box A của lon đã thấy mới giữ mảnh: box YOLOE/SAM 3 của lon đó, hay box A của một cụm yếu khác, thì không.
+- Hướng đo là phần của mảnh nằm trong lon, không phải phần của lon nằm trong mảnh: box trùm hai lon giữ lý do cũ.
 - Ngưỡng 50% chọn sau khi xem lỗi trên bộ đo đặt vị ngày 17/12, nên phải qua cổng 1 lại trên máy GPU trước khi bật.
 
 Các ngưỡng 30%, 60% và 80% được chọn trên các đoạn phía train có đáp án. Người làm được chỉnh, nhưng kết quả phải qua cổng 1 (5.7).
@@ -303,16 +309,17 @@ Các ngưỡng 30%, 60% và 80% được chọn trên các đoạn phía train c
 - **Mỗi frame được chọn của đoạn** có một file nhãn YOLO, gồm các lon đã chấp nhận hoặc đã được người duyệt.
 - **Vùng chưa rõ bị tô xám** trên bản sao ảnh, để không thành nền. Vùng chưa rõ gồm:
   - lon bị chấm Out of scope;
-  - lon còn chờ người xem;
+  - lon còn chờ người xem, kể cả mảnh của lon đã thấy (`inside_can`, 5.4);
   - điểm lon sót;
-  - đoạn chưa duyệt xong;
-  - mảnh của lon đã thấy (`inside_can`, 5.4).
-- **Vùng xám không bao giờ đè lên box có nhãn trên cùng frame** (thêm ngày 17/12/2026). Mỗi vùng xám được cắt quanh mọi box
-  có dòng YOLO trên frame đó.
+  - đoạn chưa duyệt xong.
+- **Vùng xám không bao giờ đè lên box có nhãn trên cùng frame** (thêm ngày 17/12/2026). Mỗi vùng xám được cắt quanh mọi
+  điểm ảnh mà một box có dòng YOLO trên frame đó chạm tới: mép box làm tròn ra ngoài.
   - Trước đó chỉ vùng của lon ghost được cắt. Đo ngày 17/12: box đem dạy mà ≥ 75% là xám phẳng chiếm 6,7% tập R1
     (1.265/18.874) và 7,3% tập S1 (1.465/19.943).
   - `summary.json` của lệnh `labels` ghi `labelled_on_grey`, số box có nhãn còn dính điểm xám. Số này luôn là 0. Khác 0
     là lỗi code: lệnh dừng với mã 1 sau khi ghi `summary.json`, và lượt chạy của vòng thành `failed`.
+  - Bộ dựng tập train (`slide_dataset build`) tô xám ngoài vùng kệ nới 40 px, nhưng giữ điểm ảnh thật của mọi box nó đem
+    dạy, kể cả phần box vượt ra ngoài vùng đó (từ 17/12/2026; trước đó phần ấy bị xám).
 - **Lớp:** theo danh mục SKU của tiệm cho nhóm Slide, hiện là 4 vị.
 - **Luôn loại:**
   - frame có audit AUD (theo `audit_ids` trong manifest);

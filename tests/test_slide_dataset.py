@@ -77,6 +77,32 @@ def test_mask_outside_keeps_the_margin():
     assert out[30, 30, 0] == 200 and out[29, 30, 0] == 127 and out[70, 70, 0] == 127 and img[0, 0, 0] == 200
 
 
+def test_mask_outside_never_greys_a_labelled_box():
+    img = np.full((100, 100, 3), 200, np.uint8)
+    reaching, outside = [65, 45, 20, 10], [80, 80, 10, 10]  # 15 px past the margin; wholly outside it
+    left_cut, top_cut = [-5, 90, 10, 5], [20, -3, 5, 6]  # cut by the frame's edge
+    out = sd.mask_outside(img, (40, 40, 60, 60), 10, [reaching, outside, left_cut, top_cut])[..., 0]
+    assert out[50, 84] == 200 and out[50, 85] == 127 and out[44, 75] == 127
+    assert out[54, 75] == 200 and out[55, 75] == 127
+    assert (out[80:90, 80:90] == 200).all() and (out[79, 80:90] == 127).all() and (out[90, 80:90] == 127).all()
+    assert (out[80:90, 79] == 127).all() and (out[80:90, 90] == 127).all()
+    assert (out[90:95, 0:5] == 200).all() and (out[90:95, 5] == 127).all() and (out[95, 0:5] == 127).all()
+    assert (out[0:3, 20:25] == 200).all() and (out[3, 20:25] == 127).all()
+
+
+def test_a_labelled_can_reaching_past_the_margin_keeps_its_pixels(tmp_path):
+    """A box is taught when its centre lies within the region and margin; the part of it past the margin keeps its
+    pixels too (until 17/12/2026 that part was grey, so the detector was taught a can half grey)."""
+    box = _yolo(0, 1500, 200, 100, 100)  # centre x 1550, within 1520 + 40; the box reaches x 1600
+    frames, labels, _ = _setup(tmp_path, ["CAP-1"], {"CAP-1": box})
+    out = tmp_path / "out"
+    sd.build(labels, [_seg("seg-1", ["CAP-1"])], frames, REGION, [], [], NAMES, out, share=0)
+    (path,) = (out / "images" / "train").glob("real_*.jpg")
+    crop = cv2.imread(str(path))  # the window starts at (818, 113)
+    assert crop[250 - 113, 1590 - 818, 0] > 150  # in the box, past the margin
+    assert abs(int(crop[250 - 113, 1620 - 818, 0]) - 127) <= 2  # beside the box, past the margin: grey
+
+
 def test_val_is_chosen_by_segment(tmp_path):
     cids = [f"CAP-{i}" for i in range(1, 9)]
     frames, labels, _ = _setup(tmp_path, cids)
