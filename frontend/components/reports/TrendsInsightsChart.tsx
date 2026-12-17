@@ -57,10 +57,10 @@ export function TrendsInsightsChart({ trends, blockedText, loading = false }: Tr
       : (blockedText ?? "Nothing counted in this period yet.");
 
   return (
-    <div className="flex h-[440px] flex-col rounded-[18px] border border-[#EFF0F6] bg-white px-[24px] pt-[22px] pb-[18px]">
-      <h2 className="text-[16px] font-medium text-black">Trends &amp; Insights</h2>
+    <div className="flex h-[440px] flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-5">
+      <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">Trends &amp; Insights</h2>
 
-      <div className="mt-[18px] inline-flex w-fit max-w-full flex-wrap items-center gap-[3px] rounded-full bg-[#F7F7F7] p-[4px]">
+      <div className="mt-3.5 inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-1">
         {METRIC_TABS.map((t) => {
           const Icon = t.icon;
           const isActive = active === t.key;
@@ -70,42 +70,67 @@ export function TrendsInsightsChart({ trends, blockedText, loading = false }: Tr
               type="button"
               aria-pressed={isActive}
               onClick={() => setActive(t.key)}
-              className={`flex items-center gap-[5px] rounded-full px-[10px] py-[5px] text-[10.5px] transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] transition-colors cursor-pointer ${
                 isActive
-                  ? "bg-white font-medium text-black shadow-[0_1px_3px_rgba(0,0,0,0.06)]"
-                  : "bg-transparent font-normal text-[#868686] hover:text-black/80"
+                  ? "bg-[var(--surface-elevated)] font-medium text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                  : "bg-transparent font-normal text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <Icon className="h-[12px] w-[12px] shrink-0" strokeWidth={1.7} />
+              <Icon className="h-[13px] w-[13px] shrink-0" strokeWidth={1.7} />
               <span className="whitespace-nowrap">{t.label}</span>
             </button>
           );
         })}
       </div>
 
-      <p data-trend-explainer className="mt-[10px] max-w-[78ch] text-[12px] leading-[1.5] text-[#6B7280]">
+      <p data-trend-explainer className="mt-2.5 max-w-[78ch] text-[12px] leading-[1.5] text-[var(--text-secondary)]">
         {tab.explain}
       </p>
 
       {loading ? (
-        <div className="mt-[12px] min-h-0 w-full flex-1">
+        <div className="mt-3 min-h-0 w-full flex-1">
           <SkeletonChart heightClass="h-full" variant="area" />
         </div>
       ) : hasData ? (
-        <div className="mt-[12px] min-h-0 w-full flex-1">
+        <div className="mt-3 min-h-0 w-full flex-1">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="#EFF0F6" />
-              <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={20} />
-              <YAxis tick={{ fontSize: 11 }} unit={tab.unit} width={44} domain={tab.unit === "%" ? [0, 100] : [0, "auto"]} />
-              <Tooltip formatter={(v) => (typeof v === "number" ? `${v}${tab.unit ?? ""}` : "—")} />
+              <CartesianGrid stroke="var(--border-subtle)" strokeDasharray="3 3" vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: "var(--text-muted)" }}
+                axisLine={{ stroke: "var(--border-subtle)" }}
+                tickLine={false}
+                minTickGap={20}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: "var(--text-muted)" }}
+                axisLine={false}
+                tickLine={false}
+                unit={tab.unit}
+                width={44}
+                domain={tab.unit === "%" ? [0, 100] : [0, "auto"]}
+              />
+              <Tooltip
+                formatter={(v) => (typeof v === "number" ? `${v}${tab.unit ?? ""}` : "—")}
+                contentStyle={{
+                  background: "var(--surface-elevated)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: "10px",
+                  color: "var(--text-primary)",
+                  fontSize: "12px",
+                }}
+                labelStyle={{ color: "var(--text-secondary)", marginBottom: "2px" }}
+                itemStyle={{ color: "var(--text-primary)" }}
+              />
               <Line
                 type="monotone"
                 dataKey="value"
                 name={tab.label}
-                stroke="#EE730A"
+                stroke="var(--cta-bg)"
                 strokeWidth={2}
-                dot={{ r: 2 }}
+                dot={{ r: 2.5, fill: "var(--cta-bg)", strokeWidth: 0 }}
+                activeDot={{ r: 4, fill: "var(--cta-bg)", stroke: "var(--canvas-bg)", strokeWidth: 2 }}
                 isAnimationActive={false}
                 connectNulls={false}
               />
@@ -113,8 +138,8 @@ export function TrendsInsightsChart({ trends, blockedText, loading = false }: Tr
           </ResponsiveContainer>
         </div>
       ) : (
-        <div className="mt-[12px] flex min-h-0 w-full flex-1 items-center justify-center rounded-[12px] border border-dashed border-[#E5E7EB] px-6 text-center">
-          <p className="max-w-[360px] text-[12.5px] leading-[1.5] text-[#9CA3AF]">{emptyText}</p>
+        <div className="mt-3 flex min-h-0 w-full flex-1 items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] px-6 text-center">
+          <p className="max-w-[360px] text-[12.5px] leading-[1.5] text-[var(--text-muted)]">{emptyText}</p>
         </div>
       )}
     </div>

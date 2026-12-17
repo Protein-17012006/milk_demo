@@ -509,12 +509,21 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     : `${plural(closed.length, "frame", "frames")} had nothing new and closed by ${closed.length === 1 ? "itself" : "themselves"}`;
 
   return createPortal(
-    <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Label studio"
-      className="fixed inset-0 z-[60] flex flex-col bg-[#0B0F17] text-[13px] text-[#111827] outline-none">
-      <div data-top-bar className="relative flex items-center gap-[18px] bg-[#111827] px-4 py-[9px] text-white">
-        <span className="text-[14px] font-bold tracking-[0.2px]">Label studio</span>
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Label studio"
+      className="fixed inset-0 z-[60] flex flex-col bg-[var(--shell-bg)] text-[13px] text-[var(--text-primary)] outline-none"
+    >
+      <div
+        data-top-bar
+        className="relative flex items-center gap-4 border-b border-[var(--border-subtle)] bg-[var(--shell-bg)] px-4 py-2 text-[var(--text-primary)]"
+      >
+        <span className="text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">Label studio</span>
         {frame && (
-          <span className="shrink-0 text-[#C9CED6]">
+          <span className="shrink-0 text-[13px] text-[var(--text-secondary)]">
             {frame.camera_id} · {dayLabel(frame.capture_timestamp)}
           </span>
         )}
@@ -526,7 +535,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             onOpen={busy || heldHere ? null : openDay}
           />
         )}
-        <div className="ml-auto flex items-center gap-3.5 text-[#C9CED6]">
+        <div className="ml-auto flex items-center gap-3 text-[var(--text-secondary)]">
           <label className="flex items-center gap-1.5 text-[12px]">
             Brightness
             <input
@@ -537,14 +546,14 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
               onChange={(e) => setBrightness(Number(e.target.value))}
               onPointerUp={(e) => e.currentTarget.blur()} // the keys work again at once
               aria-label="Brightness"
-              className="w-[90px]"
+              className="w-[90px] accent-[var(--cta-bg)]"
             />
           </label>
           <button
             type="button"
             data-keys-button
             onClick={() => setKeysOpen((o) => !o)}
-            className="cursor-pointer rounded-[6px] border border-white/25 px-2.5 py-1 text-[12px] text-white hover:bg-white/10"
+            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)]"
           >
             Keys
           </button>
@@ -552,7 +561,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             type="button"
             onClick={() => onClose(ended !== null)}
             aria-label="Close the label studio"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-white hover:bg-white/10"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -560,39 +569,53 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
         {keysOpen && <KeysPanel ref={keysRef} />}
       </div>
 
-      <div data-info-line className="flex min-h-9 flex-wrap items-center gap-2.5 bg-[#1F2937] px-4 py-[7px] text-[#E5E7EB]">
+      <div
+        data-info-line
+        className="flex min-h-9 flex-wrap items-center gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-1.5 text-[12.5px] text-[var(--text-secondary)]"
+      >
         {frame && fs && (
           <>
-            <b className="text-[14px] text-white">{frame.capture_timestamp.slice(11, 16)}</b>
+            <b className="text-[13.5px] font-semibold tabular-nums text-[var(--text-primary)]">
+              {frame.capture_timestamp.slice(11, 16)}
+            </b>
             <span>{PURPOSE_TEXT[frame.purpose] ?? PURPOSE_TEXT.scoring}</span>
             {!back && (
               // a look back asks every box again: "kept" and "for you" would say the opposite of what happened
               <>
-                <span data-kept-pill className="rounded-full bg-white/10 px-[9px] py-0.5 text-[12px] font-semibold text-[#D1D5DB]">
+                <span
+                  data-kept-pill
+                  className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]"
+                >
                   {kept.you} kept from earlier today
                 </span>
                 {kept.machine > 0 && (
-                  <span className="rounded-full bg-white/10 px-[9px] py-0.5 text-[12px] font-semibold text-[#D1D5DB]">
+                  <span className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]">
                     {kept.machine} decided by the machine
                   </span>
                 )}
-                <span data-for-you-pill className="rounded-full bg-[#EE730A] px-[9px] py-0.5 text-[12px] font-semibold text-white">
+                <span
+                  data-for-you-pill
+                  className="rounded-full bg-[var(--cta-bg)] px-2.5 py-0.5 text-[12px] font-medium text-white"
+                >
                   {fs.spots.length} for you
                 </span>
               </>
             )}
             {closed.length > 0 && (
-              <span data-closed-note className="rounded-full bg-[#22C55E]/15 px-[9px] py-0.5 text-[12px] text-[#86EFAC]">
+              <span
+                data-closed-note
+                className="rounded-full bg-[var(--success-bg)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--success-text)]"
+              >
                 {closedText}
               </span>
             )}
             <span className="flex-1" />
             {isAdmin && (
-              <span data-technical className="text-[12px] text-white/70">
+              <span data-technical className="text-[12px] text-[var(--text-muted)]">
                 <span className="font-mono">{frame.capture_id}</span> · {frame.capture_timestamp} · Model {frame.model_version}
               </span>
             )}
-            <span>{plural(frame.ai_boxes.length, "box", "boxes")}</span>
+            <span className="tabular-nums text-[var(--text-secondary)]">{plural(frame.ai_boxes.length, "box", "boxes")}</span>
           </>
         )}
       </div>
@@ -606,33 +629,54 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       )}
 
       {message && (
-        <p data-studio-message className="bg-[#FFF7ED] px-4 py-2 text-[12.5px] text-[#7C2D12]">
+        <p
+          data-studio-message
+          className="border-b border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-4 py-2 text-[12.5px] text-[var(--cta-soft-text)]"
+        >
           {message}
         </p>
       )}
 
       <main className="flex min-h-0 flex-1">
         {ended !== null ? (
-          <div data-ended className="flex min-w-0 flex-1 flex-col items-center justify-center gap-4 px-8 text-center text-white/85">
+          <div
+            data-ended
+            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-4 bg-[#09090B] px-8 text-center text-zinc-200"
+          >
             <p className="max-w-[640px] text-[14px] leading-relaxed">{ended}</p>
-            <button type="button" data-close-ended onClick={() => onClose(true)}
-              className="cursor-pointer rounded-[9px] bg-[#EE730A] px-[22px] py-2 text-[14px] font-bold text-white">
+            <button
+              type="button"
+              data-close-ended
+              onClick={() => onClose(true)}
+              className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]"
+            >
               Close
-              <span className="ml-2">
+              <span className="ml-0.5">
                 <Kbd light>Enter</Kbd>
               </span>
             </button>
           </div>
         ) : failed ? (
-          <div data-load-error className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 text-[13px] text-white/80">
+          <div
+            data-load-error
+            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-[#09090B] text-[13px] text-zinc-200"
+          >
             <p>Could not open this frame: {failed}</p>
             <div className="flex gap-2">
-              <button type="button" data-retry onClick={retry}
-                className="cursor-pointer rounded-[8px] bg-[#EE730A] px-3.5 py-1.5 font-semibold text-white">
+              <button
+                type="button"
+                data-retry
+                onClick={retry}
+                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]"
+              >
                 Try again
               </button>
-              <button type="button" data-next-frame onClick={() => (back ? goBack() : goOn(null))}
-                className="cursor-pointer rounded-[8px] border border-white/30 px-3.5 py-1.5 font-semibold text-white hover:bg-white/10">
+              <button
+                type="button"
+                data-next-frame
+                onClick={() => (back ? goBack() : goOn(null))}
+                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 px-4 text-[13px] font-medium text-white transition-colors hover:bg-white/15"
+              >
                 {back ? "Back to your frame" : "Next frame"}
               </button>
             </div>
@@ -655,11 +699,14 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             onPictureClick={(x, y) => apply(placeMark(fs, Math.round(x), Math.round(y)))}
           />
         ) : (
-          <div className="flex min-w-0 flex-1 items-center justify-center text-[13px] text-white/70">
+          <div className="flex min-w-0 flex-1 items-center justify-center bg-[#09090B] text-[13px] text-zinc-400">
             {!currentId ? "No frame to label." : frame && !frame.frame_url ? "This frame has no picture." : <SkeletonFrameCanvas />}
           </div>
         )}
-        <aside data-spot-panel className={`${ended !== null ? "hidden" : "flex"} w-[392px] flex-none flex-col border-l border-black bg-white`}>
+        <aside
+          data-spot-panel
+          className={`${ended !== null ? "hidden" : "flex"} w-[392px] flex-none flex-col border-l border-[var(--border-subtle)] bg-[var(--canvas-bg)] text-[var(--text-primary)]`}
+        >
           {frame && fs && catalog && (
             <SpotPanel
               frame={frame}

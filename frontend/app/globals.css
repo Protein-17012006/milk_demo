@@ -1,11 +1,67 @@
 @import "tailwindcss";
 
+/* Class-based dark mode: `.dark` on <html> (set by lib/theme-provider.tsx, never on the landing page "/"). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #ffffff;
   --foreground: #000000;
   --border-card: #eff0f6;
   --border-sidebar: rgba(103, 103, 103, 0.25);
   --accent-orange: #ee730a;
+
+  /* Polar-style app shell tokens (light) */
+  --shell-bg: #f5f5f6;
+  --canvas-bg: #ffffff;
+  --surface-subtle: #f7f7f8;
+  --surface-elevated: #ffffff;
+  --surface-pill: #efeff1;
+  --surface-pill-hover: #e4e4e7;
+  --border-subtle: #e6e6ea;
+  --border-strong: #d4d4d8;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+  --cta-bg: #c9561e;
+  --cta-hover: #b24917;
+  --cta-active: #9a3e12;
+  --cta-soft-bg: rgba(201, 86, 30, 0.08);
+  --cta-soft-text: #a94414;
+  --danger-text: #b91c1c;
+  --danger-bg: #fef2f2;
+  --success-text: #15803d;
+  --success-bg: #f0fdf4;
+  --skeleton-base: #e7e8ec;
+  --skeleton-wave: rgba(255, 255, 255, 0.65);
+  --scrollbar-thumb: #c4c4c4;
+  --scrollbar-thumb-hover: #a3a3a3;
+}
+
+.dark {
+  --shell-bg: #090909;
+  --canvas-bg: #111111;
+  --surface-subtle: #161618;
+  --surface-elevated: #18181a;
+  --surface-pill: #212124;
+  --surface-pill-hover: #2b2b2f;
+  --border-subtle: #1f1f22;
+  --border-strong: #2c2c31;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --cta-bg: #d46028;
+  --cta-hover: #de6f39;
+  --cta-active: #bd531f;
+  --cta-soft-bg: rgba(212, 96, 40, 0.14);
+  --cta-soft-text: #f08a54;
+  --danger-text: #f87171;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --success-text: #4ade80;
+  --success-bg: rgba(34, 197, 94, 0.12);
+  --skeleton-base: #1e1e22;
+  --skeleton-wave: rgba(255, 255, 255, 0.08);
+  --scrollbar-thumb: #2c2c31;
+  --scrollbar-thumb-hover: #3f3f46;
 }
 
 @theme inline {
@@ -27,7 +83,7 @@ body {
 /* Custom subtle scrollbar matching Figma */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #c4c4c4 transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -40,12 +96,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c4c4c4;
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a3a3a3;
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* Smooth sweeping shimmer animation for skeleton loaders */
@@ -61,7 +117,7 @@ body {
 .skeleton-shimmer {
   position: relative;
   overflow: hidden;
-  background-color: #dce1e8;
+  background-color: var(--skeleton-base);
 }
 
 .skeleton-shimmer::after {
@@ -72,7 +128,7 @@ body {
   background: linear-gradient(
     90deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.58) 50%,
+    var(--skeleton-wave) 50%,
     rgba(255, 255, 255, 0) 100%
   );
   animation: skeleton-wave 2.4s ease-in-out infinite;

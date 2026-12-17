@@ -27,10 +27,10 @@ interface ShelfNowTableProps {
 }
 
 const STATUS_COLORS: Record<StockStatus, string> = {
-  OOS: "bg-[#FEE2E2] text-[#DC2626]",
-  LOW: "bg-[#FEF3C7] text-[#B45309]",
-  IN_STOCK: "bg-[#E8F5E9] text-[#2E7D32]",
-  NOT_IN_VIEW: "bg-[#F3F4F6] text-[#6B7280]",
+  OOS: "bg-[var(--danger-bg)] text-[var(--danger-text)]",
+  LOW: "bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]",
+  IN_STOCK: "bg-[var(--surface-pill)] text-[var(--text-secondary)]",
+  NOT_IN_VIEW: "bg-[var(--surface-subtle)] text-[var(--text-muted)]",
 };
 
 /** What is on the shelf now, product by product: the first thing a viewer opens the Dashboard for. */
@@ -46,29 +46,29 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
   const showSkeleton = loading || (message === null && rows === null);
 
   return (
-    <div data-shelf-now className="flex h-full flex-col rounded-[18px] border border-[#EFF0F6] bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-[#EFF0F6] px-[20px] pt-[16px] pb-[12px]">
+    <div data-shelf-now className="flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)]">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-[var(--border-subtle)] px-5 py-4">
         <div className="min-w-0">
-          <h2 className="text-[18px] font-semibold leading-[1.3] text-[#111827]">On the shelf now</h2>
-          <p className="mt-[2px] text-[11.5px] leading-[1.4] text-[#9CA3AF]">
+          <h2 className="text-[15px] font-medium leading-[1.3] tracking-[-0.01em] text-[var(--text-primary)]">On the shelf now</h2>
+          <p className="mt-0.5 text-[12px] leading-[1.4] text-[var(--text-muted)]">
             Each product on the shelf plan, at the latest reading.
           </p>
         </div>
         {onOpenPhoto && (
-          <div className="flex flex-col items-end gap-[3px]">
+          <div className="flex flex-col items-end gap-1">
             <button
               type="button"
               data-shelf-photo
               disabled={Boolean(photoReason) || photoBusy}
               title={photoReason ?? "The frame these numbers were read from, with each product's boxes"}
               onClick={onOpenPhoto}
-              className="inline-flex h-[32px] items-center gap-[6px] whitespace-nowrap rounded-[8px] border border-[#E5E7EB] bg-white px-[12px] text-[12.5px] font-medium text-[#111827] transition-colors hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               {photoBusy ? <Loader2 className="h-[14px] w-[14px] animate-spin" /> : <Camera className="h-[14px] w-[14px]" strokeWidth={1.9} />}
               <span>Shelf photo</span>
             </button>
             {photoReason && (
-              <span data-shelf-photo-reason className="max-w-[220px] text-right text-[11px] leading-[1.35] text-[#6B7280]">
+              <span data-shelf-photo-reason className="max-w-[220px] text-right text-[11px] leading-[1.35] text-[var(--text-muted)]">
                 {photoReason}
               </span>
             )}
@@ -77,15 +77,15 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
       </div>
 
       {showSkeleton ? (
-        <div aria-label="Loading products on the shelf" className="divide-y divide-[#EFF0F6] px-[20px]">
+        <div aria-label="Loading products on the shelf" className="divide-y divide-[var(--border-subtle)]">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-x-[12px] gap-y-[6px] py-[10px]">
-              <Skeleton className="h-[36px] w-[36px] shrink-0 rounded-[8px]" />
-              <div className="flex min-w-0 flex-1 basis-[calc(100%-48px)] flex-col gap-[6px] sm:basis-0">
+            <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3">
+              <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+              <div className="flex min-w-0 flex-1 basis-[calc(100%-48px)] flex-col gap-1.5 sm:basis-0">
                 <Skeleton className="h-[13px] w-[60%]" />
                 <Skeleton className="h-[14px] w-[84px] rounded-full" />
               </div>
-              <div className="ml-[48px] flex shrink-0 items-center gap-[12px] sm:ml-0">
+              <div className="ml-[48px] flex shrink-0 items-center gap-3 sm:ml-0">
                 <Skeleton className="h-[17px] w-[56px]" />
                 <Skeleton className="h-[20px] w-[92px] rounded-full" />
               </div>
@@ -93,11 +93,11 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
           ))}
         </div>
       ) : message ? (
-        <p data-shelf-now-message className="px-[20px] py-[28px] text-center text-[13px] text-[#6B7280]">
+        <p data-shelf-now-message className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
           {message}
         </p>
       ) : (
-        <ul className="max-h-[430px] divide-y divide-[#EFF0F6] overflow-y-auto px-[20px]">
+        <ul className="max-h-[430px] divide-y divide-[var(--border-subtle)] overflow-y-auto">
           {(rows ?? []).map((row) => (
             <li
               key={row.skuId}
@@ -105,9 +105,9 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
               data-status={row.status}
               // On a phone the name keeps the whole first line and the count sits under it: a name cut to
               // "Slide Chees…" could be any of four products.
-              className="flex flex-wrap items-center gap-x-[12px] gap-y-[6px] py-[10px]"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3 transition-colors hover:bg-[var(--surface-subtle)]"
             >
-              <div className="h-[36px] w-[36px] shrink-0 overflow-hidden rounded-[8px] border border-black/15 bg-white">
+              <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
                 <Image
                   src={productThumbnail(row.imageUrl)}
                   alt=""
@@ -117,9 +117,9 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
                 />
               </div>
               <div className="min-w-0 flex-1 basis-[calc(100%-48px)] sm:basis-0">
-                <p className="line-clamp-2 text-[13px] font-semibold leading-[17px] text-[#111827]">{row.name}</p>
+                <p className="line-clamp-2 text-[13px] font-medium leading-[17px] text-[var(--text-primary)]">{row.name}</p>
                 {row.notInView && (
-                  <p data-not-in-view className="mt-[2px] text-[11.5px] leading-[1.35] text-[#6B7280]">
+                  <p data-not-in-view className="mt-0.5 text-[11.5px] leading-[1.35] text-[var(--text-muted)]">
                     {notInViewText(row.notInView, new Date())}
                   </p>
                 )}
@@ -127,26 +127,26 @@ export function ShelfNowTable({ rows, failed, notice = null, onOpenPhoto, photoR
                   <span
                     data-reliability={row.badge}
                     title="How far this product's count can be trusted, from the frames the team checked in the last 14 days"
-                    className={`mt-[3px] inline-block whitespace-nowrap rounded-full px-[8px] py-[1px] text-[10.5px] font-semibold leading-tight ${BADGE_COLORS[row.badge]}`}
+                    className={`mt-1 inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-medium leading-tight ${BADGE_COLORS[row.badge]}`}
                   >
                     {badgePillText(row.badge)}
                   </span>
                 )}
               </div>
-              <div className="ml-[48px] flex shrink-0 items-center gap-[12px] sm:ml-0">
+              <div className="ml-[48px] flex shrink-0 items-center gap-3 sm:ml-0">
                 <p className="whitespace-nowrap text-right">
-                  <span data-units={dataUnits(row)} className="text-[17px] font-bold leading-none text-[#111827]">
+                  <span data-units={dataUnits(row)} className="text-[16px] font-semibold leading-none tabular-nums text-[var(--text-primary)]">
                     {row.status === "NOT_IN_VIEW" ? "–" : row.units}
                   </span>
                   {row.status !== "NOT_IN_VIEW" && (
                     <>
                       {" "}
-                      <span className="text-[12px] text-[#6B7280]">{row.units === 1 ? "unit" : "units"}</span>
+                      <span className="text-[12px] text-[var(--text-muted)]">{row.units === 1 ? "unit" : "units"}</span>
                     </>
                   )}
                 </p>
                 <span
-                  className={`w-[92px] shrink-0 rounded-full px-[10px] py-[3px] text-center text-[11.5px] font-semibold leading-tight ${STATUS_COLORS[row.status]}`}
+                  className={`w-[94px] shrink-0 rounded-full px-2.5 py-0.5 text-center text-[11.5px] font-medium leading-tight ${STATUS_COLORS[row.status]}`}
                 >
                   {stockStatusLabel(row.status)}
                 </span>

@@ -110,15 +110,15 @@ export function RegisterView() {
   };
 
   return (
-    <div className="w-full">
-      <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#1D1F20]">
+    <div className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-7">
+      <h1 className="text-[24px] font-medium leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
         {step === "CONFIRM"
           ? "Verify your email"
           : step === "DONE"
             ? "Account created"
             : "Create your Project A account"}
       </h1>
-      <p className="mt-1.5 text-[13.5px] font-normal text-[#595959]">
+      <p className="mt-1.5 text-[13.5px] font-normal text-[var(--text-secondary)]">
         {step === "DONE"
           ? "Your email is verified. An administrator has to approve the account before it can see shelf data."
           : "Get started with shelf monitoring and store analytics in minutes."}
@@ -130,7 +130,7 @@ export function RegisterView() {
             <div>
               <label
                 htmlFor="register-email"
-                className="block text-[13px] font-medium text-[#1D1F20]"
+                className="block text-[13px] font-medium text-[var(--text-secondary)]"
               >
                 Email
               </label>
@@ -142,14 +142,14 @@ export function RegisterView() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@company.com"
-                className="mt-1.5 h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-[14px] text-[#1D1F20] placeholder:text-[#9CA3AF] outline-none transition-colors focus:border-[#0051C3] focus:ring-2 focus:ring-[#0051C3]/15"
+                className="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="register-password"
-                className="block text-[13px] font-medium text-[#1D1F20]"
+                className="block text-[13px] font-medium text-[var(--text-secondary)]"
               >
                 Password
               </label>
@@ -162,13 +162,13 @@ export function RegisterView() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Create a strong password"
-                  className="h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white pl-3 pr-10 text-[14px] text-[#1D1F20] placeholder:text-[#9CA3AF] outline-none transition-colors focus:border-[#0051C3] focus:ring-2 focus:ring-[#0051C3]/15"
+                  className="h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] pl-3 pr-10 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#1D1F20] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="h-[17px] w-[17px]" strokeWidth={1.8} />
@@ -183,14 +183,14 @@ export function RegisterView() {
                   <li
                     key={rule.label}
                     className={`flex items-center gap-1.5 text-[12px] transition-colors ${
-                      rule.met ? "text-[#16A34A]" : "text-[#6B7280]"
+                      rule.met ? "text-[var(--success-text)]" : "text-[var(--text-muted)]"
                     }`}
                   >
                     {rule.met ? (
                       <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.4} />
                     ) : (
                       <Circle
-                        className="h-3 w-3 shrink-0 text-[#9CA3AF]"
+                        className="h-3 w-3 shrink-0 text-[var(--text-muted)]"
                         strokeWidth={2}
                       />
                     )}
@@ -203,7 +203,7 @@ export function RegisterView() {
             <div>
               <label
                 htmlFor="register-confirm"
-                className="block text-[13px] font-medium text-[#1D1F20]"
+                className="block text-[13px] font-medium text-[var(--text-secondary)]"
               >
                 Confirm Password
               </label>
@@ -216,7 +216,7 @@ export function RegisterView() {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Re-enter your password"
-                  className="h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white pl-3 pr-10 text-[14px] text-[#1D1F20] placeholder:text-[#9CA3AF] outline-none transition-colors focus:border-[#0051C3] focus:ring-2 focus:ring-[#0051C3]/15"
+                  className="h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] pl-3 pr-10 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -226,7 +226,7 @@ export function RegisterView() {
                       ? "Hide confirm password"
                       : "Show confirm password"
                   }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#1D1F20] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {showConfirm ? (
                     <EyeOff className="h-[17px] w-[17px]" strokeWidth={1.8} />
@@ -237,14 +237,14 @@ export function RegisterView() {
               </div>
             </div>
 
-            <p className="pt-0.5 text-[12px] leading-relaxed text-[#595959]">
+            <p className="pt-0.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">
               A new account needs an administrator&apos;s approval before it can see shelf data.
             </p>
 
             <button
               type="submit"
               disabled={submitting}
-              className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] active:bg-[#C2560A] disabled:opacity-60 transition-colors cursor-pointer"
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{submitting ? "Creating account..." : "Sign up"}</span>
@@ -261,12 +261,12 @@ export function RegisterView() {
             value={verificationCode}
             onChange={(e) => setVerificationCode(e.target.value)}
             placeholder="Enter 6-digit verification code"
-            className="h-[44px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-center font-mono text-[16px] tracking-[0.25em] text-[#1D1F20] outline-none focus:border-[#0051C3]"
+            className="h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-center font-mono text-[16px] tracking-[0.25em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="submit"
             disabled={submitting}
-            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-60 cursor-pointer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>Verify email</span>
@@ -274,7 +274,7 @@ export function RegisterView() {
           <button
             type="button"
             onClick={handleResend}
-            className="w-full text-center text-[13px] font-medium text-[#0051C3] hover:underline cursor-pointer"
+            className="w-full text-center text-[13px] font-medium text-[var(--text-secondary)] underline-offset-4 transition-colors hover:text-[var(--text-primary)] hover:underline cursor-pointer"
           >
             Resend verification code
           </button>
@@ -283,14 +283,14 @@ export function RegisterView() {
 
       {step === "DONE" && (
         <div className="mt-5 space-y-4">
-          <div className="rounded-[8px] border border-[#BBF7D0] bg-[#F0FDF4] p-4 text-[13px] text-[#166534]">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--success-bg)] p-4 text-[13px] text-[var(--success-text)]">
             Email verified for <strong>{email}</strong>. You can sign in now; shelf data appears once an
             administrator approves the account.
           </div>
           <button
             type="button"
             onClick={() => router.push("/login")}
-            className="flex h-[42px] w-full items-center justify-center rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] cursor-pointer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] cursor-pointer"
           >
             Continue to Log in
           </button>
@@ -300,7 +300,7 @@ export function RegisterView() {
       {errorMsg && (
         <div
           role="alert"
-          className="mt-4 rounded-[6px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#991B1B]"
+          className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger-text)]"
         >
           {errorMsg}
         </div>
@@ -309,23 +309,26 @@ export function RegisterView() {
       {infoMsg && (
         <div
           role="status"
-          className="mt-4 rounded-[6px] border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-[12.5px] text-[#7C2D12]"
+          className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--cta-soft-text)]"
         >
           {infoMsg}
         </div>
       )}
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#595959]">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--text-secondary)]">
         <p>
           Already have an account?{" "}
           <Link
             href="/login"
-            className="font-medium text-[#0051C3] hover:underline"
+            className="font-medium text-[var(--text-primary)] underline-offset-4 hover:underline"
           >
             Log in
           </Link>
         </p>
-        <Link href="/home" className="text-[12.5px] text-[#0051C3] hover:underline">
+        <Link
+          href="/home"
+          className="text-[12.5px] text-[var(--text-muted)] underline-offset-4 transition-colors hover:text-[var(--text-primary)] hover:underline"
+        >
           Back to Workspace
         </Link>
       </div>

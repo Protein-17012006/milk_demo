@@ -17,19 +17,19 @@ import {
 } from "@/lib/model-ui";
 import { BADGE_COLORS, badgeLabel, reliabilityText } from "@/lib/reliability-ui";
 
-export const CARD = "rounded-[18px] border border-[#EFF0F6] bg-white";
+export const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)]";
 
 type NameOf = (label: string) => string;
 
-const NUM_HEAD = "pl-3 text-right font-medium";
-const NUM = "py-1.5 pl-3 text-right";
+const NUM_HEAD = "py-2 pl-3 text-right font-medium";
+const NUM = "py-2 pl-3 text-right tabular-nums";
 
 /** A number with its 95% interval in small type under it. */
 export function ValueCell({ text, ci }: { text: string; ci: string }) {
   return (
     <td className={NUM}>
       {text}
-      {ci && <span className="block text-[11px] leading-tight text-[#6B7280]">{ci}</span>}
+      {ci && <span className="block text-[11px] leading-tight text-[var(--text-muted)]">{ci}</span>}
     </td>
   );
 }
@@ -39,28 +39,28 @@ export function ValueCell({ text, ci }: { text: string; ci: string }) {
 export function PerSkuTable({ rows, nameOf }: { rows: ApiPerSkuRow[]; nameOf: NameOf }) {
   return (
     <div className="overflow-x-auto">
-      <table data-per-sku className="w-full min-w-[760px] text-left text-[13px]">
-        <thead className="text-[11.5px] text-[#6B7280]">
+      <table data-per-sku className="w-full min-w-[760px] text-left text-[13px] text-[var(--text-primary)]">
+        <thead className="border-b border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)]">
           <tr>
-            <th className="py-1 font-medium">SKU</th>
+            <th className="py-2 pr-2 font-medium">SKU</th>
             <th className={NUM_HEAD}>Model</th>
             <th className={NUM_HEAD}>Truth</th>
             <th className={NUM_HEAD}>Named right</th>
             <th className={NUM_HEAD}>Found right</th>
             <th className={NUM_HEAD}>Bias / frame</th>
             <th className={NUM_HEAD}>Missed</th>
-            <th className="pl-3 font-medium">Mostly mistaken for</th>
-            <th className="pl-3 font-medium">Reliability</th>
+            <th className="py-2 pl-3 font-medium">Mostly mistaken for</th>
+            <th className="py-2 pl-3 font-medium">Reliability</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody className="divide-y divide-[var(--border-subtle)]">
           {rows.map((r) => (
-            <tr key={r.sku_id} className="border-t border-black/5 align-top">
-              <td className="py-1.5 pr-2">{nameOf(r.sku_id)}</td>
+            <tr key={r.sku_id} className="align-top transition-colors hover:bg-[var(--surface-subtle)]">
+              <td className="py-2 pr-2 font-medium text-[var(--text-primary)]">{nameOf(r.sku_id)}</td>
               <td className={NUM}>{r.model_units}</td>
               <td className={NUM}>{r.true_units}</td>
               {r.enough === false ? (
-                <td data-not-enough colSpan={3} className={`${NUM} text-[12px] text-[#6B7280]`}>
+                <td data-not-enough colSpan={3} className={`${NUM} text-[12px] text-[var(--text-muted)]`}>
                   {notEnoughText(r)}
                 </td>
               ) : (
@@ -78,10 +78,10 @@ export function PerSkuTable({ rows, nameOf }: { rows: ApiPerSkuRow[]; nameOf: Na
                 </>
               )}
               <td className={NUM}>{r.missed_units}</td>
-              <td className="py-1.5 pl-3 text-[#B91C1C]">
+              <td className="py-2 pl-3 text-[var(--danger-text)]">
                 {r.confused_as ? `${nameOf(r.confused_as)} (${r.confused_count})` : ""}
               </td>
-              <td className="py-1.5 pl-3">
+              <td className="py-2 pl-3">
                 {r.badge && (
                   <span
                     data-reliability={r.badge}
@@ -93,7 +93,7 @@ export function PerSkuTable({ rows, nameOf }: { rows: ApiPerSkuRow[]; nameOf: Na
                       frames: r.frames ?? 0,
                       confused_as: null,
                     })}
-                    className={`whitespace-nowrap rounded-full px-[8px] py-[1px] text-[10.5px] font-semibold ${BADGE_COLORS[r.badge]}`}
+                    className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${BADGE_COLORS[r.badge]}`}
                   >
                     {badgeLabel(r.badge)}
                   </span>
@@ -116,34 +116,39 @@ export function PresenceCard({
   checkLevel?: ApiCheckLevel;
 }) {
   return (
-    <section data-presence className={`${CARD} p-4`}>
-      <h2 className="mb-2 text-[15px] font-semibold text-black">Present or absent</h2>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+    <section data-presence className={`${CARD} p-5`}>
+      <h2 className="mb-3 text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">Present or absent</h2>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         {PRESENCE.map(({ key, label, hint }) => {
           const { text, detail } = statParts(presence[key], "percent", "SKU row");
           return (
-            <div key={key} data-presence-stat={key} title={hint} className="rounded-[12px] bg-[#F7F8FA] px-3 py-2.5">
-              <p className="text-[12px] font-medium text-black/70">{label}</p>
+            <div
+              key={key}
+              data-presence-stat={key}
+              title={hint}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3.5 py-3"
+            >
+              <p className="text-[12px] font-medium text-[var(--text-secondary)]">{label}</p>
               <p
-                className={`mt-1 font-bold leading-tight text-[#111827] ${presence[key].value === null ? "text-[13px]" : "text-[18px]"}`}
+                className={`mt-1 font-semibold leading-tight tabular-nums text-[var(--text-primary)] ${presence[key].value === null ? "text-[13px]" : "text-[20px] tracking-[-0.02em]"}`}
               >
                 {text}
               </p>
-              <p className="mt-0.5 text-[11px] text-[#6B7280]">{detail}</p>
+              <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{detail}</p>
             </div>
           );
         })}
       </div>
-      <p className="mt-3 text-[12.5px] leading-[1.55] text-[#374151]">
-        <span className="font-medium text-[#111827]">What it measures. </span>
+      <p className="mt-3 text-[12.5px] leading-[1.55] text-[var(--text-secondary)]">
+        <span className="font-medium text-[var(--text-primary)]">What it measures. </span>
         {PRESENCE_INFO.what}
       </p>
-      <p className="mt-1 text-[12.5px] leading-[1.55] text-[#374151]">
-        <span className="font-medium text-[#111827]">How to read it. </span>
+      <p className="mt-1 text-[12.5px] leading-[1.55] text-[var(--text-secondary)]">
+        <span className="font-medium text-[var(--text-primary)]">How to read it. </span>
         {PRESENCE_INFO.read}
       </p>
       {checkLevel && (
-        <p data-check-level className="mt-3 border-t border-black/5 pt-3 text-[12.5px] text-[#111827]">
+        <p data-check-level className="mt-3 border-t border-[var(--border-subtle)] pt-3 text-[12.5px] text-[var(--text-primary)]">
           {checkLevelText(checkLevel)}
         </p>
       )}
@@ -162,44 +167,44 @@ export function PeriodCard({
   nameOf: NameOf;
 }) {
   return (
-    <section data-by-period className={`${CARD} mt-4 p-4`}>
-      <h2 className="text-[15px] font-semibold text-black">By time of day</h2>
-      <p className="mb-2 mt-1 text-[12px] text-[#6B7280]">{PERIOD_NOTE}</p>
+    <section data-by-period className={`${CARD} p-5`}>
+      <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">By time of day</h2>
+      <p className="mb-3 mt-1 text-[12px] text-[var(--text-muted)]">{PERIOD_NOTE}</p>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-left text-[12.5px]">
-          <thead className="text-[11.5px] text-[#6B7280]">
+        <table className="w-full min-w-[560px] text-left text-[12.5px] text-[var(--text-primary)]">
+          <thead className="border-b border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)]">
             <tr>
-              <th className="py-1 pr-3 font-medium">SKU</th>
+              <th className="py-2 pr-3 font-medium">SKU</th>
               {PERIODS.map((p) => (
-                <th key={p.key} className="px-2 py-1 font-medium">
-                  <span className="block text-[12.5px] text-black/80">{p.label}</span>
+                <th key={p.key} className="px-2 py-2 font-medium">
+                  <span className="block text-[12.5px] font-medium text-[var(--text-primary)]">{p.label}</span>
                   {p.hours} · {plural(periods[p.key].frames, "frame")}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody>
-            <tr className="border-t border-black/5">
-              <th className="py-1.5 pr-3 font-medium">Identification, all SKUs</th>
+          <tbody className="divide-y divide-[var(--border-subtle)]">
+            <tr className="transition-colors hover:bg-[var(--surface-subtle)]">
+              <th className="py-2 pr-3 font-medium text-[var(--text-primary)]">Identification, all SKUs</th>
               {PERIODS.map((p) => (
-                <td key={p.key} className="px-2 py-1.5">
+                <td key={p.key} className="px-2 py-2 text-[var(--text-secondary)]">
                   {statText(periods[p.key].overall_identification_accuracy, "percent", "box", "boxes")}
                 </td>
               ))}
             </tr>
-            <tr className="border-t border-black/5">
-              <th className="py-1.5 pr-3 font-medium">Present or absent agree</th>
+            <tr className="transition-colors hover:bg-[var(--surface-subtle)]">
+              <th className="py-2 pr-3 font-medium text-[var(--text-primary)]">Present or absent agree</th>
               {PERIODS.map((p) => (
-                <td key={p.key} className="px-2 py-1.5">
+                <td key={p.key} className="px-2 py-2 text-[var(--text-secondary)]">
                   {statText(periods[p.key].presence_agree, "percent", "SKU row")}
                 </td>
               ))}
             </tr>
             {skus.map((sku) => (
-              <tr key={sku} className="border-t border-black/5">
-                <td className="py-1.5 pr-3">{nameOf(sku)}</td>
+              <tr key={sku} className="transition-colors hover:bg-[var(--surface-subtle)]">
+                <td className="py-2 pr-3 font-medium text-[var(--text-primary)]">{nameOf(sku)}</td>
                 {PERIODS.map((p) => (
-                  <td key={p.key} className="px-2 py-1.5">
+                  <td key={p.key} className="px-2 py-2 text-[var(--text-secondary)]">
                     {periodCellText(periods[p.key].per_sku[sku])}
                   </td>
                 ))}

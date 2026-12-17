@@ -62,20 +62,20 @@ function FilterDropdown<T extends string>({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        className="flex h-[45px] w-full items-center justify-between rounded-[18px] border border-[#EFF0F6] bg-white px-[18px] text-[14.5px] font-medium tracking-[-0.018em] transition-colors hover:border-[#D9DCE8] cursor-pointer"
+        className="flex h-10 w-full items-center justify-between rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3.5 text-[13.5px] font-medium tracking-[-0.01em] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)] focus:border-[var(--text-muted)] focus:outline-none cursor-pointer"
       >
         <span className="truncate">
-          <span className="text-black/70">{label}: </span>
-          <span className="text-black">{value}</span>
+          <span className="text-[var(--text-muted)]">{label}: </span>
+          <span className="text-[var(--text-primary)]">{value}</span>
         </span>
-        {/* Small solid downward triangle matching Figma Icon / Arrow Full Down */}
+        {/* Small solid downward triangle */}
         <svg
           width="10"
           height="6"
           viewBox="0 0 10 6"
           fill="none"
           aria-hidden="true"
-          className={`ml-2 shrink-0 text-black transition-transform duration-150 ${
+          className={`ml-2 shrink-0 text-[var(--text-secondary)] transition-transform duration-150 ${
             open ? "rotate-180" : ""
           }`}
         >
@@ -86,7 +86,7 @@ function FilterDropdown<T extends string>({
       {open && (
         <ul
           role="listbox"
-          className="absolute left-0 right-0 top-[51px] z-30 rounded-[14px] border border-[#EFF0F6] bg-white p-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.08)]"
+          className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.10)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
           {options.map((opt) => {
             const selected = opt === value;
@@ -100,10 +100,10 @@ function FilterDropdown<T extends string>({
                     onChange(opt);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left text-[13.5px] transition-colors cursor-pointer ${
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[13.5px] transition-colors cursor-pointer ${
                     selected
-                      ? "bg-[#FFF5EC] font-medium text-[#EE730A]"
-                      : "text-black/80 hover:bg-[#F7F7F7]"
+                      ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   <span>{opt}</span>
@@ -154,7 +154,7 @@ export function FilterBar({
       />
     </div>
     {timeframe.includes("cycle") && (
-      <p data-cycle-note className="mt-[6px] px-[6px] text-[11.5px] leading-[1.4] text-[#9CA3AF]">
+      <p data-cycle-note className="mt-1.5 px-1 text-[11.5px] leading-[1.4] text-[var(--text-muted)]">
         One cycle is two weeks, the period Datagent measures over.
       </p>
     )}

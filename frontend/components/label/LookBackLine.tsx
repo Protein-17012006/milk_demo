@@ -8,7 +8,10 @@ import { Kbd } from "./ProductPicker";
  * closed it), when the footer's Next frame is the one way on. */
 export function LookBackLine({ text, busy, onBack }: { text: string; busy: boolean; onBack: (() => void) | null }) {
   return (
-    <div data-look-back className="flex items-center gap-3 bg-[#E0F2FE] px-4 py-2 text-[12.5px] text-[#075985]">
+    <div
+      data-look-back
+      className="flex items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-pill)] px-4 py-2 text-[12.5px] text-[var(--text-primary)]"
+    >
       <span>{text}</span>
       {onBack && (
         <button
@@ -16,7 +19,7 @@ export function LookBackLine({ text, busy, onBack }: { text: string; busy: boole
           data-back
           disabled={busy}
           onClick={onBack}
-          className="ml-auto shrink-0 cursor-pointer rounded-[8px] border border-[#7DD3FC] bg-white px-3 py-1 font-semibold text-[#0C4A6E] hover:bg-[#F0F9FF] disabled:cursor-wait disabled:opacity-60"
+          className="ml-auto inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:cursor-wait disabled:opacity-50"
         >
           Back to your frame
           <span className="ml-2">

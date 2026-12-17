@@ -7,9 +7,9 @@ import { BADGE_COLORS, badgeLabel, badgePillText, reliabilityText } from "@/lib/
 import { shownConfidence } from "@/lib/products-ui";
 
 export function getConfidenceColor(confidence: number): string {
-  if (confidence >= 0.7) return "#1A932E";
-  if (confidence >= 0.5) return "#FFCC00";
-  return "#FF8D28";
+  if (confidence >= 0.7) return "var(--success-text)";
+  if (confidence >= 0.5) return "var(--cta-bg)";
+  return "var(--danger-text)";
 }
 
 interface ProductRowProps {
@@ -33,8 +33,8 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
     <div
       data-sku-row
       data-sku-id={item.id}
-      className={`rounded-[10px] border border-[#EFF0F6] px-[16px] py-[12px] transition-colors hover:border-[#D1D5DB] ${
-        nested ? "bg-[#FCFCFD]" : "bg-white"
+      className={`px-4 py-3.5 transition-colors hover:bg-[var(--surface-subtle)] ${
+        nested ? "bg-[var(--surface-subtle)]/45" : "bg-[var(--canvas-bg)]"
       }`}
     >
       <div className="flex min-h-[48px] items-center">
@@ -44,7 +44,7 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
             nested ? "pl-[28px]" : ""
           }`}
         >
-          <div className="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-[10px] border border-black/15 bg-white shadow-[-2px_3px_4px_rgba(0,0,0,0.16)]">
+          <div className="relative h-[44px] w-[44px] shrink-0 overflow-hidden rounded-[10px] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
             <Image
               src={item.thumbnail}
               alt={item.name}
@@ -57,7 +57,7 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
             <button
               type="button"
               onClick={onOpenDetails}
-              className="line-clamp-2 text-left text-[13px] font-semibold leading-[18px] text-[#111827] hover:text-[#EE730A] transition-colors cursor-pointer"
+              className="line-clamp-2 text-left text-[13px] font-medium leading-[18px] text-[var(--text-primary)] hover:text-[var(--cta-bg)] transition-colors cursor-pointer"
             >
               {item.name}
             </button>
@@ -69,7 +69,7 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
                 aria-label={`Reliability of ${item.name}: ${badgeLabel(reliability.badge)}`}
                 title={reliabilityText(reliability)}
                 onClick={() => setDetailsOpen((open) => !open)}
-                className={`whitespace-nowrap rounded-full px-[8px] py-[1px] text-[10.5px] font-semibold leading-tight cursor-pointer ${BADGE_COLORS[reliability.badge]}`}
+                className={`whitespace-nowrap rounded-full px-[8px] py-[1px] text-[10.5px] font-medium leading-tight cursor-pointer ${BADGE_COLORS[reliability.badge]}`}
               >
                 {badgePillText(reliability.badge)}
               </button>
@@ -82,13 +82,13 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
           {item.categories.map((tag) => (
             <span
               key={tag}
-              className="rounded-[6px] bg-[#F3F4F6] px-[8px] py-[3px] text-[11px] font-medium leading-tight text-[#374151]"
+              className="rounded-full bg-[var(--surface-pill)] px-2.5 py-[3px] text-[11px] font-medium leading-tight text-[var(--text-secondary)]"
             >
               {tag}
             </span>
           ))}
           {item.hasMoreCategories && (
-            <span className="rounded-[6px] bg-[#F3F4F6] px-[6px] py-[3px] text-[11px] font-medium leading-tight text-[#374151]">
+            <span className="rounded-full bg-[var(--surface-pill)] px-2 py-[3px] text-[11px] font-medium leading-tight text-[var(--text-secondary)]">
               ...
             </span>
           )}
@@ -96,10 +96,10 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
 
         {/* Pack */}
         <div className="flex w-[82px] shrink-0 flex-col gap-[2px] pr-[12px]">
-          <span className="text-[13px] font-medium leading-tight text-[#111827]">
+          <span className="text-[13px] font-medium leading-tight text-[var(--text-primary)]">
             {item.packType}
           </span>
-          <span className="text-[12px] font-normal leading-tight text-[#6B7280]">
+          <span className="text-[12px] font-normal leading-tight text-[var(--text-muted)]">
             {item.packSize}
           </span>
         </div>
@@ -107,10 +107,10 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
         {/* SKU Code + Barcode (the team) */}
         {columns.skuCode && (
           <div data-col="sku-code" className="flex w-[152px] shrink-0 flex-col gap-[2px] pr-[12px]">
-            <span className="text-[12px] font-medium leading-tight text-[#111827]">
+            <span className="text-[12px] font-medium leading-tight text-[var(--text-primary)]">
               {item.skuCode}
             </span>
-            <span className="text-[11px] font-normal leading-tight text-[#9CA3AF]">
+            <span className="text-[11px] font-normal leading-tight text-[var(--text-muted)]">
               {item.barcode}
             </span>
           </div>
@@ -120,13 +120,13 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
         <div className="flex w-[140px] shrink-0 items-baseline gap-[4px] pr-[12px]">
           {item.notInView ? (
             <>
-              <span className="text-[15px] font-semibold text-[#111827]">–</span>
-              <span data-not-in-view className="text-[12px] font-normal text-[#6B7280]">Not in view</span>
+              <span className="text-[15px] font-semibold tabular-nums text-[var(--text-muted)]">–</span>
+              <span data-not-in-view className="text-[12px] font-normal text-[var(--text-muted)]">Not in view</span>
             </>
           ) : (
             <>
-              <span className="text-[15px] font-semibold text-[#111827]">{item.onShelfStock}</span>
-              <span className="text-[12px] font-normal text-[#6B7280]">units</span>
+              <span className="text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">{item.onShelfStock}</span>
+              <span className="text-[12px] font-normal text-[var(--text-muted)]">units</span>
             </>
           )}
         </div>
@@ -143,19 +143,19 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
             }
           >
             <div className="flex items-center gap-[6px]">
-              <span className="text-[13px] font-semibold leading-none text-[#111827]">
+              <span className="text-[13px] font-semibold leading-none tabular-nums text-[var(--text-primary)]">
                 {confidence === null ? "—" : `${Math.round(confidence * 100)}%`}
               </span>
               {item.cvOutput.is_flagged && (
-                <span className="rounded bg-[#FFF7ED] px-1.5 py-[1px] text-[10px] font-semibold text-[#C2560A]">
+                <span className="rounded-full bg-[var(--cta-soft-bg)] px-2 py-[1px] text-[10.5px] font-medium text-[var(--cta-soft-text)]">
                   Flagged
                 </span>
               )}
             </div>
             {confidence !== null && (
-              <div className="h-[4px] w-[72px] overflow-hidden rounded-[2px] bg-[#EEF0F3]">
+              <div className="h-[4px] w-[72px] overflow-hidden rounded-full bg-[var(--surface-pill)]">
                 <div
-                  className="h-full rounded-[2px]"
+                  className="h-full rounded-full"
                   style={{ width: `${barWidthPct}%`, backgroundColor: barColor }}
                 />
               </div>
@@ -166,10 +166,10 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
         {/* Avail In Stores (more than one store) */}
         {columns.stores && (
           <div data-col="stores" className="flex w-[128px] shrink-0 items-baseline gap-[1px] pr-[12px]">
-            <span className="text-[18px] font-semibold leading-none text-[#111827]">
+            <span className="text-[16px] font-semibold leading-none tabular-nums text-[var(--text-primary)]">
               {item.storesAvailable}
             </span>
-            <span className="text-[12px] font-normal leading-none text-[#6B7280]">
+            <span className="text-[12px] font-normal leading-none text-[var(--text-muted)]">
               /{item.storesTotal} stores
             </span>
           </div>
@@ -180,14 +180,14 @@ export function ProductRow({ item, nested = false, columns, onOpenDetails }: Pro
           <button
             type="button"
             onClick={onOpenDetails}
-            className="flex h-[28px] items-center rounded-[6px] border border-[#E5E7EB] bg-white px-[12px] text-[12px] font-medium text-[#111827] hover:bg-[#F9FAFB] hover:border-[#D1D5DB] transition-colors cursor-pointer"
+            className="inline-flex h-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
           >
             View
           </button>
         </div>
       </div>
       {reliability && detailsOpen && (
-        <p data-reliability-details className="mt-[8px] pl-[56px] text-[12px] leading-[16px] text-[#6B7280]">
+        <p data-reliability-details className="mt-2 pl-[56px] text-[12px] leading-[16px] text-[var(--text-muted)]">
           {reliabilityText(reliability)}
         </p>
       )}

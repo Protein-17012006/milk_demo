@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 
 // Shown wherever there is no value; the cards never show a number the backend did not return.
 const NO_VALUE = "—";
-const CARD = "flex min-h-[150px] flex-col rounded-[18px] border border-[#EFF0F6] bg-white px-[18px] pt-[16px] pb-[14px]";
+const CARD = "flex min-h-[156px] flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-5";
 const NO_PLAN = "No shelf plan yet. An administrator sets it in Settings.";
 
 interface KpiGridProps {
@@ -48,11 +48,11 @@ function OrangeSparkline({ points, gradientId, scale = 1 }: { points: ApiTrendPo
         <AreaChart data={data} margin={{ top: 4, right: 2, left: 2, bottom: 2 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#EE730A" stopOpacity={0.28} />
-              <stop offset="100%" stopColor="#EE730A" stopOpacity={0.01} />
+              <stop offset="0%" stopColor="var(--cta-bg)" stopOpacity={0.14} />
+              <stop offset="100%" stopColor="var(--cta-bg)" stopOpacity={0.01} />
             </linearGradient>
           </defs>
-          <Area type="monotone" dataKey="value" stroke="#EE730A" strokeWidth={1.75} fill={`url(#${gradientId})`} isAnimationActive={false} dot={false} activeDot={false} />
+          <Area type="monotone" dataKey="value" stroke="var(--cta-bg)" strokeWidth={1.75} fill={`url(#${gradientId})`} isAnimationActive={false} dot={false} activeDot={false} />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -60,16 +60,21 @@ function OrangeSparkline({ points, gradientId, scale = 1 }: { points: ApiTrendPo
 }
 
 function Title({ children }: { children: React.ReactNode }) {
-  return <p className="text-[13px] font-medium leading-[1.35] tracking-[-0.011em] text-black/70">{children}</p>;
+  return <p className="text-[13px] font-medium leading-[1.35] tracking-[-0.01em] text-[var(--text-secondary)]">{children}</p>;
 }
 
 function Value({ children, unit, tone }: { children: React.ReactNode; unit?: string; tone?: "alert" }) {
   return (
-    <p className="mt-[8px] flex items-baseline gap-[5px]">
-      <span data-kpi-value className={`text-[24px] font-bold leading-none ${tone === "alert" ? "text-[#DC2626]" : "text-black"}`}>
+    <p className="mt-2.5 flex items-baseline gap-1.5">
+      <span
+        data-kpi-value
+        className={`text-[28px] font-semibold leading-none tracking-[-0.025em] tabular-nums ${
+          tone === "alert" ? "text-[var(--danger-text)]" : "text-[var(--text-primary)]"
+        }`}
+      >
         {children}
       </span>
-      {unit && <span className="text-[12.5px] font-medium text-[#6B7280]">{unit}</span>}
+      {unit && <span className="text-[12.5px] font-medium text-[var(--text-muted)]">{unit}</span>}
     </p>
   );
 }
@@ -77,7 +82,7 @@ function Value({ children, unit, tone }: { children: React.ReactNode; unit?: str
 /** One line under the number: what it covers, the change, or the reason it is missing. */
 function Sub({ children, data }: { children: React.ReactNode; data?: string }) {
   return (
-    <p data-kpi-sub={data} className="mt-[6px] text-[11.5px] leading-[1.4] text-[#374151]">
+    <p data-kpi-sub={data} className="mt-2 text-[12px] leading-[1.4] text-[var(--text-secondary)]">
       {children}
     </p>
   );
@@ -104,7 +109,7 @@ export function KpiGrid({
   const noPlan = summary !== null && summary.products === 0;
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
       {nowLoading ? (
         <CardSkeleton />
       ) : (

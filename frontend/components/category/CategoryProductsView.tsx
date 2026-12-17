@@ -459,15 +459,15 @@ export function CategoryProductsView() {
   );
 
   return (
-    <div className="min-h-full w-full bg-[#F7F8FA]">
-      <div className="mx-auto w-full max-w-[1640px] px-4 pt-[26px] pb-10 sm:px-6 lg:px-7">
+    <div className="min-h-full w-full">
+      <div className="mx-auto w-full max-w-[1200px] space-y-6 px-5 py-7 md:px-8">
         {/* Page Header */}
-        <header className="flex flex-wrap items-start justify-between gap-4 border-b border-black/10 pb-[16px]">
+        <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
           <div>
-            <h1 className="text-[22px] font-normal leading-tight text-black">
+            <h1 className="text-[24px] font-medium tracking-[-0.02em] leading-tight text-[var(--text-primary)]">
               Category
             </h1>
-            <p className="mt-[4px] text-[12px] font-normal text-[#6B7280]">
+            <p className="mt-1 text-[13px] font-normal text-[var(--text-muted)]">
               {liveMode
                 ? `${products.length} ${products.length === 1 ? "product" : "products"} · times are in UTC+7`
                 : emptyText}
@@ -479,7 +479,7 @@ export function CategoryProductsView() {
               kind="cv-output"
               label="Export CV Output"
               request={(kind, range) => createApiClient(getIdToken).exportCsvLink(kind, range)}
-              className="flex h-[36px] items-center gap-[8px] rounded-[8px] border border-[#E5E7EB] bg-white pl-[14px] pr-[16px] text-[13px] font-medium text-[#111827] hover:bg-[#F9FAFB] hover:border-[#D1D5DB] transition-colors cursor-pointer"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
             />
           )}
         </header>
@@ -487,13 +487,13 @@ export function CategoryProductsView() {
         {/* Toolbar */}
         <section
           aria-label="Product toolbar"
-          className="mt-[16px] flex flex-wrap items-center justify-end gap-2.5"
+          className="flex flex-wrap items-center justify-end gap-2.5"
         >
-          <div className="flex flex-wrap items-center gap-[8px]">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Search input */}
-            <div className="flex h-[36px] w-full items-center gap-[8px] rounded-[8px] border border-[#E5E7EB] bg-white px-[12px] focus-within:border-[#EE730A]/60 sm:w-[270px]">
+            <div className="flex h-9 w-full items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 focus-within:border-[var(--text-muted)] sm:w-[270px]">
               <Search
-                className="h-[15px] w-[15px] shrink-0 text-[#9CA3AF]"
+                className="h-[15px] w-[15px] shrink-0 text-[var(--text-muted)]"
                 strokeWidth={1.8}
               />
               <input
@@ -501,14 +501,14 @@ export function CategoryProductsView() {
                 value={localSearch}
                 onChange={(e) => setLocalSearch(e.target.value)}
                 placeholder={canReview ? "Search name, SKU code or barcode" : "Search by name"}
-                className="min-w-0 flex-1 bg-transparent text-[12px] font-normal text-[#111827] placeholder:text-[#9CA3AF] outline-none"
+                className="min-w-0 flex-1 bg-transparent text-[13px] font-normal text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
               />
               {localSearch && (
                 <button
                   type="button"
                   onClick={() => setLocalSearch("")}
                   aria-label="Clear search"
-                  className="text-[#9CA3AF] hover:text-[#374151] cursor-pointer"
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -551,7 +551,7 @@ export function CategoryProductsView() {
           <p
             data-display-banner
             role="status"
-            className="mt-[12px] whitespace-pre-line rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] px-[14px] py-[10px] text-[12.5px] leading-[1.45] text-[#92400E]"
+            className="whitespace-pre-line rounded-2xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-4 py-3 text-[12.5px] leading-[1.45] text-[var(--cta-soft-text)]"
           >
             {displayLine}
           </p>
@@ -560,7 +560,7 @@ export function CategoryProductsView() {
         {/* Review queue: doubtful readings waiting for a person (the team only) */}
         {canReview &&
           (tableLoading ? (
-            <Skeleton className="mt-[14px] h-[46px] w-full rounded-[10px]" />
+            <Skeleton className="h-[52px] w-full rounded-2xl" />
           ) : (
             liveQueue !== null && (
               <ReviewBanner
@@ -572,85 +572,90 @@ export function CategoryProductsView() {
           ))}
 
         {/* SKU Table (Horizontal scroll wrapper for narrow viewports) */}
-        <section aria-label="SKU product list" className="mt-[16px] overflow-x-auto pb-2">
-          <div style={{ minWidth: tableMinWidth }}>
-            {/* Table Header */}
-            <div className="flex h-[32px] items-center px-[16px] text-[11px] font-semibold tracking-[0.036em] text-[#6B7280] uppercase">
-              <div className="flex flex-[2.4] min-w-[240px] items-center gap-[10px] pr-[12px]">
-                <span>PRODUCT</span>
-                {groups.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={toggleAllGroups}
-                    className="rounded-[5px] px-[6px] py-[2px] text-[11px] font-medium normal-case tracking-normal text-[#0051C3] hover:bg-[#EEF4FF] cursor-pointer"
-                  >
-                    {allGroupsExpanded ? "Collapse all" : "Expand all"}
-                  </button>
-                )}
-              </div>
-              <div className="w-[126px] shrink-0 pr-[12px]">CATEGORY</div>
-              <div className="w-[82px] shrink-0 pr-[12px]">PACK</div>
-              {columns.skuCode && <div className="w-[152px] shrink-0 pr-[12px]">SKU CODE</div>}
-              <div className="w-[140px] shrink-0 pr-[12px]">
-                <button
-                  type="button"
-                  onClick={toggleStockSort}
-                  className="inline-flex items-center gap-1 uppercase hover:text-[#111827] transition-colors cursor-pointer"
-                >
-                  <span>ON-SHELF STOCK</span>
-                  {sortBy === "On-shelf stock (low → high)" ? (
-                    <ArrowUp className="h-[12px] w-[12px]" strokeWidth={2.2} />
-                  ) : (
-                    <ArrowDown className="h-[12px] w-[12px]" strokeWidth={2.2} />
+        <section
+          aria-label="SKU product list"
+          className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)]"
+        >
+          <div className="overflow-x-auto">
+            <div style={{ minWidth: tableMinWidth }}>
+              {/* Table Header */}
+              <div className="flex h-10 items-center border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 text-[11px] font-medium tracking-[0.04em] text-[var(--text-muted)] uppercase">
+                <div className="flex flex-[2.4] min-w-[240px] items-center gap-[10px] pr-[12px]">
+                  <span>PRODUCT</span>
+                  {groups.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleAllGroups}
+                      className="rounded-full bg-[var(--cta-soft-bg)] px-2 py-0.5 text-[11px] font-medium normal-case tracking-normal text-[var(--cta-soft-text)] transition-opacity hover:opacity-85 cursor-pointer"
+                    >
+                      {allGroupsExpanded ? "Collapse all" : "Expand all"}
+                    </button>
                   )}
-                </button>
-              </div>
-              {columns.confidence && (
+                </div>
+                <div className="w-[126px] shrink-0 pr-[12px]">CATEGORY</div>
+                <div className="w-[82px] shrink-0 pr-[12px]">PACK</div>
+                {columns.skuCode && <div className="w-[152px] shrink-0 pr-[12px]">SKU CODE</div>}
                 <div className="w-[140px] shrink-0 pr-[12px]">
                   <button
                     type="button"
-                    onClick={() => setSortBy("Confidence (high → low)")}
-                    className="uppercase hover:text-[#111827] transition-colors cursor-pointer"
+                    onClick={toggleStockSort}
+                    className="inline-flex items-center gap-1 uppercase hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                   >
-                    CONFIDENCE
+                    <span>ON-SHELF STOCK</span>
+                    {sortBy === "On-shelf stock (low → high)" ? (
+                      <ArrowUp className="h-[12px] w-[12px]" strokeWidth={2.2} />
+                    ) : (
+                      <ArrowDown className="h-[12px] w-[12px]" strokeWidth={2.2} />
+                    )}
                   </button>
                 </div>
-              )}
-              {columns.stores && <div className="w-[128px] shrink-0 pr-[12px]">AVAIL IN STORES</div>}
-              <div className="w-[64px] shrink-0 text-right">ACTIONS</div>
-            </div>
-
-            {/* Table Rows */}
-            <div className="mt-[8px] flex flex-col gap-[8px]">
-              {tableLoading ? (
-                Array.from({ length: 5 }).map((_, i) => <ProductRowSkeleton key={i} columns={columns} />)
-              ) : filteredProducts.length === 0 ? (
-                <div className="flex h-[140px] items-center justify-center rounded-[10px] border border-[#EFF0F6] bg-white text-[13px] text-[#6B7280]">
-                  {emptyText}
-                </div>
-              ) : (
-                <>
-                  {mainGroups.map(renderGroup)}
-                  {offPlanGroups.length > 0 && (
+                {columns.confidence && (
+                  <div className="w-[140px] shrink-0 pr-[12px]">
                     <button
                       type="button"
-                      data-off-plan
-                      aria-expanded={showOffPlan}
-                      onClick={() => setOffPlanOpen((open) => !open)}
-                      className="flex h-[40px] items-center gap-[8px] rounded-[10px] border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-[16px] text-left text-[12.5px] font-medium text-[#374151] transition-colors hover:border-[#9CA3AF] cursor-pointer"
+                      onClick={() => setSortBy("Confidence (high → low)")}
+                      className="uppercase hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
-                      <ChevronDown
-                        className={`h-[14px] w-[14px] shrink-0 text-[#6B7280] transition-transform ${showOffPlan ? "" : "-rotate-90"}`}
-                        strokeWidth={2}
-                      />
-                      <span>
-                        Not on this store&apos;s shelf plan ({offPlan.length})
-                      </span>
+                      CONFIDENCE
                     </button>
-                  )}
-                  {showOffPlan && offPlanGroups.map(renderGroup)}
-                </>
-              )}
+                  </div>
+                )}
+                {columns.stores && <div className="w-[128px] shrink-0 pr-[12px]">AVAIL IN STORES</div>}
+                <div className="w-[64px] shrink-0 text-right">ACTIONS</div>
+              </div>
+
+              {/* Table Rows */}
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {tableLoading ? (
+                  Array.from({ length: 5 }).map((_, i) => <ProductRowSkeleton key={i} columns={columns} />)
+                ) : filteredProducts.length === 0 ? (
+                  <div className="flex h-[140px] items-center justify-center bg-[var(--canvas-bg)] text-[13px] text-[var(--text-muted)]">
+                    {emptyText}
+                  </div>
+                ) : (
+                  <>
+                    {mainGroups.map(renderGroup)}
+                    {offPlanGroups.length > 0 && (
+                      <button
+                        type="button"
+                        data-off-plan
+                        aria-expanded={showOffPlan}
+                        onClick={() => setOffPlanOpen((open) => !open)}
+                        className="flex h-[44px] w-full items-center gap-2 bg-[var(--surface-subtle)] px-4 text-left text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`h-[14px] w-[14px] shrink-0 text-[var(--text-muted)] transition-transform ${showOffPlan ? "" : "-rotate-90"}`}
+                          strokeWidth={2}
+                        />
+                        <span>
+                          Not on this store&apos;s shelf plan ({offPlan.length})
+                        </span>
+                      </button>
+                    )}
+                    {showOffPlan && offPlanGroups.map(renderGroup)}
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -685,7 +690,7 @@ export function CategoryProductsView() {
 
       {/* Subtle Toast Notification */}
       {toastMsg && (
-        <div className="fixed bottom-5 right-16 z-50 rounded-[10px] bg-[#111827] px-4 py-2.5 text-[12.5px] font-medium text-white shadow-lg">
+        <div className="fixed bottom-5 right-16 z-50 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-2 text-[12.5px] font-medium text-[var(--text-primary)] shadow-[0_8px_24px_rgba(0,0,0,0.16)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.5)]">
           {toastMsg}
         </div>
       )}

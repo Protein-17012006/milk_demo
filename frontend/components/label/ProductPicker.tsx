@@ -47,8 +47,10 @@ export function catalogOf(frame: ApiStudioFrame): Catalog {
 export function Kbd({ children, light = false }: { children: React.ReactNode; light?: boolean }) {
   return (
     <kbd
-      className={`inline-block min-w-[20px] rounded-[5px] border border-b-2 px-[5px] text-center font-sans text-[11px] font-semibold leading-4 ${
-        light ? "border-white/60 bg-white/20 text-white" : "border-[#C7CBD1] bg-white text-[#374151]"
+      className={`inline-block min-w-[20px] rounded-[5px] border border-b-2 px-[5px] text-center font-sans text-[11px] font-medium leading-4 ${
+        light
+          ? "border-white/40 bg-white/15 text-white"
+          : "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
       }`}
     >
       {children}
@@ -94,8 +96,10 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                 data-pick={label}
                 onClick={() => onPick(label)}
                 title={catalog.name(label)}
-                className={`relative flex cursor-pointer flex-col items-center gap-1 rounded-[9px] border-[1.5px] px-1 pb-1.5 pt-[7px] ${
-                  on ? "bg-[#FFFBF5]" : "border-[#E5E7EB] bg-white hover:border-[#9CA3AF] hover:bg-[#FAFAFA]"
+                className={`relative flex cursor-pointer flex-col items-center gap-1 rounded-xl border-[1.5px] px-1 pb-1.5 pt-[7px] text-[var(--text-primary)] transition-colors ${
+                  on
+                    ? "bg-[var(--cta-soft-bg)]"
+                    : "border-[var(--border-subtle)] bg-[var(--canvas-bg)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
                 }`}
                 style={on ? { borderColor: color, boxShadow: `inset 0 0 0 1.5px ${color}` } : undefined}
               >
@@ -106,7 +110,9 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                 )}
                 <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full" style={{ background: color }} />
                 <Image src={catalog.image(label)} alt="" width={58} height={58} className="h-[58px] w-[58px] object-contain" />
-                <span className="line-clamp-2 text-center text-[12px] font-semibold leading-[1.15]">{catalog.name(label)}</span>
+                <span className="line-clamp-2 text-center text-[12px] font-medium leading-[1.2] text-[var(--text-primary)]">
+                  {catalog.name(label)}
+                </span>
               </button>
             );
           })}
@@ -117,14 +123,14 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
         data-other-product
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="w-full cursor-pointer rounded-[9px] border-[1.5px] border-dashed border-[#D1D5DB] bg-white px-2.5 py-1.5 text-left text-[12.5px] font-semibold text-[#374151] hover:border-[#9CA3AF] hover:bg-[#FAFAFA]"
+        className="w-full cursor-pointer rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-left text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)]"
       >
         {open ? "Hide the product list" : "Other product…"}
       </button>
       {open && (
         <div
           ref={showList}
-          className="flex flex-col gap-1.5 rounded-[9px] border border-[#E5E7EB] p-2"
+          className="flex flex-col gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2"
         >
           <input
             aria-label="Filter products"
@@ -135,18 +141,20 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
             }}
             placeholder="Type to filter…"
             autoFocus
-            className="rounded-[6px] border border-black/15 px-2 py-1 text-[12.5px]"
+            className="h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-muted)] focus:outline-none"
           />
           <ul className="flex max-h-[220px] flex-col gap-0.5 overflow-y-auto">
-            {listed.length === 0 && <li className="px-1 py-1 text-[12px] text-[#6B7280]">No product matches.</li>}
+            {listed.length === 0 && <li className="px-1.5 py-1 text-[12px] text-[var(--text-muted)]">No product matches.</li>}
             {listed.map((p) => (
               <li key={p.label}>
                 <button
                   type="button"
                   data-pick={p.label}
                   onClick={() => onPick(p.label)}
-                  className={`flex w-full cursor-pointer items-center gap-2 rounded-[6px] px-1.5 py-1 text-left text-[12.5px] ${
-                    selected === p.label ? "bg-[#FFF1E3] font-semibold" : "hover:bg-black/5"
+                  className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] transition-colors ${
+                    selected === p.label
+                      ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
+                      : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                   }`}
                 >
                   <Image src={catalog.image(p.label)} alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" />

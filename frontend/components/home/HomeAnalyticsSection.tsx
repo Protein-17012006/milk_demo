@@ -69,27 +69,27 @@ function EmptyWaveChart({
       >
         <path
           d="M0,78 C38,44 68,52 104,76 C140,100 172,56 210,36 C248,16 286,74 324,52 C360,32 390,48 420,68 L420,120 L0,120 Z"
-          fill="#F9FAFB"
+          fill="var(--surface-subtle)"
         />
         <path
           d="M0,78 C38,44 68,52 104,76 C140,100 172,56 210,36 C248,16 286,74 324,52 C360,32 390,48 420,68"
           fill="none"
-          stroke="#E5E7EB"
+          stroke="var(--border-subtle)"
           strokeWidth="1.5"
         />
       </svg>
-      <span className="relative z-10 rounded-[6px] border border-[#E5E7EB] bg-white/95 px-2.5 py-1 text-[11.5px] font-medium text-[#6B7280] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+      <span className="relative z-10 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/95 px-3 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
         {pillText}
       </span>
       {hintText && (
-        <p className="relative z-10 mt-2 max-w-[260px] text-center text-[11px] text-[#9CA3AF]">
+        <p className="relative z-10 mt-2 max-w-[260px] text-center text-[11px] text-[var(--text-muted)]">
           {hintText}
           {settingsHref && (
             <>
               {" · "}
               <Link
                 href="/settings"
-                className="font-medium text-[#C2560A] hover:underline"
+                className="font-medium text-[var(--cta-soft-text)] hover:underline"
               >
                 Open Settings
               </Link>
@@ -140,11 +140,11 @@ function MiniAnalyticsCard({
   const gradientId = `home-analytics-fill-${slot}-${metric}`;
 
   return (
-    <div className="flex flex-col rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+    <div className="flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-5">
       {/* Card Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[12.5px] font-medium text-[#4B5563]">
+          <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
             {meta.title}
           </p>
           <div className="mt-1 flex flex-wrap items-baseline gap-2">
@@ -155,17 +155,17 @@ function MiniAnalyticsCard({
               </>
             ) : (
               <>
-                <span className="text-[26px] font-semibold tracking-[-0.02em] text-[#111827] leading-tight">
+                <span className="text-[28px] font-semibold tracking-[-0.025em] tabular-nums text-[var(--text-primary)] leading-tight">
                   {isApproved ? headline.valueText : "—"}
                 </span>
                 {isApproved && headline.deltaText && (
                   <span
-                    className={`inline-flex items-center gap-0.5 text-[12px] font-medium ${
+                    className={`inline-flex items-center gap-0.5 text-[12px] font-medium tabular-nums ${
                       headline.deltaTone === "up"
-                        ? "text-[#15803D]"
+                        ? "text-[var(--success-text)]"
                         : headline.deltaTone === "down"
-                          ? "text-[#DC2626]"
-                          : "text-[#6B7280]"
+                          ? "text-[var(--danger-text)]"
+                          : "text-[var(--text-muted)]"
                     }`}
                   >
                     {headline.deltaTone === "up" && (
@@ -189,13 +189,13 @@ function MiniAnalyticsCard({
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label={`Options for ${meta.title}`}
             aria-expanded={menuOpen}
-            className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors cursor-pointer"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>
           {menuOpen && (
-            <div className="absolute right-0 top-8 z-20 w-[210px] rounded-[10px] border border-[#E5E7EB] bg-white p-1 shadow-[0_8px_22px_rgba(0,0,0,0.08)]">
-              <p className="px-2.5 pt-1.5 pb-1 text-[10.5px] font-medium uppercase tracking-wider text-[#9CA3AF]">
+            <div className="absolute right-0 top-8 z-20 w-[210px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+              <p className="px-2.5 pt-1.5 pb-1 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                 Switch metric
               </p>
               {METRIC_LIST.map((m) => {
@@ -208,10 +208,10 @@ function MiniAnalyticsCard({
                       onSelectMetric(slot, m);
                       setMenuOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer ${
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer ${
                       active
-                        ? "bg-[#FFF5EC] font-semibold text-[#EE730A]"
-                        : "text-[#111827] hover:bg-[#F7F8FA]"
+                        ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
+                        : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                     }`}
                   >
                     <span>{HOME_ANALYTICS_METRICS[m].title}</span>
@@ -219,11 +219,11 @@ function MiniAnalyticsCard({
                   </button>
                 );
               })}
-              <div className="my-1 border-t border-[#F3F4F6]" />
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
               <Link
                 href="/dashboard"
                 onClick={() => setMenuOpen(false)}
-                className="block rounded-[7px] px-2.5 py-1.5 text-[12px] font-medium text-[#374151] hover:bg-[#F7F8FA]"
+                className="block rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] transition-colors"
               >
                 Open full Dashboard →
               </Link>
@@ -251,14 +251,14 @@ function MiniAnalyticsCard({
                 </defs>
                 <CartesianGrid
                   vertical={false}
-                  stroke="#F3F4F6"
+                  stroke="var(--border-subtle)"
                   strokeDasharray="0"
                 />
                 <XAxis
                   dataKey="label"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fontSize: 10.5, fill: "#9CA3AF" }}
+                  tick={{ fontSize: 10.5, fill: "var(--text-muted)" }}
                   minTickGap={24}
                 />
                 <YAxis
@@ -266,17 +266,21 @@ function MiniAnalyticsCard({
                   axisLine={false}
                   tickLine={false}
                   width={36}
-                  tick={{ fontSize: 10.5, fill: "#9CA3AF" }}
+                  tick={{ fontSize: 10.5, fill: "var(--text-muted)" }}
                   unit={meta.unit}
                   domain={meta.unit === "%" ? [0, 100] : [0, "auto"]}
                 />
                 <Tooltip
                   contentStyle={{
-                    borderRadius: "8px",
-                    border: "1px solid #E5E7EB",
+                    background: "var(--surface-elevated)",
+                    borderRadius: "10px",
+                    border: "1px solid var(--border-subtle)",
+                    color: "var(--text-primary)",
                     fontSize: "12px",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
+                    boxShadow: "0 8px 20px rgba(0,0,0,0.12)",
                   }}
+                  itemStyle={{ color: "var(--text-primary)" }}
+                  labelStyle={{ color: "var(--text-secondary)" }}
                   formatter={(v) =>
                     typeof v === "number" ? `${v}${meta.unit ?? ""}` : "—"
                   }
@@ -289,7 +293,12 @@ function MiniAnalyticsCard({
                   strokeWidth={1.75}
                   fill={`url(#${gradientId})`}
                   dot={false}
-                  activeDot={{ r: 3.5, fill: meta.color }}
+                  activeDot={{
+                    r: 3.5,
+                    fill: meta.color,
+                    stroke: "var(--canvas-bg)",
+                    strokeWidth: 1.5,
+                  }}
                   isAnimationActive={false}
                   connectNulls={false}
                 />
@@ -354,15 +363,15 @@ export function HomeAnalyticsSection({
       aria-label="Analytics overview"
       className="mt-12 w-full max-w-[920px]"
     >
-      {/* Header row matching Cloudflare Analytics */}
+      {/* Header row */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
         <div className="flex items-center gap-2.5">
-          <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[#111827]">
+          <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
             Analytics
           </h2>
           <Link
             href="/dashboard"
-            className="text-[12px] font-medium text-[#6B7280] hover:text-[#111827] transition-colors"
+            className="text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
           >
             View full dashboard ›
           </Link>
@@ -375,13 +384,13 @@ export function HomeAnalyticsSection({
               type="button"
               onClick={() => setRangeOpen((prev) => !prev)}
               aria-expanded={rangeOpen}
-              className="inline-flex h-[32px] items-center gap-1.5 rounded-[8px] border border-[#D1D5DB] bg-white px-2.5 text-[12px] font-medium text-[#111827] hover:bg-[#F9FAFB] transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
             >
-              <Calendar className="h-3.5 w-3.5 text-[#6B7280]" strokeWidth={1.8} />
+              <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.8} />
               <span>{activeTimeframe.label}</span>
             </button>
             {rangeOpen && (
-              <div className="absolute right-0 top-9 z-20 w-[164px] rounded-[10px] border border-[#E5E7EB] bg-white p-1 shadow-[0_8px_22px_rgba(0,0,0,0.08)]">
+              <div className="absolute right-0 top-9 z-20 w-[164px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
                 {HOME_ANALYTICS_TIMEFRAMES.map((tf) => {
                   const active = tf.days === days;
                   return (
@@ -392,10 +401,10 @@ export function HomeAnalyticsSection({
                         onDaysChange(tf.days);
                         setRangeOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between rounded-[7px] px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer ${
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer ${
                         active
-                          ? "bg-[#FFF5EC] font-semibold text-[#EE730A]"
-                          : "text-[#111827] hover:bg-[#F7F8FA]"
+                          ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
+                          : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                       }`}
                     >
                       <span>{tf.label}</span>
@@ -414,18 +423,18 @@ export function HomeAnalyticsSection({
               onClick={() => setCustomizeOpen((prev) => !prev)}
               aria-label="Choose analytics metrics"
               title="Choose analytics metrics"
-              className="flex h-[32px] w-[32px] items-center justify-center rounded-[8px] border border-transparent text-[#4B5563] hover:border-[#E5E7EB] hover:bg-[#F9FAFB] hover:text-[#111827] transition-colors cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-secondary)] hover:bg-[var(--surface-pill-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <Plus className="h-4 w-4" strokeWidth={1.9} />
             </button>
             {customizeOpen && (
-              <div className="absolute right-0 top-9 z-20 w-[230px] rounded-[10px] border border-[#E5E7EB] bg-white p-2.5 shadow-[0_8px_22px_rgba(0,0,0,0.08)]">
-                <p className="text-[11px] font-semibold text-[#111827]">
+              <div className="absolute right-0 top-9 z-20 w-[230px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+                <p className="text-[12px] font-medium text-[var(--text-primary)]">
                   Choose cards to display
                 </p>
                 {([0, 1] as const).map((slot) => (
-                  <div key={slot} className="mt-2">
-                    <label className="block text-[10.5px] font-medium text-[#6B7280]">
+                  <div key={slot} className="mt-2.5">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                       Card {slot + 1}
                     </label>
                     <select
@@ -433,7 +442,7 @@ export function HomeAnalyticsSection({
                       onChange={(e) =>
                         onMetricChange(slot, e.target.value as HomeAnalyticsMetric)
                       }
-                      className="mt-1 w-full rounded-[6px] border border-[#D1D5DB] bg-white px-2 py-1 text-[12px] text-[#111827] outline-none focus:border-[#EE730A]"
+                      className="mt-1 h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none"
                     >
                       {METRIC_LIST.map((m) => (
                         <option key={m} value={m}>
@@ -454,7 +463,7 @@ export function HomeAnalyticsSection({
             disabled={!isApproved || loading}
             aria-label="Refresh analytics"
             title="Refresh analytics"
-            className="flex h-[32px] w-[32px] items-center justify-center rounded-[8px] border border-transparent text-[#4B5563] hover:border-[#E5E7EB] hover:bg-[#F9FAFB] hover:text-[#111827] disabled:opacity-40 transition-colors cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-secondary)] hover:bg-[var(--surface-pill-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors cursor-pointer"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}

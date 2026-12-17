@@ -345,23 +345,23 @@ export const HOME_ANALYTICS_METRICS: Record<HomeAnalyticsMetric, HomeMetricMeta>
   total_stock: {
     key: "total_stock",
     title: "Total On-Shelf Units",
-    color: "#2563EB",
+    color: "#3B82F6",
   },
   osa: {
     key: "osa",
     title: "On-Shelf Availability (OSA)",
     unit: "%",
-    color: "#EE730A",
+    color: "var(--cta-bg)",
   },
   oos: {
     key: "oos",
     title: "Out-of-Stock Events",
-    color: "#DC2626",
+    color: "var(--danger-text)",
   },
   restock_volume: {
     key: "restock_volume",
     title: "Restock Volume",
-    color: "#16A34A",
+    color: "var(--success-text)",
   },
 };
 

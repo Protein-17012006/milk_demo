@@ -25,7 +25,7 @@ import {
 import { displayCheckText } from "@/lib/model-ui";
 import { Skeleton, SkeletonChart } from "@/components/ui/Skeleton";
 
-const CAMERA_COLORS = ["#EE730A", "#2563EB", "#059669", "#7C3AED"];
+const CAMERA_COLORS = ["var(--cta-bg)", "#3B82F6", "#10B981", "#8B5CF6"];
 
 interface LiveHealthProps {
   health: ApiModelHealthItem[] | null;
@@ -45,11 +45,13 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
     info.key === "conf_median" ? [0, 1] : info.percent ? [0, 100] : [0, "auto"];
 
   return (
-    <section data-live-health className="mt-4 rounded-[18px] border border-[#EFF0F6] bg-white p-4">
+    <section data-live-health className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-[620px]">
-          <h2 className="text-[15px] font-semibold text-black">Live health, last 7 days</h2>
-          <p className="mt-1 text-[12.5px] leading-[1.5] text-[#6B7280]">
+          <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
+            Live health, last 7 days
+          </h2>
+          <p className="mt-1 text-[12.5px] leading-[1.5] text-[var(--text-secondary)]">
             Worked out every hour from the real captures, with no labelling. These numbers warn early that something
             changed; whether the counts are right is what the KPIs above measure.
           </p>
@@ -62,7 +64,11 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
               role="tab"
               aria-selected={m.key === info.key}
               onClick={() => onMetricChange(m.key)}
-              className={`rounded-[6px] px-2 py-1 text-[12px] cursor-pointer ${m.key === info.key ? "bg-[#111827] text-white" : "text-black/70 hover:bg-black/5"}`}
+              className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
+                m.key === info.key
+                  ? "border border-[var(--border-strong)] bg-[var(--surface-pill)] text-[var(--text-primary)]"
+                  : "border border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+              }`}
             >
               {m.label}
             </button>
@@ -70,11 +76,14 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
         </div>
       </div>
 
-      <div data-health-explainer className="mt-3 rounded-[12px] bg-[#F7F8FA] px-4 py-3">
+      <div
+        data-health-explainer
+        className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-3"
+      >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-[13px] font-semibold text-[#111827]">{info.label}</p>
+          <p className="text-[13px] font-medium text-[var(--text-primary)]">{info.label}</p>
           {latest.length > 0 && (
-            <p data-health-latest className="text-[12.5px] text-[#374151]">
+            <p data-health-latest className="text-[12.5px] tabular-nums text-[var(--text-secondary)]">
               Latest:{" "}
               {latest
                 .map((l) => `${formatHealth(info.key, l.value)} at ${l.label}${latest.length > 1 ? ` (${l.camera})` : ""}`)
@@ -82,12 +91,12 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
             </p>
           )}
         </div>
-        <p className="mt-1.5 max-w-[78ch] text-[12.5px] leading-[1.55] text-[#374151]">
-          <span className="font-medium text-[#111827]">What it measures. </span>
+        <p className="mt-1.5 max-w-[78ch] text-[12.5px] leading-[1.55] text-[var(--text-secondary)]">
+          <span className="font-medium text-[var(--text-primary)]">What it measures. </span>
           {info.what}
         </p>
-        <p className="mt-1 max-w-[78ch] text-[12.5px] leading-[1.55] text-[#374151]">
-          <span className="font-medium text-[#111827]">How to read it. </span>
+        <p className="mt-1 max-w-[78ch] text-[12.5px] leading-[1.55] text-[var(--text-secondary)]">
+          <span className="font-medium text-[var(--text-primary)]">How to read it. </span>
           {info.read}
         </p>
       </div>
@@ -98,19 +107,38 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
           <Skeleton className="mt-3 h-[14px] w-[72%]" />
         </div>
       ) : chart.rows.length === 0 ? (
-        <p className="mt-4 text-[13px] text-[#6B7280]">
+        <p className="mt-4 text-[13px] text-[var(--text-muted)]">
           No captures in the last 7 days, so there is nothing to draw. The chart fills in as soon as the counter saves
           captures.
         </p>
       ) : (
         <>
-          <div className="mt-3 h-[240px]">
+          <div className="mt-4 h-[240px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chart.rows} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
-                <CartesianGrid stroke="#EFF0F6" />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={28} />
-                <YAxis domain={yDomain} tick={{ fontSize: 11 }} unit={info.percent ? "%" : undefined} width={48} />
+                <CartesianGrid stroke="var(--border-subtle)" />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11, fill: "var(--text-muted)" }}
+                  stroke="var(--border-subtle)"
+                  minTickGap={28}
+                />
+                <YAxis
+                  domain={yDomain}
+                  tick={{ fontSize: 11, fill: "var(--text-muted)" }}
+                  stroke="var(--border-subtle)"
+                  unit={info.percent ? "%" : undefined}
+                  width={48}
+                />
                 <Tooltip
+                  contentStyle={{
+                    background: "var(--surface-elevated)",
+                    border: "1px solid var(--border-subtle)",
+                    borderRadius: "12px",
+                    color: "var(--text-primary)",
+                    fontSize: "12px",
+                  }}
+                  labelStyle={{ color: "var(--text-secondary)" }}
                   formatter={(v, name) => [
                     typeof v === "number" ? formatHealth(info.key, v) : "no captures",
                     chart.cameras.length > 1 ? String(name) : info.label,
@@ -119,12 +147,12 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
                 {info.reference && (
                   <ReferenceLine
                     y={info.reference.value}
-                    stroke="#9CA3AF"
+                    stroke="var(--text-muted)"
                     strokeDasharray="4 4"
-                    label={{ value: info.reference.label, position: "insideTopRight", fontSize: 11, fill: "#6B7280" }}
+                    label={{ value: info.reference.label, position: "insideTopRight", fontSize: 11, fill: "var(--text-muted)" }}
                   />
                 )}
-                {chart.cameras.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
+                {chart.cameras.length > 1 && <Legend wrapperStyle={{ fontSize: 12, color: "var(--text-secondary)" }} />}
                 {chart.cameras.map((camera, i) => (
                   <Line
                     key={camera}
@@ -147,9 +175,9 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
       )}
 
       {displayCheck && (
-        <div data-display-check className="mt-3 border-t border-black/5 pt-3">
-          <p className="text-[12.5px] font-medium text-[#111827]">{displayCheckText(displayCheck)}</p>
-          <p className="mt-1 max-w-[110ch] text-[12px] leading-[1.5] text-[#6B7280]">
+        <div data-display-check className="mt-4 border-t border-[var(--border-subtle)] pt-3">
+          <p className="text-[12.5px] font-medium text-[var(--text-primary)]">{displayCheckText(displayCheck)}</p>
+          <p className="mt-1 max-w-[110ch] text-[12px] leading-[1.5] text-[var(--text-secondary)]">
             {DISPLAY_CHECK_INFO.what} {DISPLAY_CHECK_INFO.read}
           </p>
         </div>
@@ -168,7 +196,7 @@ function HealthTotals({ health }: { health: ApiModelHealthItem[] }) {
     v === "unknown" ? "not recorded (older captures)" : v
   );
   return (
-    <p data-health-totals className="mt-3 max-w-[110ch] text-[12px] leading-[1.5] text-[#6B7280]">
+    <p data-health-totals className="mt-3 max-w-[110ch] text-[12px] leading-[1.5] text-[var(--text-muted)]">
       {captures.toLocaleString("en-US")} captures over {hours.length} {hours.length === 1 ? "hour" : "hours"} with
       data. In the latest hour ({hourLabel(lastHour)}), {duplicates} {duplicates === 1 ? "pair" : "pairs"} of boxes sat
       on the same item (should be 0). Model {versions.length === 1 ? "version" : "versions"}: {versions.join(", ")}.

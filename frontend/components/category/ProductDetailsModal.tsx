@@ -35,7 +35,7 @@ interface ProductDetailsModalProps {
 const when = (ts: string) => (ts.length >= 16 ? `${ts.slice(11, 16)} on ${ts.slice(8, 10)}/${ts.slice(5, 7)}` : "—");
 
 const ROW = "grid grid-cols-1 gap-1 sm:grid-cols-[200px_1fr]";
-const PILL = "rounded-[10px] bg-[#F3F4F6] px-3.5 py-2.5";
+const PILL = "rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3.5 py-2.5";
 
 /**
  * One reading of one product. The frame with the reading's boxes comes first: it is the plainest answer to "can
@@ -173,14 +173,14 @@ export function ProductDetailsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px] dark:bg-black/60"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="validation-modal-title"
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-[820px] flex-col overflow-hidden rounded-[14px] border border-[#E5E7EB] bg-white p-[20px] shadow-[0_4px_24px_rgba(0,0,0,0.12)]"
+        className="flex max-h-[90vh] w-full max-w-[820px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.55)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -189,28 +189,28 @@ export function ProductDetailsModal({
             <div className="flex flex-wrap items-center gap-2.5">
               <h2
                 id="validation-modal-title"
-                className="text-[20px] font-semibold leading-tight text-[#111827]"
+                className="text-[20px] font-medium tracking-[-0.015em] leading-tight text-[var(--text-primary)]"
               >
                 {canReview ? "Validation Card Details" : "Product details"}
               </h2>
               {canReview &&
                 (cvOutput.is_flagged ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF7ED] border border-[#FED7AA] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#C2560A]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--cta-soft-bg)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--cta-soft-text)]">
                     <AlertTriangle className="h-3 w-3" />
                     <span>Flagged &middot; {cvOutput.flag_reason || "Review"}</span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F5E9] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#1A932E]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--success-bg)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--success-text)]">
                     <Check className="h-3 w-3" strokeWidth={2.5} />
                     <span>Passed (&ge; {MILK_FLAG_THRESHOLD.toFixed(2)})</span>
                   </span>
                 ))}
             </div>
-            <p className="mt-1 text-[13px] font-normal text-[#6B7280]">
+            <p className="mt-1 text-[13px] font-normal text-[var(--text-muted)]">
               {canReview ? (
                 <>
                   CV Output reading{" "}
-                  <span className="font-mono text-[12px] text-[#374151]">{cvOutput.reading_id}</span>
+                  <span className="font-mono text-[12px] text-[var(--text-secondary)]">{cvOutput.reading_id}</span>
                 </>
               ) : (
                 (cvOutput.sku_name ?? product.name)
@@ -221,7 +221,7 @@ export function ProductDetailsModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#111827] hover:bg-[#F3F4F6] transition-colors cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-[18px] w-[18px]" strokeWidth={2} />
           </button>
@@ -232,14 +232,14 @@ export function ProductDetailsModal({
           {/* The numbers: a viewer needs the count and when it was read; the team also the model's own numbers */}
           <div className={`grid grid-cols-2 gap-3 ${canReview ? "sm:grid-cols-4" : ""}`}>
             <div className={PILL}>
-              <p className="text-[11px] font-normal text-[#6B7280]">{canReview ? "Unit Count (Frame)" : "Units"}</p>
-              <p className="mt-0.5 text-[15px] font-semibold text-[#111827]">
+              <p className="text-[11px] font-normal text-[var(--text-muted)]">{canReview ? "Unit Count (Frame)" : "Units"}</p>
+              <p className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">
                 {product.notInView ? (
                   "–"
                 ) : (
                   <>
                     {cvOutput.unit_count}{" "}
-                    <span className="text-[12px] font-normal text-[#6B7280]">
+                    <span className="text-[12px] font-normal text-[var(--text-muted)]">
                       {cvOutput.unit_count === 1 ? "unit" : "units"}
                     </span>
                   </>
@@ -249,34 +249,34 @@ export function ProductDetailsModal({
 
             {!canReview && (
               <div className={PILL}>
-                <p className="text-[11px] font-normal text-[#6B7280]">Read at</p>
-                <p className="mt-0.5 text-[15px] font-semibold text-[#111827]">{when(cvOutput.capture_timestamp)}</p>
+                <p className="text-[11px] font-normal text-[var(--text-muted)]">Read at</p>
+                <p className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">{when(cvOutput.capture_timestamp)}</p>
               </div>
             )}
 
             {canReview && (
               <>
                 <div className={PILL}>
-                  <p className="text-[11px] font-normal text-[#6B7280]">Confidence Score</p>
-                  <p className="mt-0.5 text-[15px] font-semibold text-[#111827]">
+                  <p className="text-[11px] font-normal text-[var(--text-muted)]">Confidence Score</p>
+                  <p className="mt-0.5 text-[15px] font-semibold tabular-nums text-[var(--text-primary)]">
                     {cvOutput.confidence_score.toFixed(2)}{" "}
-                    <span className="text-[12px] font-normal text-[#6B7280]">({confidencePct}%)</span>
+                    <span className="text-[12px] font-normal text-[var(--text-muted)]">({confidencePct}%)</span>
                   </p>
                 </div>
 
                 <div className={PILL}>
-                  <p className="text-[11px] font-normal text-[#6B7280]">CV Flag Result</p>
-                  <p className="mt-0.5 text-[15px] font-semibold text-[#111827]">
+                  <p className="text-[11px] font-normal text-[var(--text-muted)]">CV Flag Result</p>
+                  <p className="mt-0.5 text-[15px] font-semibold text-[var(--text-primary)]">
                     {cvOutput.is_flagged ? "Flagged" : "Pass"}
                   </p>
                 </div>
 
                 <div className={PILL}>
-                  <p className="text-[11px] font-normal text-[#6B7280]">Audit Status</p>
-                  <p className="mt-0.5 inline-flex items-center gap-1.5 text-[15px] font-semibold text-[#111827]">
+                  <p className="text-[11px] font-normal text-[var(--text-muted)]">Audit Status</p>
+                  <p className="mt-0.5 inline-flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text-primary)]">
                     <span>{auditStatus}</span>
                     {auditStatus === "Validated" && (
-                      <Check className="h-4 w-4 text-[#16A34A]" strokeWidth={2.5} />
+                      <Check className="h-4 w-4 text-[var(--success-text)]" strokeWidth={2.5} />
                     )}
                   </p>
                 </div>
@@ -287,7 +287,7 @@ export function ProductDetailsModal({
             <p
               data-from-queue
               role="status"
-              className="rounded-[10px] border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2 text-[12.5px] leading-[1.45] text-[#7C2D12]"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[12.5px] leading-[1.45] text-[var(--cta-soft-text)]"
             >
               From the review queue: this is the doubtful reading of {cvOutput.capture_timestamp.slice(11, 16)} on{" "}
               {cvOutput.capture_timestamp.slice(8, 10)}/{cvOutput.capture_timestamp.slice(5, 7)}, not the
@@ -298,21 +298,21 @@ export function ProductDetailsModal({
             <p
               data-last-seen
               role="status"
-              className="rounded-[10px] border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2 text-[12.5px] leading-[1.45] text-[#92400E]"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[12.5px] leading-[1.45] text-[var(--cta-soft-text)]"
             >
               {lastSeen}
             </p>
           )}
 
           {/* The frame of this reading, zoomed on the product, with its boxes numbered */}
-          <div data-card-frame className="overflow-hidden rounded-[12px] border border-[#E5E7EB]">
+          <div data-card-frame className="overflow-hidden rounded-xl border border-[var(--border-subtle)]">
             {frameAvailable && loaded && region ? (
               <button
                 type="button"
                 data-card-frame-open
                 title="Open the frame large"
                 onClick={() => void openViewer()}
-                className="relative block w-full cursor-zoom-in bg-[#111827]"
+                className="relative block w-full cursor-zoom-in bg-[#0B0B0D]"
               >
                 <svg
                   viewBox={`${region.x} ${region.y} ${region.w} ${region.h}`}
@@ -350,17 +350,17 @@ export function ProductDetailsModal({
                     </g>
                   ))}
                 </svg>
-                <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-[6px] bg-black/60 px-2 py-1 text-[11px] font-medium text-white">
+                <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white">
                   <ZoomIn className="h-3.5 w-3.5" />
                   Open large
                 </span>
               </button>
             ) : frameLoading ? (
-              <div data-card-frame-message className="flex justify-center bg-[#F9FAFB] px-4 py-8">
+              <div data-card-frame-message className="flex justify-center bg-[var(--surface-subtle)] px-4 py-8">
                 <Skeleton className="h-[14px] w-[124px]" />
               </div>
             ) : (
-              <p data-card-frame-message className="bg-[#F9FAFB] px-4 py-8 text-center text-[12.5px] text-[#6B7280]">
+              <p data-card-frame-message className="bg-[var(--surface-subtle)] px-4 py-8 text-center text-[12.5px] text-[var(--text-muted)]">
                 {!frameAvailable
                   ? frameReason
                   : shown && "failed" in shown
@@ -369,12 +369,12 @@ export function ProductDetailsModal({
               </p>
             )}
             {frameAvailable && (
-              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#E5E7EB] bg-white px-3.5 py-2 text-[12px] text-[#6B7280]">
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3.5 py-2 text-[12px] text-[var(--text-muted)]">
                 <span>
                   {boxes.length} {boxes.length === 1 ? "box" : "boxes"} in the frame of {when(cvOutput.capture_timestamp)}
                 </span>
                 {cvOutput.faces_blurred > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10.5px] font-medium text-[#3730A3]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-pill)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
                     <ShieldCheck className="h-3 w-3" />
                     Faces blurred: {cvOutput.faces_blurred}
                   </span>
@@ -384,37 +384,37 @@ export function ProductDetailsModal({
           </div>
 
           {/* The product, from the SKU master */}
-          <div className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB]/70 p-4">
-            <h3 className="text-[13px] font-semibold text-[#111827]">Product</h3>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
+            <h3 className="text-[13px] font-medium text-[var(--text-primary)]">Product</h3>
             <dl className="mt-3 space-y-2.5 text-[13px]">
               <div className={ROW}>
-                <dt className="text-[#6B7280]">Product name</dt>
-                <dd className="font-normal text-[#111827]">{cvOutput.sku_name ?? "Unrecognized"}</dd>
+                <dt className="text-[var(--text-muted)]">Product name</dt>
+                <dd className="font-normal text-[var(--text-primary)]">{cvOutput.sku_name ?? "Unrecognized"}</dd>
               </div>
               <div className={ROW}>
-                <dt className="text-[#6B7280]">Brand / Manufacturer</dt>
-                <dd className="font-normal text-[#111827]">{product.brandManufacturer}</dd>
+                <dt className="text-[var(--text-muted)]">Brand / Manufacturer</dt>
+                <dd className="font-normal text-[var(--text-primary)]">{product.brandManufacturer}</dd>
               </div>
               <div className={ROW}>
-                <dt className="text-[#6B7280]">Category &amp; Pack</dt>
-                <dd className="font-normal text-[#111827]">
+                <dt className="text-[var(--text-muted)]">Category &amp; Pack</dt>
+                <dd className="font-normal text-[var(--text-primary)]">
                   {product.categoryPath} &middot; {product.packType} ({product.packSize})
                 </dd>
               </div>
               {canReview && (
                 <>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">SKU Code / Alias</dt>
-                    <dd className="flex flex-wrap items-center gap-2 font-normal text-[#111827]">
+                    <dt className="text-[var(--text-muted)]">SKU Code / Alias</dt>
+                    <dd className="flex flex-wrap items-center gap-2 font-normal text-[var(--text-primary)]">
                       <span>{product.skuCode}</span>
-                      <span className="rounded bg-[#EEF0F3] px-1.5 py-0.5 font-mono text-[11px] text-[#374151]">
+                      <span className="rounded-md bg-[var(--surface-pill)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
                         {product.modelAlias}
                       </span>
                     </dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Barcode</dt>
-                    <dd className="font-mono text-[12.5px] text-[#111827]">{product.barcode}</dd>
+                    <dt className="text-[var(--text-muted)]">Barcode</dt>
+                    <dd className="font-mono text-[12.5px] text-[var(--text-primary)]">{product.barcode}</dd>
                   </div>
                 </>
               )}
@@ -423,38 +423,42 @@ export function ProductDetailsModal({
 
           {/* Human Audit & Correction (the team only) */}
           {canReview && (
-            <div className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB]/70 p-4">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] p-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[13px] font-semibold text-[#111827]">Human Audit &amp; Correction</h3>
-                <span className="text-[11.5px] text-[#6B7280]">
+                <h3 className="text-[13px] font-medium text-[var(--text-primary)]">Human Audit &amp; Correction</h3>
+                <span className="text-[11.5px] text-[var(--text-muted)]">
                   Audit Accuracy:{" "}
-                  <strong className="font-semibold text-[#111827]">{audit.accuracy ?? "Not audited yet"}</strong>
+                  <strong className="font-medium text-[var(--text-primary)]">{audit.accuracy ?? "Not audited yet"}</strong>
                 </span>
               </div>
               <dl className="mt-3 space-y-2.5 text-[13px]">
                 <div className={`${ROW} items-center`}>
-                  <dt className="text-[#6B7280]">Expected Label</dt>
+                  <dt className="text-[var(--text-muted)]">Expected Label</dt>
                   <dd>
                     <input
                       type="text"
                       aria-label="Expected Label"
                       value={expectedLabel}
                       onChange={(e) => setExpectedLabel(e.target.value)}
-                      className="h-[34px] w-full rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[12.5px] text-[#111827] outline-none focus:border-[#EE730A]"
+                      className="h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-muted)] focus:outline-none"
                     />
                   </dd>
                 </div>
                 <div className={`${ROW} items-center`}>
-                  <dt className="text-[#6B7280]">Mismatch Type</dt>
+                  <dt className="text-[var(--text-muted)]">Mismatch Type</dt>
                   <dd>
                     <select
                       aria-label="Mismatch Type"
                       value={mismatchType}
                       onChange={(e) => setMismatchType(e.target.value)}
-                      className="h-[34px] w-full rounded-[7px] border border-[#D1D5DB] bg-white px-2.5 text-[12.5px] text-[#111827] outline-none focus:border-[#EE730A]"
+                      className="h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none"
                     >
                       {MISMATCH_TYPE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
+                        <option
+                          key={opt}
+                          value={opt}
+                          className="bg-[var(--surface-elevated)] text-[var(--text-primary)]"
+                        >
                           {opt}
                         </option>
                       ))}
@@ -462,59 +466,59 @@ export function ProductDetailsModal({
                   </dd>
                 </div>
                 <div className={ROW}>
-                  <dt className="text-[#6B7280]">Reviewed At</dt>
-                  <dd className="font-normal text-[#111827]">{audit.reviewedAt ?? "Not yet reviewed"}</dd>
+                  <dt className="text-[var(--text-muted)]">Reviewed At</dt>
+                  <dd className="font-normal text-[var(--text-primary)]">{audit.reviewedAt ?? "Not yet reviewed"}</dd>
                 </div>
               </dl>
             </div>
           )}
 
           {/* The fields of the CV Output row and of the capture: for tracing a reading, closed until asked for */}
-          <details data-technical className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB]/70">
-            <summary className="cursor-pointer select-none px-4 py-3 text-[13px] font-semibold text-[#111827]">
+          <details data-technical className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
+            <summary className="cursor-pointer select-none px-4 py-3 text-[13px] font-medium text-[var(--text-primary)]">
               Technical details
             </summary>
-            <div className="space-y-4 border-t border-[#E5E7EB] px-4 py-4">
+            <div className="space-y-4 border-t border-[var(--border-subtle)] px-4 py-4">
               <div>
-                <h3 className="text-[12.5px] font-semibold text-[#374151]">CV Detection Output</h3>
+                <h3 className="text-[12.5px] font-medium text-[var(--text-secondary)]">CV Detection Output</h3>
                 <dl className="mt-2.5 space-y-2.5 text-[13px]">
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Detection Method</dt>
-                    <dd className="font-normal text-[#111827]">{cvOutput.detection_method}</dd>
+                    <dt className="text-[var(--text-muted)]">Detection Method</dt>
+                    <dd className="font-normal text-[var(--text-primary)]">{cvOutput.detection_method}</dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Flag Status &amp; Reason</dt>
-                    <dd className="font-normal text-[#111827]">
+                    <dt className="text-[var(--text-muted)]">Flag Status &amp; Reason</dt>
+                    <dd className="font-normal text-[var(--text-primary)]">
                       {cvOutput.is_flagged ? (
-                        <span className="font-medium text-[#C2560A]">
+                        <span className="font-medium text-[var(--cta-soft-text)]">
                           Flagged &middot; {cvOutput.flag_reason || "Low Confidence"}
                         </span>
                       ) : (
-                        <span className="font-medium text-[#1A932E]">Not flagged</span>
+                        <span className="font-medium text-[var(--success-text)]">Not flagged</span>
                       )}
                     </dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Bounding Boxes ({boxes.length})</dt>
+                    <dt className="text-[var(--text-muted)]">Bounding Boxes ({boxes.length})</dt>
                     <dd className="space-y-1.5">
                       <div className="flex flex-wrap gap-1.5">
                         {boxes.map((box, idx) => (
                           <span
                             key={idx}
-                            className="rounded-[6px] border border-[#E5E7EB] bg-white px-2 py-0.5 font-mono text-[11px] text-[#374151]"
+                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]"
                           >
                             [{box.join(", ")}]
                           </span>
                         ))}
                       </div>
-                      <p className="text-[11px] text-[#6B7280]">
+                      <p className="text-[11px] text-[var(--text-muted)]">
                         Format: [x, y, width, height] in original {cvOutput.frame_w}&times;{cvOutput.frame_h}px frame
                       </p>
                     </dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Processing Time</dt>
-                    <dd className="font-normal text-[#111827]">
+                    <dt className="text-[var(--text-muted)]">Processing Time</dt>
+                    <dd className="font-normal text-[var(--text-primary)]">
                       {/* a reading opened from the review queue does not carry its processing time */}
                       {cvOutput.processing_time_ms > 0 ? `${cvOutput.processing_time_ms} ms` : "—"}
                     </dd>
@@ -523,29 +527,29 @@ export function ProductDetailsModal({
               </div>
 
               <div>
-                <h3 className="text-[12.5px] font-semibold text-[#374151]">Capture</h3>
+                <h3 className="text-[12.5px] font-medium text-[var(--text-secondary)]">Capture</h3>
                 <dl className="mt-2.5 space-y-2.5 text-[13px]">
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Reading ID</dt>
-                    <dd className="font-mono text-[12px] text-[#111827]">{cvOutput.reading_id}</dd>
+                    <dt className="text-[var(--text-muted)]">Reading ID</dt>
+                    <dd className="font-mono text-[12px] text-[var(--text-primary)]">{cvOutput.reading_id}</dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Capture ID</dt>
-                    <dd className="font-mono text-[12px] text-[#111827]">{cvOutput.capture_id}</dd>
+                    <dt className="text-[var(--text-muted)]">Capture ID</dt>
+                    <dd className="font-mono text-[12px] text-[var(--text-primary)]">{cvOutput.capture_id}</dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Store / Camera / Source</dt>
-                    <dd className="font-normal text-[#111827]">
+                    <dt className="text-[var(--text-muted)]">Store / Camera / Source</dt>
+                    <dd className="font-normal text-[var(--text-primary)]">
                       {cvOutput.store_id} &middot; {cvOutput.camera_id} &middot; {cvOutput.capture_source}
                     </dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Capture Timestamp</dt>
-                    <dd className="font-mono text-[12px] text-[#111827]">{cvOutput.capture_timestamp}</dd>
+                    <dt className="text-[var(--text-muted)]">Capture Timestamp</dt>
+                    <dd className="font-mono text-[12px] text-[var(--text-primary)]">{cvOutput.capture_timestamp}</dd>
                   </div>
                   <div className={ROW}>
-                    <dt className="text-[#6B7280]">Frame file</dt>
-                    <dd className="break-all font-mono text-[11.5px] text-[#111827]">{cvOutput.image_key}</dd>
+                    <dt className="text-[var(--text-muted)]">Frame file</dt>
+                    <dd className="break-all font-mono text-[11.5px] text-[var(--text-primary)]">{cvOutput.image_key}</dd>
                   </div>
                 </dl>
               </div>
@@ -559,7 +563,7 @@ export function ProductDetailsModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-[8px] bg-[#F3F4F6] px-4 py-2 text-[13px] font-medium text-[#111827] hover:bg-[#E5E7EB] transition-colors cursor-pointer"
+              className="inline-flex h-9 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
             >
               Close
             </button>
@@ -569,7 +573,7 @@ export function ProductDetailsModal({
                 data-confirm-reading
                 disabled={saving}
                 onClick={() => void handleConfirm()}
-                className="rounded-[8px] border border-[#16A34A] bg-white px-4 py-2 text-[13px] font-semibold text-[#15803D] hover:bg-[#F0FDF4] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-9 items-center justify-center rounded-full border border-[var(--success-text)]/40 bg-[var(--success-bg)] px-4 text-[13px] font-medium text-[var(--success-text)] transition-colors hover:opacity-90 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {saving ? "Confirming…" : "Confirm reading"}
               </button>
@@ -580,14 +584,14 @@ export function ProductDetailsModal({
                 data-save-correction
                 disabled={saveButton.disabled}
                 onClick={() => void handleSave()}
-                className="rounded-[8px] bg-[#EE730A] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#D96504] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:bg-[#F3B98A] disabled:hover:bg-[#F3B98A]"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {saveButton.text}
               </button>
             )}
           </div>
           {canReview && !changed && (
-            <p data-nothing-changed className="w-full text-right text-[12px] leading-[1.45] text-[#6B7280]">
+            <p data-nothing-changed className="w-full text-right text-[12px] leading-[1.45] text-[var(--text-muted)]">
               Nothing changed yet. Change the label or the mismatch type to save a correction
               {product.reviewQueueKey && onConfirm ? ", or confirm the reading as it is." : "."}
             </p>

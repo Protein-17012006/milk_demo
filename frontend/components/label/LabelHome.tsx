@@ -23,8 +23,8 @@ import { LabelStudio } from "./LabelStudio";
 import { Kbd } from "./ProductPicker";
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const H2 = "mb-2.5 mt-[30px] text-[13px] font-semibold uppercase tracking-[0.6px] text-[#6B7280]";
-const CHIP = "ml-2.5 inline-block rounded-full px-[9px] py-0.5 align-[2px] text-[12px] font-semibold";
+const H2 = "mb-3 mt-8 text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]";
+const CHIP = "ml-2.5 inline-block rounded-full px-2.5 py-0.5 align-[1px] text-[11.5px] font-medium";
 
 /** One job of the worklist: its number, title and chips, facts, what it does, cost and Start. Never an audit id. */
 function JobCard({ job, n, today, ready, onStart }: { job: ApiLabelJob; n: number; today: string; ready: boolean; onStart(): void }) {
@@ -36,46 +36,48 @@ function JobCard({ job, n, today, ready, onStart }: { job: ApiLabelJob; n: numbe
   return (
     <div
       data-job={job.kind}
-      className={`mb-2.5 grid grid-cols-[44px_1fr_auto] items-start gap-x-4 gap-y-1 rounded-[14px] border bg-white px-[18px] py-4 ${
-        first ? "border-[#EE730A] shadow-[0_0_0_1px_#EE730A]" : "border-[#E5E7EB]"
+      className={`mb-2.5 grid grid-cols-[44px_1fr_auto] items-start gap-x-4 gap-y-1 rounded-2xl border bg-[var(--canvas-bg)] px-5 py-4 transition-colors ${
+        first ? "border-[var(--cta-bg)]/50 ring-1 ring-[var(--cta-bg)]/25" : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
       }`}
     >
       <div
-        className={`row-span-3 flex h-9 w-9 items-center justify-center rounded-full text-[16px] font-bold ${
-          first ? "bg-[#EE730A] text-white" : "bg-[#F3F4F6]"
+        className={`row-span-3 flex h-9 w-9 items-center justify-center rounded-full text-[14px] font-semibold tabular-nums ${
+          first ? "bg-[var(--cta-bg)] text-white" : "bg-[var(--surface-pill)] text-[var(--text-secondary)]"
         }`}
       >
         {n}
       </div>
-      <div className="col-start-2 text-[16px] font-bold">
+      <div className="col-start-2 text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
         {jobTitle(job, today)}
-        {due && <span data-due className={`${CHIP} bg-[#FEF3C7] text-[#92400E]`}>{due}</span>}
-        {far && <span data-far className={`${CHIP} bg-[#FEE2E2] text-[#991B1B]`}>{far}</span>}
+        {due && <span data-due className={`${CHIP} bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]`}>{due}</span>}
+        {far && <span data-far className={`${CHIP} bg-[var(--danger-bg)] text-[var(--danger-text)]`}>{far}</span>}
       </div>
-      <div data-facts className="col-start-2 text-[#374151]">
-        <b className="text-[#111827]">{facts.lead}</b>
+      <div data-facts className="col-start-2 text-[13.5px] text-[var(--text-secondary)]">
+        <b className="font-medium text-[var(--text-primary)]">{facts.lead}</b>
         {facts.rest.map((part) => ` · ${part}`).join("")}
       </div>
-      <div className="col-start-2 text-[13px] text-[#6B7280]">
-        <b className="font-semibold text-[#374151]">What it does:</b> {WHAT_IT_DOES[job.kind]}
+      <div className="col-start-2 text-[13px] text-[var(--text-muted)]">
+        <b className="font-medium text-[var(--text-secondary)]">What it does:</b> {WHAT_IT_DOES[job.kind]}
       </div>
-      <div className="col-start-3 row-span-3 row-start-1 flex flex-col items-end gap-1.5">
-        <div data-cost className="whitespace-nowrap text-[15px] font-bold">
+      <div className="col-start-3 row-span-3 row-start-1 flex flex-col items-end gap-2">
+        <div data-cost className="whitespace-nowrap text-right text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">
           {cost.answers}
-          <small className="block text-right text-[12px] font-medium text-[#6B7280]">{cost.time}</small>
+          <small className="block text-right text-[12px] font-normal text-[var(--text-muted)]">{cost.time}</small>
         </div>
         <button
           type="button"
           data-start={first ? "all" : "job"}
           disabled={!ready} // while the worklist is read again this card may already be done
           onClick={onStart}
-          className={`cursor-pointer rounded-[9px] px-[22px] py-2 text-[14px] font-bold disabled:cursor-wait disabled:opacity-60 ${
-            first ? "bg-[#EE730A] text-white" : "border border-[#D1D5DB] bg-white text-[#111827] hover:bg-[#F9FAFB]"
+          className={`inline-flex h-9 cursor-pointer items-center justify-center rounded-full px-4 text-[13px] font-medium transition-colors disabled:cursor-wait disabled:opacity-50 ${
+            first
+              ? "gap-2 bg-[var(--cta-bg)] text-white hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]"
+              : "gap-1.5 border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]"
           }`}
         >
           Start
           {first && (
-            <span className="ml-2">
+            <span className="ml-0.5">
               <Kbd light>Enter</Kbd>
             </span>
           )}
@@ -178,12 +180,14 @@ export function LabelHome() {
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  if (isLoading) return <div className="min-h-full bg-[#F6F7F9]" aria-busy="true" />;
+  if (isLoading) return <div className="min-h-full bg-[var(--canvas-bg)]" aria-busy="true" />;
   if (!allowed) {
     return (
-      <div className="mx-auto w-full px-4 pt-6 pb-8 sm:px-6 lg:px-7">
-        <h1 className="border-b border-black/10 pb-[18px] text-[22px] font-normal text-black">Label</h1>
-        <p data-label-denied className="mt-6 text-[14px] text-[#6B7280]">
+      <div className="mx-auto max-w-[1200px] px-5 py-7 md:px-8">
+        <h1 className="border-b border-[var(--border-subtle)] pb-4 text-[24px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
+          Label
+        </h1>
+        <p data-label-denied className="mt-6 text-[14px] text-[var(--text-secondary)]">
           The Label page is for the team that labels the shelf frames; sign in with a team account to use it.
         </p>
       </div>
@@ -194,16 +198,19 @@ export function LabelHome() {
   const lead = leadText(jobs);
   return (
     // inert while the studio is open: nothing behind it takes the focus or a key (the studio itself is a portal)
-    <div inert={open ? true : undefined} className="min-h-full bg-[#F6F7F9] text-[14px] text-[#111827]">
-      <div data-label-top className="flex items-center gap-[18px] bg-[#111827] px-5 py-2.5 text-white">
-        <b className="text-[15px]">Label studio</b>
-        {today && <span className="text-[#C9CED6]">{dayLabel(today)}</span>}
+    <div inert={open ? true : undefined} className="min-h-full bg-[var(--canvas-bg)] text-[14px] text-[var(--text-primary)]">
+      <div
+        data-label-top
+        className="flex items-center gap-4 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-5 py-2.5 text-[var(--text-primary)] md:px-8"
+      >
+        <b className="text-[14px] font-medium text-[var(--text-primary)]">Label studio</b>
+        {today && <span className="text-[13px] text-[var(--text-muted)]">{dayLabel(today)}</span>}
         {home && home.cameras.length > 1 && (
           <select
             aria-label="Camera"
             value={home.camera_id ?? ""}
             onChange={(e) => setCameraId(e.target.value)}
-            className="ml-auto cursor-pointer rounded-[7px] border border-white/25 bg-[#111827] px-2.5 py-1 text-white"
+            className="ml-auto h-9 cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none"
           >
             {home.cameras.map((c) => (
               <option key={c} value={c}>
@@ -214,24 +221,30 @@ export function LabelHome() {
         )}
       </div>
 
-      <div className="mx-auto max-w-[920px] px-5 pb-[60px] pt-[26px]">
-        <h1 className="text-[24px] font-bold">Today&apos;s work</h1>
+      <div className="mx-auto max-w-[960px] px-5 py-7 md:px-8">
+        <h1 className="text-[24px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">Today&apos;s work</h1>
         {error && (
-          <div data-label-error className="mt-3 flex flex-wrap items-center gap-3 rounded-[8px] bg-[#FEF2F2] px-3 py-2 text-[13px] text-[#991B1B]">
+          <div
+            data-label-error
+            className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger-text)]/20 bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--danger-text)]"
+          >
             <span>Could not read the worklist: {error}</span>
-            <button type="button" onClick={() => setReloadKey((k) => k + 1)}
-              className="cursor-pointer rounded-[8px] border border-[#FCA5A5] bg-white px-3 py-1 font-semibold hover:bg-[#FEE2E2]">
+            <button
+              type="button"
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)]"
+            >
               Try again
             </button>
           </div>
         )}
-        {!home && !error && <p className="mb-5 mt-1 text-[#6B7280]">Loading…</p>}
+        {!home && !error && <p className="mb-5 mt-1 text-[var(--text-muted)]">Loading…</p>}
 
         {home && (
           <>
-            <p data-lead className="mb-5 mt-1 text-[#6B7280]">
+            <p data-lead className="mb-5 mt-1 text-[var(--text-secondary)]">
               {lead.before}
-              {lead.strong && <b className="text-[#111827]">{lead.strong}</b>}
+              {lead.strong && <b className="font-semibold text-[var(--text-primary)]">{lead.strong}</b>}
               {lead.after}
             </p>
             {jobs.map((job, i) => (
@@ -246,14 +259,20 @@ export function LabelHome() {
             ))}
 
             <h2 className={H2}>What your answers did · last {home.did.days} days</h2>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {didTiles(home.did).map((tile) => (
-                <div key={tile.key} data-tile={tile.key} className="rounded-[14px] border border-[#E5E7EB] bg-white px-4 py-3.5">
-                  <b className="block text-[24px] leading-[1.15]">{tile.big}</b>
-                  <span className="mt-[3px] block text-[12.5px] leading-[1.35] text-[#6B7280]">{tile.text}</span>
+                <div
+                  key={tile.key}
+                  data-tile={tile.key}
+                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-5 py-4"
+                >
+                  <b className="block text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] tabular-nums text-[var(--text-primary)]">
+                    {tile.big}
+                  </b>
+                  <span className="mt-1 block text-[12.5px] leading-[1.4] text-[var(--text-secondary)]">{tile.text}</span>
                   {tile.bar !== undefined && (
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-[3px] bg-[#F3F4F6]">
-                      <i className="block h-full bg-[#EE730A]" style={{ width: `${Math.round(tile.bar * 100)}%` }} />
+                    <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--surface-pill)]">
+                      <i className="block h-full rounded-full bg-[var(--cta-bg)]" style={{ width: `${Math.round(tile.bar * 100)}%` }} />
                     </div>
                   )}
                 </div>
@@ -262,13 +281,19 @@ export function LabelHome() {
 
             <h2 className={H2}>How it works</h2>
             {home.keeping ? (
-              <ol data-how className="m-0 list-decimal rounded-[14px] border border-[#E5E7EB] bg-white py-3.5 pl-[34px] pr-[18px] leading-[1.7] text-[#374151]">
+              <ol
+                data-how
+                className="m-0 list-decimal rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] py-4 pl-9 pr-5 text-[13.5px] leading-[1.7] text-[var(--text-secondary)]"
+              >
                 {HOW_IT_WORKS.map((line) => (
                   <li key={line}>{line}</li>
                 ))}
               </ol>
             ) : (
-              <p data-how className="rounded-[14px] border border-[#E5E7EB] bg-white px-[18px] py-3.5 leading-[1.7] text-[#374151]">
+              <p
+                data-how
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-5 py-4 text-[13.5px] leading-[1.7] text-[var(--text-secondary)]"
+              >
                 {NOT_KEEPING}
               </p>
             )}

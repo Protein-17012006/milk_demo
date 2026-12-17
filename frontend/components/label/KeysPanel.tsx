@@ -9,9 +9,9 @@ export function KeysPanel({ ref }: { ref: React.Ref<HTMLDivElement> }) {
     <div
       ref={ref}
       data-keys-panel
-      className="absolute right-4 top-[46px] z-[70] w-[380px] rounded-[12px] bg-white px-4 py-3.5 leading-[1.9] text-[#111827] shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
+      className="absolute right-4 top-[46px] z-[70] w-[380px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3.5 text-[12.5px] leading-[1.9] text-[var(--text-secondary)] shadow-lg"
     >
-      <h4 className="mb-1 font-semibold">Keys</h4>
+      <h4 className="mb-1.5 text-[13.5px] font-medium text-[var(--text-primary)]">Keys</h4>
       <Kbd>Q</Kbd> <Kbd>W</Kbd> <Kbd>E</Kbd> <Kbd>R</Kbd> <Kbd>T</Kbd> … say what the unit is (its look-alikes, in order)
       <br />
       <Kbd>1</Kbd> the model&apos;s name is right (when it shows one)

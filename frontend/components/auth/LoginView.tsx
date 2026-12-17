@@ -223,8 +223,8 @@ export function LoginView() {
   };
 
   return (
-    <div className="w-full">
-      <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#1D1F20]">
+    <div className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-7">
+      <h1 className="text-[24px] font-medium leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
         {step === "TOTP_REQUIRED"
           ? "Two-factor verification"
           : step === "MFA_SETUP"
@@ -242,7 +242,7 @@ export function LoginView() {
             <div>
               <label
                 htmlFor="login-email"
-                className="block text-[13px] font-medium text-[#1D1F20]"
+                className="block text-[13px] font-medium text-[var(--text-secondary)]"
               >
                 Email
               </label>
@@ -254,14 +254,14 @@ export function LoginView() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@company.com"
-                className="mt-1.5 h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-[14px] text-[#1D1F20] placeholder:text-[#9CA3AF] outline-none transition-colors focus:border-[#0051C3] focus:ring-2 focus:ring-[#0051C3]/15"
+                className="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="login-password"
-                className="block text-[13px] font-medium text-[#1D1F20]"
+                className="block text-[13px] font-medium text-[var(--text-secondary)]"
               >
                 Password
               </label>
@@ -274,13 +274,13 @@ export function LoginView() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white pl-3 pr-10 text-[14px] text-[#1D1F20] placeholder:text-[#9CA3AF] outline-none transition-colors focus:border-[#0051C3] focus:ring-2 focus:ring-[#0051C3]/15"
+                  className="h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] pl-3 pr-10 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#1D1F20] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="h-[17px] w-[17px]" strokeWidth={1.8} />
@@ -299,7 +299,7 @@ export function LoginView() {
                   setInfoMsg(null);
                   setStep("FORGOT_REQUEST");
                 }}
-                className="font-medium text-[#0051C3] hover:underline cursor-pointer"
+                className="font-medium text-[var(--text-secondary)] underline-offset-4 transition-colors hover:text-[var(--text-primary)] hover:underline cursor-pointer"
               >
                 Forgot your password?
               </button>
@@ -308,7 +308,7 @@ export function LoginView() {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-2 flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] active:bg-[#C2560A] disabled:opacity-60 transition-colors cursor-pointer"
+              className="mt-2 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{submitting ? "Signing in..." : "Log in"}</span>
@@ -319,14 +319,14 @@ export function LoginView() {
 
       {step === "NEW_PASSWORD_REQUIRED" && (
         <form onSubmit={handleNewPasswordSubmit} className="mt-5 space-y-4">
-          <p className="text-[13px] text-[#595959]">
-            Signed in as <strong>{email}</strong>. Create your new password
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            Signed in as <strong className="font-medium text-[var(--text-primary)]">{email}</strong>. Create your new password
             (at least 8 characters with uppercase, lowercase, number, and symbol).
           </p>
           <div>
             <label
               htmlFor="new-password"
-              className="block text-[13px] font-medium text-[#1D1F20]"
+              className="block text-[13px] font-medium text-[var(--text-secondary)]"
             >
               New Password
             </label>
@@ -336,13 +336,13 @@ export function LoginView() {
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Enter permanent password"
-              className="mt-1.5 h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-[14px] text-[#1D1F20] outline-none focus:border-[#0051C3] focus:ring-2 focus:ring-[#0051C3]/15"
+              className="mt-1.5 h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={submitting}
-            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-60 cursor-pointer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>Update password &amp; continue</span>
@@ -352,8 +352,8 @@ export function LoginView() {
 
       {step === "TOTP_REQUIRED" && (
         <form onSubmit={handleTotpSubmit} className="mt-5 space-y-4">
-          <div className="flex items-center gap-2 text-[13px] text-[#374151]">
-            <ShieldCheck className="h-4 w-4 text-[#EE730A]" />
+          <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
+            <ShieldCheck className="h-4 w-4 text-[var(--cta-bg)]" />
             <span>Enter the 6-digit code from your authenticator app.</span>
           </div>
           <input
@@ -363,12 +363,12 @@ export function LoginView() {
             value={totpCode}
             onChange={(e) => setTotpCode(e.target.value)}
             placeholder="000000"
-            className="h-[44px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-center font-mono text-[18px] tracking-[0.3em] text-[#1D1F20] outline-none focus:border-[#0051C3]"
+            className="h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-center font-mono text-[18px] tracking-[0.3em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="submit"
             disabled={submitting}
-            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-60 cursor-pointer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>Verify &amp; Log in</span>
@@ -378,7 +378,7 @@ export function LoginView() {
 
       {step === "MFA_SETUP" && mfaSetup && (
         <form onSubmit={handleMfaSetupSubmit} className="mt-5 space-y-4">
-          <ol className="list-decimal space-y-1 pl-5 text-[13px] text-[#374151]">
+          <ol className="list-decimal space-y-1 pl-5 text-[13px] text-[var(--text-secondary)]">
             <li>
               Open an authenticator app (Google Authenticator, Microsoft
               Authenticator or similar) and add an account.
@@ -394,22 +394,22 @@ export function LoginView() {
                 alt="QR code for adding Project A to an authenticator app"
                 width={192}
                 height={192}
-                className="rounded-[6px] border border-[#E5E7EB]"
+                className="rounded-xl border border-[var(--border-subtle)] bg-white p-1.5"
               />
             ) : (
-              <div className="flex h-[192px] w-[192px] items-center justify-center rounded-[6px] border border-[#E5E7EB] text-[12px] text-[#6B7280]">
+              <div className="flex h-[192px] w-[192px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] text-[12px] text-[var(--text-muted)]">
                 Preparing QR code…
               </div>
             )}
           </div>
           <div>
-            <p className="text-[12px] font-medium text-[#374151]">Key</p>
-            <p className="mt-1 select-all break-all rounded-[6px] bg-[#F3F4F6] px-3 py-2 font-mono text-[13px] tracking-[0.08em] text-[#1D1F20]">
+            <p className="text-[12px] font-medium text-[var(--text-secondary)]">Key</p>
+            <p className="mt-1 select-all break-all rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-[13px] tracking-[0.08em] text-[var(--text-primary)]">
               {groupSecret(mfaSetup.secretCode)}
             </p>
           </div>
-          <div className="flex items-center gap-2 text-[13px] text-[#374151]">
-            <ShieldCheck className="h-4 w-4 text-[#EE730A]" />
+          <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
+            <ShieldCheck className="h-4 w-4 text-[var(--cta-bg)]" />
             <label htmlFor="mfa-setup-code">Code from the app</label>
           </div>
           <input
@@ -421,12 +421,12 @@ export function LoginView() {
             value={setupCode}
             onChange={(e) => setSetupCode(e.target.value)}
             placeholder="000000"
-            className="h-[44px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-center font-mono text-[18px] tracking-[0.3em] text-[#1D1F20] outline-none focus:border-[#0051C3]"
+            className="h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-center font-mono text-[18px] tracking-[0.3em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="submit"
             disabled={submitting}
-            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-60 cursor-pointer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>Verify &amp; finish</span>
@@ -436,7 +436,7 @@ export function LoginView() {
 
       {step === "FORGOT_REQUEST" && (
         <form onSubmit={handleForgotRequest} className="mt-5 space-y-4">
-          <p className="text-[13px] text-[#595959]">
+          <p className="text-[13px] text-[var(--text-secondary)]">
             We&rsquo;ll email you a code to reset your password.
           </p>
           <input
@@ -444,20 +444,20 @@ export function LoginView() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="name@company.com"
-            className="h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-[14px] text-[#1D1F20] outline-none focus:border-[#0051C3]"
+            className="h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
           />
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => setStep("CREDENTIALS")}
-              className="h-[42px] flex-1 rounded-[6px] border border-[#D1D5DB] text-[13px] font-medium text-[#374151] hover:bg-[#F9FAFB] cursor-pointer"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="flex h-[42px] flex-1 items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[13px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-60 cursor-pointer"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>Send code</span>
@@ -473,19 +473,19 @@ export function LoginView() {
             value={resetCode}
             onChange={(e) => setResetCode(e.target.value)}
             placeholder="Verification code from email"
-            className="h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-[14px] text-[#1D1F20] outline-none focus:border-[#0051C3]"
+            className="h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
           />
           <input
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             placeholder="New strong password"
-            className="h-[42px] w-full rounded-[6px] border border-[#B6B6B6] bg-white px-3 text-[14px] text-[#1D1F20] outline-none focus:border-[#0051C3]"
+            className="h-10 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="submit"
             disabled={submitting}
-            className="flex h-[42px] w-full items-center justify-center gap-2 rounded-[6px] bg-[#EE730A] text-[14px] font-semibold text-white hover:bg-[#D96504] disabled:opacity-60 cursor-pointer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>Confirm new password</span>
@@ -496,7 +496,7 @@ export function LoginView() {
       {errorMsg && (
         <div
           role="alert"
-          className="mt-4 rounded-[6px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-[12.5px] text-[#991B1B]"
+          className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger-text)]"
         >
           {errorMsg}
         </div>
@@ -505,22 +505,28 @@ export function LoginView() {
       {infoMsg && (
         <div
           role="status"
-          className="mt-4 rounded-[6px] border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-[12.5px] text-[#7C2D12]"
+          className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[12.5px] text-[var(--cta-soft-text)]"
         >
           {infoMsg}
         </div>
       )}
 
-      <div className="mt-6 space-y-2.5 text-[13px] text-[#595959]">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--text-secondary)]">
         <p>
           Don&rsquo;t have an account?{" "}
           <Link
             href="/register"
-            className="font-medium text-[#0051C3] hover:underline"
+            className="font-medium text-[var(--text-primary)] underline-offset-4 hover:underline"
           >
             Sign up
           </Link>
         </p>
+        <Link
+          href="/"
+          className="text-[12.5px] text-[var(--text-muted)] underline-offset-4 transition-colors hover:text-[var(--text-primary)] hover:underline"
+        >
+          Back to home
+        </Link>
       </div>
     </div>
   );

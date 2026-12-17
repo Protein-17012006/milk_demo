@@ -136,7 +136,7 @@ export function FrameCanvas(props: FrameCanvasProps) {
   const cursor = dragging ? "cursor-grabbing" : fs.phase === "missed" ? "cursor-crosshair" : "cursor-grab";
 
   return (
-    <div ref={stageRef} className="relative min-w-0 flex-1 bg-[#0B0F17]">
+    <div ref={stageRef} className="relative min-w-0 flex-1 bg-[#09090B]">
       <svg
         ref={svgRef}
         data-frame-canvas
@@ -222,7 +222,7 @@ export function FrameCanvas(props: FrameCanvasProps) {
             strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
         )}
       </svg>
-      <div className="pointer-events-none absolute bottom-2.5 left-3 flex gap-3.5 rounded-[8px] bg-[#111827]/80 px-2.5 py-1.5 text-[12px] text-[#D1D5DB]">
+      <div className="pointer-events-none absolute bottom-2.5 left-3 flex gap-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-300 backdrop-blur-sm">
         <span className="inline-flex items-center gap-1.5">
           <em className="inline-block h-3 w-[18px] rounded-[2px] border-[1.5px] border-white/70" />
           kept from earlier today
@@ -236,8 +236,8 @@ export function FrameCanvas(props: FrameCanvasProps) {
           missed unit
         </span>
       </div>
-      <div className="pointer-events-none absolute bottom-2.5 right-3 rounded-[8px] bg-[#111827]/80 px-2.5 py-1.5 text-[12px] text-[#9CA3AF]">
-        scroll = zoom · drag = move · <Kbd>F</Kbd> fit · <Kbd>H</Kbd> hide boxes
+      <div className="pointer-events-none absolute bottom-2.5 right-3 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-400 backdrop-blur-sm">
+        scroll = zoom · drag = move · <Kbd light>F</Kbd> fit · <Kbd light>H</Kbd> hide boxes
       </div>
     </div>
   );

@@ -13,19 +13,24 @@ const KIND: Record<string, string> = {
 
 /** How a frame of the day is drawn and named: this frame, saved, closed by the system, skipped, or waiting. */
 function look(frame: ApiStudioDayFrame, current: boolean): { className: string; text: string } {
-  if (current) return { className: "border-white bg-[#EE730A] shadow-[0_0_0_2px_rgba(255,255,255,0.35)]", text: "this frame" };
-  if (frame.status === "done") return { className: "border-[#22C55E] bg-[#22C55E]", text: "saved" };
+  if (current)
+    return {
+      className: "border-[var(--text-primary)] bg-[var(--cta-bg)] ring-2 ring-[var(--cta-bg)]/30",
+      text: "this frame",
+    };
+  if (frame.status === "done") return { className: "border-[var(--success-text)] bg-[var(--success-text)]", text: "saved" };
   if (frame.status === "kept")
     return {
-      className: "border-[#22C55E] bg-[repeating-linear-gradient(45deg,#22C55E_0_3px,#15803D_3px_6px)]",
+      className:
+        "border-[var(--success-text)] bg-[repeating-linear-gradient(45deg,var(--success-text)_0_2.5px,var(--success-bg)_2.5px_5.5px)]",
       text: "nothing new, closed by itself",
     };
   if (frame.status === "skipped")
     return {
-      className: "border-[#6B7280] bg-[repeating-linear-gradient(-45deg,#6B7280_0_2px,transparent_2px_5px)]",
+      className: "border-[var(--text-muted)] bg-[repeating-linear-gradient(-45deg,var(--text-muted)_0_2px,transparent_2px_5px)]",
       text: "skipped",
     };
-  return { className: "border-[#4B5563]", text: "waiting" };
+  return { className: "border-[var(--text-muted)]/60 bg-transparent", text: "waiting" };
 }
 
 interface DayStripProps {
@@ -58,13 +63,13 @@ export function DayStrip({ day, currentId, homeId, onOpen }: DayStripProps) {
               title={`${title} · click to open it`}
               aria-label={`${title} · open it`}
               onClick={() => onOpen(f.audit_id)}
-              className={`${mark} cursor-pointer p-0 hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
+              className={`${mark} cursor-pointer p-0 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--text-primary)]`}
             />
           );
         }
         return <i key={`${i}-${f.time}`} data-day-mark={text} title={title} className={mark} />;
       })}
-      <span className="ml-2 shrink-0 text-[12px] text-[#9CA3AF]">
+      <span className="ml-2 shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
         {done} of {day.length} {day.length === 1 ? "frame" : "frames"} done
       </span>
     </div>
