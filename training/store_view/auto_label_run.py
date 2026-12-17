@@ -11,8 +11,10 @@ labels           the training segments' proposals, people's decisions reused -> 
                  and comparison frames masked over their segment, the boxes people judged as cans on those frames
                  masked over their segment too where no track labels or masks them (and, where the machine accepted
                  a can there, the person's answer wins), <out>/used_audits.json {audit_id: labeled_by} and
-                 <out>/summary.json (the counts; person_relabelled and person_masked: the cans that answer changed);
-                 with --mask-ghosts a can dropped as a ghost is grey too, never over a labelled box (default off)
+                 <out>/summary.json (the counts; person_relabelled and person_masked: the cans that answer changed;
+                 labelled_on_grey: labelled boxes holding a grey pixel, always 0, else exit 1 after the summary);
+                 with --mask-ghosts a can dropped as a ghost is grey too (default off). Grey never covers a box
+                 with a YOLO line on the same frame
 mask-report      what labels --mask-ghosts would do, measured without writing a frame: the median share of --region
                  grey before and after, in --json-out with "stop" (true above 33%); the line printed, exit 0 always
 redecide         the decisions of a proposals folder again with another gallery (CPU only): same cans, colours and
@@ -60,7 +62,7 @@ from pathlib import Path
 import numpy as np
 
 from training.files import region_arg, write_whole
-from training.store_view.auto_label import Decision, Track, cluster, decide
+from training.store_view.auto_label import Decision, Track, cluster, decide, inside_found_can
 from training.store_view.auto_label_files import (
     FRAME_SIZE,
     _clock,
@@ -116,7 +118,8 @@ def run_segment(
                 t.votes[cid] = read(gallery, feats[(cid, p)])
                 own.append(feats[(cid, p)])
         t.colour = mean_colour(own)
-    return tracks, {t.id: decide(t, used, counts, far=is_far(gallery, t.colour)) for t in tracks}, used
+    decisions = {t.id: decide(t, used, counts, far=is_far(gallery, t.colour)) for t in tracks}
+    return tracks, inside_found_can(tracks, decisions, used), used
 
 
 def propose(
@@ -182,7 +185,7 @@ def propose(
 def redecide(proposals: list[dict], load: Callable[[str], np.ndarray | None], gallery: Gallery) -> list[dict]:
     """The proposals' decisions again with another gallery, on the CPU. The cans, their ids, boxes and sightings stay;
     each sighting's colour is read from its crop (the detector's box, else YOLOE's) for the votes and the can's colour,
-    then decide() runs as propose ran it. A frame that cannot be read gives no vote."""
+    then decide() and inside_found_can() run as propose ran them. A frame that cannot be read gives no vote."""
     counts = gallery.counts()
     out = []
     for p in proposals:
@@ -201,13 +204,8 @@ def redecide(proposals: list[dict], load: Callable[[str], np.ndarray | None], ga
                     votes[t.id][cid] = read(gallery, feat)
                     own[t.id].append(feat)
         tracks = [dataclasses.replace(t, votes=votes[t.id], colour=mean_colour(own[t.id])) for t in p["tracks"]]
-        out.append(
-            {
-                **p,
-                "tracks": tracks,
-                "decisions": {t.id: decide(t, p["frames"], counts, far=is_far(gallery, t.colour)) for t in tracks},
-            }
-        )
+        decisions = {t.id: decide(t, p["frames"], counts, far=is_far(gallery, t.colour)) for t in tracks}
+        out.append({**p, "tracks": tracks, "decisions": inside_found_can(tracks, decisions, p["frames"])})
     return out
 
 

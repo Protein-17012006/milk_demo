@@ -66,6 +66,27 @@ def test_run_segment_with_fake_sources_accepts_an_agreed_can_and_reviews_a_dispu
     assert by_box[CAN2].status == "review" and by_box[CAN2].reason == "disagree"
 
 
+PIECE = (18, 10, 20, 40)  # 60% inside CAN1, IoU 0.43: its own track, a box over part of the can and the shelf beside it
+
+
+class PieceSources(FakeSources):
+    """FakeSources, and SAM 3 alone also draws PIECE in every frame."""
+
+    def frame(self, image):
+        return super().frame(image) + [Proposal("B", PIECE, 0.7, None)]
+
+
+def test_a_box_mostly_inside_a_can_the_detector_found_is_masked_not_sent_to_review():
+    frames = [f"F{i}" for i in range(6)]
+    tracks, decisions, _ = run_segment("s1", frames, lambda cid: scene(), PieceSources(), gallery())
+    by_box = {t.box: decisions[t.id] for t in tracks}
+    assert len(tracks) == 3 and by_box[PIECE] == Decision("masked", None, "inside_can")
+    assert by_box[CAN1] == Decision("accept", "cheese145", "agree")
+    proposal = {"segment": "s1", "keyframe": "F0", "split": "train", "frames": frames, "tracks": tracks}
+    after = redecide([{**proposal, "decisions": {}}], lambda cid: scene(), gallery())[0]
+    assert {t.box: after["decisions"][t.id] for t in after["tracks"]}[PIECE] == Decision("masked", None, "inside_can")
+
+
 def two_tone_scene():
     """Grey-world turns a one-colour crop grey, so each can here has two colours: yellow over blue, green over red."""
     img = scene()
@@ -863,6 +884,38 @@ def test_labels_command_masks_ghosts_only_when_asked(tmp_path):
     plain = cv2.imread(str(out / "images" / "A1.jpg"))
     assert not all(abs(int(v) - 127) <= 4 for v in plain[30, 50])  # switched off: the ghost stays as photographed
     assert (plain != cv2.imread(str(tmp_path / "out-on" / "images" / "A1.jpg"))).any()
+
+
+WAITING_ON_CAN1 = (20, 10, 20, 40)  # a can waiting for a person, its left half over CAN1 (10, 10, 20, 40)
+
+
+def test_labels_never_grey_a_labelled_can_and_say_so_in_the_summary(tmp_path):
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"], image=np.full((64, 80, 3), 255, np.uint8))
+    cans = [(CAN1, None, ["accept", "cheese145", "agree"]), (WAITING_ON_CAN1, None, ["review", None, "disagree"])]
+    write_proposal(props, "seg-1", ["A1"], cans)
+    out = run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])])
+    image = cv2.imread(str(out / "images" / "A1.jpg"))
+    assert int(image[30, 22].min()) >= 240  # CAN1 where the waiting can overlaps it: as photographed
+    assert all(abs(int(v) - 127) <= 4 for v in image[30, 35])  # the waiting can beyond CAN1: grey
+    assert (out / "labels" / "A1.txt").read_text().startswith("2 ")
+    assert json.loads((out / "summary.json").read_text())["labelled_on_grey"] == 0
+
+
+def test_labels_stop_when_a_labelled_box_holds_grey(tmp_path, monkeypatch):
+    """The check behind labelled_on_grey: were the cut around labelled boxes ever lost, the labels command stops
+    instead of handing such frames to training, after writing its summary."""
+    from training.store_view import auto_label_labels
+
+    monkeypatch.setattr(auto_label_labels, "cut_out", lambda area, holes: [area])  # the cut lost
+    frames, props = tmp_path / "frames", tmp_path / "props"
+    write_frames(frames, ["A1"])
+    cans = [(CAN1, None, ["accept", "cheese145", "agree"]), (WAITING_ON_CAN1, None, ["review", None, "disagree"])]
+    write_proposal(props, "seg-1", ["A1"], cans)
+    with pytest.raises(SystemExit) as stop:
+        run_labels(tmp_path, frames, props, [day_segment("seg-1", ["A1"])])
+    assert stop.value.code not in (0, None) and "grey" in str(stop.value.code)
+    assert json.loads((tmp_path / "out" / "summary.json").read_text())["labelled_on_grey"] == 1
 
 
 def run_mask_report(tmp_path, frames, props, segments, region):

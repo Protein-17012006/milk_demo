@@ -169,6 +169,7 @@ mỗi ngày: milk-ops đóng khung chờ quá hạn (5.8)
 
 - Khi viết nhãn, một lon bị `drop` vì lý do `ghost` được che xám: ở box của nó trên frame nào máy thấy nó, còn không thì ở box trung vị của nó.
 - **Phần che của lon ghost không bao giờ đè lên box của một lon có nhãn trên cùng frame.** Chỗ chồng lên nhau thì giữ nguyên ảnh, để lon có nhãn không bị xoá mất một phần.
+  Từ 17/12/2026 luật này áp cho mọi vùng xám (auto-label 5.6).
 - `gallery_none` và `human_not_product` giữ nguyên là nền.
 - Quyết định, hàng chờ và các số của cổng 1 không đổi. Chỉ file nhãn đổi.
 - **Đo trước khi bật**, trên đề xuất đã lưu của các ngày 22/11–01/12:

@@ -192,12 +192,18 @@ def _labels(args) -> None:
     (args.out / "used_audits.json").write_text(json.dumps(used, indent=1, sort_keys=True), encoding="utf-8")
     summary = {
         **dict(total),
+        "labelled_on_grey": total["labelled_on_grey"],  # Counter's += drops a 0, and the 0 is the news here
         "person_relabelled": beaten["person_relabelled"],
         "person_masked": beaten["person_masked"],
         "used_audits": len(used),
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1, sort_keys=True), encoding="utf-8")
     print(json.dumps(summary))
+    if summary["labelled_on_grey"]:
+        raise SystemExit(
+            f"labels: {summary['labelled_on_grey']} labelled boxes hold grey pixels; a grey can teaches the detector "
+            "it is no can, so these frames must not be trained on"
+        )
 
 
 MASK_STOP = 1 / 3  # the median frame must not be more than a third grey after the ghosts are greyed (spec 5.4)

@@ -5,6 +5,9 @@ Within a day segment the arrangement does not change, so a can stands in one pla
 every frame are gathered by position into a Track. A box joins the track it overlaps best when they are the same can:
 IoU >= 0.5, or the smaller box lies (80% of it) inside the larger, as a body-only box from the detector does inside
 YOLOE's lid-and-body box.
+
+A box only YOLOE or SAM 3 draws, lying mostly (half of it) inside a can the detector found, is a piece of that can or a
+strip beside it: it is masked, not sent to a person (auto-label design 5.4, 17/12/2026).
 """
 
 from __future__ import annotations
@@ -23,12 +26,23 @@ GHOST = 0.30  # seen in fewer frames than this: not a can
 STABLE = 0.80  # a source's flavour holds in at least this share of the frames it read the can
 MIN_FRAMES = 5  # fewer frames than this in a segment: nothing is decided
 FAR = "far"  # the can's colour is far from every known flavour: a person looks, whatever the sources say
+INSIDE_SHARE = 0.5  # a box at least this share inside a detector box of another can is a piece of it
+INSIDE_CAN = "inside_can"
+
+
+def _inter(a, b) -> float:
+    ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    return ix * iy
+
+
+def _inside(a, b) -> float:
+    """The share of box a that lies inside box b."""
+    return _inter(a, b) / max(a[2] * a[3], 1e-9)
 
 
 def _overlap(a, b) -> tuple[float, float]:
-    ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
-    iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
-    inter = ix * iy
+    inter = _inter(a, b)
     area_a, area_b = a[2] * a[3], b[2] * b[3]
     return inter / max(area_a + area_b - inter, 1e-9), inter / max(min(area_a, area_b), 1e-9)
 
@@ -82,7 +96,7 @@ def cluster(frames: dict[str, list[Proposal]], segment_id: str) -> list[Track]:
 
 @dataclass(frozen=True)
 class Decision:
-    status: str  # "accept", "review", "drop" or "too_short"
+    status: str  # "accept", "review", "drop", "too_short" or "masked" (grey in the labels)
     sku: str | None
     reason: str
 
@@ -123,3 +137,28 @@ def decide(track: Track, frames: list[str], gallery_counts: dict[str, int], far:
     if a_n / len(a_frames) >= STABLE and g_n / len(read) >= STABLE:
         return Decision("accept", a_sku, "agree")
     return Decision("review", None, "unstable")
+
+
+def inside_found_can(tracks: list[Track], decisions: dict[str, Decision], frames: list[str]) -> dict[str, Decision]:
+    """The decisions, with each can sent to review that the detector does not see (in under PRESENT_BOTH of the frames)
+    and whose box lies INSIDE_SHARE inside the detector box of another can, in at least half the frames it is seen,
+    masked instead: a piece of a can, or a strip beside it, that no person needs to name. The input is not changed."""
+    out = dict(decisions)
+    for t in tracks:
+        d = decisions.get(t.id)
+        if d is None or d.status != "review":
+            continue
+        if sum("A" in t.seen.get(c, {}) for c in frames) >= PRESENT_BOTH * len(frames):
+            continue
+        seen = [c for c in frames if c in t.seen]
+        inside = sum(
+            any(
+                _inside(t.box_in(c), s.seen[c]["A"].box) >= INSIDE_SHARE
+                for s in tracks
+                if s is not t and "A" in s.seen.get(c, {})
+            )
+            for c in seen
+        )
+        if 2 * inside >= len(seen) > 0:
+            out[t.id] = Decision("masked", None, INSIDE_CAN)
+    return out

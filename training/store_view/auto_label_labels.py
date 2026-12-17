@@ -12,8 +12,10 @@ on the copy of the frame: cans still under review, out of scope, hidden in that 
 those of the segment's review frame and those people marked on its training and comparison frames (part 4, Task 5).
 A box a person judged as a can on one of the segment's training or comparison frames is grey too, like a missed
 point, on every frame written of the segment where no track labels or masks it; where a can the machine accepted
-stands there, the person's answer wins (people_over_machine). YOLO class numbers follow the class order of the
-weights the labels will train (model.names), not the camera config.
+stands there, the person's answer wins (people_over_machine). Grey never covers a can the labels name: each grey area
+is cut around the boxes with a YOLO line on that frame (until 17/12/2026 only a ghost's was, and 7% of the boxes taught
+were mostly grey). YOLO class numbers follow the class order of the weights the labels will train (model.names), not
+the camera config.
 """
 
 from __future__ import annotations
@@ -64,10 +66,16 @@ def frame_labels(
     are the boxes people judged as a can on the segment's training and comparison frames: one whose centre lies in no
     box of a track labelled or masked on this frame is painted grey too, so a can a person saw never becomes
     background. With mask_ghosts, a can dropped as a ghost is grey too (spec 5.4), at its box where the machine saw it
-    on this frame, else at its median box, cut around every box that has a YOLO line here: a ghost never greys a
-    labelled can. Cans dropped for another reason stay background."""
-    lines, masks = [], []
+    on this frame, else at its median box. Cans dropped for another reason stay background. Every grey area is cut
+    around each box that has a YOLO line here: grey never covers a labelled can."""
+    return _frame(capture_id, tracks, decisions, class_order, missed, mask_radius, size, judged, mask_ghosts)[:2]
+
+
+def _frame(capture_id, tracks, decisions, class_order, missed, mask_radius, size, judged, mask_ghosts):
+    """frame_labels, with the boxes (x, y, w, h, whole pixels) that got a YOLO line as a third item."""
+    lines: list[str] = []
     labelled: list[tuple[int, int, int, int]] = []
+    grey: list[tuple[int, int, int, int]] = []
     for t in tracks:
         d = decisions.get(t.id)
         if d is None or d.status == "drop":
@@ -80,16 +88,20 @@ def frame_labels(
                 lines += to_yolo([list(own)], *size, cls=class_order.index(d.sku))
                 labelled.append(_int_box(own))
                 continue
-        masks.append(_int_box(own if own is not None else t.box))
+        grey.append(_int_box(own if own is not None else t.box))
     for x, y in missed:
-        masks.append((int(round(x)) - mask_radius, int(round(y)) - mask_radius, 2 * mask_radius, 2 * mask_radius))
+        grey.append((int(round(x)) - mask_radius, int(round(y)) - mask_radius, 2 * mask_radius, 2 * mask_radius))
     covering = covering_boxes(capture_id, tracks, decisions)
-    masks += [_int_box(box) for box in judged if uncovered(box, covering)]
+    grey += [_int_box(box) for box in judged if uncovered(box, covering)]
     if mask_ghosts:
-        for t in tracks:
-            if is_ghost(decisions.get(t.id)):
-                masks += cut_out(ghost_area(t, capture_id), labelled)
-    return lines, masks
+        grey += [ghost_area(t, capture_id) for t in tracks if is_ghost(decisions.get(t.id))]
+    return lines, [piece for area in grey for piece in cut_out(area, labelled)], labelled
+
+
+def _pixels(box) -> tuple[slice, slice]:
+    """The rows and columns of an image that a box (x, y, w, h) covers, cut at the image's top and left edges."""
+    x, y, w, h = box
+    return slice(max(y, 0), max(y + h, 0)), slice(max(x, 0), max(x + w, 0))
 
 
 def is_ghost(d: Decision | None) -> bool:
@@ -240,8 +252,10 @@ def write_segment(
     """A grey-masked copy and a YOLO label file for each frame of a training segment; never a scoring frame, nothing
     from a held-out segment, nothing from a segment too short to decide. judged are the boxes people judged as a can on
     the segment's training and comparison frames (segment_judged): like the missed points, each is checked on every
-    frame written (see frame_labels). mask_ghosts greys the cans dropped as ghosts too."""
+    frame written (see frame_labels). mask_ghosts greys the cans dropped as ghosts too. labelled_on_grey counts the
+    labelled boxes that hold a grey pixel once painted: frame_labels makes it 0, and the labels command stops if not."""
     import cv2
+    import numpy as np
 
     counts: Counter = Counter()
     if segment.get("split") != "train":
@@ -262,9 +276,14 @@ def write_segment(
             counts["skipped_unreadable"] += 1
             continue
         size = (image.shape[1], image.shape[0])
-        lines, masks = frame_labels(cid, tracks, decisions, class_order, missed, mask_radius, size, judged, mask_ghosts)
-        for x, y, w, h in masks:
-            image[max(y, 0) : max(y + h, 0), max(x, 0) : max(x + w, 0)] = GREY
+        lines, masks, labelled = _frame(
+            cid, tracks, decisions, class_order, missed, mask_radius, size, judged, mask_ghosts
+        )
+        painted = np.zeros(image.shape[:2], bool)
+        for box in masks:
+            image[_pixels(box)] = GREY
+            painted[_pixels(box)] = True
+        counts["labelled_on_grey"] += sum(bool(painted[_pixels(box)].any()) for box in labelled)
         (out / "images").mkdir(parents=True, exist_ok=True)
         (out / "labels").mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(out / "images" / f"{cid}.jpg"), image, [cv2.IMWRITE_JPEG_QUALITY, 95])

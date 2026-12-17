@@ -104,3 +104,56 @@ FAR_CASES = [
 def test_a_far_can_is_reviewed_unless_it_is_dropped(name, args, want):
     t, frames = track(*args)
     assert decide(t, frames, COUNTS, far=True) == Decision(*want)
+
+
+from training.store_view.auto_label import inside_found_can  # noqa: E402
+
+FRAMES = [f"F{i:02d}" for i in range(10)]
+FOUND = (100, 200, 70, 160)  # the detector's box of a can
+PIECE = (130, 200, 70, 160)  # 57% of it inside FOUND, IoU 0.4: too little to join that can's track
+WIDE = (135, 200, 140, 160)  # half of FOUND, but only a quarter of WIDE lies inside it: a box over two cans
+
+
+def seen(tid, box, frames, source="B"):
+    """A track that one source saw at one box in these frames."""
+    t = Track(tid, box)
+    for cid in frames:
+        t.seen[cid] = {source: Proposal(source, box, 0.9, "cheese145" if source == "A" else None)}
+    return t
+
+
+MASKED = Decision("masked", None, "inside_can")
+WAITS = Decision("review", None, "no_A_flavour")
+
+
+@pytest.mark.parametrize("found_in,want", [(10, MASKED), (5, MASKED), (4, WAITS)])
+def test_a_box_inside_a_can_the_detector_found_is_masked_when_it_is_so_in_half_its_frames(found_in, want):
+    can, piece = seen("seg-1-t0", FOUND, FRAMES[:found_in], "A"), seen("seg-1-t1", PIECE, FRAMES)
+    decisions = {can.id: Decision("accept", "cheese145", "agree"), piece.id: WAITS}
+    out = inside_found_can([can, piece], decisions, FRAMES)
+    assert out == {can.id: decisions[can.id], piece.id: want}
+    assert decisions[piece.id] == WAITS  # the input is not changed
+
+
+STAYS = [
+    ("covers half the can but lies mostly beside it", WIDE, "B", WAITS),
+    ("the detector sees it too", PIECE, "A", Decision("review", None, "disagree")),
+    ("already dropped", PIECE, "B", Decision("drop", None, "gallery_none")),
+]
+
+
+@pytest.mark.parametrize("name,box,source,decision", STAYS, ids=[s[0] for s in STAYS])
+def test_only_a_box_the_detector_does_not_see_and_that_lies_mostly_in_a_found_can_is_masked(
+    name, box, source, decision
+):
+    can, other = seen("seg-1-t0", FOUND, FRAMES, "A"), seen("seg-1-t1", box, FRAMES, source)
+    decisions = {can.id: Decision("accept", "cheese145", "agree"), other.id: decision}
+    assert inside_found_can([can, other], decisions, FRAMES) == decisions
+
+
+def test_a_can_is_never_inside_itself():
+    t = seen("seg-1-t0", PIECE, FRAMES[:3])
+    for cid in FRAMES[:2]:
+        t.seen[cid]["A"] = Proposal("A", PIECE, 0.9, "cheese145")  # the detector in 2 of 10 frames: still weak
+    decisions = {t.id: Decision("review", None, "weak")}
+    assert inside_found_can([t], decisions, FRAMES) == decisions

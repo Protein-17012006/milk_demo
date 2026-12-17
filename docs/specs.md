@@ -23,7 +23,7 @@ spec and the code differ, the code is right. **Bold** = read this one first for 
 |  | [2026-11-29-missed-flavour-not-visible](superpowers/specs/2026-11-29-missed-flavour-not-visible-design.md) | Missed cans whose flavour cannot be seen; covered cans |
 | The learning loop | [2026-11-27-operations-loop](superpowers/specs/2026-11-27-operations-loop-design.md) | **The whole loop**: releases, parallel run, put live, frames to label |
 |  | [2026-11-29-operations-loop-part4-slow-loop](superpowers/specs/2026-11-29-operations-loop-part4-slow-loop-design.md) | **The slow loop**: when a run starts, its steps, gates 1 and C, the run's record |
-|  | [2026-11-25-auto-label](superpowers/specs/2026-11-25-auto-label-design.md) | The auto-labeller: proposals, segments, the decision for each can, gate 1 |
+|  | [2026-11-25-auto-label](superpowers/specs/2026-11-25-auto-label-design.md) | The auto-labeller: proposals, segments, the decision for each can, grey areas, gate 1 |
 |  | [2026-12-02-self-labelling-loop](superpowers/specs/2026-12-02-self-labelling-loop-design.md) | No person or agent in the loop's steps: label-free check, ghost mask, closing old frames |
 |  | [2026-12-09-robustness-data-first](superpowers/specs/2026-12-09-robustness-data-first-design.md) | The benchmark: frames, episodes, statistics |
 |  | [2026-12-09-robustness-part2-label-loop](superpowers/specs/2026-12-09-robustness-part2-label-loop-design.md) | Cans the labels missed: what was measured and changed |

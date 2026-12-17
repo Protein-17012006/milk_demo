@@ -301,6 +301,45 @@ def test_a_ghost_never_greys_a_labelled_box_of_the_same_frame():
     assert len(lines) == 1 and masks == [(1070, 300, 40, 160)]
 
 
+NEXT_TO_KEPT = (1040, 300, 70, 160)  # overlaps the kept can (1000, 300, 70, 160) from x 1040 to 1070
+
+
+@pytest.mark.parametrize(
+    ("other", "decision", "missed", "judged", "want"),
+    [
+        (can("s-t1", ["C1"], box=NEXT_TO_KEPT), Decision("review", None, "disagree"), [], [], [(1070, 300, 40, 160)]),
+        (
+            can("s-t1", ["C1"], box=NEXT_TO_KEPT),
+            Decision("masked", None, "out_of_scope"),
+            [],
+            [],
+            [(1070, 300, 40, 160)],
+        ),
+        (
+            can("s-t1", ["C9"], median=NEXT_TO_KEPT),
+            Decision("accept", "cheese145", "agree"),
+            [],
+            [],
+            [(1070, 300, 40, 160)],
+        ),
+        (None, None, [[1080, 380]], [], [(1070, 340, 50, 80)]),
+        (None, None, [], [NEXT_TO_KEPT], [(1070, 300, 40, 160)]),
+    ],
+    ids=["waiting", "out_of_scope", "accepted_but_hidden_here", "missed_point", "judged_box"],
+)
+def test_no_grey_area_ever_covers_a_labelled_box(other, decision, missed, judged, want):
+    """Whatever greys an area (a can waiting for a person or out of scope, an accepted can hidden on this frame, a
+    missed point, a box a person judged), the grey is cut around every box with a YOLO line on the frame: grey on a
+    taught can tells the detector its pixels are no can (16/12: 7% of the boxes taught were mostly grey)."""
+    kept = can("s-t0", ["C1"])  # labelled on C1 with its own box (1000, 300, 70, 160)
+    tracks, decisions = [kept], {"s-t0": Decision("accept", "cheese145", "agree")}
+    if other is not None:
+        tracks.append(other)
+        decisions[other.id] = decision
+    lines, masks = frame_labels("C1", tracks, decisions, CLASSES, missed, mask_radius=40, judged=judged)
+    assert len(lines) == 1 and masks == want
+
+
 @pytest.mark.parametrize("reason", ["gallery_none", "human_not_product"])
 def test_other_drops_stay_background(reason):
     t = can("s-t0", ["C1"])
