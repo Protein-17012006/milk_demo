@@ -169,11 +169,11 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             return route(method, route_path, event, user, s3, ddb)
 
         if method == "GET" and route_path == "/products":
-            return _handle_get_products(event, s3, ddb)
+            return _handle_get_products(event, user, s3, ddb)
 
         if method == "GET" and route_path.startswith("/products/"):
             sku_param = route_path[len("/products/") :]
-            return _handle_get_product_detail(sku_param, event, s3, ddb)
+            return _handle_get_product_detail(sku_param, event, user, s3, ddb)
 
         if method == "GET" and route_path == "/stores":
             return _handle_get_stores(event, ddb)
@@ -181,7 +181,7 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
         if route_path.startswith("/stores/") and route_path.endswith("/shelf-plan"):
             store_id = urllib.parse.unquote(route_path[len("/stores/") : -len("/shelf-plan")])
             if method == "GET":
-                return _handle_get_shelf_plan(store_id, event, ddb)
+                return _handle_get_shelf_plan(store_id, event, user, ddb)
             if method == "PUT":
                 err = _require_groups(user, ADMIN_GROUPS, event)
                 if err:
@@ -189,9 +189,12 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
                 return _handle_put_shelf_plan(store_id, event, user, ddb)
 
         if method == "GET" and route_path == "/search":
-            return _handle_search(event, ddb)
+            return _handle_search(event, user, ddb)
 
         if method == "GET" and route_path == "/review-queue":
+            err = _require_groups(user, WRITE_CORRECTION_GROUPS, event)
+            if err:
+                return err
             return _handle_review_queue(event, s3, ddb)
 
         if method == "POST" and route_path == "/corrections":

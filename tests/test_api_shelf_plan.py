@@ -116,3 +116,14 @@ def test_shelf_plan_of_an_unknown_store_is_not_found(monkeypatch: pytest.MonkeyP
     api, _ = _backend(monkeypatch)
     status, body = _call(api, "GET", "/v1/stores/NOPE/shelf-plan")
     assert (status, body["error"]) == (404, "STORE_NOT_FOUND")
+
+
+@mock_aws
+def test_the_shelf_plan_says_who_saved_it_to_the_team_only(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    plan = {"open_time": "06:00", "close_time": "22:00", "expected_skus": [CHEESE]}
+    assert _call(api, "PUT", PLAN_PATH, groups="team_admin", body=plan)[0] == 200
+    viewer = _call(api, "GET", PLAN_PATH, groups="datagent")[1]
+    team = _call(api, "GET", PLAN_PATH, groups="field_team")[1]
+    assert "updated_by" not in viewer and team["updated_by"] == "tester@datagent.io"
+    assert viewer["updated_at"] and team["updated_at"]

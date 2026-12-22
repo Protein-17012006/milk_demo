@@ -148,6 +148,11 @@ def _require_groups(user: dict[str, Any], allowed: set[str], event: dict[str, An
     return None
 
 
+def in_team(user: dict[str, Any]) -> bool:
+    """Field staff and admins. Everyone else who is signed in is a viewer."""
+    return bool(set(user.get("groups") or []) & WRITE_CORRECTION_GROUPS)
+
+
 def _presign_frame(s3_client, image_key: str, source_bucket: str = "") -> str | None:
     if not image_key:
         return None

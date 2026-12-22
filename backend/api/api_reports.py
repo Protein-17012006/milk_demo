@@ -164,7 +164,7 @@ def _oos_now(ddb, stores: list[dict[str, Any]], skus: set[str] | None) -> dict[s
         )
         if not state:
             continue
-        expected = set(_shelf_plan_view(ddb, store)["expected_skus"])
+        expected = set(_shelf_plan_view(ddb, store, team=False)["expected_skus"])
         for sku, st in (state.get("skus") or {}).items():
             if sku in expected and (skus is None or sku in skus) and (st or {}).get("status") == "OOS":
                 count += 1

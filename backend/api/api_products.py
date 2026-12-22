@@ -25,6 +25,7 @@ from api_core import (
     _now,
     _parse_body,
     _presign_frame,
+    in_team,
 )
 from api_reads import _display_statuses, _done_audits, _last_captures, _shelf_states, _stores_for
 from api_shelf_plan import _suggested_skus
@@ -231,12 +232,53 @@ def _load_products_catalog(
     return products, unrecognized_max, total_stores
 
 
-def _handle_get_products(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
+# What a viewer's answer is made of (website tidy design, rule 10): codes, confidence and reading ids are the team's
+STORE_FIELDS = (
+    "store_id",
+    "store_name",
+    "district",
+    "address",
+    "camera_id",
+    "status",
+    "categories_in_view",
+    "last_capture_timestamp",
+    "has_recent_capture",
+    "open_time",
+    "close_time",
+)
+VIEWER_CV_FIELDS = (
+    "store_id",
+    "camera_id",
+    "capture_timestamp",
+    "frame_presigned_url",
+    "unit_count",
+    "smoothed_count",
+    "bounding_box",
+    "faces_blurred",
+)
+TEAM_ITEM_FIELDS = ("model_alias", "confidence_score", "is_flagged", "flag_reason", "reading_id", "capture_id")
+
+
+def public_store(store: dict[str, Any], last_at: str | None, recent: bool) -> dict[str, Any]:
+    """A store as /stores and /settings send it: the named fields only, None where the row has none."""
+    row = {**store, "last_capture_timestamp": last_at, "has_recent_capture": recent}
+    return {field: row.get(field) for field in STORE_FIELDS}
+
+
+def _viewers_row(product: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in product.items() if k not in TEAM_ITEM_FIELDS}
+
+
+def _handle_get_products(event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
     params = event.get("queryStringParameters") or {}
     q = (params.get("q") or "").strip().lower()
     category = params.get("category") or ""
     status_filter = params.get("status") or ""
     sort_by = params.get("sort") or "stock_desc"
+    team = in_team(user)
+    if not team:  # a viewer is not told what is flagged or how sure the model was, so neither filters nor sorts
+        status_filter = ""
+        sort_by = "stock_desc" if sort_by == "confidence_desc" else sort_by
 
     tables = _catalog_tables(ddb)
     stock_items, sku_items, store_items = tables
@@ -256,8 +298,9 @@ def _handle_get_products(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
             if status_filter.lower() == "validated" and p["is_flagged"]:
                 continue
         if q:
+            alias = p["model_alias"] if team else ""
             haystack = " ".join(
-                str(x or "") for x in (p["sku_id"], p["sku_name"], p["model_alias"], p["barcode"], p["brand"])
+                str(x or "") for x in (p["sku_id"], p["sku_name"], alias, p["barcode"], p["brand"])
             ).lower()
             if q not in haystack:
                 continue
@@ -275,6 +318,8 @@ def _handle_get_products(event: dict[str, Any], s3, ddb) -> dict[str, Any]:
     reliability = _reliability_by_name(ddb, _stores_for(ddb, params), products)
     for p in filtered:
         p["reliability"] = reliability.get(p["sku_id"]) or _no_reliability()
+    if not team:
+        filtered = [_viewers_row(p) for p in filtered]
     return _json_response(
         200,
         {
@@ -347,18 +392,10 @@ def _reliability_by_name(ddb, stores: list[dict[str, Any]], masters: list[dict[s
     return out
 
 
-def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], s3, ddb) -> dict[str, Any]:
-    # Decision 21/11: sku_id can contain spaces & Vietnamese accents -> URL decode
-    sku_id = urllib.parse.unquote(sku_id_raw)
-    master = from_dynamodb(ddb.Table(SKU_MASTER_TABLE).get_item(Key={"sku_id": sku_id}).get("Item"))
-    stock_items = [item for item in scan_all(ddb.Table(LATEST_STOCK_TABLE)) if item.get("sku_id") == sku_id]
+def _validation(ddb, sku_id: str) -> dict[str, Any]:
+    """What a person said about this product's readings: the team's part of the card."""
     corrections = [c for c in scan_all(ddb.Table(CORRECTIONS_TABLE)) if c.get("sku_id") == sku_id]
     queue_items = [q for q in scan_all(ddb.Table(REVIEW_QUEUE_TABLE)) if q.get("sku_id") == sku_id]
-
-    if not master and not stock_items:
-        return _json_response(404, {"error": "NOT_FOUND", "sku_id": sku_id}, event)
-
-    latest = max(stock_items, key=lambda r: str(r.get("capture_timestamp", ""))) if stock_items else None
     latest_correction = max(corrections, key=lambda c: str(c.get("correction_date", ""))) if corrections else None
     latest_queue = queue_items[0] if queue_items else None
 
@@ -371,7 +408,26 @@ def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], s3, ddb) 
 
     discrepancy = (latest_correction or {}).get("discrepancy_category")
     sku_match_ok = (latest_correction or {}).get("sku_match_correct")
-    result_label = compute_validation_result(sku_match_ok, discrepancy)
+    return {
+        "result": compute_validation_result(sku_match_ok, discrepancy),
+        "status": status_label,
+        "expected_label": (latest_correction or {}).get("corrected_sku_id") or sku_id,
+        "mismatch_type": discrepancy or "None",
+        "reviewed_at": (latest_correction or {}).get("correction_date"),
+        "accuracy": None,  # populated once human_audit runs
+    }
+
+
+def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
+    # Decision 21/11: sku_id can contain spaces & Vietnamese accents -> URL decode
+    sku_id = urllib.parse.unquote(sku_id_raw)
+    master = from_dynamodb(ddb.Table(SKU_MASTER_TABLE).get_item(Key={"sku_id": sku_id}).get("Item"))
+    stock_items = [item for item in scan_all(ddb.Table(LATEST_STOCK_TABLE)) if item.get("sku_id") == sku_id]
+
+    if not master and not stock_items:
+        return _json_response(404, {"error": "NOT_FOUND", "sku_id": sku_id}, event)
+
+    latest = max(stock_items, key=lambda r: str(r.get("capture_timestamp", ""))) if stock_items else None
 
     bboxes = []
     if latest and latest.get("bounding_box_json"):
@@ -383,71 +439,54 @@ def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], s3, ddb) 
         (latest or {}).get("source_bucket", ""),
     )
 
-    return _json_response(
-        200,
-        {
+    body = {
+        "sku_id": sku_id,
+        "in_sku_master": master is not None,
+        "product_information": master
+        or {
             "sku_id": sku_id,
-            "in_sku_master": master is not None,
-            "product_information": master
-            or {
-                "sku_id": sku_id,
-                "sku_name_vi": (latest or {}).get("sku_name", sku_id),
-                "brand": None,
-                "manufacturer": None,
-                "category": None,
-                "pack_type": None,
-                "pack_size": None,
-                "barcode": None,
-            },
-            "cv_output": {
-                "reading_id": (latest or {}).get("reading_id"),
-                "capture_id": (latest or {}).get("capture_id"),
-                "store_id": (latest or {}).get("store_id"),
-                "camera_id": (latest or {}).get("camera_id"),
-                "capture_timestamp": (latest or {}).get("capture_timestamp"),
-                "capture_source": (latest or {}).get("capture_source", "CCTV"),
-                "image_filename": (latest or {}).get("image_filename"),
-                "image_key": (latest or {}).get("image_key"),
-                "frame_presigned_url": frame_url,
-                "unit_count": (latest or {}).get("unit_count", 0),
-                "smoothed_count": (latest or {}).get("smoothed_count", 0),
-                "confidence_score": (latest or {}).get("confidence_score", 0.0),
-                "detection_method": "Visual",
-                "bounding_box": bboxes,
-                "is_flagged": (latest or {}).get("is_flagged", False),
-                "flag_reason": (latest or {}).get("flag_reason", ""),
-                "processing_time_ms": (latest or {}).get("processing_time_ms", 0),
-                "faces_blurred": (latest or {}).get("faces_blurred", 0),
-            },
-            "validation": {
-                "result": result_label,
-                "status": status_label,
-                "expected_label": (latest_correction or {}).get("corrected_sku_id") or sku_id,
-                "mismatch_type": discrepancy or "None",
-                "reviewed_at": (latest_correction or {}).get("correction_date"),
-                "accuracy": None,  # populated once human_audit runs
-            },
-            "stores": stock_items,
-            "corrections": corrections,
+            "sku_name_vi": (latest or {}).get("sku_name", sku_id),
+            "brand": None,
+            "manufacturer": None,
+            "category": None,
+            "pack_type": None,
+            "pack_size": None,
+            "barcode": None,
         },
-        event,
-    )
+        "cv_output": {
+            "reading_id": (latest or {}).get("reading_id"),
+            "capture_id": (latest or {}).get("capture_id"),
+            "store_id": (latest or {}).get("store_id"),
+            "camera_id": (latest or {}).get("camera_id"),
+            "capture_timestamp": (latest or {}).get("capture_timestamp"),
+            "capture_source": (latest or {}).get("capture_source", "CCTV"),
+            "image_filename": (latest or {}).get("image_filename"),
+            "image_key": (latest or {}).get("image_key"),
+            "frame_presigned_url": frame_url,
+            "unit_count": (latest or {}).get("unit_count", 0),
+            "smoothed_count": (latest or {}).get("smoothed_count", 0),
+            "confidence_score": (latest or {}).get("confidence_score", 0.0),
+            "detection_method": "Visual",
+            "bounding_box": bboxes,
+            "is_flagged": (latest or {}).get("is_flagged", False),
+            "flag_reason": (latest or {}).get("flag_reason", ""),
+            "processing_time_ms": (latest or {}).get("processing_time_ms", 0),
+            "faces_blurred": (latest or {}).get("faces_blurred", 0),
+        },
+    }
+    if in_team(user):
+        body["validation"] = _validation(ddb, sku_id)
+    else:
+        body["cv_output"] = {k: body["cv_output"][k] for k in VIEWER_CV_FIELDS}
+        body["product_information"] = {k: v for k, v in body["product_information"].items() if k != "model_alias"}
+    return _json_response(200, body, event)
 
 
 def _handle_get_stores(event: dict[str, Any], ddb) -> dict[str, Any]:
     stores = scan_all(ddb.Table(STORE_LIST_TABLE))
     last_by_store = _last_captures(ddb, stores)
 
-    enriched = []
-    for st in stores:
-        sid = st["store_id"]
-        enriched.append(
-            {
-                **st,
-                "last_capture_timestamp": last_by_store.get(sid),
-                "has_recent_capture": sid in last_by_store,
-            }
-        )
+    enriched = [public_store(st, last_by_store.get(st["store_id"]), st["store_id"] in last_by_store) for st in stores]
 
     return _json_response(
         200,
@@ -460,7 +499,8 @@ def _handle_get_stores(event: dict[str, Any], ddb) -> dict[str, Any]:
     )
 
 
-def _handle_search(event: dict[str, Any], ddb) -> dict[str, Any]:
+def _handle_search(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    team = in_team(user)
     q = ((event.get("queryStringParameters") or {}).get("q") or "").strip().lower()
     products, _, _ = _load_products_catalog(ddb)
     if q:
@@ -468,10 +508,11 @@ def _handle_search(event: dict[str, Any], ddb) -> dict[str, Any]:
             p
             for p in products
             if q
-            in f"{p['sku_id']} {p['sku_name']} {p.get('model_alias', '')} {p.get('barcode', '')} {p.get('brand', '')}".lower()
+            in f"{p['sku_id']} {p['sku_name']} {p.get('model_alias', '') if team else ''} {p.get('barcode', '')} {p.get('brand', '')}".lower()
         ]
     products.sort(key=lambda x: x["unit_count"], reverse=True)
-    return _json_response(200, {"products": products[:10], "total": len(products)}, event)
+    found = products[:10] if team else [_viewers_row(p) for p in products[:10]]
+    return _json_response(200, {"products": found, "total": len(products)}, event)
 
 
 def _handle_review_queue(event: dict[str, Any], s3, ddb) -> dict[str, Any]:

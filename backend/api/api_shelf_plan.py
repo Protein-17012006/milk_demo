@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 import shelf
-from api_core import SHELF_TABLE, SKU_MASTER_TABLE, STORE_LIST_TABLE, _json_response, _now, _parse_body
+from api_core import SHELF_TABLE, SKU_MASTER_TABLE, STORE_LIST_TABLE, _json_response, _now, _parse_body, in_team
 from api_reads import _store_item
 from boto3.dynamodb.conditions import Key
 from common import query_all, scan_all
@@ -30,7 +30,8 @@ def _suggested_skus(ddb, store_id: str) -> list[dict[str, str]]:
     return [{"sku_id": sku, "last_seen": last_seen[sku]} for sku in sorted(last_seen)]
 
 
-def _shelf_plan_view(ddb, store: dict[str, Any]) -> dict[str, Any]:
+def _shelf_plan_view(ddb, store: dict[str, Any], team: bool) -> dict[str, Any]:
+    """The plan of a store; who saved it is told to the team only."""
     suggested = _suggested_skus(ddb, store["store_id"])
     saved = sorted(store.get("expected_skus") or [])
     return {
@@ -40,16 +41,16 @@ def _shelf_plan_view(ddb, store: dict[str, Any]) -> dict[str, Any]:
         "expected_skus": saved or [s["sku_id"] for s in suggested],
         "source": "saved" if saved else "suggested",
         "suggested": suggested,
-        "updated_by": store.get("shelf_plan_updated_by"),
+        **({"updated_by": store.get("shelf_plan_updated_by")} if team else {}),
         "updated_at": store.get("shelf_plan_updated_at"),
     }
 
 
-def _handle_get_shelf_plan(store_id: str, event: dict[str, Any], ddb) -> dict[str, Any]:
+def _handle_get_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     store = _store_item(ddb, store_id)
     if not store:
         return _json_response(404, {"error": "STORE_NOT_FOUND"}, event)
-    return _json_response(200, _shelf_plan_view(ddb, store), event)
+    return _json_response(200, _shelf_plan_view(ddb, store, in_team(user)), event)
 
 
 def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
@@ -91,4 +92,4 @@ def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
     ddb.Table(STORE_LIST_TABLE).update_item(
         Key={"store_id": store_id}, UpdateExpression=update, ExpressionAttributeValues=values
     )
-    return _json_response(200, _shelf_plan_view(ddb, _store_item(ddb, store_id)), event)
+    return _json_response(200, _shelf_plan_view(ddb, _store_item(ddb, store_id), in_team(user)), event)

@@ -17,6 +17,8 @@ from api_core import (
     _json_response,
     _parse_body,
 )
+from api_products import public_store
+from api_reads import _last_captures
 from common import DEFAULT_ALIAS_MAP, MILK_FLAG_THRESHOLD, from_dynamodb, scan_all, to_dynamodb_safe
 
 
@@ -112,6 +114,7 @@ def _handle_get_settings(event: dict[str, Any], user: dict[str, Any], ddb) -> di
     """Phase-1 Settings (5 approved sections per NHAT-P01 / doc p.14-15)."""
     prefs = from_dynamodb(ddb.Table(USER_PREFS_TABLE).get_item(Key={"user_sub": user["sub"]}).get("Item") or {})
     stores = scan_all(ddb.Table(STORE_LIST_TABLE))
+    last_by_store = _last_captures(ddb, stores)
     return _json_response(
         200,
         {
@@ -126,7 +129,9 @@ def _handle_get_settings(event: dict[str, Any], user: dict[str, Any], ddb) -> di
             },
             "timezone": {"value": "Asia/Ho_Chi_Minh (UTC+7)", "readonly": True},
             "flag_threshold": {"value": MILK_FLAG_THRESHOLD, "readonly": True},
-            "stores": stores,
+            "stores": [
+                public_store(s, last_by_store.get(s["store_id"]), s["store_id"] in last_by_store) for s in stores
+            ],
         },
         event,
     )

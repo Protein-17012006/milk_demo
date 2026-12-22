@@ -377,3 +377,130 @@ def test_products_read_nothing_extra_for_a_saved_plan(monkeypatch: pytest.Monkey
     _shelf_plan(expected=(CHEESE,))
     monkeypatch.setattr(api, "_suggested_skus", lambda *a, **k: pytest.fail("a saved plan needs no suggestion"))
     assert _call(api, "GET", "/v1/products", groups="datagent")[0] == 200
+
+
+# --- What a viewer gets (website tidy, batch 1) ---
+
+
+def _put_checked_queue_item(api, ingest) -> None:
+    """A flagged reading of Hot that a team member corrected: the queue row and the correction both carry an address."""
+    _ingest(ingest, "CAM-S01-A", "140010", [("hot160", 1)], with_frame=True, flagged=("hot160",))
+    (item,) = _table("test-review-queue").scan()["Items"]
+    body = {
+        "store_id": "DEMO-S01",
+        "queue_key": item["queue_key"],
+        "reading_id": item["reading_id"],
+        "capture_id": item["capture_id"],
+        "sku_id": HOT,
+        "corrected_sku_id": CHEESE,
+        "action": "correct",
+    }
+    assert _call(api, "POST", "/v1/corrections", groups="field_team", body=body)[0] == 201
+
+
+@mock_aws
+def test_a_viewer_never_gets_an_address(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _shelf_plan(shelf_plan_updated_by="admin@datagent.io")
+    _put_checked_queue_item(api, ingest)
+    for path in (
+        "/v1/stores",
+        "/v1/settings",
+        "/v1/stores/DEMO-S01/shelf-plan",
+        "/v1/products",
+        f"/v1/products/{HOT}",
+        "/v1/search",
+    ):
+        status, body = _call(api, "GET", path, groups="datagent")
+        assert status == 200, path
+        if path == "/v1/settings":
+            del body["account"]["email"]  # the caller's own
+        assert "@" not in json.dumps(body), path
+
+
+@mock_aws
+def test_stores_send_the_named_fields_only(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _shelf_plan(shelf_plan_updated_by="admin@datagent.io", address="1 Test Street")
+    for groups in ("datagent", "field_team"):
+        (store,) = _call(api, "GET", "/v1/stores", groups=groups)[1]["items"]
+        (in_settings,) = _call(api, "GET", "/v1/settings", groups=groups)[1]["stores"]
+        assert set(store) == set(api.STORE_FIELDS) == set(in_settings)
+        assert (store["address"], store["open_time"]) == ("1 Test Street", "06:00")
+        assert store == in_settings
+    (bare,) = _call(api, "GET", "/v1/stores", groups="datagent")[1]["items"]
+    assert bare["last_capture_timestamp"] is None and bare["has_recent_capture"] is False
+
+
+@mock_aws
+def test_the_review_queue_is_the_teams(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    status, body = _call(api, "GET", "/v1/review-queue", groups="datagent")
+    assert (status, body["error"]) == (403, "FORBIDDEN")
+    assert _call(api, "GET", "/v1/review-queue", groups="field_team")[0] == 200
+
+
+# every key the team's card carries today, less the raw `stores` and `corrections` rows
+TEAM_CARD_KEYS = {"sku_id", "in_sku_master", "product_information", "cv_output", "validation"}
+TEAM_CV_KEYS = {
+    "reading_id",
+    "capture_id",
+    "store_id",
+    "camera_id",
+    "capture_timestamp",
+    "capture_source",
+    "image_filename",
+    "image_key",
+    "frame_presigned_url",
+    "unit_count",
+    "smoothed_count",
+    "confidence_score",
+    "detection_method",
+    "bounding_box",
+    "is_flagged",
+    "flag_reason",
+    "processing_time_ms",
+    "faces_blurred",
+}
+
+
+@mock_aws
+def test_a_viewers_card_has_no_confidence_code_or_validation(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _put_checked_queue_item(api, ingest)
+    read: list[str] = []
+    real_scan = api.scan_all
+    monkeypatch.setattr(api, "scan_all", lambda table, **kw: read.append(table.name) or real_scan(table, **kw))
+    status, body = _call(api, "GET", f"/v1/products/{HOT}", groups="datagent")
+    assert status == 200
+    assert set(body) == TEAM_CARD_KEYS - {"validation"}
+    assert set(body["cv_output"]) == set(api.VIEWER_CV_FIELDS)
+    assert "model_alias" not in body["product_information"]
+    assert not {"test-corrections", "test-review-queue"} & set(read)
+    status, body = _call(api, "GET", f"/v1/products/{HOT}", groups="field_team")
+    assert status == 200 and set(body) == TEAM_CARD_KEYS
+    assert set(body["cv_output"]) == TEAM_CV_KEYS
+    assert body["product_information"]["model_alias"] == "hot160"
+
+
+@mock_aws
+def test_a_viewers_list_has_no_confidence_or_code(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 5), ("hot160", 2)], flagged=("hot160",))
+
+    def rows(groups: str, **query) -> list[dict]:
+        return _call(api, "GET", "/v1/products", groups=groups, query=query)[1]["items"]
+
+    plain = rows("datagent")
+    assert plain and not any(set(api.TEAM_ITEM_FIELDS) & set(p) for p in plain)
+    of_a_row = set(api.TEAM_ITEM_FIELDS) - {"reading_id"}  # a catalogue row has never carried a reading id
+    assert all(of_a_row <= set(p) for p in rows("field_team"))
+    for query in ({"status": "flagged"}, {"status": "validated"}, {"sort": "confidence_desc"}, {"q": "hot160"}):
+        got = [p["sku_id"] for p in rows("datagent", **query)]
+        assert got == ([] if "q" in query else [p["sku_id"] for p in plain]), query
+    assert [p["sku_id"] for p in rows("field_team", status="flagged")] == [HOT]
+    assert HOT in [p["sku_id"] for p in rows("field_team", q="hot160")]
+    found = _call(api, "GET", "/v1/search", groups="datagent")[1]["products"]
+    assert found and not any(set(api.TEAM_ITEM_FIELDS) & set(p) for p in found)
+    assert _call(api, "GET", "/v1/search", groups="datagent", query={"q": "hot160"})[1]["total"] == 0
+    assert _call(api, "GET", "/v1/search", groups="field_team", query={"q": "hot160"})[1]["total"] == 1
