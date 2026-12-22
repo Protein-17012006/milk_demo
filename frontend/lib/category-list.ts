@@ -46,7 +46,7 @@ function plain(text: string): string {
 /** Codes are the team's: a viewer neither sees nor searches them. */
 export function matches(p: ApiProduct, query: string, team: boolean): boolean {
   const fields = [p.sku_name, p.sku_name_en, p.category, p.subcategory, p.brand, p.manufacturer];
-  if (team) fields.push(p.model_alias, p.barcode);
+  if (team) fields.push(p.model_alias ?? null, p.barcode);
   const text = plain(fields.filter(Boolean).join(" "));
   return plain(query)
     .split(/\s+/)
