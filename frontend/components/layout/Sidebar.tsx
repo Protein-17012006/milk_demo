@@ -1,55 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+// The menu of a computer: the account at the top, the pages, then the light and dark switch and the collapse button.
+
+import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Home,
-  PieChart,
-  Box,
-  Gauge,
-  Tag,
-  Settings,
-  ChevronsUpDown,
-  ArrowLeftToLine,
-  LogIn,
-  LogOut,
-  Moon,
-  Sun,
-  UserPlus,
-} from "lucide-react";
-import { useAuth, type CognitoGroup } from "@/lib/auth";
-import { NARROW_QUERY, isCollapsed, isNavActive } from "@/lib/sidebar-ui";
+import { ArrowLeftToLine, ChevronsUpDown, Moon, Sun } from "lucide-react";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { useAuth } from "@/lib/auth";
+import { isNavActive } from "@/lib/sidebar-ui";
 import { useTheme } from "@/lib/theme-provider";
-
-export type NavItemId = "home" | "dashboard" | "category" | "model" | "label" | "settings";
-
-type NavIcon = React.ComponentType<{ className?: string; strokeWidth?: number }>;
-
-const PRIMARY_NAV_ITEMS: {
-  id: NavItemId;
-  label: string;
-  href: string;
-  icon: NavIcon;
-  /** Only these groups see the item; none means everyone. */
-  groups?: CognitoGroup[];
-}[] = [
-  { id: "home", label: "Home", href: "/home", icon: Home },
-  { id: "dashboard", label: "Dashboard", href: "/dashboard", icon: PieChart },
-  { id: "category", label: "Category", href: "/category", icon: Box },
-  { id: "model", label: "Model", href: "/model", icon: Gauge, groups: ["team_admin", "field_team"] },
-  { id: "label", label: "Label", href: "/label", icon: Tag, groups: ["team_admin", "field_team"] },
-];
-
-function subscribeNarrow(onChange: () => void) {
-  const query = window.matchMedia(NARROW_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-const readNarrow = () => window.matchMedia(NARROW_QUERY).matches;
-// The prerendered page has no screen: it is drawn wide, and the CSS below narrows it on a phone before React starts.
-const narrowWhenPrerendered = () => false;
+import { AccountPanel } from "./AccountPanel";
+import { NAV_ITEMS, type NavItem } from "./nav-items";
 
 /** One sidebar link: the icon stays locked in a 32px slot so nothing moves when the bar collapses. */
 function NavLink({
@@ -61,7 +24,7 @@ function NavLink({
 }: {
   href: string;
   label: string;
-  icon: NavIcon;
+  icon: NavItem["icon"];
   active: boolean;
   collapsed: boolean;
 }) {
@@ -80,7 +43,7 @@ function NavLink({
         <Icon className="h-[16px] w-[16px]" strokeWidth={active ? 1.9 : 1.6} />
       </span>
       <span
-        className={`ml-[4px] truncate whitespace-nowrap text-[13.5px] transition-opacity duration-150 ${
+        className={`ml-[4px] truncate whitespace-nowrap text-body transition-opacity duration-150 ${
           collapsed ? "opacity-0" : "opacity-100"
         }`}
       >
@@ -94,47 +57,52 @@ const FOOTER_BUTTON =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer";
 
 export function Sidebar() {
-  // null until the user presses the collapse button; from then on their choice wins over the screen width.
-  const [choice, setChoice] = useState<boolean | null>(null);
-  const narrow = useSyncExternalStore(subscribeNarrow, readNarrow, narrowWhenPrerendered);
-  const collapsed = isCollapsed(choice, narrow);
+  const [collapsed, setCollapsed] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const { user, isAuthenticated, signOut, hasGroup } = useAuth();
+  const { user, hasGroup } = useAuth();
   const { isDark, toggle: toggleTheme } = useTheme();
   const pathname = usePathname();
   const accountMenuRef = useRef<HTMLDivElement>(null);
 
+  // Esc and a click outside close the account menu
   useEffect(() => {
-    function handleOutside(e: MouseEvent) {
-      if (
-        accountMenuRef.current &&
-        !accountMenuRef.current.contains(e.target as Node)
-      ) {
-        setAccountMenuOpen(false);
-      }
-    }
-    if (accountMenuOpen) {
-      document.addEventListener("mousedown", handleOutside);
-    }
-    return () => document.removeEventListener("mousedown", handleOutside);
+    if (!accountMenuOpen) return;
+    const outside = (e: MouseEvent) => {
+      if (!accountMenuRef.current?.contains(e.target as Node)) setAccountMenuOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAccountMenuOpen(false);
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", escape);
+    };
   }, [accountMenuOpen]);
 
   const handleToggleCollapse = () => {
     setAccountMenuOpen(false);
-    setChoice(!collapsed);
+    setCollapsed(!collapsed);
   };
 
-  const settingsActive = isNavActive("/settings", pathname);
-  // Until the user chooses, the width also follows the screen in CSS, so a phone never shows the wide bar first.
-  const widthClass =
-    choice === null ? "w-[216px] max-md:w-[56px]" : collapsed ? "w-[56px]" : "w-[216px]";
+  const links = NAV_ITEMS.filter((item) => !item.groups || hasGroup(...item.groups));
+  const settings = links.filter((item) => item.href === "/settings");
+  const pages = links.filter((item) => item.href !== "/settings");
   const themeLabel = isDark ? "Switch to light mode" : "Switch to dark mode";
+  const link = ({ href, label, icon }: NavItem) => (
+    <li key={href}>
+      <NavLink href={href} label={label} icon={icon} active={isNavActive(href, pathname)} collapsed={collapsed} />
+    </li>
+  );
 
   return (
     <aside
       aria-label="Primary navigation"
       data-sidebar={collapsed ? "collapsed" : "open"}
-      className={`relative flex h-full shrink-0 flex-col overflow-hidden bg-[var(--shell-bg)] text-[var(--text-primary)] transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-[width] select-none ${widthClass}`}
+      className={`relative flex h-full shrink-0 flex-col overflow-hidden bg-[var(--shell-bg)] text-[var(--text-primary)] transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-[width] select-none max-md:hidden ${
+        collapsed ? "w-[56px]" : "w-[216px]"
+      }`}
     >
       {/* Top Account / Brand Section — icon stays locked at x=14px (centered in 56px) */}
       <div
@@ -162,9 +130,11 @@ export function Sidebar() {
           }`}
           title="Account options"
         >
-          <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-            {isAuthenticated && user?.email ? user.email : "Not signed in"}
-          </span>
+          {user ? (
+            <span className="truncate text-body font-medium text-[var(--text-primary)]">{user.email}</span>
+          ) : (
+            <Skeleton className="h-[14px] w-[120px]" />
+          )}
           <ChevronsUpDown
             className="h-[13px] w-[13px] shrink-0 text-[var(--text-muted)]"
             strokeWidth={1.8}
@@ -172,83 +142,20 @@ export function Sidebar() {
         </button>
 
         {accountMenuOpen && !collapsed && (
-          <div className="absolute left-2.5 right-2.5 top-[50px] z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
-            {isAuthenticated && user ? (
-              <>
-                <div className="border-b border-[var(--border-subtle)] px-2.5 py-1.5">
-                  <p className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
-                    {user.email}
-                  </p>
-                  <p className="mt-0.5 text-[10.5px] font-medium text-[var(--cta-soft-text)]">
-                    {user.groups.length > 0
-                      ? user.groups.join(", ")
-                      : "Waiting for approval"}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    signOut();
-                  }}
-                  className="mt-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium text-[var(--danger-text)] hover:bg-[var(--danger-bg)] cursor-pointer"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Sign out</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  onClick={() => setAccountMenuOpen(false)}
-                  className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
-                >
-                  <LogIn className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <span>Log in</span>
-                </Link>
-                <Link
-                  href="/register"
-                  onClick={() => setAccountMenuOpen(false)}
-                  className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
-                >
-                  <UserPlus className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <span>Sign up</span>
-                </Link>
-              </>
-            )}
+          <div className="absolute left-2.5 right-2.5 top-[50px] z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+            <AccountPanel />
           </div>
         )}
       </div>
 
       {/* Navigation Items — every icon stays locked in the same left slot */}
       <nav className="flex flex-1 flex-col overflow-y-auto overflow-x-hidden pt-2">
-        <ul className="flex flex-col gap-[3px] px-[12px]">
-          {PRIMARY_NAV_ITEMS.filter((item) => !item.groups || hasGroup(...item.groups)).map((item) => (
-            <li key={item.id}>
-              <NavLink
-                href={item.href}
-                label={item.label}
-                icon={item.icon}
-                active={isNavActive(item.href, pathname)}
-                collapsed={collapsed}
-              />
-            </li>
-          ))}
-        </ul>
+        <ul className="flex flex-col gap-[3px] px-[12px]">{pages.map(link)}</ul>
 
         {/* Divider before Settings */}
         <div className="mx-[14px] my-[10px] h-px bg-[var(--border-subtle)]" />
 
-        <div className="px-[12px]">
-          <NavLink
-            href="/settings"
-            label="Settings"
-            icon={Settings}
-            active={settingsActive}
-            collapsed={collapsed}
-          />
-        </div>
+        <ul className="px-[12px]">{settings.map(link)}</ul>
       </nav>
 
       {/* Footer: theme toggle and collapse. Collapsed, they stack so both stay inside the 56px rail. */}
