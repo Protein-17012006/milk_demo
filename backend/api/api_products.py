@@ -441,7 +441,8 @@ def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], user: dic
         },
     }
     if in_team(user):
-        body["validation"] = _validation(ddb, sku_id)
+        row = latest or {}
+        body["validation"] = _validation(ddb, row.get("store_id", ""), sku_id, row.get("reading_id") or "")
     else:
         body["cv_output"] = {k: body["cv_output"][k] for k in VIEWER_CV_FIELDS}
         body["product_information"] = {k: v for k, v in body["product_information"].items() if k != "model_alias"}
