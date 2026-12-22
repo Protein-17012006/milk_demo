@@ -13,11 +13,14 @@ import blind_labels
 import compare
 import keep_store
 import label_checks
+import label_home
+import model_versions
 from api_core import (
     ADMIN_GROUPS,
     ANALYTICS_BUCKET,
     AUDITS_TABLE,
     ICT,
+    MODEL_VERSIONS_TABLE,
     SKU_MASTER_TABLE,
     _json_response,
     _parse_body,
@@ -237,10 +240,24 @@ def _close_waiting_days(ddb, audits: list[dict[str, Any]]) -> list[str]:
     return _walk_waiting_days(ddb, audits)[0]
 
 
+def _lone_sheets(ddb, audits: list[dict[str, Any]]) -> set[str]:
+    """The waiting check sheets of cameras that have no shelf job to put them in: not listed and not counted."""
+    waiting = [a for a in audits if a.get("status") == "pending"]
+    lone: set[str] = set()
+    for camera_id in {a.get("camera_id") for a in waiting if label_checks.is_sheet(a)}:
+        frames = [a for a in waiting if a.get("camera_id") == camera_id]
+        key = {"camera_id": camera_id, "version_id": model_versions.STATE_ID}
+        state = ddb.Table(MODEL_VERSIONS_TABLE).get_item(Key=key).get("Item") or {}
+        if not label_home.has_shelf_job(frames, (state.get("training") or {}).get("holdout_day")):
+            lone.update(a["audit_id"] for a in frames if label_checks.is_sheet(a))
+    return lone
+
+
 def _handle_model_audits(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     """Audits of the last `days` days (0: all), newest first, optionally of one status; old_rule=1 keeps only the
     frames labelled under an older rule, for the Model page's "Relabel them". counts are always those of the range.
-    A check sheet is listed, and counted, for its own labeller only; it reads like any frame of its purpose. With
+    A check sheet is listed, and counted, for its own labeller only, and only while its camera has a shelf job to put
+    it in; it reads like any frame of its purpose. With
     keeping on, the frames of the range the system can close are closed first and the list is read again."""
     params = event.get("queryStringParameters") or {}
     status = params.get("status") or ""
@@ -248,10 +265,10 @@ def _handle_model_audits(event: dict[str, Any], user: dict[str, Any], ddb) -> di
     old_rule = params.get("old_rule") in ("1", "true")
 
     def in_range() -> list[dict[str, Any]]:
+        mine = [a for a in scan_all(ddb.Table(AUDITS_TABLE)) if _in_my_queue(a, user)]
+        lone = _lone_sheets(ddb, mine)  # judged on every waiting frame, as the worklist is, not on the range
         return [
-            a
-            for a in scan_all(ddb.Table(AUDITS_TABLE))
-            if _in_my_queue(a, user) and _within_days(str(a.get("capture_timestamp", "")), days)
+            a for a in mine if a["audit_id"] not in lone and _within_days(str(a.get("capture_timestamp", "")), days)
         ]
 
     audits = in_range()

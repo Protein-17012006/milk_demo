@@ -78,6 +78,7 @@ def test_the_home_lists_the_worklist_of_the_first_camera_and_what_the_answers_di
         "answers": 0,
         "boxes": 0,
         "frames": 0,
+        "scored": 0,
         "checks": {"same": 0, "asked": 0},
         "clean_new": 212,
         "min_clean_labels": 300,
@@ -111,7 +112,7 @@ def test_the_home_counts_the_asks_of_a_review_frame_nobody_answered_and_a_saved_
 
 
 @mock_aws
-def test_the_home_puts_the_users_pending_check_sheet_in_the_shelf_job_of_its_queue_day(monkeypatch: pytest.MonkeyPatch):
+def test_the_home_puts_the_users_pending_check_sheet_last_in_the_newest_shelf_job(monkeypatch: pytest.MonkeyPatch):
     api, _ = _backend(monkeypatch)
     key_id = _answer_key(api)
     answers = [{"box_id": 1, "answer": "hot160"}, {"box_id": 2, "answer": "cheese145"}]
@@ -142,6 +143,7 @@ def test_the_home_with_no_audit_and_for_a_viewer(monkeypatch: pytest.MonkeyPatch
             "answers": 0,
             "boxes": 0,
             "frames": 0,
+            "scored": 0,
             "checks": {"same": 0, "asked": 0},
             "clean_new": None,
             "min_clean_labels": None,

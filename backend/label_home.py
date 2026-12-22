@@ -45,6 +45,12 @@ def _hourly(frame: dict) -> bool:
     return _id(frame).startswith(_HOURLY) and not label_checks.is_sheet(frame)
 
 
+def has_shelf_job(pending: list[dict], holdout: str | None) -> bool:
+    """Whether these waiting frames of one camera make a `shelf` job: the only place a check sheet is shown, since a
+    sheet on its own would be known for one."""
+    return any(_hourly(f) and not (holdout and _day(f) == holdout) for f in pending)
+
+
 def _far(frames: list[dict]) -> int | None:
     values = [
         f["far_cans"] for f in frames if isinstance(f.get("far_cans"), int) and not isinstance(f["far_cans"], bool)
@@ -90,7 +96,7 @@ def jobs(
     held-out day among them when it is one of the newest) are estimated, and `older(day_frames)` gives the numbers of
     every older day (Ruling R37: the estimate replans a day, and a backlog must not make the page slow). `asks_of(frame)`
     the boxes the studio asks on one review or comparison frame. A pending check sheet assigned to `email` is the last
-    frame of the shelf job of the day it entered the queue; any other sheet is not in the list."""
+    frame of the newest shelf job; without a shelf job, and for anyone else, it is in no job."""
     pending = sorted((f for f in frames if _pending(f)), key=_order)
     run = [f for f in pending if _id(f).startswith("REV-")]
     compare = [f for f in pending if _id(f).startswith("CMP-")]
@@ -100,11 +106,12 @@ def jobs(
         if _hourly(f):
             by_day.setdefault(_day(f), []).append(f)
     test_day = by_day.pop(holdout, []) if holdout else []
-    for sheet in sorted(
+    sheets = sorted(
         (f for f in pending if label_checks.is_sheet(f) and f.get("assigned_to") == email),
         key=lambda f: (str(f.get("sampled_at") or ""), _id(f)),
-    ):
-        by_day.setdefault(str(sheet.get("sampled_at") or "")[:10], []).append(sheet)
+    )
+    if by_day:
+        by_day[max(by_day)].extend(sheets)
     waiting = str(training.get("waiting_for") or "")
     due = training.get("until") if waiting.endswith(_REVIEW_WAIT) else None
     newest = sorted({*by_day, *([holdout] if test_day else [])}, reverse=True)[:ESTIMATE_DAYS]
@@ -148,8 +155,8 @@ def did(frames: list[dict], email: str, training: dict, since: str) -> dict:
     """What `email` did in the days since `since` (ISO text): `answers` are the verdicts and missed marks a person
     gave (not the ones the system kept: `kept_from`) on frames labelled by them; `boxes` and `frames` count the
     frames of any kind (hourly, review, comparison) the person saved holding one of those answers, and the frames
-    the system closed holding a verdict kept from such a frame; `checks` reads those frames' `checks_json`. Check
-    sheets are not counted."""
+    the system closed holding a verdict kept from such a frame; `scored` is how many of those frames are scoring
+    frames (AUD-); `checks` reads those frames' `checks_json`. Check sheets are not counted."""
     recent = [
         f
         for f in frames
@@ -186,6 +193,7 @@ def did(frames: list[dict], email: str, training: dict, since: str) -> dict:
         "answers": answers,
         "boxes": sum(len(f.get("ai_boxes") or []) for f in counted),
         "frames": len(counted),
+        "scored": sum(1 for f in counted if _id(f).startswith("AUD-")),
         "checks": {"same": sum(1 for c in checks if c.get("same") is True), "asked": len(checks)},
         "clean_new": training.get("clean_new"),
         "min_clean_labels": training.get("min_clean_labels"),

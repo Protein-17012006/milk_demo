@@ -171,27 +171,36 @@ def test_the_estimate_gives_a_day_its_numbers_and_far_is_summed_when_any_frame_h
     assert (out[0]["frames"], out[0]["minutes"], out[0]["far"], out[1]["far"]) == (2, 1, 5, None)
 
 
-def test_a_pending_check_sheet_joins_the_shelf_job_of_its_queue_day_and_is_not_marked():
+def test_a_check_sheet_joins_the_newest_shelf_day():
     frames = [
         frame("TRN-1", day="2026-12-02", hhmm="10:00"),
         frame("AUD-2", day="2026-12-02", hhmm="06:00"),
-        sheet("CHK-aa", sampled_at="2026-12-02T09:00:00+07:00"),
-        sheet("CHK-bb", sampled_at="2026-12-01T09:00:00+07:00"),
-        frame("REV-3"),
+        frame("AUD-3", day="2026-12-01"),
+        sheet("CHK-aa", sampled_at="2026-12-01T09:00:00+07:00"),
+        sheet("CHK-bb", sampled_at="2026-11-28T09:00:00+07:00"),
+        frame("REV-4"),
     ]
     out = jobs(frames)
     assert [(j["kind"], j["day"], j["audit_ids"]) for j in out] == [
-        ("run", None, ["REV-3"]),
-        ("shelf", "2026-12-02", ["AUD-2", "TRN-1", "CHK-aa"]),
-        ("shelf", "2026-12-01", ["CHK-bb"]),
+        ("run", None, ["REV-4"]),
+        ("shelf", "2026-12-02", ["AUD-2", "TRN-1", "CHK-bb", "CHK-aa"]),  # sheets last, oldest in line first
+        ("shelf", "2026-12-01", ["AUD-3"]),
     ]
-    assert out[1]["frames"] == 3 and out[1]["boxes"] == 6 and out[2]["asks"] == 2
+    assert out[1]["frames"] == 4 and out[1]["boxes"] == 8
     assert not any("sheet" in key or "check" in key for job in out for key in job)
 
 
-def test_a_check_sheet_never_joins_a_run_compare_or_test_day_job():
-    out = jobs([sheet("CHK-aa", sampled_at="2026-12-02T09:00:00+07:00")], {"holdout_day": "2026-12-02"})
-    assert [(j["kind"], j["audit_ids"]) for j in out] == [("shelf", ["CHK-aa"])]
+def test_a_check_sheet_alone_is_no_job_and_not_counted():
+    alone = sheet("CHK-aa", sampled_at="2026-12-02T09:00:00+07:00")
+    assert jobs([alone]) == []
+    # a run, a comparison or the held-out day is not a shelf job
+    others = [frame("REV-1"), frame("CMP-2"), frame("AUD-3", day="2026-12-02")]
+    out = jobs([alone, *others], {"holdout_day": "2026-12-02"})
+    assert [(j["kind"], j["audit_ids"]) for j in out] == [
+        ("run", ["REV-1"]),
+        ("compare", ["CMP-2"]),
+        ("test_day", ["AUD-3"]),
+    ]
 
 
 def done_frame(audit_id: str, by: str, verdicts: list[dict], **fields) -> dict:
@@ -226,11 +235,12 @@ def test_did_counts_only_answers_a_person_gave():
         "answers": 3,  # two verdicts and a missed mark; the kept one is not a person's
         "boxes": 3,
         "frames": 1,
+        "scored": 0,
         "checks": NO_CHECKS,
         "clean_new": 212,
         "min_clean_labels": 300,
     }
-    nothing = {"days": 7, "answers": 0, "boxes": 0, "frames": 0, "checks": NO_CHECKS}
+    nothing = {"days": 7, "answers": 0, "boxes": 0, "frames": 0, "scored": 0, "checks": NO_CHECKS}
     assert label_home.did([], ME, {}, SINCE) == {**nothing, "clean_new": None, "min_clean_labels": None}
 
 
@@ -314,3 +324,10 @@ def test_a_kept_mark_names_a_frame_by_its_audit_id_alone_or_with_a_box():
     )
     out = label_home.did([mine, plain, boxed, stranger], ME, {}, SINCE)
     assert (out["answers"], out["frames"], out["boxes"]) == (1, 3, 6)
+
+
+def test_did_says_how_many_frames_are_scored():
+    verdicts = [{"box_id": 1, "verdict": "correct"}]
+    frames = [done_frame(audit_id, ME, verdicts) for audit_id in ("AUD-1", "AUD-2", "TRN-3", "REV-4")]
+    done = label_home.did(frames, ME, {}, SINCE)
+    assert (done["frames"], done["scored"]) == (4, 2)

@@ -94,11 +94,15 @@ def test_the_tenth_frame_is_a_check_only_in_my_queue(monkeypatch: pytest.MonkeyP
     assert _label(api, _frame_to_label(18), ANN)[0] == 200
     (sheet,) = _sheets()
     assert (sheet["check_of"], sheet["assigned_to"], sheet["status"]) == (key_id, ANN, "pending")
+    # alone, the sheet is in no list and no count: it would be the only frame left, and so plainly a check
+    assert _pending(api, ANN) == {"items": [], "counts": {"pending": 0, "done": 10, "skipped": 0}}
+    waiting = _frame_to_label(19)
     mine = _pending(api, ANN)
-    assert [(i["audit_id"], i["purpose"], i["n_boxes"]) for i in mine["items"]] == [(sheet["audit_id"], "training", 2)]
-    assert mine["counts"]["pending"] == 1
+    listed = {i["audit_id"]: (i["purpose"], i["n_boxes"]) for i in mine["items"]}
+    assert set(listed) == {sheet["audit_id"], waiting} and listed[sheet["audit_id"]] == ("training", 2)
+    assert mine["counts"]["pending"] == 2
     theirs = _pending(api, BINH)
-    assert theirs["items"] == [] and theirs["counts"]["pending"] == 0
+    assert [i["audit_id"] for i in theirs["items"]] == [waiting] and theirs["counts"]["pending"] == 1
     path = f"/v1/model/audits/{sheet['audit_id']}"
     assert _call(api, "GET", path, email=BINH)[0] == 404
     assert _label(api, sheet["audit_id"], BINH)[0] == 404
@@ -435,8 +439,9 @@ def test_a_check_of_a_scoring_frame_reads_as_one_and_is_never_scored(monkeypatch
     assert on[0] == 200
     _nine_frames(api, ANN)
     (sheet,) = _sheets()
-    (item,) = _pending(api, ANN)["items"]
-    assert (item["audit_id"], item["purpose"]) == (sheet["audit_id"], "scoring")
+    _frame_to_label(19)  # a frame still waiting: the sheet is listed only beside one
+    items = {i["audit_id"]: i["purpose"] for i in _pending(api, ANN)["items"]}
+    assert items[sheet["audit_id"]] == "scoring"
     _, before = _call(api, "GET", "/v1/model/summary", query={"days": "0"})
     assert before["n_audits"] == 1
     assert _label(api, sheet["audit_id"], ANN)[0] == 200  # Ann's answers differ from the key's

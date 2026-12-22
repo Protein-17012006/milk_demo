@@ -43,6 +43,21 @@ components:
         stores_total: { type: integer }
         capture_id: { type: ["string", "null"] }
         capture_timestamp: { type: ["string", "null"] }
+    Store:
+      type: object
+      description: These fields only; null where the store's row has none.
+      properties:
+        store_id: { type: string }
+        store_name: { type: ["string", "null"] }
+        district: { type: ["string", "null"] }
+        address: { type: ["string", "null"] }
+        camera_id: { type: ["string", "null"] }
+        status: { type: ["string", "null"] }
+        categories_in_view: { type: ["array", "string", "null"] }
+        last_capture_timestamp: { type: ["string", "null"], description: "The newest photo's time, of any age" }
+        has_recent_capture: { type: boolean }
+        open_time: { type: ["string", "null"] }
+        close_time: { type: ["string", "null"] }
 security:
   - CognitoBearer: []
 paths:
@@ -66,7 +81,11 @@ paths:
         Groups allowed — datagent, field_team, team_admin.
         Each item also has in_shelf_plan (on the saved shelf plan of a store, or on the suggested one when none is
         saved) and stock_status (OOS at 0 units, LOW at 1–2, IN_STOCK above; null off the plan). A plan SKU that was
-        never seen is listed at 0 units. The answer also has as_of (the newest capture time among the stock rows) and
+        never seen is listed at 0 units. Team accounts (field_team, team_admin) also get model_alias,
+        confidence_score, is_flagged, flag_reason and capture_id per item; other accounts get none of them, the status
+        filter and the confidence sort do nothing for them and q does not match the alias. Each row of displays (one per
+        camera) has camera_id, store_id, visible, since, last_visible_at, updated_at, open_time and close_time.
+        The answer also has as_of (the newest capture time among the stock rows) and
         frames: per camera the newest capture, with a signed link to its frame (null when none was stored) and, for
         each product counted in it, its boxes as [x, y, width, height] in frame pixels.
       parameters:
@@ -88,7 +107,13 @@ paths:
   /products/{sku_id}:
     get:
       summary: Detailed product view + Validation Card (URL-encoded Vietnamese sku_id)
-      description: Groups allowed — datagent, field_team, team_admin
+      description: >-
+        Groups allowed — datagent, field_team, team_admin. No account gets raw stores or corrections rows. Accounts
+        outside the team get only store_id, camera_id, capture_timestamp, frame_presigned_url, unit_count,
+        smoothed_count, bounding_box and faces_blurred in cv_output, no model_alias in product_information and no
+        validation. The team's validation (of the reading on the card) has result, status (null when nobody was
+        asked), expected_label, mismatch_type, reviewed_at, accuracy, reading_id, answer (right, wrong, unsure,
+        not_ours or null), corrected_unit_count and label_request.
       parameters:
         - name: sku_id
           in: path
@@ -104,7 +129,7 @@ paths:
       summary: List stores from store_list with recent capture status
       responses:
         "200":
-          description: Store list and active_monitored count
+          description: Store list (items of the Store schema) and active_monitored count
   /search:
     get:
       summary: Search products for Home Ctrl+K palette
@@ -114,10 +139,11 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: Top matching products
+          description: Top matching products; accounts outside the team get no team fields and no match on the alias
   /review-queue:
     get:
-      summary: List deduplicated flagged rows (is_flagged=TRUE) for Datagent review
+      summary: List deduplicated flagged rows (is_flagged=TRUE) for the team to check
+      description: Groups allowed — field_team, team_admin
       parameters:
         - name: status
           in: query
@@ -125,10 +151,16 @@ paths:
       responses:
         "200":
           description: Flagged detections with bounding boxes and presigned blurred frame URLs
+        "403":
+          description: Forbidden for datagent or unassigned user
   /corrections:
     post:
       summary: Submit reviewer correction or confirm AI prediction
-      description: Groups allowed — field_team, team_admin
+      description: >-
+        Groups allowed — field_team, team_admin. An answer belongs to one reading (reading_id starting RD-, not
+        RD-CAP-) and the last one counts. confirm, unsure and not_ours write no correction: they answer the queue row
+        and withdraw an earlier correction of the reading. correct writes one row per reading (correction_id
+        COR-<reading_id>, a random one without a real reading id).
       requestBody:
         required: true
         content:
@@ -141,15 +173,21 @@ paths:
                 reading_id: { type: string }
                 capture_id: { type: string }
                 sku_id: { type: string }
-                action: { type: string, enum: [correct, confirm] }
+                action: { type: string, enum: [correct, confirm, unsure, not_ours] }
                 corrected_sku_id: { type: string }
                 corrected_unit_count: { type: integer }
                 discrepancy_category: { type: string }
                 sku_match_correct: { type: boolean }
                 notes: { type: string }
       responses:
+        "200":
+          description: confirm, unsure or not_ours taken; status and reviewed_at
         "201":
-          description: Correction written to corrections table and review_queue updated
+          description: >-
+            correct: written to the corrections table and the review queue updated; correction_id, status,
+            correction_date and label_request
+        "400":
+          description: NOTHING_CHANGED (a correct that changes nothing)
         "403":
           description: Forbidden for datagent or unassigned user
   /uploads:
@@ -230,7 +268,10 @@ paths:
       summary: Return Reports KPI summary (active stores, total smoothed units, avg processing_time_ms)
       responses:
         "200":
-          description: KPI metrics object; captures_count and avg_processing_time_ms cover the last 24 hours
+          description: >-
+            KPI metrics object; captures_count and avg_processing_time_ms cover the last 24 hours.
+            active_stores_monitored counts stores with a recent capture. period is {oos_started, avg_units} of the
+            days asked for, both null without opening hours or checks.
   /reports/series:
     get:
       summary: Daily stock time series aggregated from persisted captures
@@ -242,9 +283,73 @@ paths:
       summary: Return Phase-1 approved settings (Cognito account, preferences, UTC+7, 0.70 threshold, stores)
       responses:
         "200":
-          description: Settings object
+          description: Settings object; its stores are items of the Store schema
     put:
       summary: Update per-user date format and default landing page
       responses:
         "200":
           description: Updated preferences
+  /stores/{store_id}/shelf-plan:
+    get:
+      summary: The products a store is meant to carry
+      parameters:
+        - name: store_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The saved or suggested plan; updated_by is sent to the team only
+    put:
+      summary: Save a store's shelf plan
+      description: Groups allowed — team_admin
+      parameters:
+        - name: store_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The saved plan
+        "400":
+          description: >-
+            Includes NOTHING_SEEN: an empty list is refused when a plan is saved and nothing was seen in the last
+            7 days
+  /model/summary:
+    get:
+      summary: Model page numbers
+      description: Groups allowed — field_team, team_admin
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer }
+        - name: model_version
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: >-
+            kpis and their samples; avg_processing_time_ms comes from the hourly health rows that hold the chosen
+            model version (all: every row)
+  /model/audits:
+    get:
+      summary: Frames to label and their state
+      description: >-
+        Groups allowed — field_team, team_admin. A waiting check sheet is listed and counted only for its labeller and
+        only while its camera has a waiting hourly frame outside the held-out day.
+      responses:
+        "200":
+          description: items and counts (pending, done, skipped)
+  /label/home:
+    get:
+      summary: The labeller's worklist of one camera
+      description: Groups allowed — field_team, team_admin
+      parameters:
+        - name: camera_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: >-
+            jobs (a check sheet is only ever the last frame of the newest shelf job) and did (days, answers, boxes,
+            frames, scored (the AUD- frames among them), checks, clean_new, min_clean_labels)

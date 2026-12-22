@@ -4,8 +4,8 @@ Serves all /v1/* endpoints behind AWS WAF + API Gateway REST API + Cognito Autho
 api_* module beside this file; the Lambda's zip holds them all at its root (scripts/package_lambdas.py).
 
 Enforces Cognito group RBAC:
-  - datagent:   read products/stores/reports/KPI/review-queue + export CSV
-  - field_team: datagent permissions + submit corrections + presigned uploads
+  - datagent:   read products/stores/reports/KPI + export CSV
+  - field_team: datagent permissions + review queue + submit corrections + presigned uploads
   - team_admin: all permissions + import SKU Master / Store List + admin seed
   - no group:   403 PENDING_ROLE_ASSIGNMENT (for self-registered /register users)
 """

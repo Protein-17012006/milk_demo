@@ -168,7 +168,7 @@ flowchart LR
 | Store | Holds | Kept |
 |---|---|---|
 | S3 hub bucket | `frames/` (blurred), `results/` (one JSON per capture) | 30 days |
-| DynamoDB `captures`, `latest-stock`, `review-queue`, `corrections` | Readings, stock now, flagged readings, people's corrections | captures expire |
+| DynamoDB `captures`, `latest-stock`, `review-queue`, `corrections` | Readings, stock now, flagged readings, people's corrections (one per reading; a withdrawn one stays) | captures expire |
 | DynamoDB `shelf`, `shelf-events` | 5-minute checks, hour and day rollups, the shelf plan; events with people's verdicts | expire |
 | DynamoDB `audits` | Frames to label and their answers (`AUD-`, `TRN-`, `CMP-`, `REV-`) | kept |
 | DynamoDB `model-versions`, `model-health` | Releases and requests (row `#state`), hourly health | health expires |
@@ -177,6 +177,10 @@ flowchart LR
 | S3 analytics bucket, `releases/` | Lambda packages (stack parameter `CodeBucket`) | kept |
 | S3 analytics bucket, `backup/gpu/` | What the GPU machine alone holds, every night (`ops/backup.py`) | kept; replaced files 30 days |
 | GPU machine | `releases/`, `training/<camera>/` (frames, proposals, runs, held-out days) | kept |
+
+What an answer carries depends on who asks. Team accounts get the model's alias, confidence and flags, the review queue
+and what was answered; other accounts get named fields only (`api/api_products.py`, `openapi.yaml`). What a person said
+about a reading is in `api/api_answers.py`: it belongs to that reading, and the last answer counts.
 
 Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).
 The backend's first design, with table contracts and reasons, is [NHAT-P01.md](NHAT-P01.md) (21/11/2026).
