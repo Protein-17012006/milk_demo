@@ -3,7 +3,8 @@
 // "What changed": the newest changes of the shelf, the team's alerts to confirm, and the windows both open.
 
 import React, { useEffect, useRef, useState } from "react";
-import type { ApiAlertAccuracy, ApiShelfEvent, ShelfVerdict, createApiClient } from "@/lib/api";
+import type { ApiAlertAccuracy, ApiShelfEvent, ApiShelfEventsResponse, ShelfVerdict, createApiClient } from "@/lib/api";
+import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
 import { accuracyText, foldEvents } from "@/lib/changes";
 import { CHANGES_ID } from "@/lib/links";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
@@ -13,7 +14,7 @@ import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { AllChanges, ChangesLoading } from "./AllChanges";
 import { ChangePhotos } from "./ChangePhotos";
-import { allUnrated, changeId, ChangeRow, NONE_RATED } from "./ChangeRow";
+import { allUnrated, ChangeRow, NONE_RATED } from "./ChangeRow";
 
 const SHOWN = 5;
 
@@ -28,7 +29,7 @@ interface WhatChangedProps {
   stamp: string;
   now: Date;
   accuracy: ApiAlertAccuracy | undefined;
-  /** An answer was saved: the accuracy has moved. */
+  /** Answers were saved and their window is closed: the accuracy has moved. */
   onAnswered: () => void;
 }
 
@@ -37,8 +38,6 @@ interface Viewer {
   queue: ApiShelfEvent[];
   index: number;
   walking: boolean;
-  /** Older alerts exist past the ones counted. */
-  more: boolean;
 }
 
 export function WhatChanged({ api, approved, team, days, category, stamp, now, accuracy, onAnswered }: WhatChangedProps) {
@@ -50,9 +49,26 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [allOpen, setAllOpen] = useState(false);
 
-  const verdictOf = (e: ApiShelfEvent) => given[changeId(e)] ?? e.verdict;
-  const waiting = alertsToConfirm((alerts.data?.items ?? []).map((e) => ({ ...e, verdict: verdictOf(e) })));
-  const more = Boolean(alerts.data?.next_cursor);
+  // Once none of the alerts read so far waits, the next page is read: older ones may still wait.
+  const [older, setOlder] = useState<ApiShelfEventsResponse[]>([]);
+  const latest = mergeAlerts(alerts.data?.items ?? [], older.map((p) => p.items));
+  const answered = withAnswers(latest, given);
+  const waiting = alertsToConfirm(answered);
+  const cursor = older.length ? older[older.length - 1].next_cursor : (alerts.data?.next_cursor ?? null);
+  const next = useRead(waiting.length === 0 ? cursor : null, "", () => api.getShelfEvents({ ...ALERTS_QUERY, cursor: cursor ?? undefined }));
+  if (next.data && !older.includes(next.data)) setOlder([...older, next.data]);
+  const more = Boolean(cursor);
+
+  const joined = viewer?.walking ? joinQueue(viewer.queue, waiting) : null;
+  if (viewer && joined) setViewer({ ...viewer, queue: joined });
+
+  // The numbers are read once, when the window of the answers closes, not after each answer.
+  const unread = useRef(false);
+  useEffect(() => {
+    if (viewer || !unread.current) return;
+    unread.current = false;
+    onAnswered();
+  }, [viewer, given, onAnswered]); // given: an answer can arrive after its window was closed
 
   const items = changes.data?.items;
   const folds = foldEvents(items ?? []).slice(0, SHOWN);
@@ -67,22 +83,17 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
     if (window.location.hash === `#${CHANGES_ID}`) document.getElementById(CHANGES_ID)?.scrollIntoView();
   }, [items]);
 
-  const openOne = (e: ApiShelfEvent) => setViewer({ queue: [e], index: 0, walking: false, more: false });
+  const openOne = (e: ApiShelfEvent) => setViewer({ queue: [e], index: 0, walking: false });
   const current = viewer?.queue[viewer.index] ?? null;
 
   const answer = async (verdict: ShelfVerdict) => {
     if (!current) return;
     await api.saveShelfEventVerdict(current.store_id, current.event_key, verdict);
+    unread.current = true;
     setGiven((g) => ({ ...g, [changeId(current)]: verdict }));
     alerts.reload();
-    onAnswered();
-    setViewer((v) => {
-      // closed, or another change opened, while the answer was on its way
-      if (!v || !v.walking || v.queue[v.index] !== current) return v;
-      // past the last one counted there may be older alerts, so the window cannot say all are confirmed
-      if (v.index + 1 >= v.queue.length && v.more) return null;
-      return { ...v, index: v.index + 1 };
-    });
+    // not when the window was closed, or another change opened, while the answer was on its way
+    setViewer((v) => (v?.walking && v.queue[v.index] === current ? { ...v, index: v.index + 1 } : v));
   };
 
   return (
@@ -98,7 +109,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
             kind="quiet"
             size={32}
             data-alerts-waiting
-            onClick={() => setViewer({ queue: waiting, index: 0, walking: true, more })}
+            onClick={() => setViewer({ queue: waiting, index: 0, walking: true })}
             className="-mr-3 -mt-1"
           >
             {alertsText({ n: waiting.length, more })}
@@ -109,6 +120,11 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
       {alerts.failed && !alerts.data && (
         <div className="px-5 pt-3">
           <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} />
+        </div>
+      )}
+      {next.failed && (
+        <div className="px-5 pt-3">
+          <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} />
         </div>
       )}
       <div className="px-5">
@@ -152,8 +168,10 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
           place={viewer.walking ? `${viewer.index + 1} of ${viewer.queue.length}` : null}
           now={now}
           team={team}
-          verdict={current ? verdictOf(current) : undefined}
-          answered={accuracy?.n}
+          verdict={current ? latestVerdict(current, given, latest) : undefined}
+          answered={alerts.data ? answeredCount(answered) : undefined}
+          older={cursor ? (next.failed ? "failed" : "reading") : null}
+          onRetryOlder={next.reload}
           loadPhotos={api.getShelfEventPhotos}
           onAnswer={answer}
           onClose={() => setViewer(null)}

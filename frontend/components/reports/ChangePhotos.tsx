@@ -5,6 +5,7 @@
 
 import React, { useState } from "react";
 import type { ApiEventPhotos, ApiShelfEvent, ShelfVerdict } from "@/lib/api";
+import { changeId } from "@/lib/alert-walk";
 import { changeText, changeTime, confirmText, gapText, isAlert } from "@/lib/changes";
 import type { Box } from "@/lib/frame-geometry";
 import { bucketIso } from "@/lib/time";
@@ -15,7 +16,7 @@ import { Button, FOCUS } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { changeId } from "./ChangeRow";
+import { ChangesLoading } from "./AllChanges";
 
 const ANSWERS: { id: ShelfVerdict; label: string }[] = [
   { id: "right", label: "Right" },
@@ -29,7 +30,7 @@ interface ContentProps {
   team: boolean;
   /** The answer already given. */
   verdict: ShelfVerdict | undefined;
-  /** Alerts answered so far, for the line under the buttons; undefined when the backend does not say. */
+  /** Alerts of the last 14 days answered right or wrong, for the line under the buttons; undefined until read. */
   answered: number | undefined;
   loadPhotos: (storeId: string, eventKey: string) => Promise<ApiEventPhotos>;
   /** Rejects when the answer was not saved. */
@@ -41,10 +42,20 @@ interface ChangePhotosProps extends Omit<ContentProps, "event"> {
   event: ApiShelfEvent | null;
   /** "1 of 95" when the window walks through the alerts to confirm. */
   place: string | null;
+  /** Alerts older than the queue's: a page of them is on its way, or could not be read. null: there is none. */
+  older: "reading" | "failed" | null;
+  onRetryOlder: () => void;
   onClose: () => void;
 }
 
-export function ChangePhotos({ event, place, onClose, ...content }: ChangePhotosProps) {
+export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...content }: ChangePhotosProps) {
+  if (!event && older) {
+    return (
+      <Dialog name="change-photos" size={820} title="Alerts to confirm" onClose={onClose}>
+        {older === "failed" ? <LoadFailed what="The alerts" onRetry={onRetryOlder} /> : <ChangesLoading rows={3} />}
+      </Dialog>
+    );
+  }
   if (!event) {
     return (
       <Dialog
@@ -88,6 +99,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
   const [large, setLarge] = useState<"Before" | "After" | null>(null);
   const [saving, setSaving] = useState<ShelfVerdict | null>(null);
   const [notSaved, setNotSaved] = useState(false);
+  const [tried, setTried] = useState<ShelfVerdict | null>(null); // stays pressed when it could not be saved
 
   const photos = links.data;
   // Both photos zoom to where the product is in either, so they show the same part of the shelf.
@@ -100,9 +112,11 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
 
   const answer = async (v: ShelfVerdict) => {
     setSaving(v);
+    setTried(v);
     setNotSaved(false);
     try {
       await onAnswer(v);
+      setTried(null);
     } catch {
       setNotSaved(true);
     }
@@ -160,7 +174,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
               <Button
                 key={a.id}
                 block
-                aria-pressed={verdict === a.id}
+                aria-pressed={(tried ?? verdict) === a.id}
                 busy={saving === a.id}
                 disabled={!photos || saving !== null}
                 onClick={() => void answer(a.id)}
