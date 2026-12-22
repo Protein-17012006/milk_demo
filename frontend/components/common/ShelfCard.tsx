@@ -26,11 +26,12 @@ interface ShelfCardProps {
   /** The product list could not be read and there is none to show. */
   failed: boolean;
   onRetry: () => void;
+  busy?: boolean;
   /** At the right of the heading: the shelf photo, or the way to the Dashboard. */
   action?: React.ReactNode;
 }
 
-export function ShelfCard({ rows, show, old, now, failed, onRetry, action }: ShelfCardProps) {
+export function ShelfCard({ rows, show, old, now, failed, onRetry, busy, action }: ShelfCardProps) {
   const [open, setOpen] = useState(false);
   const planned = rows ?? [];
   const wanted = show === "look" ? needsLook(planned) : planned;
@@ -55,7 +56,7 @@ export function ShelfCard({ rows, show, old, now, failed, onRetry, action }: She
       {rows === null ? (
         failed ? (
           <div className="p-5">
-            <LoadFailed what="The shelf" onRetry={onRetry} />
+            <LoadFailed what="The shelf" onRetry={onRetry} busy={busy} />
           </div>
         ) : (
           <ProductRowsLoading rows={show === "look" ? 2 : 5} />
