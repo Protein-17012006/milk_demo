@@ -16,5 +16,14 @@ export function shellState(a: { isLoading: boolean; isAuthenticated: boolean; is
   return a.isApproved ? "ready" : "waiting";
 }
 
+export type RoleName = "Administrator" | "Team" | "Viewer" | "Waiting for approval";
+
+/** The account's groups in words; with several, the one that may do most wins. */
+export function roleName(groups: string[]): RoleName {
+  if (groups.includes("team_admin")) return "Administrator";
+  if (groups.includes("field_team")) return "Team";
+  return groups.includes("datagent") ? "Viewer" : "Waiting for approval";
+}
+
 export const WAITING_TEXT =
   "Your account is waiting for approval. An administrator has to approve it before shelf data appears.";

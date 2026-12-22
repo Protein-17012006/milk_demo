@@ -8,8 +8,7 @@ export function isCollapsed(choice: boolean | null, narrow: boolean): boolean {
   return choice ?? narrow;
 }
 
-/** Whether a sidebar item is the current page. "/" shows the Dashboard, so the Dashboard item is current there too. */
+/** Whether a menu item is the current page. */
 export function isNavActive(href: string, pathname: string): boolean {
-  if (href === "/dashboard" && pathname === "/") return true;
   return pathname === href || pathname.startsWith(`${href}/`);
 }

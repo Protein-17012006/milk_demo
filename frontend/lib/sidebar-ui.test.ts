@@ -11,7 +11,7 @@ test("a narrow screen starts collapsed, and the user's own choice wins", () => {
 });
 
 test("the current page", () => {
-  assert.equal(isNavActive("/dashboard", "/"), true);
+  assert.equal(isNavActive("/dashboard", "/"), false);
   assert.equal(isNavActive("/dashboard", "/dashboard/"), true);
   assert.equal(isNavActive("/category", "/"), false);
   assert.equal(isNavActive("/settings", "/settings/"), true);
