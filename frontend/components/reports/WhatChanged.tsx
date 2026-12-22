@@ -112,7 +112,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
             size={32}
             data-alerts-waiting
             onClick={() => setViewer({ queue: waiting, index: 0, walking: true })}
-            className="-mr-3 -mt-1"
+            className="-mr-3"
           >
             {/* on a span: the quiet button's own colour would win on the button */}
             <span className="inline-flex items-center gap-1 text-[var(--cta-soft-text)]">

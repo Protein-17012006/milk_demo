@@ -21,7 +21,8 @@ interface RowProps {
   onPhotos: (e: ApiShelfEvent) => void;
 }
 
-function Change({ item, now, showStore, unrated, onPhotos }: RowProps & { item: ApiShelfEvent }) {
+/** more: "+3 earlier", said on the line of the change it belongs to. */
+function Change({ item, more, now, showStore, unrated, onPhotos }: RowProps & { item: ApiShelfEvent; more?: string | null }) {
   const gap = gapText(item);
   return (
     <article data-shelf-event={item.type} className="flex items-end justify-between gap-3">
@@ -30,6 +31,7 @@ function Change({ item, now, showStore, unrated, onPhotos }: RowProps & { item: 
         <p className="text-note text-[var(--text-secondary)]">
           {changeText(item)} · {changeTime(item, now)}
           {showStore && ` · ${item.store_name}`}
+          {more && <span data-event-earlier> · {more}</span>}
         </p>
         {gap && (
           <p data-shelf-event-gap className="text-note text-[var(--text-muted)]">
@@ -54,18 +56,13 @@ export function ChangeRow({ fold, openable = false, ...row }: RowProps & { fold:
   const [open, setOpen] = useState(false);
   const more = earlierText(fold.earlier.length);
   return (
-    <li data-event-fold className="space-y-1 py-3">
-      <Change item={fold.head} {...row} />
-      {more &&
-        (openable ? (
-          <Button kind="quiet" size={32} data-event-earlier aria-expanded={open} onClick={() => setOpen((o) => !o)} className="-ml-3">
-            {open ? "Hide earlier" : more}
-          </Button>
-        ) : (
-          <p data-event-earlier className="text-note text-[var(--text-muted)]">
-            {more}
-          </p>
-        ))}
+    <li data-event-fold className="space-y-1 py-2.5">
+      <Change item={fold.head} more={openable ? null : more} {...row} />
+      {more && openable && (
+        <Button kind="quiet" size={32} data-event-earlier aria-expanded={open} onClick={() => setOpen((o) => !o)} className="-ml-3">
+          {open ? "Hide earlier" : more}
+        </Button>
+      )}
       {open && (
         <div className="space-y-3 border-l-2 border-[var(--border-subtle)] pl-3">
           {fold.earlier.map((item) => (
