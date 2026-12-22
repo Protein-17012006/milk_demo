@@ -3,6 +3,7 @@
 // "What changed": the newest changes of the shelf, the team's alerts to confirm, and the windows both open.
 
 import React, { useEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { ApiAlertAccuracy, ApiShelfEvent, ApiShelfEventsResponse, ShelfVerdict, createApiClient } from "@/lib/api";
 import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
 import { accuracyText, foldEvents } from "@/lib/changes";
@@ -100,7 +101,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
     <Card
       id={CHANGES_ID}
       data-shelf-events
-      className="scroll-mt-4"
+      className="h-full scroll-mt-4"
       title="What changed"
       flush
       action={
@@ -112,7 +113,11 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
             onClick={() => setViewer({ queue: waiting, index: 0, walking: true })}
             className="-mr-3 -mt-1"
           >
-            {alertsText({ n: waiting.length, more })}
+            {/* on a span: the quiet button's own colour would win on the button */}
+            <span className="inline-flex items-center gap-1 text-[var(--cta-soft-text)]">
+              {alertsText({ n: waiting.length, more })}
+              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+            </span>
           </Button>
         )
       }

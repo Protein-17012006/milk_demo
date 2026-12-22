@@ -92,7 +92,7 @@ export function ReportsDashboard() {
         }
       />
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <OverTime
           api={api}
           approved={isApproved}

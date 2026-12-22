@@ -17,7 +17,7 @@ const TICK = { fontSize: 12, fill: "var(--text-muted)" };
 
 export function TrendChart({ rows, name, unit }: TrendChartProps) {
   return (
-    <div data-trend-chart className="h-[260px] w-full">
+    <div data-trend-chart className="absolute inset-0">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--border-subtle)" strokeDasharray="3 3" vertical={false} />
