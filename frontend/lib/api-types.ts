@@ -16,7 +16,7 @@ export interface ApiProduct {
   sku_id: string;
   sku_name: string;
   sku_name_en: string | null;
-  model_alias: string;
+  model_alias?: string; // the team's, like every field marked so below: a viewer's answer leaves it out
   brand: string | null;
   manufacturer: string | null;
   category: string | null;
@@ -26,15 +26,15 @@ export interface ApiProduct {
   barcode: string | null;
   image_url: string | null;
   in_sku_master: boolean;
-  unit_count: number;
-  confidence_score: number;
-  is_flagged: boolean;
-  flag_reason: string;
+  unit_count: number; // steadied: the middle of the last three readings
+  confidence_score?: number; // the team's
+  is_flagged?: boolean; // the team's
+  flag_reason?: string; // the team's
   stores_available: number;
   stores_total: number;
-  capture_id: string | null;
+  capture_id?: string | null; // the team's
   capture_timestamp: string | null;
-  processing_time_ms: number;
+  processing_time_ms?: number; // the team's
   reliability?: ApiReliability; // older backends leave it out
   // On the saved shelf plan of a store, or on the suggested one; and how its stock stands by the shelf rule
   // (0 out, 1-2 low). null off the plan. Older backends leave both out.
@@ -61,7 +61,7 @@ export interface ApiProductsResponse {
 export interface ApiShelfFrame {
   store_id: string | null;
   camera_id: string;
-  capture_id: string;
+  capture_id?: string; // the team's
   capture_timestamp: string | null;
   frame_presigned_url: string | null;
   faces_blurred: number;
@@ -81,6 +81,8 @@ export interface ApiDisplayStatus {
   close_time?: string | null;
 }
 
+/** GET /products/{sku}: one product and its newest reading. A viewer gets the first group of cv_output and no
+ * validation; the rest is the team's. */
 export interface ApiProductDetail {
   sku_id: string;
   in_sku_master: boolean;
@@ -90,39 +92,51 @@ export interface ApiProductDetail {
     brand?: string | null;
     manufacturer?: string | null;
     category?: string | null;
+    subcategory?: string | null;
     pack_type?: string | null;
     pack_size?: string | null;
     barcode?: string | null;
+    image_url?: string | null;
   };
   cv_output: {
-    reading_id: string | null;
-    capture_id: string | null;
     store_id: string | null;
     camera_id: string | null;
     capture_timestamp: string | null;
-    capture_source: string;
-    image_filename: string | null;
-    image_key: string | null;
     frame_presigned_url: string | null;
-    unit_count: number;
+    unit_count: number; // what this one photo shows; the list's number is steadied over three
     smoothed_count: number;
-    confidence_score: number;
-    detection_method: "Visual";
     bounding_box: [number, number, number, number][];
-    is_flagged: boolean;
-    flag_reason: string;
-    processing_time_ms: number;
     faces_blurred: number;
+    reading_id?: string | null;
+    capture_id?: string | null;
+    capture_source?: string;
+    image_filename?: string | null;
+    image_key?: string | null;
+    confidence_score?: number;
+    detection_method?: "Visual";
+    is_flagged?: boolean;
+    flag_reason?: string;
+    processing_time_ms?: number;
   };
-  validation: {
-    result: "Đạt" | "Không đạt" | "Pending";
-    status: "Chờ duyệt" | "Đã sửa" | "Đã xác nhận" | string;
-    expected_label: string;
-    mismatch_type: string;
-    reviewed_at: string | null;
-    accuracy: number | null;
-  };
+  validation?: ApiValidation;
 }
+
+/** What a person said about the very reading on the card; answer is null while nobody has. A backend before
+ * 23/12/2026 leaves out the last four fields and speaks of any old correction of the product. */
+export interface ApiValidation {
+  result: string;
+  status: string | null;
+  expected_label: string; // the product it should have been, when the answer is "wrong"
+  mismatch_type: string;
+  reviewed_at: string | null;
+  accuracy: number | null;
+  reading_id?: string | null;
+  answer?: ReadingAnswer | null;
+  corrected_unit_count?: number | null;
+  label_request?: string | null; // "queued": the photo is on the Label page
+}
+
+export type ReadingAnswer = "right" | "wrong" | "unsure" | "not_ours";
 
 export interface ApiStore {
   store_id: string;
@@ -198,6 +212,9 @@ export interface ApiKpiResponse {
   coverage?: ApiCoverage | null;
   // How often confirmed alerts were right; value is null (blocked_reason "few_verified") below 10 confirmed events.
   alert_accuracy?: ApiAlertAccuracy;
+  // The period's own two figures: times a product ran out, and units on the shelf per reading. null when nothing was
+  // counted; a backend before 23/12/2026 leaves period out.
+  period?: { oos_started: number | null; avg_units: number | null };
   top_50_sku_accuracy?: {
     value: number | null;
     n_frames: number;
@@ -295,12 +312,12 @@ export interface ApiShelfPlan {
   expected_skus: string[];
   source: "saved" | "suggested";
   suggested: { sku_id: string; last_seen: string }[];
-  updated_by: string | null;
+  updated_by?: string | null; // the team's
   updated_at: string | null;
 }
 
-/** POST /corrections. label_request is "pending" when the correction asks for the frame of its reading: the hourly
- * rule then makes that frame the next training frame to label. A confirm carries neither id nor request. */
+/** POST /corrections: one answer about one reading; a later answer to it replaces the first. label_request is
+ * "pending" when a correction asks for the frame of its reading to be labelled. The other answers carry no id. */
 export interface ApiCorrectionResponse {
   status: string;
   correction_id?: string;

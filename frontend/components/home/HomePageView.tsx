@@ -224,8 +224,8 @@ export function HomePageView() {
               // not in view: unit_count is the last reading there, not today's stock
               notInView: p.stock_status === "NOT_IN_VIEW",
               stockStatus: p.stock_status ?? null,
-              confidence: p.confidence_score,
-              isFlagged: p.is_flagged,
+              confidence: p.confidence_score ?? 0,
+              isFlagged: p.is_flagged ?? false,
               storesActive: p.stores_available,
               storesTotal: p.stores_total,
             }))

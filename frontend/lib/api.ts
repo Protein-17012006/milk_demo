@@ -136,6 +136,8 @@ export function createApiClient(getIdToken: TokenGetter) {
         getIdToken
       ) as Promise<ApiReviewQueueResponse>,
 
+    /** confirm: the reading is right. correct: it is another product, another number, or not there. unsure and
+     * not_ours only take it off the list. 409 READING_REPLACED: a newer reading of the product waits in its place. */
     submitCorrection: (payload: {
       store_id: string;
       queue_key?: string;
@@ -143,11 +145,9 @@ export function createApiClient(getIdToken: TokenGetter) {
       capture_id?: string;
       sku_id: string;
       corrected_sku_id?: string;
-      corrected_count?: number;
-      correction_type?: string;
-      discrepancy_category?: string; // the field the backend stores; correction_type alone was dropped
-      action?: "correct" | "confirm";
-      notes?: string;
+      corrected_unit_count?: number;
+      discrepancy_category?: string;
+      action?: "correct" | "confirm" | "unsure" | "not_ours";
     }) =>
       requestWithAuth("/corrections", getIdToken, {
         method: "POST",
@@ -191,7 +191,7 @@ export function createApiClient(getIdToken: TokenGetter) {
     getShelfPlan: (storeId: string) =>
       requestWithAuth(`/stores/${encodeURIComponent(storeId)}/shelf-plan`, getIdToken) as Promise<ApiShelfPlan>,
 
-    saveShelfPlan: (storeId: string, body: { open_time: string; close_time: string; expected_skus: string[] }) =>
+    saveShelfPlan: (storeId: string, body: { open_time: string; close_time: string; expected_skus?: string[] }) =>
       requestWithAuth(`/stores/${encodeURIComponent(storeId)}/shelf-plan`, getIdToken, {
         method: "PUT",
         body: JSON.stringify(body),

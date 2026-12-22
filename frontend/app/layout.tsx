@@ -12,9 +12,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Project A — Shelf Analytics",
-  description:
-    "Retail shelf monitoring, stock count analytics, and audit activity workspace.",
+  title: { template: "%s · Project A", default: "Project A" },
+  description: "Which products are on a shop's shelf, read through a camera.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

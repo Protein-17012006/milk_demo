@@ -241,16 +241,18 @@ export function CategoryProductsView() {
         // every few seconds, so mixing it with the list row would show one reading's count next to
         // another reading's boxes.
         const cv = detail.cv_output;
+        const confidence = cv.confidence_score ?? 0;
+        const isFlagged = cv.is_flagged ?? false;
         return {
           ...curr,
-          status: statusOf(cv.is_flagged, cv.confidence_score),
+          status: statusOf(isFlagged, confidence),
           detailFetchedAt: Date.now(),
           cvOutput: {
             ...curr.cvOutput,
             unit_count: cv.unit_count,
-            confidence_score: cv.confidence_score,
-            is_flagged: cv.is_flagged,
-            flag_reason: flagReasonOf(cv.is_flagged, cv.flag_reason),
+            confidence_score: confidence,
+            is_flagged: isFlagged,
+            flag_reason: flagReasonOf(isFlagged, cv.flag_reason ?? ""),
             processing_time_ms: cv.processing_time_ms || curr.cvOutput.processing_time_ms,
             reading_id: detail.cv_output.reading_id || curr.cvOutput.reading_id,
             capture_id: detail.cv_output.capture_id || curr.cvOutput.capture_id,
@@ -268,16 +270,16 @@ export function CategoryProductsView() {
           },
           audit: {
             accuracy:
-              detail.validation.accuracy !== null
+              detail.validation && detail.validation.accuracy !== null
                 ? `${detail.validation.accuracy}%`
                 : null,
-            expectedLabel: detail.validation.expected_label || curr.id,
-            mismatchType: detail.validation.mismatch_type || "None",
-            reviewedAt: detail.validation.reviewed_at,
+            expectedLabel: detail.validation?.expected_label || curr.id,
+            mismatchType: detail.validation?.mismatch_type || "None",
+            reviewedAt: detail.validation?.reviewed_at ?? null,
           },
         };
       });
-      return detail.cv_output.reading_id;
+      return detail.cv_output.reading_id ?? null;
     } catch {
       // keep summary modal open
       return null;
@@ -345,7 +347,6 @@ export function CategoryProductsView() {
           capture_id: card?.cvOutput.capture_id,
           sku_id: productId,
           corrected_sku_id: payload.expectedLabel,
-          correction_type: payload.mismatchType,
           discrepancy_category: payload.mismatchType,
           action: "correct",
         });

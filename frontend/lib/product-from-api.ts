@@ -18,7 +18,9 @@ export function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
   // The SKU Master's own category, so a product of a new category is listed under it (none: "Other")
   const primaryCategory = categoryOf(p.category);
 
-  const status = statusOf(p.is_flagged, p.confidence_score);
+  const isFlagged = p.is_flagged ?? false;
+  const confidence = p.confidence_score ?? 0;
+  const status = statusOf(isFlagged, confidence);
 
   return {
     id: p.sku_id,
@@ -40,7 +42,7 @@ export function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
       .filter(Boolean)
       .join(" / "),
     onShelfStock: p.unit_count,
-    confidence: p.confidence_score,
+    confidence,
     storesAvailable: p.stores_available,
     storesTotal: p.stores_total,
     storeRegion: "DEMO-S01",
@@ -57,11 +59,11 @@ export function mapApiProductToSkuProduct(p: ApiProduct): SkuProduct {
       sku_id: p.sku_id,
       sku_name: p.sku_name,
       unit_count: p.unit_count,
-      confidence_score: p.confidence_score,
+      confidence_score: confidence,
       detection_method: "Visual",
       bounding_box: [],
-      is_flagged: p.is_flagged,
-      flag_reason: flagReasonOf(p.is_flagged, p.flag_reason),
+      is_flagged: isFlagged,
+      flag_reason: flagReasonOf(isFlagged, p.flag_reason ?? ""),
       processing_time_ms: p.processing_time_ms || 0,
       image_key: "",
       frame_w: 2560,
