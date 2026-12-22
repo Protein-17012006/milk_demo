@@ -734,24 +734,3 @@ export interface ApiModelHealthItem {
   processing_ms_p90?: number;
   latency_ms_median?: number;
 }
-
-export interface ApiSettingsResponse {
-  account: {
-    email: string;
-    groups: string[];
-    readonly: boolean;
-  };
-  preferences: {
-    date_format: string;
-    default_landing: string;
-  };
-  timezone: {
-    value: string;
-    readonly: boolean;
-  };
-  flag_threshold: {
-    value: number;
-    readonly: boolean;
-  };
-  stores: ApiStore[];
-}
