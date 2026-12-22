@@ -61,7 +61,7 @@ cả kỳ, **Category** tìm một sản phẩm và xem mọi điều về nó.
    lần ở đầu danh sách.
 5. **Việc chờ đội** mang một tên duy nhất: `readings to check`, `frames to label`, `alerts to confirm`. Số chỉ hiện ở Home và ở
    trang làm việc đó. Cảnh báo luôn tính 14 ngày gần nhất, không theo bộ lọc; trên 200 thì ghi `200+`. Lần đọc cần kiểm chỉ
-   tính những cái còn ảnh (hiện là 30 ngày), vì hết ảnh thì không ai kiểm được nữa.
+   tính những cái còn ảnh, vì hết ảnh thì không ai kiểm được nữa (từ 23/12/2026 ảnh không còn bị xoá sau 30 ngày).
 6. **Nhiều nhất một nút cam mỗi trang**, cho việc chính của trang. Tải file là một nút `Export` thường, một luật chung: mở ở
    ngày có lần đọc cuối; quá 7 ngày thì ghi `Nothing to export: the last reading is of 18 Dec`.
 7. **Ngày giờ** một kiểu: `16:40, 18 Dec`; hôm nay thì bỏ ngày.

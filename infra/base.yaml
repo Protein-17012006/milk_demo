@@ -12,7 +12,7 @@ Parameters:
     Type: Number
     Default: 30
     Description: >-
-      Days to keep stored frames and results. 30 since 2026-11-25: the frames are training data for the
+      Days to keep stored frames and results, when their two rules are on (they are off). 30 since 2026-11-25: the frames are training data for the
       store-view milk model (docs/superpowers/specs/2026-11-25-th-store-view-design.md); 7 from 2026-11-22.
       The official hourly captures live 90 days in the website backend (decision of 2026-11-21).
   IngestQueueArn:
@@ -59,12 +59,14 @@ Resources:
         - !Ref AWS::NoValue
       LifecycleConfiguration:
         Rules:
+          # Off since 2026-12-23: the owner keeps every frame and result for research, with the store's consent. Turning
+          # them on again deletes at once whatever is older than RetentionDays.
           - Id: expire-frames
-            Status: Enabled
+            Status: Disabled
             Prefix: frames/
             ExpirationInDays: !Ref RetentionDays
           - Id: expire-results
-            Status: Enabled
+            Status: Disabled
             Prefix: results/
             ExpirationInDays: !Ref RetentionDays
           - Id: expire-old-releases

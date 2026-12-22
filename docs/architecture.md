@@ -19,7 +19,7 @@ flowchart LR
       mtx["MediaMTX<br/>stream relay"]
       hub["milk.web<br/>receives results"]
     end
-    s3hub[("S3 hub bucket<br/>frames, results, 30 days")]
+    s3hub[("S3 hub bucket<br/>frames, results, kept")]
     sqs["SQS"]
     ingest["Ingest Lambda"]
     ddb[("DynamoDB<br/>12 tables")]
@@ -167,7 +167,7 @@ flowchart LR
 
 | Store | Holds | Kept |
 |---|---|---|
-| S3 hub bucket | `frames/` (blurred), `results/` (one JSON per capture) | 30 days |
+| S3 hub bucket | `frames/` (blurred), `results/` (one JSON per capture) | kept since 23/12/2026 (the two expiry rules of `infra/base.yaml` are off) |
 | DynamoDB `captures`, `latest-stock`, `review-queue`, `corrections` | Readings, stock now, flagged readings, people's corrections (one per reading; a withdrawn one stays) | captures expire |
 | DynamoDB `shelf`, `shelf-events` | 5-minute checks, hour and day rollups, the shelf plan; events with people's verdicts | expire |
 | DynamoDB `audits` | Frames to label and their answers (`AUD-`, `TRN-`, `CMP-`, `REV-`) | kept |
