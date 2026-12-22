@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { CategoryProductsView } from "@/components/category/CategoryProductsView";
+import { Suspense } from "react";
+import { CategoryView } from "@/components/category/CategoryView";
 
 export const metadata: Metadata = { title: "Category" };
 
 export default function CategoryPage() {
-  return <CategoryProductsView />;
+  return <Suspense><CategoryView /></Suspense>; // the address is read in the browser
 }
