@@ -8,6 +8,7 @@ import type { ApiAlertAccuracy, ApiShelfEvent, ApiShelfEventsResponse, ShelfVerd
 import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
 import { accuracyText, foldEvents } from "@/lib/changes";
 import { CHANGES_ID } from "@/lib/links";
+import { NONE_RATED } from "@/lib/reliability-ui";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
 import { useRead } from "@/lib/use-read";
 import { Button } from "@/components/ui/Button";
@@ -15,7 +16,7 @@ import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { AllChanges, ChangesLoading } from "./AllChanges";
 import { ChangePhotos } from "./ChangePhotos";
-import { allUnrated, ChangeRow, NONE_RATED } from "./ChangeRow";
+import { allUnrated, ChangeRow } from "./ChangeRow";
 
 const SHOWN = 5;
 

@@ -8,7 +8,7 @@ const LINES = [
   "Not in view: the camera cannot see the product's place, so it does not count as out of stock.",
   "A change counts once two readings in a row show it (10 minutes). Dropped: 3 or more units fewer, with 3 or more still there. Restocked: 2 or more units more.",
   "On-shelf availability: the share of readings in opening hours where a product on the plan had at least 1 unit.",
-  "Reliability: how often the count was right on the photos the team checked in the last 14 days.",
+  "Reliability: how often the count was right on the photos checked in the last 14 days.",
 ];
 
 export function HowNumbersAreMade() {

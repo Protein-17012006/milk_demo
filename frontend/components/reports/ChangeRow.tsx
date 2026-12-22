@@ -10,8 +10,7 @@ import { changeText, changeTime, earlierText, gapText, type EventFold } from "@/
 import { reliabilityLine } from "@/lib/reliability-ui";
 import { Button } from "@/components/ui/Button";
 
-/** The reliability line is left out under each change when the list says once that nothing is rated. */
-export const NONE_RATED = "Reliability: not rated yet, too few checked photos in the last 14 days.";
+/** Then the list says it once, and the changes leave their Reliability line out. */
 export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 && items.every((e) => e.badge === "insufficient");
 
 interface RowProps {

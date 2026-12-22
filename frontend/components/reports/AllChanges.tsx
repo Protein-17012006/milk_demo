@@ -6,11 +6,12 @@ import React, { useState } from "react";
 import type { ApiShelfEvent, ApiShelfEventsResponse } from "@/lib/api";
 import { foldEvents } from "@/lib/changes";
 import { useRead } from "@/lib/use-read";
+import { NONE_RATED } from "@/lib/reliability-ui";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { allUnrated, ChangeRow, NONE_RATED } from "./ChangeRow";
+import { allUnrated, ChangeRow } from "./ChangeRow";
 
 export type ChangeKind = "all" | "alerts" | "restocked";
 

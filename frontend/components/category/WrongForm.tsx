@@ -26,10 +26,10 @@ interface WrongFormProps {
   chosen: Wrong | null;
   busy: boolean;
   onSave: (wrong: Wrong) => void;
-  onBack: () => void;
+  onCancel: () => void;
 }
 
-export function WrongForm({ reading, products, chosen, busy, onSave, onBack }: WrongFormProps) {
+export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }: WrongFormProps) {
   const [kind, setKind] = useState<Wrong["kind"] | null>(chosen?.kind ?? null);
   const [sku, setSku] = useState(chosen?.kind === "product" ? chosen.sku : "");
   const [units, setUnits] = useState(chosen?.kind === "number" ? String(chosen.units) : "");
@@ -56,12 +56,12 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onBack }: W
       }}
     >
       <fieldset disabled={busy}>
-        <legend className="text-body font-medium">What is right?</legend>
-        {choice("product", "Another product")}
+        <legend className="text-body font-medium">What is wrong?</legend>
+        {choice("product", "It is another product")}
         {kind === "product" && (
           <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} className="mb-2 ml-6" />
         )}
-        {choice("number", "Another number")}
+        {choice("number", "The number is wrong")}
         {kind === "number" && (
           <TextField
             label="Number of units"
@@ -75,14 +75,14 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onBack }: W
             className="mb-2 ml-6 w-40"
           />
         )}
-        {choice("none", "Not on the shelf")}
+        {choice("none", "It is not on the shelf")}
       </fieldset>
       <div className="mt-2 flex gap-2">
         <Button kind="main" type="submit" disabled={!ready} busy={busy}>
           Save
         </Button>
-        <Button kind="quiet" onClick={onBack} disabled={busy}>
-          Back
+        <Button kind="quiet" onClick={onCancel} disabled={busy}>
+          Cancel
         </Button>
       </div>
     </form>
@@ -159,7 +159,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
         chosen={tried?.action === "correct" ? tried.wrong : null}
         busy={busy}
         onSave={(wrong) => void send({ action: "correct", wrong })}
-        onBack={() => setWrongOpen(false)}
+        onCancel={() => setWrongOpen(false)}
       />
     );
   } else if (wrongOnly) {

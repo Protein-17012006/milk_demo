@@ -36,11 +36,11 @@ export function reliabilitySentence(r: ApiReliability): string {
   const days = "in the last 14 days";
   if (r.badge === "insufficient" || r.found_right === null) {
     return r.frames === 0
-      ? `${line} The team checked no photo of it ${days}.`
-      : `${line} The team checked it in ${count(r.frames, "photo")} ${days}, too few to say.`;
+      ? `${line} No photo of it was checked ${days}.`
+      : `${line} It was checked in ${count(r.frames, "photo")} ${days}, too few to say.`;
   }
   const confused = r.confused_as ? `, often read as ${r.confused_as}` : "";
-  return `${line} Found right ${Math.round(r.found_right * 100)}% of ${count(r.true_units, "unit")} in ${count(r.frames, "photo")} the team checked ${days}${confused}.`;
+  return `${line} Found right ${Math.round(r.found_right * 100)}% of ${count(r.true_units, "unit")} in ${count(r.frames, "photo")} checked ${days}${confused}.`;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

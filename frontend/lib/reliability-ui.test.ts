@@ -55,19 +55,19 @@ test("under a product's name: small words, lower case", () => {
 test("on the product's card: one sentence with its numbers", () => {
   assert.equal(
     reliabilitySentence(rel({})),
-    "Reliability: low. Found right 24% of 21 units in 9 photos the team checked in the last 14 days, often read as Slide Cheese 145g."
+    "Reliability: low. Found right 24% of 21 units in 9 photos checked in the last 14 days, often read as Slide Cheese 145g."
   );
   assert.equal(
     reliabilitySentence(rel({ badge: "high", found_right: 0.9, confused_as: null, true_units: 40, frames: 12 })),
-    "Reliability: high. Found right 90% of 40 units in 12 photos the team checked in the last 14 days."
+    "Reliability: high. Found right 90% of 40 units in 12 photos checked in the last 14 days."
   );
   // a percent of a handful would say too much
   assert.equal(
     reliabilitySentence(rel({ badge: "insufficient", found_right: 0.9, true_units: 8, frames: 2 })),
-    "Reliability: not rated. The team checked it in 2 photos in the last 14 days, too few to say."
+    "Reliability: not rated. It was checked in 2 photos in the last 14 days, too few to say."
   );
   assert.equal(
     reliabilitySentence(rel({ badge: "insufficient", found_right: null, true_units: 0, frames: 0, confused_as: null })),
-    "Reliability: not rated. The team checked no photo of it in the last 14 days."
+    "Reliability: not rated. No photo of it was checked in the last 14 days."
   );
 });

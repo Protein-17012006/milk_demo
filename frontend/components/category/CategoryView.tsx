@@ -152,13 +152,11 @@ export function CategoryView() {
       title="Category"
       line={data || !failed ? <ReadingLine reading={reading} /> : null}
       action={
-        data && (
-          <ExportCsvButton
-            kind="cv-output"
-            lastReading={reading?.at ?? null}
-            request={(kind, range) => createApiClient(getIdToken).exportCsvLink(kind, range)}
-          />
-        )
+        <ExportCsvButton
+          kind="cv-output"
+          lastReading={reading ? reading.at : undefined}
+          request={(kind, range) => createApiClient(getIdToken).exportCsvLink(kind, range)}
+        />
       }
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
