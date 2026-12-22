@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { ApiError, type ApiShelfPlan, type createApiClient } from "@/lib/api";
-import { notSeenTicked, planError, planGroups, planLines, planMatches, planToSave, type PlanProduct } from "@/lib/shelf-plan-ui";
+import { hoursProblem, notImported, notSeenTicked, planError, planGroups, planLines, planMatches, planToSave, type PlanProduct } from "@/lib/shelf-plan-ui";
 
 interface EditorProps {
   storeId: string;
@@ -25,12 +25,15 @@ const LEGEND = "mb-1 text-body font-medium text-[var(--text-primary)]";
 export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCancel }: EditorProps) {
   const [openTime, setOpenTime] = useState(plan.open_time ?? "");
   const [closeTime, setCloseTime] = useState(plan.close_time ?? "");
-  const [ticked, setTicked] = useState(() => new Set(plan.expected_skus));
+  // the plan as it was when the editor opened: an import can read it again while the ticks are being changed
+  const [opened] = useState(() => ({ skus: plan.expected_skus, source: plan.source }));
+  const [ticked, setTicked] = useState(() => new Set(opened.skus));
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   const groups = useMemo(() => planGroups(products, plan), [products, plan]);
+  const locked = useMemo(() => notImported(groups), [groups]);
   const savedPlan = plan.source === "saved";
   const names = new Map(products.map((p) => [p.sku_id, p.sku_name]));
   const notSeen = notSeenTicked(
@@ -50,20 +53,30 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
     });
   const boxes = (list: PlanProduct[]) =>
     list.map((p) => (
-      <label key={p.sku_id} className="flex min-h-8 cursor-pointer items-center gap-2 py-1 text-body max-md:min-h-10">
+      <label
+        key={p.sku_id}
+        className={`flex min-h-8 items-center gap-2 py-1 text-body max-md:min-h-10 ${locked.has(p.sku_id) ? "" : "cursor-pointer"}`}
+      >
         <input
           type="checkbox"
           data-sku={p.sku_id}
           checked={ticked.has(p.sku_id)}
+          disabled={locked.has(p.sku_id)}
           onChange={() => toggle(p.sku_id)}
           className="h-4 w-4 shrink-0 accent-[var(--cta-bg)]"
         />
-        <span className="min-w-0 break-words">{p.sku_name}</span>
+        <span className="min-w-0 break-words">
+          {p.sku_name}
+          {locked.has(p.sku_id) && (
+            <span className="block text-note text-[var(--text-muted)]">Import it in the product list first.</span>
+          )}
+        </span>
       </label>
     ));
 
   const save = async () => {
-    const { body, problem: refused } = planToSave(ticked, savedPlan);
+    const { body, problem: unticked } = planToSave(ticked, opened, locked);
+    const refused = hoursProblem(openTime, closeTime) ?? unticked;
     setProblem(refused);
     if (refused) return;
     setSaving(true);
@@ -76,12 +89,18 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
   };
 
   return (
-    <div className="space-y-4">
+    // the whole editor is locked while saving: a tick made then would be lost
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       <div className="flex flex-wrap gap-3">
         <TextField label="Opens" type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} className="w-[140px]" />
         <TextField label="Closes" type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} className="w-[140px]" />
       </div>
 
+      {plan.source === "suggested" && (
+        <p className="text-body text-[var(--text-secondary)]">
+          This store uses the automatic list. It stays automatic until you tick or untick a product.
+        </p>
+      )}
       <fieldset>
         <legend className={LEGEND}>On the plan ({groups.onPlan.length})</legend>
         {boxes(groups.onPlan)}
@@ -132,10 +151,10 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
         <Button kind="main" busy={saving} onClick={() => void save()}>
           Save shelf plan
         </Button>
-        <Button kind="quiet" disabled={saving} onClick={onCancel}>
+        <Button kind="quiet" onClick={onCancel}>
           Cancel
         </Button>
       </div>
-    </div>
+    </fieldset>
   );
 }

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  hoursProblem,
+  notImported,
   notSeenTicked,
   planError,
   planGroups,
@@ -48,8 +50,15 @@ test("the three groups of the editor follow the saved plan", () => {
   });
   // a planned product the catalogue no longer has stays on the plan, named by its code
   assert.deepEqual(groups.onPlan.map((p) => p.sku_name), ["a", "c", "gone"]);
-  assert.deepEqual(groups.seen.map((p) => p.sku_name), ["b"]);
+  // so does one the camera saw that is not in the list yet: it is counted, so it is shown
+  assert.deepEqual(groups.seen.map((p) => p.sku_name), ["b", "unknown"]);
   assert.deepEqual(groups.other.map((p) => p.sku_name), ["d"]);
+});
+
+test("a product not in the SKU master is shown but cannot be saved", () => {
+  const products = [{ ...product("a"), in_sku_master: true }, { ...product("new"), in_sku_master: false }];
+  const groups = planGroups(products, { expected_skus: ["a", "gone"], suggested: [{ sku_id: "unseen" }] });
+  assert.deepEqual([...notImported(groups)].sort(), ["gone", "new", "unseen"]);
 });
 
 test("warned: newly ticked and not seen in the last 7 days", () => {
@@ -59,12 +68,47 @@ test("warned: newly ticked and not seen in the last 7 days", () => {
 });
 
 test("what saving sends", () => {
-  assert.deepEqual(planToSave(new Set(["a", "b"]), true), { body: { expected_skus: ["a", "b"] }, problem: null });
-  assert.deepEqual(planToSave(["a"], false), { body: { expected_skus: ["a"] }, problem: null });
-  // a store with no plan of its own and nothing ticked: only the hours are saved
-  assert.deepEqual(planToSave([], false), { body: {}, problem: null });
+  const saved = { skus: ["a", "b"], source: "saved" as const };
+  assert.deepEqual(planToSave(["a", "c"], saved), { body: { expected_skus: ["a", "c"] }, problem: null });
+  assert.deepEqual(planToSave(["a"], saved), { body: { expected_skus: ["a"] }, problem: null });
   // never wipe a saved plan by unticking everything
-  assert.deepEqual(planToSave([], true), { body: {}, problem: "Choose at least one product." });
+  assert.deepEqual(planToSave([], saved), { body: {}, problem: "Choose at least one product." });
+});
+
+test("the ticks as they were when the editor opened: only the hours are sent", () => {
+  // sending them would freeze an automatic list into a plan that no longer follows the shelf
+  assert.deepEqual(planToSave(["b", "a"], { skus: ["a", "b"], source: "suggested" }), { body: {}, problem: null });
+  assert.deepEqual(planToSave(["a", "b"], { skus: ["a", "b"], source: "saved" }), { body: {}, problem: null });
+  // a changed tick of the automatic list does make it a plan
+  assert.deepEqual(planToSave(["a"], { skus: ["a", "b"], source: "suggested" }), {
+    body: { expected_skus: ["a"] },
+    problem: null,
+  });
+  // automatic with nothing ticked: only the hours are saved
+  assert.deepEqual(planToSave([], { skus: ["a"], source: "suggested" }), { body: {}, problem: null });
+  assert.deepEqual(planToSave([], { skus: [], source: "suggested" }), { body: {}, problem: null });
+});
+
+test("a code the server would refuse is never sent", () => {
+  const locked = new Set(["x"]);
+  const opened = { skus: ["a", "x"], source: "suggested" as const };
+  assert.deepEqual(planToSave(["a", "x", "b"], opened, locked), {
+    body: { expected_skus: ["a", "b"] },
+    problem: null,
+  });
+  assert.deepEqual(planToSave(["x"], opened, locked), { body: {}, problem: null });
+  assert.deepEqual(planToSave(["x"], { skus: ["a", "x"], source: "saved" }, locked), {
+    body: {},
+    problem: "Choose at least one product.",
+  });
+});
+
+test("both times are needed before anything is sent", () => {
+  const need = "Set both the opening and the closing time.";
+  assert.equal(hoursProblem("", ""), need);
+  assert.equal(hoursProblem("06:00", ""), need);
+  assert.equal(hoursProblem("", "22:00"), need);
+  assert.equal(hoursProblem("06:00", "22:00"), null);
 });
 
 test("errors in words", () => {
