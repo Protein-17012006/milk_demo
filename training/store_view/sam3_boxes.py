@@ -5,6 +5,8 @@ boxes and the detector's own covered every can the truth holds. The model runs o
 product region, and keeps the boxes it scores SAM3_CONF or more. That limit was picked on those same 10 segments, and
 the crop is fixed: a shelf that moves out of the region is not found.
 
+The counting worker asks it too, for the cans its detector misses (sam3_serve.py).
+
 Runs in .venv-sam3 on the counting machine (transformers 5; .venv-label's transformers has no SAM 3), in one process
 with the Slide detector. The weights are a folder on disk, given by its path: the loop runs as SYSTEM, which sees no
 user's Hugging Face cache, and nothing is ever downloaded.
@@ -33,9 +35,10 @@ def proposals_of(boxes, scores, region: tuple[int, int, int, int]) -> list[Propo
 
 
 class Sam3Boxes:
-    """SAM 3 loaded once from its folder; frame(image) gives the cans of one frame (BGR, as cv2 reads it)."""
+    """SAM 3 loaded once from its folder. find(picture) gives the cans of any picture, frame(image) those of the product
+    region of a whole frame (both BGR, as cv2 reads them)."""
 
-    def __init__(self, folder: str, region: tuple[int, int, int, int]) -> None:
+    def __init__(self, folder: str, region: tuple[int, int, int, int] | None = None) -> None:
         if not (Path(folder) / "config.json").is_file():
             raise FileNotFoundError(f"SAM 3's weights folder {folder} has no config.json")
         import torch
@@ -46,12 +49,12 @@ class Sam3Boxes:
         self._model = Sam3Model.from_pretrained(folder, local_files_only=True).to(self._device).eval()
         self._processor = Sam3Processor.from_pretrained(folder, local_files_only=True)
 
-    def frame(self, image: np.ndarray) -> list[Proposal]:
+    def find(self, picture: np.ndarray) -> tuple[list[list[float]], list[float]]:
+        """The boxes x0 y0 x1 y1 of the cans in the picture, in its own pixels, and their scores."""
         from PIL import Image
 
-        x0, y0, x1, y1 = self._region
-        crop = Image.fromarray(np.ascontiguousarray(image[y0:y1, x0:x1, ::-1]))  # BGR -> RGB
-        inputs = self._processor(images=crop, text=SAM3_PROMPT, return_tensors="pt").to(self._device)
+        rgb = Image.fromarray(np.ascontiguousarray(picture[:, :, ::-1]))
+        inputs = self._processor(images=rgb, text=SAM3_PROMPT, return_tensors="pt").to(self._device)
         with self._torch.no_grad():
             outputs = self._model(**inputs)
         found = self._processor.post_process_instance_segmentation(
@@ -60,4 +63,8 @@ class Sam3Boxes:
             mask_threshold=SAM3_MASK,
             target_sizes=inputs.get("original_sizes").tolist(),
         )[0]
-        return proposals_of(found["boxes"].tolist(), found["scores"].tolist(), self._region)
+        return found["boxes"].tolist(), found["scores"].tolist()
+
+    def frame(self, image: np.ndarray) -> list[Proposal]:
+        x0, y0, x1, y1 = self._region
+        return proposals_of(*self.find(image[y0:y1, x0:x1]), self._region)

@@ -1,7 +1,10 @@
 """SAM 3 as the auto-labeller's box source B (training/store_view/sam3_boxes.py)."""
 
+import contextlib
 import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -24,6 +27,53 @@ def test_a_folder_without_the_weights_is_named_before_any_library_loads(tmp_path
     # SYSTEM runs the loop and sees no user's Hugging Face cache: the weights are a folder on disk, never a download
     with pytest.raises(FileNotFoundError, match="nowhere"):
         Sam3Boxes(str(tmp_path / "nowhere"), REGION)
+
+
+class Inputs(dict):
+    def to(self, device):
+        return self
+
+
+class FakeNet:
+    """Stands in for transformers' model and processor: keeps the picture it was given, finds one can in it."""
+
+    def __init__(self):
+        self.pictures = []
+
+    def __call__(self, images=None, **asked):
+        if images is None:  # the model, called with what the processor made
+            return "outputs"
+        self.pictures.append(np.asarray(images))
+        return Inputs(original_sizes=SimpleNamespace(tolist=lambda: [[1, 1]]))
+
+    def post_process_instance_segmentation(self, outputs, **settings):
+        self.settings = settings
+        found = {"boxes": [[10.0, 20.0, 60.0, 180.0]], "scores": [0.9]}
+        return [{k: SimpleNamespace(tolist=lambda v=v: v) for k, v in found.items()}]
+
+
+def boxes_with(monkeypatch, net, region=None):
+    monkeypatch.setitem(sys.modules, "PIL", SimpleNamespace(Image=SimpleNamespace(fromarray=lambda array: array)))
+    model = Sam3Boxes.__new__(Sam3Boxes)
+    model._torch = SimpleNamespace(no_grad=contextlib.nullcontext)
+    model._device, model._region, model._model, model._processor = "cpu", region, net, net
+    return model
+
+
+def test_find_reads_the_picture_it_is_given_and_answers_in_that_pictures_pixels(monkeypatch):
+    net = FakeNet()
+    picture = np.zeros((40, 50, 3), np.uint8)
+    picture[..., 0] = 200  # blue, as cv2 orders the channels
+    assert boxes_with(monkeypatch, net).find(picture) == ([[10.0, 20.0, 60.0, 180.0]], [0.9])
+    assert net.pictures[0].shape == (40, 50, 3) and tuple(net.pictures[0][0, 0]) == (0, 0, 200)  # RGB for the model
+    assert net.settings["threshold"] == sam3_boxes.SAM3_CONF
+
+
+def test_frame_reads_the_region_and_answers_in_frame_pixels(monkeypatch):
+    net = FakeNet()
+    found = boxes_with(monkeypatch, net, REGION).frame(np.zeros((1440, 2560, 3), np.uint8))
+    assert net.pictures[0].shape == (607, 702, 3)
+    assert found == [Proposal("B", (828.0, 133.0, 50.0, 160.0), 0.9, None)]
 
 
 class FakeSam3:
