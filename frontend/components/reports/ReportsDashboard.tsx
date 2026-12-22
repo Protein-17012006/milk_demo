@@ -72,7 +72,7 @@ export function ReportsDashboard() {
       title="Dashboard"
       // a list that could not be read has no time to say; the shelf card says it failed
       line={shelf.failed && !data ? undefined : <ReadingLine reading={reading} />}
-      action={<ExportCsvButton kind="capture-log" lastReading={reading?.at ?? null} request={api.exportCsvLink} />}
+      action={<ExportCsvButton kind="capture-log" lastReading={data ? (reading?.at ?? null) : undefined} request={api.exportCsvLink} />}
     >
       {photoFailed && <LoadFailed what="The photo" onRetry={() => void openPhoto()} />}
       <ShelfCard
@@ -133,7 +133,8 @@ export function ReportsDashboard() {
           layers={frameLegend(photo.products)}
           legend
           onClose={() => setPhoto(null)}
-          onRetry={() => void shelf.reload().then((latest) => latest && setPhoto(frameOf(latest)))}
+          // only while the window is still open: it may have been closed during the read
+          onRetry={() => void shelf.reload().then((latest) => latest && setPhoto((open) => open && frameOf(latest)))}
         />
       )}
     </Page>
