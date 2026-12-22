@@ -1,6 +1,7 @@
 # SAM 3 đếm thêm những lon model đang chạy bỏ sót — thiết kế
 
-Ngày 22/12/2026. Trạng thái: hoang chọn hướng ngày 22/12 (*"ok duyệt"*); bản thiết kế này chờ duyệt.
+Ngày 22/12/2026. Trạng thái: hoang chọn hướng (*"ok duyệt"*) và duyệt bản thiết kế này (*"duyệt"*) cùng ngày. Đã viết xong trên
+laptop; chưa cài lên máy nào.
 
 Liên quan:
 - `2026-11-24-reliability-design.md` mục 1.1: vùng tủ `MILK_DISPLAY_ZONE`.
@@ -17,8 +18,8 @@ từng chút và cần nhãn của người. SAM 3 tìm theo chữ "can", không
 
 ## 2. Hệ thống sẽ làm gì
 
-1. Mỗi lần worker lưu một capture, nếu model đang chạy thấy từ 3 lon Slide trong vùng tủ thì worker đưa ảnh vùng tủ
-   (nới 60 px mỗi phía) cho SAM 3.
+1. Mỗi lần worker lưu một capture, nếu model đang chạy gọi tên được từ 3 sản phẩm trong vùng tủ (ở tủ này là lon Slide)
+   thì worker đưa ảnh vùng tủ (nới 60 px mỗi phía) cho SAM 3.
 2. Hộp của SAM 3 được tính là **lon thêm** khi đủ ba điều: điểm từ 0,6; tâm nằm trong vùng tủ; không trùng hộp nào của
    release (luật `merge` sẵn có, chung từ nửa hộp nhỏ hơn).
 3. Lon thêm nằm ở trường riêng `extra_cans` của capture: số lon, các hộp, thời gian chạy. `rows`, `detections`,
@@ -36,7 +37,7 @@ môi trường và trọng số. Không có vùng tủ thì không chạy.
 ## 3. Số đo
 
 Tính ngày 22/12/2026 từ hộp đã lưu, 8 ngày dev, 1.720 lon, đáp án đã có người soát. Không mở ngày niêm phong. Ba con số là
-ba kiểu cắt ảnh đã đo; kiểu cắt ở mục 2 chưa đo riêng.
+ba kiểu cắt ảnh đã đo; kiểu cắt ở mục 2 chưa đo riêng. Code đã viết chạy lại trên các hộp đó ra đúng các số này.
 
 | | R1 đang chạy | R1 + SAM 3 theo mục 2 |
 |---|---|---|
@@ -49,7 +50,7 @@ ba kiểu cắt ảnh đã đo; kiểu cắt ở mục 2 chưa đo riêng.
 
 - **Vì sao cần vùng tủ.** Không có nó, SAM 3 đếm cả hũ kẹo tròn trên bàn bên cạnh: một khung thừa 26 hộp. Trung bình vẫn
   đẹp vì khung thừa bù khung thiếu.
-- **Vì sao cần 3 lon.** Khi tủ bị dời đi, chỗ đó có thể là hàng khác, ví dụ hộp thiếc tròn.
+- **Vì sao cần 3 sản phẩm.** Khi tủ bị dời đi, chỗ đó có thể là hàng khác, ví dụ hộp thiếc tròn.
 - **Ngày mới** (09 đến 17/12, chưa model nào học): trong 103 chỗ chỉ SAM 3 thấy mà người đã đọc mù, luật này giữ 94, và 89
   trong đó là lon Slide. Nó bỏ 3 lon thật và 6 trong 11 chỗ là hàng khác.
 - **Giới hạn.** Một camera, một loại hàng. Luật vùng tủ được chọn sau khi thấy số dev. SAM 3 từng trượt hộp sữa nhỏ xếp sát

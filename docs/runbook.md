@@ -72,6 +72,16 @@ The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop
 - **Boxes of the training loop** (**live**): `"box_source": "sam3"` in the loop's `settings.json` makes the proposers find
   the cans with SAM 3; it needs `.venv-sam3` (transformers 5) and the weights as real files in `_sam3\sam3`, since the
   task runs as SYSTEM and sees no user's Hugging Face cache. No restart. Back: take the key out (YOLOE).
+- **Cans the live model misses** (**live**, built but never run there): in this order, the clone on a commit that has
+  `server/milk/finder.py`; `MILK_SAM3_ROOT=<the folder with .venv-sam3 and _sam3>` in `worker.env` (`MILK_DISPLAY_ZONE` must be
+  there too); a release made from the live one with `--set MILK_SLIDE_FINDER=sam3`, put live. It needs about 4 GB of GPU
+  memory. A release that changes nothing else reads the same boxes, so a parallel run has nothing to compare: the finder
+  runs with the live release only.
+  - Before: as the task's account (SYSTEM), `.venv-sam3\Scripts\python -m training.store_view.sam3_serve --weights _sam3\sam3`
+    from the clone must print `{"ready": true}` (end it with Ctrl+Z, Enter).
+  - After: `SAM 3 is ready` in the worker's log, and `extra_cans` in a new `results/.../<capture>.json`: `units` a number, or
+    `why` there is none. With a backend that knows the field, `scripts/live_check.py` has a line for it.
+  - Back: `Roll back` on the Model page. The number leaves the website within three captures.
 - **Backup.** The task `milk-backup` runs at 23:30 (`worker/windows/register-backup-task.ps1`) and sends
   only between 23:00 and 05:30 (by hand at another hour: `run-backup.ps1 -AnyTime`); its log is
   `logs\backup-<month>.log`. The machine's key cannot read the backup: get files back with a person's own key.

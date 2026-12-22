@@ -322,3 +322,22 @@ MILK_DISPLAY_REFS=C:/Users/huyho/Datagent/display_refs_CAM-S01-A.npz  # nơi gi�
     vùng cho các khung đó 0,53–0,73, cao hơn chính tủ lúc 08:45 sáng 24/11 (0,69, vì tủ đặt lệch). Cách mới, trên
     chuỗi thật 23–24/11: có tủ từ 0,72 trở lên, tủ đã cất từ 0,51 trở xuống.
 - **File mẫu cũ:** file của bản chỉ so màu, hoặc file hỏng, bị bỏ qua. Worker bắt đầu với 0 mẫu và học lại.
+
+### Lon model bỏ sót (SAM 3)
+
+Model đang chạy sót lon bị che một phần. Khi release đang chạy có `MILK_SLIDE_FINDER=sam3`, worker mở thêm một tiến trình
+SAM 3 và hỏi nó về vùng tủ của mỗi capture được lưu. Kết quả nằm ở trường `extra_cans` của capture, không có vị, và không
+đổi số nào khác. Thiết kế: `docs/superpowers/specs/2026-12-22-sam3-count-design.md`.
+
+```
+MILK_SAM3_ROOT=C:/Users/huyho/Datagent   # worker.env: thư mục chứa .venv-sam3 và _sam3\sam3 (trọng số)
+MILK_DISPLAY_ZONE=...                    # phải có: lon ngoài vùng tủ không phải hàng của ta
+```
+
+- **Đếm gì:** hộp SAM 3 có điểm từ 0,6, tâm trong vùng tủ, không trùng hộp nào của release. Chỉ hỏi khi release gọi tên
+  được từ 3 sản phẩm trong vùng tủ.
+- **`extra_cans`:** `{"units": 4, "boxes": [[x, y, w, h, điểm], ...], "ms": 190}`. Không có số thì `units` là `null` và `why`
+  nói lí do: `loading`, `no answer` (quá 3 giây), `stopped` (chờ khởi động lại, nhiều nhất 10 phút một lần), `error`,
+  `not set up: ...`. Ít hơn 3 sản phẩm thì `units` là 0 và `why` là `few cans`.
+- **SAM 3 hỏng:** worker vẫn đếm như thường. Log có dòng bắt đầu bằng `SAM 3`; chữ của chính nó có `sam3:` ở đầu.
+- **Bản ứng viên** không chạy SAM 3, dù có đặt biến. Đặt sai giá trị thì bản ứng viên dừng.

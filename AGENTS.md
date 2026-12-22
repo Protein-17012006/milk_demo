@@ -34,7 +34,7 @@ is **public**. The team's decisions, partners and machine details are in a priva
 | What the GPU machine may do in AWS | `infra/gpu-access.yaml`: a program that makes a new AWS call needs it there first |
 | Which frames people label | `backend/ingest/ingest_frames.py`, `backend/label_signals.py` |
 | The label studio | `backend/api/api_label.py`, `backend/keep*.py`, `frontend/components/label/`, `frontend/lib/label-studio.ts` |
-| How a can or carton is read | `server/milk/pipeline.py`, `slide_adapter.py`, `long_adapter.py`; settings of a release: `server/milk/release.py` |
+| How a can or carton is read | `server/milk/pipeline.py`, `slide_adapter.py`, `long_adapter.py`; the cans they miss: `finder.py`; settings of a release: `server/milk/release.py` |
 | A step of the training loop | `ops/cycle_steps.py` (the list of steps), then the module the step runs |
 | A gate | gate 1: `training/store_view/auto_label_gate.py`; gate C: `slide_gate.py` |
 

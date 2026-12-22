@@ -82,6 +82,8 @@ flowchart TD
   s --> j
   j --> c["Count per product; flags:<br/>low confidence, unrecognised"]
   f --> d["display.py: is the cabinet in view?"]
+  j -.->|"release setting MILK_SLIDE_FINDER"| x["finder.py: cans SAM 3 sees in the cabinet zone<br/>and the models miss; no flavour"]
+  x -.->|"extra_cans, a field of its own"| h
   c --> p["privacy.py: people and faces blurred"]
   d --> p
   p -->|3 or 4 captures a window| h["Hub, then S3"]
@@ -101,6 +103,10 @@ flowchart TD
 - Every capture keeps the release's name in `model_version`, so numbers can be compared before and after a change.
 - A **candidate** release reads the same stored frames after each window. Its results are kept apart and never shown as
   stock (`candidate.py`, `backend/compare.py`).
+- **Cans the models miss.** When the live release sets `MILK_SLIDE_FINDER=sam3`, the worker starts a second process
+  (`training/store_view/sam3_serve.py`, in `.venv-sam3`) and shows it the cabinet zone of each capture it saves. Its count
+  has no flavour: the backend adds it to "units that matched no SKU" and to nothing else. Without an answer in 3 s the
+  capture goes on without it. Why: [the design](superpowers/specs/2026-12-22-sam3-count-design.md).
 
 ## 3. How the model learns
 

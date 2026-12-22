@@ -11,7 +11,7 @@ spec and the code differ, the code is right. **Bold** = read this one first for 
 |  | [2026-11-26-common-read-path](superpowers/specs/2026-11-26-common-read-path-design.md) | **One read path for every product group**: find, confirm, merge; duplicate boxes |
 |  | [2026-11-30-slide-barbecue-fifth-flavour](superpowers/specs/2026-11-30-slide-barbecue-fifth-flavour-design.md) | The fifth Slide flavour; how to add a flavour |
 |  | [2026-12-10-slide-top-edge](superpowers/specs/2026-12-10-slide-top-edge-design.md) | Boxes on the top edge of the frame are left out (`MILK_SLIDE_TOP_EDGE`) |
-|  | [2026-12-22-sam3-count](superpowers/specs/2026-12-22-sam3-count-design.md) | SAM 3 counts the cans the live model misses, without a flavour (`MILK_SLIDE_FINDER`). Not built yet |
+|  | [2026-12-22-sam3-count](superpowers/specs/2026-12-22-sam3-count-design.md) | SAM 3 counts the cans the live model misses, without a flavour (`MILK_SLIDE_FINDER`). Built 22/12/2026, not live |
 |  | [2026-11-25-slide-fusion-gallery](superpowers/specs/2026-11-25-slide-fusion-gallery-design.md) | Reading a flavour from the colour gallery. The worker does not use it; the labelling loop does |
 | What the website shows | [2026-11-24-dashboard-shelf-metrics](superpowers/specs/2026-11-24-dashboard-shelf-metrics-design.md) | **OSA, out of stock, restock**: definitions, opening hours, shelf plan, events |
 |  | [2026-11-24-reliability](superpowers/specs/2026-11-24-reliability-design.md) | When the shelf is not seen, nothing is counted; photos of events; corrections |
