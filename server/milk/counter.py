@@ -27,6 +27,7 @@ from . import config, release
 from .candidate import load_candidate
 from .cvoutput import CaptureIdAllocator, Detection, build_capture, counts_of, persist_record
 from .display import DisplayCheck
+from .finder import open_finder
 from .look import with_looks
 from .pipeline import load_pipeline
 from .privacy import load_blurrer
@@ -154,6 +155,8 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     display = DisplayCheck(s.display_zone, s.display_min, s.display_refs) if s.display_zone else None
+    # SAM 3 beside the live release, if it asks for it: loads in its own process while the count goes on
+    finder = open_finder(s.slide_finder, s.display_zone, s.sam3_root)
     # A candidate release, if live.json names one: it reads each window's stored frames once the window is over
     releases_dir = os.environ.get("MILK_RELEASES_DIR")
     candidate = (
@@ -329,6 +332,8 @@ def main(argv: list[str] | None = None) -> None:
                 record = persist_record(log_line, rows, counts, latency_ms, detections, s.model_version)
                 record["display_score"] = display_score
                 record["display_visible"] = display_visible
+                if finder:  # on the frame as the models read it; a field of its own, so nothing else is changed by it
+                    record["extra_cans"] = finder.extra(image, detections)
                 if results.save(record, full):
                     last_persist = time.time()
                     if candidate:  # the frame as the live release saw it: before any blur, kept in memory only

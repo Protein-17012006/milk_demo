@@ -128,6 +128,25 @@ def test_bad_display_zone_is_rejected(monkeypatch):
         config.load()
 
 
+def test_the_finder_is_a_setting_of_the_release_and_its_folder_one_of_the_machine(tmp_path, monkeypatch):
+    for key in ("MILK_SLIDE_FINDER", "MILK_SAM3_ROOT"):
+        monkeypatch.delenv(key, raising=False)
+    s = config.load()
+    assert (s.slide_finder, s.sam3_root) == (None, None)
+    monkeypatch.setenv(
+        "MILK_SLIDE_FINDER", "sam3"
+    )  # left over in worker.env: a release that does not name it is without
+    monkeypatch.setenv("MILK_SAM3_ROOT", "C:/Users/huyho/Datagent")
+    monkeypatch.setenv("MILK_RELEASES_DIR", str(tmp_path))
+    write_release(tmp_path, "v1", env={"MILK_PIPELINE": "null"})
+    release.write_pointer(tmp_path, release.Pointer(live="v1", previous=None, candidate=None))
+    s = config.load()
+    assert (s.slide_finder, s.sam3_root) == (None, "C:/Users/huyho/Datagent")
+    write_release(tmp_path, "v2", env={"MILK_PIPELINE": "null", "MILK_SLIDE_FINDER": "sam3"})
+    release.write_pointer(tmp_path, release.Pointer(live="v2", previous="v1", candidate=None))
+    assert config.load().slide_finder == "sam3"
+
+
 def test_load_takes_the_live_release(tmp_path, monkeypatch):
     write_release(tmp_path, "v1", env={"MILK_PIPELINE": "null"})
     release.write_pointer(tmp_path, release.Pointer(live="v1", previous=None, candidate=None))

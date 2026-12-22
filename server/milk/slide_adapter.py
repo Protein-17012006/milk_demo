@@ -12,6 +12,8 @@ pipeline: the box class is the SKU and the YOLO score is the confidence. Setting
                         0: none). The detectors trained on store frames (v4real, V5, R1) draw boxes on the first
                         row of the frame over the closed stall at night; the display starts 113 px lower, so no can
                         of it reaches there. A release names it: one that does not reads as before.
+    MILK_SLIDE_FINDER   "sam3": the worker also counts the cans this detector misses (finder.py). Only checked here, so
+                        that a release that mistypes it stops as a candidate
     MILK_DEVICE         "cuda" or "cpu"
 
 The class names of the model (original145, sourcream150, cheese145, hot160) are written as sku_id, as the
@@ -30,6 +32,7 @@ import numpy as np
 
 from .catalog import SKUS, product_names  # noqa: F401 - both stay importable from here
 from .cvoutput import Detection
+from .finder import wanted
 from .pipeline import dedupe
 
 DEFAULT_WEIGHTS = "~/Desktop/Datagent/slide_pilot/runs_v3/best.pt"
@@ -79,6 +82,7 @@ class SlidePipeline:
         # a release's own settings (a candidate loaded beside the live one), or the process environment
         env = os.environ if env is None else env
         self._top_edge = top_edge_px(env.get("MILK_SLIDE_TOP_EDGE"))  # before the weights: a wrong value costs no load
+        wanted(env.get("MILK_SLIDE_FINDER"))
         weights = Path(env.get("MILK_SLIDE_WEIGHTS") or DEFAULT_WEIGHTS).expanduser()
         if not weights.is_file():
             raise FileNotFoundError(f"Slide weights not found: {weights}; set MILK_SLIDE_WEIGHTS")

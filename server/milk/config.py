@@ -98,6 +98,8 @@ class Settings:
     sample_for_s: float = 30.0
     box_looks: bool = False  # every stored box also carries its colour as text (look.py)
     results_bucket: str | None = None  # the worker writes captures straight to this bucket; None = through the hub
+    slide_finder: str | None = None  # the live release's MILK_SLIDE_FINDER (finder.py)
+    sam3_root: str | None = None  # the folder on this machine that holds SAM 3 and its venv
 
 
 def _sampling() -> tuple[float, float]:
@@ -186,4 +188,6 @@ def load(env_file: str | None = None) -> Settings:
         sample_for_s=sample_for_s,
         box_looks=_flag("MILK_BOX_LOOKS", False),
         results_bucket=_env("MILK_RESULTS_BUCKET"),
+        slide_finder=_env("MILK_SLIDE_FINDER"),
+        sam3_root=_env("MILK_SAM3_ROOT"),
     )

@@ -194,6 +194,13 @@ def test_slide_pipeline_refuses_a_top_edge_that_is_not_a_number(monkeypatch, tmp
         _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_TOP_EDGE="top")
 
 
+def test_slide_pipeline_refuses_a_mistyped_finder(monkeypatch, tmp_path):
+    # the worker starts the finder of the live release only: without this check a candidate would hide the mistake
+    assert _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_FINDER="sam3")
+    with pytest.raises(ValueError, match="MILK_SLIDE_FINDER"):
+        _slide_pipeline(monkeypatch, tmp_path, MILK_SLIDE_FINDER="sam-3")
+
+
 def test_slide_pipeline_refuses_a_wrong_top_edge_before_it_loads_the_weights(monkeypatch, tmp_path):
     loaded = []
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -81,8 +83,8 @@ class ShadePipeline:
         return [Detection("original145", "Slide Original 145g", 0.9, (int(image[0, 0, 0]), 10, 20, 30))]
 
 
-def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False, results_bucket=""):
-    write_release(tmp_path, "v1", env={"MILK_PIPELINE": "null"}, kind="baseline")
+def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False, results_bucket="", live_env=None):
+    write_release(tmp_path, "v1", env={"MILK_PIPELINE": "null", **(live_env or {})}, kind="baseline")
     write_release(tmp_path, "v2", env={"MILK_PIPELINE": "null"}, kind="rules", parent="v1")
     release.write_pointer(tmp_path, release.Pointer(live="v1", candidate="v2"))
     settings = {
@@ -101,7 +103,7 @@ def run_worker(tmp_path, monkeypatch, candidate_pipeline, box_looks=False, resul
     }
     for key, value in settings.items():
         monkeypatch.setenv(key, value)
-    for key in ("MILK_ENV_FILE", "MILK_ROI", "MILK_DISPLAY_ZONE", "MILK_MAX_FPS"):
+    for key in ("MILK_ENV_FILE", "MILK_ROI", "MILK_DISPLAY_ZONE", "MILK_MAX_FPS", "MILK_SAM3_ROOT"):
         monkeypatch.delenv(key, raising=False)
     if box_looks:
         monkeypatch.setenv("MILK_BOX_LOOKS", "1")
@@ -164,6 +166,56 @@ def test_a_candidate_that_breaks_stops_itself_and_the_live_release_goes_on(tmp_p
     assert status["stopped"] == "error: RuntimeError"
     windows = {r["capture_id"][:-2] for r in stored}  # captures of more than one moment: counting went on
     assert len(windows) >= 1
+
+
+class FakeFinder:
+    """Counts two missed cans on every frame, and remembers what it was shown."""
+
+    def __init__(self):
+        self.seen = []
+
+    def extra(self, image, detections):
+        self.seen.append((image.shape, int(image[0, 0, 0]), [list(d.box) for d in detections]))
+        return {"units": 2, "boxes": [[1, 2, 3, 4, 0.9], [5, 6, 7, 8, 0.8]], "ms": 190}
+
+
+def test_the_missed_cans_ride_on_every_stored_capture_and_change_nothing_else(tmp_path, monkeypatch):
+    def stored(sub, finder):
+        (tmp_path / sub).mkdir()
+        monkeypatch.setattr(counter, "open_finder", lambda raw, zone, root: finder)
+        black = SimpleNamespace(blur=lambda image: (np.zeros_like(image), 1))
+        monkeypatch.setattr(counter, "load_blurrer", lambda *args: black)
+        hub = run_worker(tmp_path / sub, monkeypatch, ShadePipeline("candidate"))
+        return [p["record"] for p in hub.of("/internal/persist")]
+
+    finder = FakeFinder()
+    off, on = stored("off", None), stored("on", finder)
+    assert off and on
+    assert not any("extra_cans" in r for r in off)
+    assert all(set(r) - set(o) == {"extra_cans"} and set(o) <= set(r) for r, o in zip(on, off, strict=False))
+    assert all(r["extra_cans"]["units"] == 2 for r in on)
+    for record, (shape, shade, boxes) in zip(on, finder.seen, strict=True):
+        assert shape == (120, 160, 3)
+        assert boxes == [d["box"] for d in record["detections"]]
+        assert shade == boxes[0][0] != 0  # the frame as the model read it, before any blur
+        assert record["units_found"] == 1 and record["counts"] == {"original145": 1}
+        assert [r["unit_count"] for r in record["rows"]] == [1] and record["flagged_rows"] == 0
+
+
+@pytest.mark.parametrize(("zone", "missing"), [(None, "MILK_DISPLAY_ZONE"), ("0.1,0.1,0.8,0.8", "MILK_SAM3_ROOT")])
+def test_the_live_release_asks_for_the_finder_and_a_machine_without_it_counts_on(tmp_path, monkeypatch, zone, missing):
+    real = counter.config.load
+
+    def load(env_file):
+        return replace(real(env_file), display_zone=counter.config._roi(zone))
+
+    monkeypatch.setattr(counter.config, "load", load)
+    hub = run_worker(tmp_path, monkeypatch, ShadePipeline("candidate"), live_env={"MILK_SLIDE_FINDER": "sam3"})
+    stored = [p["record"] for p in hub.of("/internal/persist")]
+    assert stored and all(r["detections"] for r in stored)
+    assert {json.dumps(r["extra_cans"]) for r in stored} == {
+        json.dumps({"units": None, "why": f"not set up: {missing}"})
+    }
 
 
 def test_a_look_that_cannot_be_computed_costs_the_frame_nothing(tmp_path, monkeypatch):
