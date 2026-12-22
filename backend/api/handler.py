@@ -24,6 +24,7 @@ from api_admin import (
     _handle_put_settings,
     _handle_seed_initial_data,
 )
+from api_answers import _handle_post_correction, _handle_review_queue
 from api_audits import (
     _handle_model_answer_key,
     _handle_model_audit_get,
@@ -55,8 +56,6 @@ from api_products import (
     _handle_get_product_detail,
     _handle_get_products,
     _handle_get_stores,
-    _handle_post_correction,
-    _handle_review_queue,
     _handle_search,
 )
 from api_reports import (
