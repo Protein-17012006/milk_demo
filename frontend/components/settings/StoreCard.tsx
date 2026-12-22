@@ -3,7 +3,7 @@
 // One store in Settings: its city, its cameras' last readings, its opening hours and shelf plan, to read. An
 // administrator opens the editor in its place.
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
@@ -36,6 +36,12 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
   const [{ plan, failed }, setState] = useState<{ plan: ApiShelfPlan | null; failed: boolean }>({ plan: null, failed: false });
   const [attempt, setAttempt] = useState(0);
   const [saved, setSaved] = useState(false);
+  const savedNote = useRef<HTMLDivElement>(null);
+
+  // the button that saved is at the foot of the editor, which may be far below the top of the card
+  useEffect(() => {
+    if (saved) savedNote.current?.scrollIntoView({ block: "nearest" });
+  }, [saved]);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +101,7 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
       }
     >
       <div className="space-y-3">
-        {saved && <Notice>Saved. The last 15 days are being worked out again.</Notice>}
+        {saved && <Notice ref={savedNote}>Saved. The last 15 days are being worked out again.</Notice>}
         {!products && shelf.failed && <LoadFailed what="The shelf" onRetry={() => void shelf.reload()} />}
         {failed && <LoadFailed what="The shelf plan" onRetry={() => setAttempt((n) => n + 1)} />}
         {!plan ? (

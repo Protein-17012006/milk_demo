@@ -89,7 +89,8 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
   };
 
   return (
-    <div className="space-y-4">
+    // the whole editor is locked while saving: a tick made then would be lost
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       <div className="flex flex-wrap gap-3">
         <TextField label="Opens" type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} className="w-[140px]" />
         <TextField label="Closes" type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} className="w-[140px]" />
@@ -150,10 +151,10 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
         <Button kind="main" busy={saving} onClick={() => void save()}>
           Save shelf plan
         </Button>
-        <Button kind="quiet" disabled={saving} onClick={onCancel}>
+        <Button kind="quiet" onClick={onCancel}>
           Cancel
         </Button>
       </div>
-    </div>
+    </fieldset>
   );
 }
