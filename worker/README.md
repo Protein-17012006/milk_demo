@@ -227,7 +227,7 @@ runs\<id>\result.json     {"release": "<id>"} khi lần chạy đã tạo releas
 - Manifest được gộp theo capture id: dòng đã có thì giữ, dòng tìm thấy lại thì được cập nhật, dòng mới thì được thêm,
   không dòng nào bị bỏ. Audit id của mọi dòng được đọc lại. `--first/--last` cũng gộp như vậy.
 - **Task `milk-harvest` hằng ngày.** Harvest tìm frame của hub qua bảng captures, mà bảng này chỉ giữ mỗi dòng 7 ngày
-  (hub giữ ảnh 30 ngày). Một ngày cũ hơn 7 ngày chỉ còn lấy được các frame đã gán nhãn. Vòng chậm chỉ lấy frame khi
+  (từ 23/12/2026 hub không xoá ảnh; trước đó giữ 30 ngày). Một ngày cũ hơn 7 ngày chỉ còn lấy được các frame đã gán nhãn. Vòng chậm chỉ lấy frame khi
   mỗi chặng bắt đầu, có khi cách nhau tới 14 ngày, nên một task lấy frame mỗi ngày. Task được cài khi đưa vòng chậm
   lên HUYHOANG:
   - chạy dưới `SYSTEM`, lúc 12:30 hằng ngày, và chạy bù khi lỡ giờ (máy tắt lúc đó);
