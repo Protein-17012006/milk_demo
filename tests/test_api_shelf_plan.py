@@ -97,6 +97,7 @@ def test_saving_a_plan_keeps_when_each_sku_joined(monkeypatch: pytest.MonkeyPatc
     both = save("2026-11-22T09:00:00+07:00", [CHEESE, HOT])["expected_since"]
     assert both == {CHEESE: "2026-11-21T15:00:00+07:00", HOT: "2026-11-22T09:00:00+07:00"}
     assert save("2026-11-23T09:00:00+07:00", [HOT])["expected_since"] == {HOT: "2026-11-22T09:00:00+07:00"}
+    _table("test-shelf").put_item(Item={"store_id": "DEMO-S01", "key": "day#20261123", "confident_skus": [HOT]})
     assert "expected_since" not in save("2026-11-24T09:00:00+07:00", [])
 
 
@@ -127,3 +128,20 @@ def test_the_shelf_plan_says_who_saved_it_to_the_team_only(monkeypatch: pytest.M
     team = _call(api, "GET", PLAN_PATH, groups="field_team")[1]
     assert "updated_by" not in viewer and team["updated_by"] == "tester@datagent.io"
     assert viewer["updated_at"] and team["updated_at"]
+
+
+@mock_aws
+def test_an_empty_list_cannot_wipe_a_saved_plan_while_nothing_was_seen(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _at(api, monkeypatch, "2026-11-21T15:00:00+07:00")
+    hours = {"open_time": "07:00", "close_time": "21:00", "expected_skus": []}
+    # without a saved plan there is nothing to wipe: the hours are saved
+    assert _call(api, "PUT", PLAN_PATH, groups="team_admin", body=hours)[0] == 200
+    _shelf_plan(expected=(CHEESE,))
+    status, body = _call(api, "PUT", PLAN_PATH, groups="team_admin", body=hours)
+    assert (status, body["error"]) == (400, "NOTHING_SEEN") and body["message"]
+    store = _table("test-store-list").get_item(Key={"store_id": "DEMO-S01"})["Item"]
+    assert (store["expected_skus"], store["open_time"]) == ([CHEESE], "06:00")
+    _table("test-shelf").put_item(Item={"store_id": "DEMO-S01", "key": "day#20261121", "confident_skus": [HOT]})
+    status, body = _call(api, "PUT", PLAN_PATH, groups="team_admin", body=hours)
+    assert (status, body["source"], body["expected_skus"]) == (200, "suggested", [HOT])

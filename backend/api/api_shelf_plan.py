@@ -69,6 +69,9 @@ def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
     unknown = sorted({s for s in skus if s not in known})
     if unknown:
         return _json_response(400, {"error": "UNKNOWN_SKU", "skus": unknown}, event)
+    if not skus and store.get("expected_skus") and not _suggested_skus(ddb, store_id):
+        message = f"Nothing was seen in the last {shelf.SUGGEST_DAYS} days, so an empty list would wipe the saved plan."
+        return _json_response(400, {"error": "NOTHING_SEEN", "message": message}, event)
     now_iso = _now().isoformat(timespec="seconds")
     values = {
         ":o": open_time,

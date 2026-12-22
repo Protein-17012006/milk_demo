@@ -21,6 +21,56 @@ from api_products import public_store
 from api_reads import _last_captures, is_recent
 from common import DEFAULT_ALIAS_MAP, MILK_FLAG_THRESHOLD, from_dynamodb, scan_all, to_dynamodb_safe
 
+# The columns an import may carry; a new row also gets the defaults below where it carries none
+SKU_COLUMNS = (
+    "sku_name_vi",
+    "sku_name_en",
+    "model_alias",
+    "brand",
+    "manufacturer",
+    "category",
+    "subcategory",
+    "pack_type",
+    "pack_size",
+    "barcode",
+    "image_url",
+    "is_active",
+)
+STORE_COLUMNS = ("store_name", "district", "camera_id", "categories_in_view", "wifi_available", "status")
+
+
+def as_bool(value: Any) -> bool:
+    """A CSV sends text: "false", "0" and "no" in any case are false."""
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no")
+    return bool(value)
+
+
+def set_columns(table, key: dict[str, Any], columns: dict[str, Any], defaults: dict[str, Any]) -> None:
+    """Write these columns of one row and leave every other alone, in one update_item. A column that is absent,
+    None or "" is not written; a default is written only where the row has none; updated_at always."""
+    given = {k: v for k, v in columns.items() if v is not None and v != ""}
+    given["updated_at"] = datetime.now(ICT).isoformat(timespec="seconds")
+    sets, names, values = [], {}, {}
+    for i, (name, value) in enumerate({**defaults, **given}.items()):
+        names[f"#{i}"] = name
+        values[f":{i}"] = to_dynamodb_safe(value)
+        sets.append(f"#{i} = :{i}" if name in given else f"#{i} = if_not_exists(#{i}, :{i})")
+    table.update_item(
+        Key=key,
+        UpdateExpression="SET " + ", ".join(sets),
+        ExpressionAttributeNames=names,
+        ExpressionAttributeValues=values,
+    )
+
+
+def _carried(row: dict[str, Any], columns: tuple[str, ...], flag: str) -> dict[str, Any]:
+    """The columns of an import row, its true/false column read."""
+    out = {name: row.get(name) for name in columns}
+    if out[flag] not in (None, ""):
+        out[flag] = as_bool(out[flag])
+    return out
+
 
 def _handle_import_sku_master(event: dict[str, Any], ddb) -> dict[str, Any]:
     body = _parse_body(event)
@@ -34,25 +84,11 @@ def _handle_import_sku_master(event: dict[str, Any], ddb) -> dict[str, Any]:
         sku_id = row.get("sku_id") or row.get("sku_name_vi")
         if not sku_id:
             continue
-        tbl.put_item(
-            Item=to_dynamodb_safe(
-                {
-                    "sku_id": sku_id,
-                    "sku_name_vi": row.get("sku_name_vi") or sku_id,
-                    "sku_name_en": row.get("sku_name_en"),
-                    "model_alias": row.get("model_alias", ""),
-                    "brand": row.get("brand"),
-                    "manufacturer": row.get("manufacturer"),
-                    "category": row.get("category"),
-                    "subcategory": row.get("subcategory"),
-                    "pack_type": row.get("pack_type"),
-                    "pack_size": row.get("pack_size"),
-                    "barcode": row.get("barcode"),
-                    "image_url": row.get("image_url"),
-                    "is_active": bool(row.get("is_active", True)),
-                    "updated_at": datetime.now(ICT).isoformat(timespec="seconds"),
-                }
-            )
+        set_columns(
+            tbl,
+            {"sku_id": sku_id},
+            _carried(row, SKU_COLUMNS, "is_active"),
+            {"sku_name_vi": sku_id, "model_alias": "", "is_active": True},
         )
         written += 1
 
@@ -71,19 +107,18 @@ def _handle_import_store_list(event: dict[str, Any], ddb) -> dict[str, Any]:
         store_id = row.get("store_id")
         if not store_id:
             continue
-        tbl.put_item(
-            Item=to_dynamodb_safe(
-                {
-                    "store_id": store_id,
-                    "store_name": row.get("store_name") or store_id,
-                    "district": row.get("district", ""),
-                    "camera_id": row.get("camera_id", ""),
-                    "categories_in_view": row.get("categories_in_view", ["Milk"]),
-                    "wifi_available": bool(row.get("wifi_available", True)),
-                    "status": row.get("status", "active"),
-                    "updated_at": datetime.now(ICT).isoformat(timespec="seconds"),
-                }
-            )
+        set_columns(
+            tbl,
+            {"store_id": store_id},
+            _carried(row, STORE_COLUMNS, "wifi_available"),
+            {
+                "store_name": store_id,
+                "district": "",
+                "camera_id": "",
+                "categories_in_view": ["Milk"],
+                "wifi_available": True,
+                "status": "active",
+            },
         )
         written += 1
 
@@ -162,42 +197,21 @@ def _handle_put_settings(event: dict[str, Any], user: dict[str, Any], ddb) -> di
 
 def _handle_seed_initial_data(event: dict[str, Any], ddb) -> dict[str, Any]:
     """Seed initial DEMO-S01 store and 16 SKUs (12 milk + 4 Slide snacks per doc p.8)."""
-    now_iso = datetime.now(ICT).isoformat(timespec="seconds")
-    ddb.Table(STORE_LIST_TABLE).put_item(
-        Item=to_dynamodb_safe(
-            {
-                "store_id": "DEMO-S01",
-                "store_name": "Demo Store S01",
-                "district": "Ho Chi Minh City",
-                "camera_id": "CAM-S01-A",
-                "categories_in_view": ["Milk", "Snacks"],
-                "wifi_available": True,
-                "status": "active",
-                "updated_at": now_iso,
-            }
-        )
+    set_columns(
+        ddb.Table(STORE_LIST_TABLE),
+        {"store_id": "DEMO-S01"},
+        {
+            "store_name": "Demo Store S01",
+            "district": "Ho Chi Minh City",
+            "camera_id": "CAM-S01-A",
+            "categories_in_view": ["Milk", "Snacks"],
+            "wifi_available": True,
+            "status": "active",
+        },
+        {},
     )
     sku_tbl = ddb.Table(SKU_MASTER_TABLE)
     for alias, meta in DEFAULT_ALIAS_MAP.items():
-        sku_tbl.put_item(
-            Item=to_dynamodb_safe(
-                {
-                    "sku_id": meta["sku_id"],
-                    "sku_name_vi": meta["sku_name_vi"],
-                    "sku_name_en": meta["sku_name_en"],
-                    "model_alias": alias,
-                    "brand": meta["brand"],
-                    "manufacturer": meta["manufacturer"],
-                    "category": meta["category"],
-                    "subcategory": meta["subcategory"],
-                    "pack_type": meta["pack_type"],
-                    "pack_size": meta["pack_size"],
-                    "barcode": None,
-                    "image_url": meta.get("image_url"),
-                    "merged_into": meta.get("merged_into"),
-                    "is_active": True,
-                    "updated_at": now_iso,
-                }
-            )
-        )
+        columns = {name: meta.get(name) for name in (*SKU_COLUMNS, "merged_into")}
+        set_columns(sku_tbl, {"sku_id": meta["sku_id"]}, {**columns, "model_alias": alias, "is_active": True}, {})
     return _json_response(200, {"seeded_stores": 1, "seeded_skus": len(DEFAULT_ALIAS_MAP)}, event)
