@@ -1,7 +1,7 @@
 # Website gọn lại: giữ đủ trang, dọn bên trong — thiết kế
 
 Ngày 23/12/2026. Hướng do hoang chọn: *"Hướng 2, giữ đủ trang, chỉ dọn bên trong"*. Trạng thái: hoang cho làm cùng ngày
-(*"website thoải mái tùy chỉnh"*), câu trả lời ở mục 10. Chưa viết code.
+(*"website thoải mái tùy chỉnh"*), câu trả lời ở mục 10. Đợt 1 và đợt 2 đã viết xong 23/12, chưa phát hành; chỗ làm khác bản này ở mục 14.
 
 Liên quan:
 - Định nghĩa số và luật của từng trang: `2026-11-24-dashboard-shelf-metrics`, `2026-11-28-shelf-not-in-view`,
@@ -430,3 +430,16 @@ Phải thử trước khi viết, vì mới đọc trong tài liệu AWS: Cognit
 - Không hỏi các hộp nằm dưới vùng làm mờ mặt: cần worker lưu vùng mờ, làm riêng.
 - Báo có tài khoản mới chờ duyệt: làm riêng, trong việc kiểm hằng ngày.
 - Reliability chỉ tính theo bản đang chạy: từ 25/12 cửa sổ 14 ngày chỉ còn khung của bản này. Xét lại trước lần đổi model tới.
+
+## 14. Đợt 2 làm khác bản này ở đâu
+
+- **Backend thêm hai việc** (cùng bản phát hành với đợt 1): ngành hàng không được đếm lần nào thì xu hướng và nhịp bổ sung là
+  trống, không phải 0; sản phẩm ngoài kế hoạch mà camera còn nghi ngờ thì người xem nhận số 0, vì trang của họ không được
+  biết là nghi ngờ nên không tự gập lại được.
+- **Câu về Reliability** không nói ai đã kiểm ảnh ("photos checked", không phải "photos the team checked"): 411 khung ngày
+  23/12 do agent gán theo lời hoang.
+- **Home** giữ dòng Reliability dưới tên sản phẩm (hình ở mục 4.1 bỏ cho ngắn). **Settings** ghi đủ tên sản phẩm.
+- **Kế hoạch kệ:** tập ô tích không đổi thì chỉ lưu giờ. Nhờ vậy tiệm đang dùng danh sách tự động vẫn tự động sau khi đặt giờ.
+- **Khoảng không đo** qua đêm hay nhiều ngày ghi cả ngày bắt đầu: `between 16:50, 18 Dec and 06:00 (not measured)`.
+- **Mất kết nối tới máy chủ đăng nhập** không còn làm người đang dùng bị đăng xuất.
+- **Thứ tự phát hành:** backend trước, website sau.

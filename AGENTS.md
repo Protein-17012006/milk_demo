@@ -33,6 +33,7 @@ is **public**. The team's decisions, partners and machine details are in a priva
 | The e-mail when a camera goes quiet | `backend/ingest/ingest_watch.py` |
 | What the GPU machine may do in AWS | `infra/gpu-access.yaml`: a program that makes a new AWS call needs it there first |
 | Which frames people label | `backend/ingest/ingest_frames.py`, `backend/label_signals.py` |
+| A page of the website | `frontend/README.md` (shared parts), `frontend/components/<page>/`, its rules in the spec of 23/12 (`website-tidy`, section 3) |
 | The label studio | `backend/api/api_label.py`, `backend/keep*.py`, `frontend/components/label/`, `frontend/lib/label-studio.ts` |
 | How a can or carton is read | `server/milk/pipeline.py`, `slide_adapter.py`, `long_adapter.py`; the cans they miss: `finder.py`; settings of a release: `server/milk/release.py` |
 | A step of the training loop | `ops/cycle_steps.py` (the list of steps), then the module the step runs |

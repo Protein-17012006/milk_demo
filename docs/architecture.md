@@ -94,7 +94,7 @@ flowchart TD
   t --> v{"Shelf in view?"}
   v -->|no| n["Not in view: nothing is measured, never a 0"]
   v -->|yes| o["In stock, low, out of stock<br/>events with photos; hour and day rollups"]
-  o --> web["Website: Dashboard, Products, Reports"]
+  o --> web["Website: Home, Dashboard, Category"]
   n --> web
 ```
 
@@ -159,8 +159,9 @@ flowchart LR
   fe["frontend/lib/api.ts"] -. REST .-> ah
 ```
 
-- `frontend/`: a page in `app/` shows one component of `components/<page>/`; what it computes is in `lib/*.ts`, which
-  has no React and has tests.
+- `frontend/`: a page in `app/` shows one component of `components/<page>/`, built from `components/ui` and `common`; what
+  it computes is in `lib/*.ts`, which has no React and has tests. Home, Dashboard and Category read the same
+  `GET /products` once a minute and draw it with the same parts, so they cannot say different things.
 - `server/milk/` never imports `ops` or `training`.
 
 ## 5. Where data lives

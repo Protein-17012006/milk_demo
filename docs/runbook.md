@@ -24,13 +24,13 @@ python scripts/backend_release.py execute <sha>     # live: run the change set, 
 - The script puts the packages in the stack's own bucket, keeps every other stack parameter and never passes tags. A
   parameter the commit's template no longer has is dropped.
 - Back: `create` then `execute` with the commit that ran before.
-- After: open `/v1/health`, Dashboard, Products, Model; the two Lambdas show no errors; the dead-letter queue is empty;
+- After: open `/v1/health`, Dashboard, Category, Model; the two Lambdas show no errors; the dead-letter queue is empty;
   the shelf state moves on at the next 5-minute tick.
 - **Saving a shelf plan** (Settings) makes the next ticks rebuild the last 15 days, one day at a time
   (`ingest_recompute.py`). It is done when the store has no `shelf_recompute_requested_at` any more. A backend older than
   that module cannot do it in the Lambda's 60 seconds and leaves the Dashboard empty: do not save a plan on one.
-- An import of the SKU Master or the store list, and `/admin/seed`, replace whole rows: fields the file does not carry are
-  lost (`merged_into`, a store's shelf plan).
+- An import of the SKU Master or the store list, and `/admin/seed`, change only the columns they carry (since the backend of
+  23/12/2026). A backend before that replaces whole rows: `merged_into` or a store's shelf plan is lost.
 
 ## Website
 
@@ -49,7 +49,8 @@ python scripts/website_release.py back <ref>       # live: the same, to an older
   `identical`, names its commit: `deploy <ref> --live-commit <its commit>`. A fresh build of that commit never matches
   (Next.js puts a random build id in it). Without that zip ask who released it; never guess, the check rests on it.
 - `back` goes only to an earlier version of the live commit. It is also the way out when the site itself cannot be read.
-- With a backend release in the same batch: website first, then backend.
+- With a backend release in the same batch: the design says which goes first; without a word in it, website first, then
+  backend. The batch of 23/12/2026 (website tidy): **backend first**. The new pages save answers only that backend knows.
 - The zips stay in `~/milk_releases`; `back` uses the one of that commit, or builds it again.
 
 ## Counting machine (worker, ops, training loop)
