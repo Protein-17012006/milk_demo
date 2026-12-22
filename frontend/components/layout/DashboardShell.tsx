@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { shellState } from "@/lib/shell-ui";
 import { BottomBar } from "./BottomBar";
 import { Sidebar } from "./Sidebar";
+import { WaitingPanel } from "./WaitingPanel";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -30,7 +31,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <Sidebar />
       {/* Polar's inset canvas: a rounded, hairline-bordered panel on the shell; full-bleed on a phone. */}
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--canvas-bg)] md:my-2 md:mr-2 md:rounded-2xl md:border md:border-[var(--border-subtle)] md:shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-        {children}
+        {state === "waiting" ? <WaitingPanel /> : children}
       </main>
       <BottomBar />
     </div>
