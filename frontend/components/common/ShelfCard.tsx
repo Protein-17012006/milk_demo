@@ -6,6 +6,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { shelfHeading } from "@/lib/reading-line";
+import { NONE_RATED } from "@/lib/reliability-ui";
 import { firstRows, needsLook, noneRated, shelfNowSummary, summaryParts, type ShelfNowRow } from "@/lib/shelf-now";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -26,11 +27,13 @@ interface ShelfCardProps {
   /** The product list could not be read and there is none to show. */
   failed: boolean;
   onRetry: () => void;
+  /** The new read is on its way. */
+  busy?: boolean;
   /** At the right of the heading: the shelf photo, or the way to the Dashboard. */
   action?: React.ReactNode;
 }
 
-export function ShelfCard({ rows, show, old, now, failed, onRetry, action }: ShelfCardProps) {
+export function ShelfCard({ rows, show, old, now, failed, onRetry, busy, action }: ShelfCardProps) {
   const [open, setOpen] = useState(false);
   const planned = rows ?? [];
   const wanted = show === "look" ? needsLook(planned) : planned;
@@ -51,11 +54,11 @@ export function ShelfCard({ rows, show, old, now, failed, onRetry, action }: She
   );
 
   return (
-    <Card data-shelf-card={show} title={shelfHeading(old && rows !== null)} note={note} action={action} flush={rows === null || planned.length === 0 || wanted.length > 0}>
+    <Card data-shelf-card={show} title={rows === null ? "The shelf" : shelfHeading(old)} note={note} action={action} flush={rows === null || planned.length === 0 || wanted.length > 0}>
       {rows === null ? (
         failed ? (
           <div className="p-5">
-            <LoadFailed what="The shelf" onRetry={onRetry} />
+            <LoadFailed what="The shelf" onRetry={onRetry} busy={busy} />
           </div>
         ) : (
           <ProductRowsLoading rows={show === "look" ? 2 : 5} />
@@ -69,7 +72,7 @@ export function ShelfCard({ rows, show, old, now, failed, onRetry, action }: She
           <>
             {unrated && (
               <p data-none-rated className="border-b border-[var(--border-subtle)] px-5 py-2 text-note text-[var(--text-muted)]">
-                Reliability: not rated yet, too few checked photos in the last 14 days.
+                {NONE_RATED}
               </p>
             )}
             <ul className="divide-y divide-[var(--border-subtle)]">
@@ -87,19 +90,21 @@ export function ShelfCard({ rows, show, old, now, failed, onRetry, action }: She
                 />
               ))}
             </ul>
-            {shown.length < wanted.length && (
-              <div className="border-t border-[var(--border-subtle)] px-5 py-2.5">
-                {show === "look" ? (
-                  <Link href="/dashboard/" className="text-body text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                    and {wanted.length - shown.length} more
-                  </Link>
-                ) : (
+            {shown.length < wanted.length &&
+              (show === "look" ? (
+                <Link
+                  href="/dashboard/"
+                  className="flex min-h-11 items-center border-t border-[var(--border-subtle)] px-5 text-body text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+                >
+                  and {wanted.length - shown.length} more
+                </Link>
+              ) : (
+                <div className="border-t border-[var(--border-subtle)] px-5 py-1.5">
                   <Button kind="quiet" size={32} onClick={() => setOpen(true)} className="-ml-3">
                     Show all {wanted.length} products
                   </Button>
-                )}
-              </div>
-            )}
+                </div>
+              ))}
           </>
         )
       )}

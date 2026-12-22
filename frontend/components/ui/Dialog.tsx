@@ -7,13 +7,19 @@ import React, { useId, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
 
+/** A click this soon after opening is the second half of a double click on what opened the window. */
+const JUST_OPENED_MS = 400;
+
 /** What turns a <dialog> into a window that is open as long as it is on the page. */
 export function useModal(onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
+  const openedAt = useRef(0);
+  const pressedOutside = useRef(false); // a press that began inside, such as marking text, does not close the window
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
+    openedAt.current = performance.now();
     return () => dialog.close(); // gives the focus back
   }, []);
   return {
@@ -28,8 +34,12 @@ export function useModal(onClose: () => void) {
     onClose: () => {
       if (!ref.current?.open) onClose();
     },
+    onMouseDown: (e: React.MouseEvent) => {
+      pressedOutside.current = e.target === ref.current;
+    },
     onClick: (e: React.MouseEvent) => {
-      if (e.target === ref.current) onClose();
+      const outside = e.target === ref.current && pressedOutside.current;
+      if (outside && performance.now() - openedAt.current > JUST_OPENED_MS) onClose();
     },
   };
 }

@@ -25,5 +25,9 @@ export function roleName(groups: string[]): RoleName {
   return groups.includes("datagent") ? "Viewer" : "Waiting for approval";
 }
 
-export const WAITING_TEXT =
-  "Your account is waiting for approval. An administrator has to approve it before shelf data appears.";
+/** Whether a failed renewal means the saved session is over. A server that could not be reached, or that failed, says
+ * nothing about it: the person stays logged in and the next read asks again. */
+export function sessionOver(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (["NotAuthorizedException", "UserNotFoundException", "PasswordResetRequiredException"].includes(err?.code ?? "")) return true;
+  return /please authenticate|username is null/i.test(err?.message ?? ""); // amazon-cognito-identity-js: nothing saved to renew
+}

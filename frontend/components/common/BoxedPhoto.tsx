@@ -17,23 +17,29 @@ export interface PhotoLayer {
 /** The outlines of one product alone. */
 export const oneLayer = (name: string, boxes: Box[]): PhotoLayer[] => [{ name, color: FRAME_COLORS[0], boxes }];
 
-type Loaded = { url: string; w: number; h: number } | { url: string; failed: true };
+/** The link without its signature: the same photo is signed anew with every answer of the API. */
+const photoOf = (url: string) => url.split("?")[0];
 
-/** The photo's real size, learnt from the image itself: "loading", "failed", or its width and height. */
-function usePhotoSize(url: string): "loading" | "failed" | { w: number; h: number } {
+type Loaded = { url: string; w: number; h: number; failed: boolean };
+
+/** The photo and its real size, learnt from the image itself. Once it is there, a newer link to it changes nothing. */
+function useLoaded(url: string): "loading" | "failed" | Loaded {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const same = loaded !== null && photoOf(loaded.url) === photoOf(url);
+  const settled = same && (!loaded.failed || loaded.url === url);
   useEffect(() => {
+    if (settled) return;
     let alive = true;
     const img = new window.Image();
-    img.onload = () => alive && setLoaded({ url, w: img.naturalWidth, h: img.naturalHeight });
-    img.onerror = () => alive && setLoaded({ url, failed: true });
+    img.onload = () => alive && setLoaded({ url, w: img.naturalWidth, h: img.naturalHeight, failed: false });
+    img.onerror = () => alive && setLoaded({ url, w: 0, h: 0, failed: true });
     img.src = url;
     return () => {
       alive = false;
     };
-  }, [url]);
-  if (!loaded || loaded.url !== url) return "loading";
-  return "failed" in loaded ? "failed" : loaded;
+  }, [url, settled]);
+  if (!settled) return "loading";
+  return loaded.failed ? "failed" : loaded;
 }
 
 interface BoxedPhotoProps {
@@ -55,10 +61,10 @@ interface BoxedPhotoProps {
 }
 
 export function BoxedPhoto({ url, label, layers, focus = [], close = false, numbered = false, className = "", loading, failed }: BoxedPhotoProps) {
-  const size = usePhotoSize(url);
-  if (size === "loading") return <>{loading}</>;
-  if (size === "failed") return <>{failed}</>;
-  const view = focusRegion(focus, size.w, size.h, close);
+  const photo = useLoaded(url);
+  if (photo === "loading") return <>{loading}</>;
+  if (photo === "failed") return <>{failed}</>;
+  const view = focusRegion(focus, photo.w, photo.h, close);
   const digit = view.w / 45;
   return (
     <svg
@@ -69,7 +75,7 @@ export function BoxedPhoto({ url, label, layers, focus = [], close = false, numb
       role="img"
       aria-label={label}
     >
-      <image href={url} x={0} y={0} width={size.w} height={size.h} />
+      <image href={photo.url} x={0} y={0} width={photo.w} height={photo.h} />
       {layers.map((layer) =>
         layer.boxes.map(([x, y, w, h], i) => (
           <g key={`${layer.name}-${i}-${x}-${y}`}>

@@ -12,7 +12,7 @@ import { useAuth } from "@/lib/auth";
 export function WaitingPanel() {
   const { user, getIdToken, signOut } = useAuth();
   const [checking, setChecking] = useState(false);
-  const [notYet, setNotYet] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
   const asked = useRef(false);
 
   // Approval shows in the new token: the frame then takes this panel away by itself.
@@ -24,10 +24,10 @@ export function WaitingPanel() {
 
   const check = async () => {
     setChecking(true);
-    setNotYet(false);
-    await getIdToken(true);
+    setSaid(null);
+    const token = await getIdToken(true);
     setChecking(false);
-    setNotYet(true);
+    setSaid(token ? "Not approved yet." : "Could not check. Try again.");
   };
 
   return (
@@ -44,9 +44,9 @@ export function WaitingPanel() {
           <Button kind="quiet" onClick={signOut}>
             Log out
           </Button>
-          {notYet && (
+          {said && (
             <p role="status" className="text-body text-[var(--text-secondary)]">
-              Not approved yet.
+              {said}
             </p>
           )}
         </div>

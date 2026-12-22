@@ -55,11 +55,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemDark = useSyncExternalStore(subscribeSystem, readSystemDark, systemDarkWhenPrerendered);
   const isDark = resolveDark(choice, systemDark);
 
-  // Keep <html> in step on every theme change.
+  // Keep <html> in step on every theme change. While React takes over the prerendered page, isDark is still the
+  // prerendered "light": the real choice is read here, or a dark page would flash white on every load.
   useLayoutEffect(() => {
+    const dark = resolveDark(readChoice(), readSystemDark());
     const root = document.documentElement;
-    root.classList.toggle("dark", isDark);
-    root.style.colorScheme = isDark ? "dark" : "light";
+    root.classList.toggle("dark", dark);
+    root.style.colorScheme = dark ? "dark" : "light";
   }, [isDark]);
 
   const setChoice = useCallback((next: ThemeChoice) => {

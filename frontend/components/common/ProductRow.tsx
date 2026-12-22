@@ -60,7 +60,7 @@ export function ProductRow({ name, imageUrl, units, status, badge, notInView, ol
       >
         <ProductPicture imageUrl={imageUrl} />
         <span className="min-w-0 flex-1 basis-[calc(100%-48px)] sm:basis-0">
-          <span className="line-clamp-2 text-body font-medium text-[var(--text-primary)]">{name}</span>
+          <span className="line-clamp-3 text-body font-medium text-[var(--text-primary)]">{name}</span>
           {notInView && (
             <span data-not-in-view className="block text-note text-[var(--text-muted)]">
               {notInViewText(notInView, now)}

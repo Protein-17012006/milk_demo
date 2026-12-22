@@ -13,8 +13,9 @@ import { TextField } from "@/components/ui/Field";
 
 interface ExportCsvButtonProps {
   kind: ExportKind;
-  /** The time of the last reading (ISO, UTC+7): the panel opens on its day. */
-  lastReading: string | null;
+  /** The time of the last reading (ISO, UTC+7): the panel opens on its day. null: there is none yet. undefined: not
+   * known, because the page is still reading or could not read; the button waits. */
+  lastReading: string | null | undefined;
   /** Asks the backend to write the file; resolves to its download link. */
   request: (kind: ExportKind, range: ExportRange) => Promise<ApiExportLink>;
 }
@@ -44,7 +45,7 @@ export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonP
     };
   }, [open]);
 
-  const start = openedAt ? exportStart(openedAt, lastReading) : null;
+  const start = openedAt ? exportStart(openedAt, lastReading ?? null) : null;
   const range = chosen ?? start?.range ?? null;
   const problem = openedAt && range ? exportRangeError(range, openedAt) : null;
 
@@ -80,6 +81,7 @@ export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonP
       <Button
         data-export-open={kind}
         icon={Download}
+        disabled={lastReading === undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => {

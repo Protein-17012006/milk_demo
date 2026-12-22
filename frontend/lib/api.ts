@@ -3,7 +3,7 @@
 
 import { AWS_CONFIG } from "./config";
 import { retryRead } from "./retry";
-import { dashboardQuery, type DashboardQuery } from "./shelf-ui";
+import { dashboardQuery, type DashboardQuery } from "./dashboard-query";
 import type { ExportKind, ExportRange } from "./export-ui";
 import type {
   ApiAuditListResponse,

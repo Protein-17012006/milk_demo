@@ -86,7 +86,7 @@ function WaitingCard({ waiting }: { waiting: Waiting }) {
 export function HomeView() {
   const { hasGroup } = useAuth();
   const team = hasGroup("team_admin", "field_team");
-  const { data, failed, reload } = useShelf();
+  const { data, failed, busy, reload } = useShelf();
   const now = useNow();
   const waiting = useWaiting(team && (data !== null || failed));
 
@@ -102,6 +102,7 @@ export function HomeView() {
         now={now}
         failed={failed}
         onRetry={() => void reload()}
+        busy={busy}
         action={
           <LinkButton href="/dashboard/" kind="quiet" size={32} className="-mr-3">
             Open the Dashboard

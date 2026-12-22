@@ -21,6 +21,9 @@ test("the rows on Home: nothing for 0, a dash for a count that could not be read
     { key: "frames", n: "—", text: "frames to label", href: "/label/" },
   ]);
   assert.deepEqual(waitingRows({ readings: 0, frames: 0, alerts: { n: 0, more: false } }), []);
+  // the newest 200 are answered and older ones are left: nobody counted those, and they still wait
+  assert.deepEqual(waitingRows({ readings: 0, frames: 0, alerts: { n: 0, more: true } }).map((r) => [r.key, r.n]), [["alerts", "—"]]);
+  assert.equal(waitingRows({ readings: 0, frames: 0, alerts: { n: 200, more: true } })[0].n, "200+");
 });
 
 test("a reading waits until it is answered, and only while its photo is kept", () => {

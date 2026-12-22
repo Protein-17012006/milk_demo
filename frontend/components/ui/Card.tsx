@@ -19,7 +19,7 @@ export function Card({ title, note, action, flush = false, className = "", child
       {headed && (
         // The note has the whole width, and an act that does not fit beside the title goes under it: on a phone a
         // column squeezed by the act breaks the words into a tower. The act's margin keeps the note close to the title.
-        <div className={`flex flex-wrap items-start gap-x-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
+        <div className={`flex flex-wrap items-center gap-x-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
           {title && <h2 className="min-w-0 text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
           {action && <div className="-my-1.5 ml-auto shrink-0">{action}</div>}
           {note && <div className="mt-0.5 basis-full text-body text-[var(--text-secondary)]">{note}</div>}

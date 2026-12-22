@@ -9,7 +9,7 @@ export type Icon = React.ComponentType<{ className?: string; strokeWidth?: numbe
 
 interface Look {
   kind?: "main" | "neutral" | "quiet";
-  /** Height in pixels on a computer; a phone gets a little more to press. */
+  /** Height in pixels on a computer; on a phone both are 40, enough for a finger. */
   size?: 36 | 32;
   icon?: Icon;
   /** As wide as its place. */
@@ -22,7 +22,7 @@ const KINDS = {
     "border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]",
   quiet: "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]",
 };
-const SIZES = { 36: "h-9 px-4 max-md:h-10", 32: "h-8 px-3 max-md:h-9" };
+const SIZES = { 36: "h-9 px-4 max-md:h-10", 32: "h-8 px-3 max-md:h-10" };
 export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cta-bg)]";
 
 function look({ kind = "neutral", size = 36, block = false }: Look, className: string): string {

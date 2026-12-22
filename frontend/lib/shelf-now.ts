@@ -68,12 +68,6 @@ export function shelfNowRows(products: ShelfNowInput[]): ShelfNowRow[] {
     );
 }
 
-/** The row's data-units, which automated checks read: its units, or "" for a product not in view (the table shows
- * "–"; its units are the last reading, not today's stock). */
-export function dataUnits(row: Pick<ShelfNowRow, "status" | "units">): string {
-  return row.status === "NOT_IN_VIEW" ? "" : String(row.units);
-}
-
 export interface ShelfNowSummary {
   products: number;
   units: number;
@@ -131,34 +125,6 @@ export function stockStatusLabel(status: StockStatus): "Out of stock" | "Low" | 
   return STATUS_LABELS[status];
 }
 
-const ICT_OFFSET_MS = 7 * 3_600_000;
-
-/** "15:45" for a time of the same UTC+7 day as now, "15:45 on 26/11" for an older one. Times are as the API
- * writes them (ISO, UTC+7). */
-export function clockText(at: string, now: Date): string {
-  const time = at.slice(11, 16);
-  const today = new Date(now.getTime() + ICT_OFFSET_MS).toISOString().slice(0, 10);
-  if (at.slice(0, 10) === today) return time;
-  return `${time} on ${at.slice(8, 10)}/${at.slice(5, 7)}`;
-}
-
-/** For a card of a product whose place is not in view: since when (the shelf state's time), and that the frame and
- * boxes it shows are from the last time it was seen. frameAt is the capture time of the reading the card shows (ISO,
- * UTC+7), so the note never names another time than the frame's. Times are HH:MM, with " on DD/MM" when not of
- * today (UTC+7). */
-export function notInViewNote(since: string, boxes: number, frameAt: string | null | undefined, now: Date): string {
-  const note = `Not in view since ${clockText(since, now)}.`;
-  if (boxes === 0 || !frameAt || frameAt.length < 16) return note;
-  return `${note} The frame and its ${boxes} ${boxes === 1 ? "box" : "boxes"} are from ${clockText(frameAt, now)}, when it was last seen.`;
-}
-
-/** "Updated at 15:45" for a reading of the same UTC+7 day as now, "Updated at 15:45 on 26/11" for an older one.
- * asOf is a capture time as the API writes it (ISO, UTC+7). */
-export function updatedText(asOf: string | null | undefined, now: Date): string | null {
-  if (!asOf || asOf.length < 16) return null;
-  return `Updated at ${clockText(asOf, now)}`;
-}
-
 /** "since 12:15 · last seen 6 at 12:10", "since 12:15 · was out of stock at 12:10", or just "since 12:15" when
  * nothing was seen there before. */
 export function notInViewText(view: NotInView, now: Date): string {
@@ -166,25 +132,6 @@ export function notInViewText(view: NotInView, now: Date): string {
   if (view.lastUnits === null || !view.lastAt) return since;
   const at = timeText(view.lastAt, now);
   return view.lastUnits === 0 ? `${since} · was out of stock at ${at}` : `${since} · last seen ${view.lastUnits} at ${at}`;
-}
-
-/** "Slide Cheese 145g", "A and B", "A, B and 2 more"; "" for none. */
-export function namesText(names: string[]): string {
-  if (names.length <= 1) return names[0] ?? "";
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
-}
-
-/** The line under the "Out of stock now" number: the products out of stock (outNames), else that there is stock.
- * A product not in view may have run out unseen, so then the line speaks only of the products in view. */
-export function outOfStockNowText(summary: Pick<ShelfNowSummary, "out" | "notInView">, outNames: string[]): string {
-  if (summary.out > 0) return namesText(outNames);
-  return summary.notInView > 0 ? "Every product in view has stock." : "Every product on the plan has stock.";
-}
-
-/** Category lists the plan's products first; the others go in a section of their own. */
-export function splitByPlan<T extends { inShelfPlan: boolean }>(items: T[]): { onPlan: T[]; offPlan: T[] } {
-  return { onPlan: items.filter((i) => i.inShelfPlan), offPlan: items.filter((i) => !i.inShelfPlan) };
 }
 
 /** Outline colours that stay readable on a shelf photo; a ninth product starts over at the first. */

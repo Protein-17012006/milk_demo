@@ -17,6 +17,7 @@ import {
   CognitoUserSession,
 } from "amazon-cognito-identity-js";
 import { AWS_CONFIG } from "./config";
+import { sessionOver } from "./shell-ui";
 
 export type CognitoGroup = "team_admin" | "field_team" | "datagent";
 
@@ -134,8 +135,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const pool = getUserPool();
       const current = pool.getCurrentUser();
       if (!current) {
-        setIsLoading(false);
-        return;
+        queueMicrotask(() => active && setIsLoading(false)); // nobody is saved: said after this pass, not during it
+        return () => {
+          active = false;
+        };
       }
       current.getSession(
         (err: Error | null, session: CognitoUserSession | null) => {
@@ -169,7 +172,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         current.getSession(
           (err: Error | null, session: CognitoUserSession | null) => {
             if (err || !session) {
-              setUser(null);
+              if (sessionOver(err)) setUser(null);
               resolve(null);
               return;
             }
@@ -182,7 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               refreshToken,
               (rErr: Error | null, refreshed: CognitoUserSession | null) => {
                 if (rErr || !refreshed) {
-                  setUser(null);
+                  if (sessionOver(rErr)) setUser(null);
                   resolve(null);
                   return;
                 }

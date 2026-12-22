@@ -24,14 +24,11 @@ export function badgeLabel(badge: ReliabilityBadge): "High" | "Medium" | "Low" |
   return LABELS[badge] as ReturnType<typeof badgeLabel>;
 }
 
-/** The pill's text where no column header says what it rates; a bare "Low" under a product reads as low stock.
- * Without enough samples it is "not rated": the details line and the tooltip give the counts. */
-export function badgePillText(badge: ReliabilityBadge): string {
-  return `Reliability: ${badge === "insufficient" ? "not rated" : LABELS[badge]}`;
-}
-
 /** Under a product's name and on each change of the shelf: "Reliability: low", small, grey, lower case. */
 export const reliabilityLine = (badge: ReliabilityBadge): string => `Reliability: ${LABELS[badge].toLowerCase()}`;
+
+/** Said once above a list in which no product is rated. */
+export const NONE_RATED = "Reliability: not rated yet, too few checked photos in the last 14 days.";
 
 /** On the product's card: the badge and the numbers behind it in one sentence. Without enough samples no percent. */
 export function reliabilitySentence(r: ApiReliability): string {
