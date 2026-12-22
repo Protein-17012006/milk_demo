@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  notSeenChosen,
   notSeenTicked,
   planError,
   planGroups,
@@ -18,12 +17,6 @@ const product = (sku_id: string, brand?: string | null, subcategory?: string | n
   brand,
   subcategory,
   category,
-});
-
-test("a chosen product missing from the last 7 days' sightings is listed; seen and unchosen ones are not", () => {
-  const chosen = new Set(["Slide Cheese 145g", "Oreo Original 137g", "Kitkat 4F 41.5g"]);
-  const seen = new Set(["Slide Cheese 145g", "Slide Original 145g"]);
-  assert.deepEqual(notSeenChosen(chosen, seen), ["Kitkat 4F 41.5g", "Oreo Original 137g"]);
 });
 
 test("lines are brand and subcategory A to Z, products A to Z inside them", () => {

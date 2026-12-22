@@ -12,11 +12,6 @@ export type PlanProduct = {
 
 const byName = (a: PlanProduct, b: PlanProduct) => a.sku_name.localeCompare(b.sku_name);
 
-/** The chosen products the camera has not seen clearly in the last 7 days (not in the plan's suggestion), sorted. */
-export function notSeenChosen(chosen: Iterable<string>, seen: ReadonlySet<string>): string[] {
-  return [...chosen].filter((sku) => !seen.has(sku)).sort((a, b) => a.localeCompare(b));
-}
-
 /** Products by product line, "Slide · Potato Crisps": lines A to Z, products A to Z inside one. */
 export function planLines(products: PlanProduct[]): { label: string; products: PlanProduct[] }[] {
   const lines = new Map<string, PlanProduct[]>();
@@ -56,7 +51,7 @@ export function notSeenTicked(
   const seen = new Set(suggested);
   if (seen.size === 0) return [];
   const saved = new Set(savedSkus);
-  return notSeenChosen(ticked, seen).filter((sku) => !saved.has(sku));
+  return [...ticked].filter((sku) => !seen.has(sku) && !saved.has(sku)).sort((a, b) => a.localeCompare(b));
 }
 
 /** The products part of a save. An empty list is not sent for a store without a plan of its own (only the hours are
