@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   THEME_INIT_SCRIPT,
   THEME_KEY,
-  followsTheme,
   parseThemeChoice,
   resolveDark,
   toggledChoice,
@@ -25,19 +24,12 @@ test("the user's choice wins over the system", () => {
   assert.equal(resolveDark("system", false), false);
 });
 
-test("the landing page keeps its own colours", () => {
-  assert.equal(followsTheme("/"), false);
-  assert.equal(followsTheme(null), false);
-  assert.equal(followsTheme("/home/"), true);
-  assert.equal(followsTheme("/login/"), true);
-});
-
 test("the toggle stores the opposite of what is shown", () => {
   assert.equal(toggledChoice(true), "light");
   assert.equal(toggledChoice(false), "dark");
 });
 
-test("the first-paint script reads the same key and skips the landing page", () => {
+test("the first-paint script reads the same key and darkens every page, \"/\" too", () => {
   assert.ok(THEME_INIT_SCRIPT.includes(`"${THEME_KEY}"`));
-  assert.ok(THEME_INIT_SCRIPT.includes('p==="/"'));
+  assert.ok(!THEME_INIT_SCRIPT.includes("location"));
 });

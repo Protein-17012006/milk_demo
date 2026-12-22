@@ -1,4 +1,4 @@
-// The light/dark theme of the signed-in pages: what is stored, what it resolves to, and which pages follow it.
+// The light/dark theme of the site: what is stored and what it resolves to.
 
 export type ThemeChoice = "light" | "dark" | "system";
 
@@ -18,15 +18,10 @@ export function resolveDark(choice: ThemeChoice, systemDark: boolean): boolean {
   return choice === "system" ? systemDark : choice === "dark";
 }
 
-/** The landing page "/" keeps its own fixed colours; every other page follows the theme. */
-export function followsTheme(pathname: string | null | undefined): boolean {
-  return !!pathname && pathname !== "/";
-}
-
 /** The toggle button flips what is shown now, and stores that as an explicit choice. */
 export function toggledChoice(isDark: boolean): ThemeChoice {
   return isDark ? "light" : "dark";
 }
 
 /** Runs in <head> before the first paint, so a dark page never flashes white. Mirrors the rules above. */
-export const THEME_INIT_SCRIPT = `(function(){try{var p=location.pathname;if(!p||p==="/")return;var t=localStorage.getItem("${THEME_KEY}");var d=t==="dark"||(t!=="light"&&window.matchMedia("${DARK_QUERY}").matches);if(d){document.documentElement.classList.add("dark");document.documentElement.style.colorScheme="dark";}}catch(e){}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("${THEME_KEY}");var d=t==="dark"||(t!=="light"&&window.matchMedia("${DARK_QUERY}").matches);if(d){document.documentElement.classList.add("dark");document.documentElement.style.colorScheme="dark";}}catch(e){}})();`;
