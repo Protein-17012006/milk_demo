@@ -128,34 +128,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pendingChallengeUserRef = useRef<CognitoUser | null>(null);
   const pendingChallengeAttrsRef = useRef<Record<string, unknown>>({});
 
-  // Restore existing Cognito session on mount
+  // Restore the saved Cognito session on opening
   useEffect(() => {
     let active = true;
+    const settle = (found: AuthUser | null) => {
+      if (!active) return;
+      setUser(found);
+      setIsLoading(false);
+    };
+    const nobody = () => queueMicrotask(() => settle(null)); // said after this pass of drawing, not during it
     try {
-      const pool = getUserPool();
-      const current = pool.getCurrentUser();
-      if (!current) {
-        queueMicrotask(() => active && setIsLoading(false)); // nobody is saved: said after this pass, not during it
-        return () => {
-          active = false;
-        };
+      const current = getUserPool().getCurrentUser();
+      if (current) {
+        current.getSession((err: Error | null, session: CognitoUserSession | null) =>
+          settle(!err && session?.isValid() ? extractUserFromSession(session) : null)
+        );
+      } else {
+        nobody();
       }
-      current.getSession(
-        (err: Error | null, session: CognitoUserSession | null) => {
-          if (!active) return;
-          if (!err && session && session.isValid()) {
-            setUser(extractUserFromSession(session));
-          } else {
-            setUser(null);
-          }
-          setIsLoading(false);
-        }
-      );
     } catch {
-      if (active) {
-        setUser(null);
-        setIsLoading(false);
-      }
+      nobody();
     }
     return () => {
       active = false;
