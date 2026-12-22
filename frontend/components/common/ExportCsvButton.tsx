@@ -1,74 +1,60 @@
 "use client";
 
+// Export: one quiet button at the right of a page's title. Its panel says which file it is, takes the first and last
+// day, waits while the file is written, then the browser downloads it.
+
 import React, { useEffect, useRef, useState } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Download } from "lucide-react";
 import type { ApiExportLink } from "@/lib/api";
-import {
-  EXPORT_MAX_DAYS,
-  defaultExportRange,
-  earliestExportDay,
-  exportDoneText,
-  exportRangeError,
-  ictDay,
-  type ExportKind,
-  type ExportRange,
-} from "@/lib/export-ui";
+import { EXPORT_FILES, earliestExportDay, exportDoneText, exportRangeError, exportStart, type ExportKind, type ExportRange } from "@/lib/export-ui";
+import { ictDay } from "@/lib/time";
+import { Button } from "@/components/ui/Button";
+import { TextField } from "@/components/ui/Field";
 
 interface ExportCsvButtonProps {
   kind: ExportKind;
-  label: string;
-  /** Classes of the opening button, so it keeps the look of the page it sits on. */
-  className: string;
+  /** The time of the last reading (ISO, UTC+7): the panel opens on its day. */
+  lastReading: string | null;
   /** Asks the backend to write the file; resolves to its download link. */
   request: (kind: ExportKind, range: ExportRange) => Promise<ApiExportLink>;
 }
 
-type Result = { outcome: "done" | "error"; text: string };
-
-const DATE_INPUT =
-  "mt-1 h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--text-muted)] dark:[color-scheme:dark]";
-
-/** A CSV export: pick the first and last day, wait while the file is written, then the browser downloads it. */
-export function ExportCsvButton({ kind, label, className, request }: ExportCsvButtonProps) {
-  // openedAt: the moment the panel was opened; "today" and the oldest day on offer are read from it.
+export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonProps) {
+  // openedAt: "today" and the oldest day on offer are read from the moment the panel was opened
   const [openedAt, setOpenedAt] = useState<Date | null>(null);
-  const [range, setRange] = useState<ExportRange | null>(null);
+  const [chosen, setChosen] = useState<ExportRange | null>(null);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const open = openedAt !== null;
 
   useEffect(() => {
     if (!open) return;
-    function handleOutside(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpenedAt(null);
-    }
-    function handleEsc(e: KeyboardEvent) {
+    const outside = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpenedAt(null);
+    };
+    const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpenedAt(null);
-    }
-    document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("keydown", handleEsc);
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", esc);
     return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("keydown", handleEsc);
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", esc);
     };
   }, [open]);
 
-  const toggle = () => {
-    if (open) {
-      setOpenedAt(null);
-      return;
-    }
-    const now = new Date();
-    setRange((prev) => prev ?? defaultExportRange(now));
+  const start = openedAt ? exportStart(openedAt, lastReading) : null;
+  const range = chosen ?? start?.range ?? null;
+  const problem = openedAt && range ? exportRangeError(range, openedAt) : null;
+
+  const setDay = (end: keyof ExportRange, value: string) => {
+    if (range) setChosen({ ...range, [end]: value });
     setResult(null);
-    setOpenedAt(now);
   };
 
-  const error = openedAt && range ? exportRangeError(range, openedAt) : null;
-
   const download = async () => {
-    if (!range || error || busy) return;
+    if (!range || problem || busy) return;
     setBusy(true);
     setResult(null);
     try {
@@ -81,94 +67,73 @@ export function ExportCsvButton({ kind, label, className, request }: ExportCsvBu
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      setResult({ outcome: "done", text: exportDoneText(link.rows, range) });
+      setResult({ ok: true, text: exportDoneText(link.rows, range) });
     } catch {
-      setResult({ outcome: "error", text: "The file could not be prepared. Try again, or choose fewer days." });
+      setResult({ ok: false, text: "The file could not be made. Try again, or choose fewer days." });
     } finally {
       setBusy(false);
     }
   };
 
-  const setDay = (end: keyof ExportRange, value: string) => {
-    setRange((prev) => (prev ? { ...prev, [end]: value } : prev));
-    setResult(null);
-  };
-
   return (
     <div ref={ref} className="relative">
-      <button
-        type="button"
+      <Button
         data-export-open={kind}
+        icon={Download}
         aria-expanded={open}
         aria-haspopup="dialog"
-        onClick={toggle}
-        className={className}
+        onClick={() => {
+          setChosen(null);
+          setResult(null);
+          setOpenedAt(open ? null : new Date());
+        }}
       >
-        <Download className="h-[15px] w-[15px] shrink-0" strokeWidth={1.9} />
-        <span>{label}</span>
-      </button>
+        Export
+      </Button>
 
-      {openedAt && range && (
+      {openedAt && start && (
         <div
           data-export-panel
           role="dialog"
-          aria-label={label}
-          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[280px] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3.5 text-left shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+          aria-label={EXPORT_FILES[kind]}
+          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[300px] max-w-[calc(100vw-40px)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 text-left shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
-              From
-              <input
-                type="date"
-                data-export-from
-                value={range.from}
-                min={earliestExportDay(openedAt)}
-                max={ictDay(openedAt)}
-                onChange={(e) => setDay("from", e.target.value)}
-                className={DATE_INPUT}
-              />
-            </label>
-            <label className="block text-[11.5px] font-medium text-[var(--text-secondary)]">
-              To
-              <input
-                type="date"
-                data-export-to
-                value={range.to}
-                min={earliestExportDay(openedAt)}
-                max={ictDay(openedAt)}
-                onChange={(e) => setDay("to", e.target.value)}
-                className={DATE_INPUT}
-              />
-            </label>
-          </div>
-          <p className="mt-2 text-[11px] leading-[1.4] text-[var(--text-muted)]">
-            Times are in UTC+7. Captures are kept for {EXPORT_MAX_DAYS} days.
-          </p>
-
-          {error && (
-            <p role="alert" data-export-error className="mt-2 text-[11.5px] leading-[1.4] text-[var(--danger-text)]">
-              {error}
+          <p className="text-body font-medium text-[var(--text-primary)]">{EXPORT_FILES[kind]}</p>
+          {start.nothing || !range ? (
+            <p data-export-nothing className="mt-1 text-body text-[var(--text-secondary)]">
+              {start.nothing}
             </p>
+          ) : (
+            <>
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                {(["from", "to"] as const).map((end) => (
+                  <TextField
+                    key={end}
+                    type="date"
+                    label={end === "from" ? "From" : "To"}
+                    data-export-day={end}
+                    value={range[end]}
+                    min={earliestExportDay(openedAt)}
+                    max={ictDay(openedAt)}
+                    onChange={(e) => setDay(end, e.target.value)}
+                  />
+                ))}
+              </div>
+              {problem && (
+                <p role="alert" data-export-error className="mt-2 text-note text-[var(--danger-text)]">
+                  {problem}
+                </p>
+              )}
+              <Button kind="main" block busy={busy} disabled={Boolean(problem)} data-export-download onClick={() => void download()} className="mt-3">
+                {busy ? "Making the file…" : "Download"}
+              </Button>
+            </>
           )}
-
-          <button
-            type="button"
-            data-export-download
-            disabled={Boolean(error) || busy}
-            onClick={() => void download()}
-            className="mt-2.5 inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-          >
-            {busy && <Loader2 className="h-[14px] w-[14px] animate-spin" />}
-            <span>{busy ? "Preparing the file…" : "Download"}</span>
-          </button>
-
           {result && (
             <p
-              role={result.outcome === "done" ? "status" : "alert"}
-              data-export-result={result.outcome}
-              className={`mt-2 text-[11.5px] leading-[1.4] ${
-                result.outcome === "done" ? "text-[var(--success-text)]" : "text-[var(--danger-text)]"
-              }`}
+              role={result.ok ? "status" : "alert"}
+              data-export-result={result.ok ? "done" : "error"}
+              className={`mt-2 text-note ${result.ok ? "text-[var(--success-text)]" : "text-[var(--danger-text)]"}`}
             >
               {result.text}
             </p>

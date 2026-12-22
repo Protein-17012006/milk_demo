@@ -255,12 +255,7 @@ export function ReportsDashboard() {
         </div>
         {isApproved && (
           <div className="self-end sm:self-auto">
-            <ExportCsvButton
-              kind="capture-log"
-              label="Download capture log"
-              request={api.exportCsvLink}
-              className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
-            />
+            <ExportCsvButton kind="capture-log" lastReading={products?.data.as_of ?? null} request={api.exportCsvLink} />
           </div>
         )}
       </header>

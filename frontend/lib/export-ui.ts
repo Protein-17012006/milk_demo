@@ -1,6 +1,9 @@
-// The date range of a CSV export and the lines the export button shows.
-// Days are days of the store's clock (UTC+7), written YYYY-MM-DD. The backend keeps a capture for 7 days, so a
-// range holds at most 7 days and cannot start earlier than 6 days ago.
+// The CSV export: what the two files are, which days can be asked for, and what the panel says.
+// Days are days of the store's clock (UTC+7), written YYYY-MM-DD. The backend keeps a reading for 7 days, so a range
+// holds at most 7 days and cannot start earlier than 6 days ago.
+
+import { count } from "./format.ts";
+import { dayText, ictDay } from "./time.ts";
 
 export type ExportKind = "cv-output" | "capture-log";
 
@@ -10,30 +13,30 @@ export interface ExportRange {
   to: string;
 }
 
+/** The first line of the panel: which file it is and what one row of it is. */
+export const EXPORT_FILES: Record<ExportKind, string> = {
+  "capture-log": "Capture log: one row per photo",
+  "cv-output": "Readings (CV Output): one row per product and photo",
+};
+
 export const EXPORT_MAX_DAYS = 7;
 
 const DAY_MS = 86_400_000;
-const ICT_OFFSET_MS = 7 * 3_600_000;
-
-/** The UTC+7 day of a moment. */
-export function ictDay(now: Date): string {
-  return new Date(now.getTime() + ICT_OFFSET_MS).toISOString().slice(0, 10);
-}
 
 const shiftDay = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
-/** "2026-11-26" as "26/11". */
-const shortDay = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+/** The oldest day that still has readings. */
+export const earliestExportDay = (now: Date): string => shiftDay(ictDay(now), -(EXPORT_MAX_DAYS - 1));
 
-export function defaultExportRange(now: Date): ExportRange {
-  const today = ictDay(now);
-  return { from: today, to: today };
-}
-
-/** The oldest day that still has captures. */
-export function earliestExportDay(now: Date): string {
-  return shiftDay(ictDay(now), -(EXPORT_MAX_DAYS - 1));
+/** Where the panel opens: on the day of the last reading (ISO, UTC+7), or why there is nothing to export. */
+export function exportStart(now: Date, lastReading: string | null): { range: ExportRange | null; nothing: string | null } {
+  if (!lastReading) return { range: null, nothing: "Nothing to export: there is no reading yet." };
+  const day = lastReading.slice(0, 10);
+  if (day < earliestExportDay(now)) {
+    return { range: null, nothing: `Nothing to export: the last reading is of ${dayText(day)}.` };
+  }
+  return { range: { from: day, to: day }, nothing: null };
 }
 
 /** Why this range cannot be exported, or null when it can. A range that passes is at most EXPORT_MAX_DAYS long. */
@@ -43,19 +46,16 @@ export function exportRangeError(range: ExportRange, now: Date): string | null {
   if (from > to) return "The first day is after the last day.";
   if (to > ictDay(now)) return "The last day is in the future.";
   const earliest = earliestExportDay(now);
-  if (from < earliest) {
-    return `Captures are kept for ${EXPORT_MAX_DAYS} days. Choose days from ${shortDay(earliest)} on.`;
-  }
+  if (from < earliest) return `Readings are kept for ${EXPORT_MAX_DAYS} days. Choose days from ${dayText(earliest)} on.`;
   return null;
 }
 
 /** The line shown once the file is on its way. rows: data rows in the file, the header not counted. */
-export function exportDoneText(rows: number, range: ExportRange): string {
-  const oneDay = range.from === range.to;
+export function exportDoneText(rows: number, { from, to }: ExportRange): string {
+  const oneDay = from === to;
   if (rows === 0) {
-    const when = oneDay ? `on ${shortDay(range.to)}` : `from ${shortDay(range.from)} to ${shortDay(range.to)}`;
-    return `No captures ${when}: the file has only the header row.`;
+    const when = oneDay ? `on ${dayText(to)}` : `from ${dayText(from)} to ${dayText(to)}`;
+    return `No reading ${when}: the file has only its header row.`;
   }
-  const span = oneDay ? shortDay(range.to) : `${shortDay(range.from)} to ${shortDay(range.to)}`;
-  return `Downloaded ${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"} for ${span}.`;
+  return `Downloaded ${count(rows, "row")} for ${oneDay ? dayText(to) : `${dayText(from)} to ${dayText(to)}`}.`;
 }

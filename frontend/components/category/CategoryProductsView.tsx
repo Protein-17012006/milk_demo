@@ -477,9 +477,8 @@ export function CategoryProductsView() {
           {liveMode && (
             <ExportCsvButton
               kind="cv-output"
-              label="Export CV Output"
+              lastReading={displays[0]?.last_visible_at ?? null}
               request={(kind, range) => createApiClient(getIdToken).exportCsvLink(kind, range)}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
             />
           )}
         </header>

@@ -1,0 +1,111 @@
+// One product as Home, Dashboard and Category list it: photo, name, Reliability, units and stock state. A click
+// anywhere opens the product's card on Category.
+
+import React from "react";
+import Image from "next/image";
+import Link from "next/link";
+import type { ReliabilityBadge } from "@/lib/api-types";
+import { productHref } from "@/lib/links";
+import { productThumbnail } from "@/lib/product-thumbnail";
+import { reliabilityLine } from "@/lib/reliability-ui";
+import { notInViewText, type NotInView, type StockStatus } from "@/lib/shelf-now";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { StockState } from "@/components/ui/StockState";
+
+export interface ProductRowProps {
+  name: string;
+  imageUrl: string | null | undefined;
+  /** Units at the last reading; null where no number may be told. A product not in view shows a dash. */
+  units: number | null;
+  /** null: the product is not on the shelf plan, so it has no state. */
+  status: StockStatus | null;
+  /** Left out where the list says once that no product is rated. */
+  badge?: ReliabilityBadge | null;
+  notInView?: NotInView | null;
+  /** The reading is old: the state keeps its word and loses its colour. */
+  old: boolean;
+  now: Date;
+  /** On Category itself: opens the card without leaving the page. */
+  onOpen?: () => void;
+}
+
+/** A product's picture in its neutral box; the box keeps its place while there is no picture. */
+export function ProductPicture({ imageUrl, size = 36 }: { imageUrl: string | null | undefined; size?: number }) {
+  return (
+    <span
+      className="block shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)]"
+      style={{ width: size, height: size }}
+    >
+      <Image src={productThumbnail(imageUrl)} alt="" width={size} height={size} className="h-full w-full object-cover" />
+    </span>
+  );
+}
+
+export function ProductRow({ name, imageUrl, units, status, badge, notInView, old, now, onOpen }: ProductRowProps) {
+  const away = status === "NOT_IN_VIEW";
+  return (
+    <li data-sku-row={name} data-status={status ?? "OFF_PLAN"}>
+      <Link
+        href={productHref(name)}
+        prefetch={false}
+        scroll={false}
+        onClick={(e) => {
+          if (!onOpen || e.ctrlKey || e.metaKey || e.shiftKey) return;
+          e.preventDefault();
+          onOpen();
+        }}
+        // On a phone the name keeps the whole first line and the count sits under it: a name cut to "Slide Chees…"
+        // could be any of four products.
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 transition-colors hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none"
+      >
+        <ProductPicture imageUrl={imageUrl} />
+        <span className="min-w-0 flex-1 basis-[calc(100%-48px)] sm:basis-0">
+          <span className="line-clamp-2 text-body font-medium text-[var(--text-primary)]">{name}</span>
+          {notInView && (
+            <span data-not-in-view className="block text-note text-[var(--text-muted)]">
+              {notInViewText(notInView, now)}
+            </span>
+          )}
+          {badge && (
+            <span data-reliability={badge} className="block text-note text-[var(--text-muted)]">
+              {reliabilityLine(badge)}
+            </span>
+          )}
+        </span>
+        <span className="ml-12 flex shrink-0 items-center gap-3 sm:ml-0">
+          {(away || units !== null) && (
+            <span className="whitespace-nowrap text-right text-note text-[var(--text-muted)]">
+              <span data-units={away ? "" : (units ?? "")} className="text-title font-semibold tabular-nums text-[var(--text-primary)]">
+                {away ? "–" : units}
+              </span>
+              {!away && ` ${units === 1 ? "unit" : "units"}`}
+            </span>
+          )}
+          {status ? (
+            <StockState status={status} old={old} />
+          ) : (
+            <span className="text-note text-[var(--text-muted)]">Not on the shelf plan</span>
+          )}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/** Grey rows of the same height, while the list is on its way. */
+export function ProductRowsLoading({ rows = 5 }: { rows?: number }) {
+  return (
+    <ul aria-label="Loading products" className="divide-y divide-[var(--border-subtle)]">
+      {Array.from({ length: rows }, (_, i) => (
+        <li key={i} className="flex h-[58px] items-center gap-3 px-5">
+          <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-[13px] w-[45%]" />
+            <Skeleton className="h-[11px] w-[90px]" />
+          </div>
+          <Skeleton className="h-[20px] w-[94px] rounded-full" />
+        </li>
+      ))}
+    </ul>
+  );
+}
