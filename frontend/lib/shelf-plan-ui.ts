@@ -8,6 +8,7 @@ export type PlanProduct = {
   brand?: string | null;
   subcategory?: string | null;
   category?: string | null;
+  in_sku_master?: boolean; // false: the server refuses to plan it
 };
 
 const byName = (a: PlanProduct, b: PlanProduct) => a.sku_name.localeCompare(b.sku_name);
@@ -24,8 +25,8 @@ export function planLines(products: PlanProduct[]): { label: string; products: P
     .map(([label, inLine]) => ({ label, products: inLine.sort(byName) }));
 }
 
-/** The plan in force, what else was seen lately, and the rest. A planned code the catalogue lost keeps its place, or
- * nobody could take it off the plan. */
+/** The plan in force, what else was seen lately, and the rest. A code the product list does not have stands under
+ * its own name, not imported: the camera counts it, or the plan still holds it. */
 export function planGroups(
   products: PlanProduct[],
   plan: { expected_skus: string[]; suggested: { sku_id: string }[] }
@@ -33,12 +34,18 @@ export function planGroups(
   const planned = new Set(plan.expected_skus);
   const suggested = new Set(plan.suggested.map((s) => s.sku_id));
   const byId = new Map(products.map((p) => [p.sku_id, p]));
-  const rest = products.filter((p) => !planned.has(p.sku_id)).sort(byName);
+  const named = (sku: string): PlanProduct => byId.get(sku) ?? { sku_id: sku, sku_name: sku, in_sku_master: false };
   return {
-    onPlan: [...planned].map((sku) => byId.get(sku) ?? { sku_id: sku, sku_name: sku }).sort(byName),
-    seen: rest.filter((p) => suggested.has(p.sku_id)),
-    other: rest.filter((p) => !suggested.has(p.sku_id)),
+    onPlan: [...planned].map(named).sort(byName),
+    seen: [...suggested].filter((sku) => !planned.has(sku)).map(named).sort(byName),
+    other: products.filter((p) => !planned.has(p.sku_id) && !suggested.has(p.sku_id)).sort(byName),
   };
+}
+
+/** The codes of the groups that are not in the SKU master. */
+export function notImported(groups: ReturnType<typeof planGroups>): Set<string> {
+  const all = [...groups.onPlan, ...groups.seen, ...groups.other];
+  return new Set(all.filter((p) => p.in_sku_master === false).map((p) => p.sku_id));
 }
 
 /** Newly ticked products the camera has not seen in 7 days. When it saw nothing at all it is off, and that says
@@ -55,16 +62,18 @@ export function notSeenTicked(
 }
 
 /** The products part of a save. opened: the plan as the editor found it. Ticks left as they were are not sent, so an
- * automatic list stays automatic. An empty list is never sent: a store on the automatic list saves its hours only,
- * and a saved plan is not wiped. */
+ * automatic list stays automatic. locked codes are never sent. An empty list is never sent either: a store on the
+ * automatic list saves its hours only, and a saved plan is not wiped. */
 export function planToSave(
   ticked: Iterable<string>,
-  opened: { skus: string[]; source: "saved" | "suggested" }
+  opened: { skus: string[]; source: "saved" | "suggested" },
+  locked: ReadonlySet<string> = new Set()
 ): { body: { expected_skus?: string[] }; problem: string | null } {
   const skus = [...ticked];
   const before = new Set(opened.skus);
   if (skus.length === before.size && skus.every((sku) => before.has(sku))) return { body: {}, problem: null };
-  if (skus.length > 0) return { body: { expected_skus: skus }, problem: null };
+  const sent = skus.filter((sku) => !locked.has(sku));
+  if (sent.length > 0) return { body: { expected_skus: sent }, problem: null };
   return { body: {}, problem: opened.source === "saved" ? "Choose at least one product." : null };
 }
 

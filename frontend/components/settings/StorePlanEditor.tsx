@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { ApiError, type ApiShelfPlan, type createApiClient } from "@/lib/api";
-import { hoursProblem, notSeenTicked, planError, planGroups, planLines, planMatches, planToSave, type PlanProduct } from "@/lib/shelf-plan-ui";
+import { hoursProblem, notImported, notSeenTicked, planError, planGroups, planLines, planMatches, planToSave, type PlanProduct } from "@/lib/shelf-plan-ui";
 
 interface EditorProps {
   storeId: string;
@@ -33,6 +33,7 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
   const [problem, setProblem] = useState<string | null>(null);
 
   const groups = useMemo(() => planGroups(products, plan), [products, plan]);
+  const locked = useMemo(() => notImported(groups), [groups]);
   const savedPlan = plan.source === "saved";
   const names = new Map(products.map((p) => [p.sku_id, p.sku_name]));
   const notSeen = notSeenTicked(
@@ -52,20 +53,29 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
     });
   const boxes = (list: PlanProduct[]) =>
     list.map((p) => (
-      <label key={p.sku_id} className="flex min-h-8 cursor-pointer items-center gap-2 py-1 text-body max-md:min-h-10">
+      <label
+        key={p.sku_id}
+        className={`flex min-h-8 items-center gap-2 py-1 text-body max-md:min-h-10 ${locked.has(p.sku_id) ? "" : "cursor-pointer"}`}
+      >
         <input
           type="checkbox"
           data-sku={p.sku_id}
           checked={ticked.has(p.sku_id)}
+          disabled={locked.has(p.sku_id)}
           onChange={() => toggle(p.sku_id)}
           className="h-4 w-4 shrink-0 accent-[var(--cta-bg)]"
         />
-        <span className="min-w-0 break-words">{p.sku_name}</span>
+        <span className="min-w-0 break-words">
+          {p.sku_name}
+          {locked.has(p.sku_id) && (
+            <span className="block text-note text-[var(--text-muted)]">Import it in the product list first.</span>
+          )}
+        </span>
       </label>
     ));
 
   const save = async () => {
-    const { body, problem: unticked } = planToSave(ticked, opened);
+    const { body, problem: unticked } = planToSave(ticked, opened, locked);
     const refused = hoursProblem(openTime, closeTime) ?? unticked;
     setProblem(refused);
     if (refused) return;
