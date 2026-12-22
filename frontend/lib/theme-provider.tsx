@@ -1,13 +1,11 @@
 "use client";
 
-/** The theme provider: reads the stored choice and the system setting, and puts `.dark` on <html> for themed pages. */
+/** The theme provider: reads the stored choice and the system setting, and puts `.dark` on <html>. */
 
 import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { usePathname } from "next/navigation";
 import {
   DARK_QUERY,
   THEME_KEY,
-  followsTheme,
   parseThemeChoice,
   resolveDark,
   toggledChoice,
@@ -56,15 +54,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const choice = useSyncExternalStore(subscribeChoice, readChoice, choiceWhenPrerendered);
   const systemDark = useSyncExternalStore(subscribeSystem, readSystemDark, systemDarkWhenPrerendered);
   const isDark = resolveDark(choice, systemDark);
-  const pathname = usePathname();
 
-  // Keep <html> in step on every theme change and every navigation (the landing page never gets `.dark`).
+  // Keep <html> in step on every theme change.
   useLayoutEffect(() => {
-    const dark = isDark && followsTheme(pathname);
     const root = document.documentElement;
-    root.classList.toggle("dark", dark);
-    root.style.colorScheme = dark ? "dark" : "light";
-  }, [isDark, pathname]);
+    root.classList.toggle("dark", isDark);
+    root.style.colorScheme = isDark ? "dark" : "light";
+  }, [isDark]);
 
   const setChoice = useCallback((next: ThemeChoice) => {
     memoryChoice = next;

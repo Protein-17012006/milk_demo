@@ -13,18 +13,21 @@ interface CardProps extends Omit<React.ComponentPropsWithRef<"section">, "title"
 
 export function Card({ title, note, action, flush = false, className = "", children, ...rest }: CardProps) {
   const headed = Boolean(title || note || action);
+  const bare = children === null || children === undefined || children === false;
   return (
     <section className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] ${className}`} {...rest}>
       {headed && (
-        <div className={`flex items-start justify-between gap-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
-          <div className="min-w-0">
-            {title && <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
-            {note && <div className="mt-0.5 text-body text-[var(--text-secondary)]">{note}</div>}
-          </div>
-          {action && <div className="shrink-0">{action}</div>}
+        // The note has the whole width, and an act that does not fit beside the title goes under it: on a phone a
+        // column squeezed by the act breaks the words into a tower. The act's margin keeps the note close to the title.
+        <div className={`flex flex-wrap items-start gap-x-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
+          {title && <h2 className="min-w-0 text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
+          {action && <div className="-my-1.5 ml-auto shrink-0">{action}</div>}
+          {note && <div className="mt-0.5 basis-full text-body text-[var(--text-secondary)]">{note}</div>}
         </div>
       )}
-      {flush ? (
+      {bare ? (
+        <div className="pb-4" />
+      ) : flush ? (
         <div className={headed ? "border-t border-[var(--border-subtle)]" : ""}>{children}</div>
       ) : (
         <div className={`px-5 pb-5 ${headed ? "pt-3" : "pt-5"}`}>{children}</div>
