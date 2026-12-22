@@ -60,12 +60,16 @@ def dedupe(dets: list[Detection]) -> list[Detection]:
     return [d for d in dets if any(d is k for k in kept)]
 
 
+def apart(first: list[Detection], later: list[Detection]) -> list[Detection]:
+    """The boxes of `first` that lie on no box of `later`: OVERLAP or more of the smaller box shared is one object."""
+    return [d for d in first if all(_shared(d.box, e.box) < OVERLAP for e in later)]
+
+
 def merge(first: list[Detection], later: list[Detection]) -> list[Detection]:
     """Detections of two models on one frame. Where a box of `first` lies on a box of `later` (most of the
     smaller one shared), the object is the later model's: the milk pipeline sees a Slide can as an
     unrecognised carton, so without this one can would be counted twice."""
-    kept = [d for d in first if all(_shared(d.box, e.box) < OVERLAP for e in later)]
-    return kept + list(later)
+    return apart(first, later) + list(later)
 
 
 class CombinedPipeline:

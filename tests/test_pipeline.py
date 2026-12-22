@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from milk.cvoutput import Detection
-from milk.pipeline import CombinedPipeline, NullPipeline, load_pipeline, merge
+from milk.pipeline import CombinedPipeline, NullPipeline, apart, load_pipeline, merge
 from milk.slide_adapter import off_top_edge, product_names, to_detections, top_edge_px
 
 
@@ -32,6 +32,14 @@ def test_merge_judges_by_the_smaller_box():
     milk = [det(None, (100, 100, 80, 200))]
     slide = [det("sourcream150", (110, 110, 60, 35))]
     assert [d.sku_id for d in merge(milk, slide)] == ["sourcream150"]
+
+
+def test_apart_gives_only_the_first_models_boxes_that_lie_on_nothing_of_the_second():
+    seen = [det(None, (100, 100, 60, 150)), det(None, (400, 100, 60, 150))]
+    named = [det("hot160", (104, 96, 62, 160))]
+    assert apart(seen, named) == seen[1:]
+    assert apart(seen, []) == seen
+    assert merge(seen, named) == seen[1:] + named
 
 
 class Fixed:
