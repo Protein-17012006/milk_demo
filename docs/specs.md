@@ -19,6 +19,7 @@ spec and the code differ, the code is right. **Bold** = read this one first for 
 |  | [2026-11-22-products-grouping-frame-viewer](superpowers/specs/2026-11-22-products-grouping-frame-viewer-design.md) | Products page: variants of one line grouped; the frame viewer |
 |  | [2026-11-23-model-quality-page](superpowers/specs/2026-11-23-model-quality-page-design.md) | Model page: label frames, the 12 measures, live health |
 |  | [2026-11-26-website-feature-review](superpowers/specs/2026-11-26-website-feature-review-design.md) | Which features viewers need and which the team needs |
+|  | [2026-12-23-website-tidy](superpowers/specs/2026-12-23-website-tidy-design.md) | **Every page stays and is tidied inside**: one job a page, one wording a fact, shared parts, the order of releases. Written 23/12/2026, not built |
 | Labels | [2026-12-02-label-studio](superpowers/specs/2026-12-02-label-studio-design.md) | **The label studio**: keeping answers through the day, what an answer changed |
 |  | [2026-11-28-blind-flavour-labels](superpowers/specs/2026-11-28-blind-flavour-labels-design.md) | Look-alike flavours are labelled without the model's name |
 |  | [2026-11-29-missed-flavour-not-visible](superpowers/specs/2026-11-29-missed-flavour-not-visible-design.md) | Missed cans whose flavour cannot be seen; covered cans |
