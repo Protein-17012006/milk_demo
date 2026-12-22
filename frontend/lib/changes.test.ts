@@ -1,0 +1,68 @@
+// The changes of the shelf in words (run: npm test).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ApiShelfEvent } from "./api-types";
+import { accuracyText, changeText, changeTime, confirmText, earlierText, foldEvents, gapText, isAlert } from "./changes.ts";
+
+const e = (type: ApiShelfEvent["type"], delta: number, after: number, duration?: number) => ({
+  type,
+  delta,
+  level_after: after,
+  duration_min: duration,
+});
+
+test("each kind of change in words", () => {
+  assert.equal(changeText(e("LOW_STOCK", -6, 2)), "Low: 2 left");
+  assert.equal(changeText(e("OOS", -6, 0)), "Out of stock");
+  assert.equal(changeText(e("DEPLETED", -4, 8)), "Dropped by 4: 8 left");
+  assert.equal(changeText(e("RESTOCKED", 16, 24)), "Restocked by 16: now 24");
+  assert.equal(changeText(e("RESTOCKED", 16, 24, 80)), "Restocked by 16: now 24 after 80 min out of stock");
+});
+
+test("the time of a change, with the date on another day", () => {
+  const now = new Date("2026-12-23T10:00:00+07:00");
+  assert.equal(changeTime({ at: "20261218-1415" }, now), "14:15, 18 Dec");
+  assert.equal(changeTime({ at: "20261223-0915" }, now), "09:15");
+});
+
+test("an event after a gap says when the shelf was not seen", () => {
+  assert.equal(gapText({ after_gap: true, gap_from: "20261123-2025", gap_to: "20261124-0845" }), "between 20:30 and 08:45 (not measured)");
+  assert.equal(gapText({}), null);
+  assert.equal(gapText({ after_gap: true }), null);
+});
+
+test("repeats of one product fold into the newest; another type in between keeps them apart", () => {
+  const item = (sku_id: string, type: string, at: string, store_id = "S1") => ({ store_id, sku_id, type, at });
+  const folds = foldEvents([
+    item("Cheese", "LOW_STOCK", "5"),
+    item("Original", "LOW_STOCK", "4"),
+    item("Cheese", "LOW_STOCK", "3"),
+    item("Cheese", "RESTOCKED", "2"),
+    item("Cheese", "LOW_STOCK", "1"),
+  ]);
+  assert.deepEqual(
+    folds.map((f) => [f.head.sku_id, f.head.at, f.earlier.map((x) => x.at)]),
+    [["Cheese", "5", ["3"]], ["Original", "4", []], ["Cheese", "2", []], ["Cheese", "1", []]]
+  );
+  assert.equal(foldEvents([item("A", "OOS", "2"), item("A", "OOS", "1", "S2")]).length, 2);
+  assert.equal(earlierText(0), null);
+  assert.equal(earlierText(3), "+3 earlier");
+});
+
+test("a restock is not an alert", () => {
+  assert.deepEqual(
+    (["OOS", "LOW_STOCK", "DEPLETED", "RESTOCKED"] as const).map((type) => isAlert({ type })),
+    [true, true, true, false]
+  );
+});
+
+test("what the answers are for, and how many are still needed", () => {
+  assert.equal(confirmText(3), "Your answers show how often alerts are right (3 of 10 needed).");
+  assert.equal(confirmText(10), "Your answers show how often alerts are right.");
+});
+
+test("how often alerts are right is said from 10 answers on", () => {
+  assert.equal(accuracyText({ value: 0.7, n: 10 }), "Alerts confirmed right: 7 of 10");
+  assert.equal(accuracyText({ value: null, n: 9 }), null);
+  assert.equal(accuracyText(undefined), null);
+});

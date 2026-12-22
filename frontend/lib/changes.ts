@@ -1,0 +1,90 @@
+// The changes of the shelf in words, for the Dashboard's "What changed": what happened and when, repeats folded into
+// one row, and what the team's answers to the alerts add up to.
+
+import type { ApiAlertAccuracy, ApiShelfEvent } from "./api-types";
+import { bucketIso, timeText } from "./time.ts";
+
+/** Alerts answered right or wrong before their share is said (ALERT_MIN_VERIFIED of the backend). */
+const ALERT_MIN_VERIFIED = 10;
+
+/** "Low: 2 left", "Out of stock", "Dropped by 4: 8 left", "Restocked by 16: now 24 after 80 min out of stock". */
+export function changeText(e: Pick<ApiShelfEvent, "type" | "delta" | "level_after" | "duration_min">): string {
+  switch (e.type) {
+    case "LOW_STOCK":
+      return `Low: ${e.level_after} left`;
+    case "OOS":
+      return "Out of stock";
+    case "DEPLETED":
+      return `Dropped by ${Math.abs(e.delta)}: ${e.level_after} left`;
+    case "RESTOCKED": {
+      // DynamoDB keeps no nulls, so the field is absent when the restock ended no out-of-stock
+      const after = typeof e.duration_min === "number" ? ` after ${e.duration_min} min out of stock` : "";
+      return `Restocked by ${Math.abs(e.delta)}: now ${e.level_after}${after}`;
+    }
+  }
+}
+
+export const changeTime = (e: Pick<ApiShelfEvent, "at">, now: Date): string => timeText(bucketIso(e.at), now);
+
+/** "20:30" for the end of bucket "YYYYMMDD-HHMM" (its start plus 5 minutes). */
+function bucketEnd(bucket: string): string {
+  const total = Number(bucket.slice(9, 11)) * 60 + Number(bucket.slice(11, 13)) + 5;
+  const h = Math.floor(total / 60) % 24;
+  return `${String(h).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** "between 20:30 and 08:45 (not measured)" for an event that came after a gap, from the end of the last measured
+ * check before it to the start of the first one after; null for an event with no gap. */
+export function gapText(e: { after_gap?: boolean; gap_from?: string; gap_to?: string }): string | null {
+  if (!e.after_gap || !e.gap_from || !e.gap_to) return null;
+  return `between ${bucketEnd(e.gap_from)} and ${e.gap_to.slice(9, 11)}:${e.gap_to.slice(11, 13)} (not measured)`;
+}
+
+/** A shelf event with the earlier events it stands for. */
+export interface EventFold<T> {
+  head: T;
+  earlier: T[];
+}
+
+/**
+ * Folds repeats in a list of events (newest first): an event joins the fold of the same store, product and type
+ * unless an event of another type for that store and product lies between them. So five low-stock rows of one
+ * product read as one row with "+4 earlier", while low, restocked, low stay three rows. Folds keep the place of
+ * their newest event.
+ */
+export function foldEvents<T extends { store_id: string; sku_id: string; type: string }>(items: T[]): EventFold<T>[] {
+  const folds: EventFold<T>[] = [];
+  const latest = new Map<string, EventFold<T>>(); // per store and product: the fold a same-type event still joins
+  for (const item of items) {
+    const key = `${item.store_id}|${item.sku_id}`;
+    const fold = latest.get(key);
+    if (fold && fold.head.type === item.type) {
+      fold.earlier.push(item);
+      continue;
+    }
+    const started: EventFold<T> = { head: item, earlier: [] };
+    folds.push(started);
+    latest.set(key, started);
+  }
+  return folds;
+}
+
+/** The label of the button that unfolds a row; null when there is nothing to unfold. */
+export function earlierText(count: number): string | null {
+  return count > 0 ? `+${count} earlier` : null;
+}
+
+/** An alert asks to be confirmed; a restock is good news. */
+export const isAlert = (e: Pick<ApiShelfEvent, "type">): boolean => e.type !== "RESTOCKED";
+
+/** Under the answers: what they are for. n: alerts answered right or wrong so far. */
+export function confirmText(n: number): string {
+  const needed = n < ALERT_MIN_VERIFIED ? ` (${n} of ${ALERT_MIN_VERIFIED} needed)` : "";
+  return `Your answers show how often alerts are right${needed}.`;
+}
+
+/** "Alerts confirmed right: 7 of 10"; null below 10 answers, where a share would say too much. */
+export function accuracyText(a: Pick<ApiAlertAccuracy, "value" | "n"> | null | undefined): string | null {
+  if (!a || a.value == null || a.n < ALERT_MIN_VERIFIED) return null;
+  return `Alerts confirmed right: ${Math.round(a.value * a.n)} of ${a.n}`;
+}
