@@ -1,5 +1,5 @@
-import { LandingPageView } from "@/components/landing/LandingPageView";
+import { LandingView } from "@/components/landing/LandingView";
 
 export default function LandingPage() {
-  return <LandingPageView />;
+  return <LandingView />;
 }
