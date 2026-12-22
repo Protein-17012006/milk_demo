@@ -515,6 +515,22 @@ def test_a_viewers_list_has_no_confidence_or_code(monkeypatch: pytest.MonkeyPatc
 
 
 @mock_aws
+def test_a_doubtful_unit_off_the_plan_does_not_look_like_stock_to_a_viewer(monkeypatch: pytest.MonkeyPatch):
+    """A viewer is not told what is flagged, so the page cannot leave the unit out: the answer does."""
+    api, ingest = _backend(monkeypatch)
+    _shelf_plan(expected=(CHEESE,))
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 5), ("hot160", 2)], flagged=("hot160",))
+
+    def units(groups: str) -> dict[str, int]:
+        return {p["sku_id"]: p["unit_count"] for p in _call(api, "GET", "/v1/products", groups=groups)[1]["items"]}
+
+    assert units("field_team")[HOT] == 2
+    assert (units("datagent")[HOT], units("datagent")[CHEESE]) == (0, 5)
+    _shelf_plan(expected=(CHEESE, HOT))  # on the plan it is the shelf's number, the one the Dashboard counts
+    assert units("datagent")[HOT] == 2
+
+
+@mock_aws
 def test_a_display_says_its_last_photo_and_the_opening_hours(monkeypatch: pytest.MonkeyPatch):
     api, ingest = _backend(monkeypatch)
     _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 2)], display_visible=True)

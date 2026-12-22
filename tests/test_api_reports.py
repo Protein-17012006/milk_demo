@@ -373,6 +373,27 @@ def test_trends_per_day_and_per_hour(monkeypatch: pytest.MonkeyPatch):
 
 
 @mock_aws
+def test_a_category_that_was_never_counted_has_no_number(monkeypatch: pytest.MonkeyPatch):
+    """Milk out of view while Snacks was counted: its trend is a gap and its restock rate unknown, never 0."""
+    api, _ = _backend(monkeypatch)
+    _at(api, monkeypatch, NOW)
+    _shelf_plan()
+    _put_shelf("day#20261127", **_rollup_item(10, 8, 6, units_sum=40))
+
+    def values(metric: str, category: str) -> list:
+        query = {"metric": metric, "days": "7", "category": category}
+        body = _call(api, "GET", "/v1/reports/trends", groups="datagent", query=query)[1]
+        return [p["value"] for p in body["points"] if p["value"] is not None]
+
+    for metric in ("total_stock", "osa", "oos", "restock_volume"):
+        assert values(metric, "Milk") == [], metric
+        assert len(values(metric, "Snacks")) == 1, metric
+    rate = _kpi(api, days="7", category="Milk")["restock_rate"]
+    assert (rate["units_per_day"], rate["measured_days"], rate["blocked_reason"]) == (None, 1, "no_checks")
+    assert _kpi(api, days="7", category="Snacks")["restock_rate"]["units_per_day"] == 6.0
+
+
+@mock_aws
 def test_shelf_events_filter_by_kind_and_category(monkeypatch: pytest.MonkeyPatch):
     api, _ = _backend(monkeypatch)
     _at(api, monkeypatch, NOW)

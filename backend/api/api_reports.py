@@ -290,8 +290,9 @@ def _shelf_kpis(ddb, params: dict[str, Any]) -> dict[str, Any]:
         }
         # per day that has a counted check: a camera that ran 5 of the 14 days restocked over 5 days, not 14
         measured_days, previous_days = _days_with_checks(current_rollups), _days_with_checks(previous_rollups)
-        rate = current["restock_units"] / measured_days if measured_days else None
-        previous_rate = previous["restock_units"] / previous_days if previous_days else None
+        # and only when these SKUs were counted: a category that was out of view has no rate, not a rate of 0
+        rate = current["restock_units"] / measured_days if measured_days and current["checks"] else None
+        previous_rate = previous["restock_units"] / previous_days if previous_days and previous["checks"] else None
         change = shelf.change_pct(rate, previous_rate)
         reason = "no_checks" if rate is None else ("no_previous" if change is None else None)
         out["restock_rate"] = {
@@ -340,7 +341,7 @@ def _handle_reports_trends(event: dict[str, Any], ddb) -> dict[str, Any]:
         for key in keys:
             t = shelf.totals(by_key.get(key, []), skus)
             value = None
-            if t["store_checks"]:
+            if t["checks"]:  # of the chosen SKUs: the store's own checks say nothing of a category out of view
                 value = {
                     "total_stock": _r(t["avg_total_units"], 1),
                     "osa": _r(t["osa"], 4),

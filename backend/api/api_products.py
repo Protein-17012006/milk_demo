@@ -295,7 +295,12 @@ def public_store(store: dict[str, Any], last_at: str | None, recent: bool) -> di
 
 
 def _viewers_row(product: dict[str, Any]) -> dict[str, Any]:
-    return {k: product[k] for k in VIEWER_ITEM_FIELDS if k in product}
+    """The viewer's part of a product. A doubtful reading of a product off the shelf plan counts as none: the team's
+    page folds it away by its flag, which a viewer is not told."""
+    row = {k: product[k] for k in VIEWER_ITEM_FIELDS if k in product}
+    if product.get("in_shelf_plan") is False and product["is_flagged"]:
+        row.update(unit_count=0, stores_available=0)
+    return row
 
 
 def _handle_get_products(event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:

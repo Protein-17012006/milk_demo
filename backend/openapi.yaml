@@ -84,7 +84,8 @@ paths:
         never seen is listed at 0 units. Team accounts (field_team, team_admin) also get model_alias,
         confidence_score, is_flagged, flag_reason, processing_time_ms and capture_id per item, and capture_id on each
         of frames; other accounts get none of them, the status
-        filter and the confidence sort do nothing for them and q does not match the alias. Each row of displays (one per
+        filter and the confidence sort do nothing for them, q does not match the alias, and a doubtful (flagged) reading
+        of a product off the shelf plan counts as 0 units. Each row of displays (one per
         camera) has camera_id, store_id, visible, since, last_visible_at, updated_at, open_time and close_time.
         The answer also has as_of (the newest capture time among the stock rows) and
         frames: per camera the newest capture, with a signed link to its frame (null when none was stored) and, for
