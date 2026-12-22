@@ -33,6 +33,9 @@ export function badgePillText(badge: ReliabilityBadge): string {
 /** Under a product's name and on each change of the shelf: "Reliability: low", small, grey, lower case. */
 export const reliabilityLine = (badge: ReliabilityBadge): string => `Reliability: ${LABELS[badge].toLowerCase()}`;
 
+/** Over a list in which no product is rated, said once instead of on every line. */
+export const NONE_RATED = "Reliability: not rated yet, too few checked photos in the last 14 days.";
+
 /** On the product's card: the badge and the numbers behind it in one sentence. Without enough samples no percent. */
 export function reliabilitySentence(r: ApiReliability): string {
   const line = `${reliabilityLine(r.badge)}.`;

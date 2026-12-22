@@ -15,16 +15,20 @@ export interface Shelf {
   failed: boolean;
   /** When data was read (ms since epoch): the photo links in it live 15 minutes. */
   loadedAt: number;
+  /** A read asked for through reload is on its way. */
+  busy: boolean;
   /** Reads now; resolves to the answer, or null when it failed. */
   reload: () => Promise<ApiProductsResponse | null>;
 }
 
 export function useShelf(): Shelf {
   const { isApproved, getIdToken } = useAuth();
-  const [state, setState] = useState<Omit<Shelf, "reload">>({ data: null, failed: false, loadedAt: 0 });
+  const [state, setState] = useState<Omit<Shelf, "reload" | "busy">>({ data: null, failed: false, loadedAt: 0 });
   const newest = useRef(0); // an older answer that comes late is dropped
 
-  const reload = useCallback((): Promise<ApiProductsResponse | null> => {
+  const [busy, setBusy] = useState(false);
+
+  const read = useCallback((): Promise<ApiProductsResponse | null> => {
     const call = ++newest.current;
     return createApiClient(getIdToken)
       .getProducts()
@@ -40,14 +44,19 @@ export function useShelf(): Shelf {
       );
   }, [getIdToken]);
 
+  const reload = useCallback(() => {
+    setBusy(true);
+    return read().finally(() => setBusy(false));
+  }, [read]);
+
   useEffect(() => {
     if (!isApproved) return;
-    void reload();
+    void read();
     let last = Date.now();
     const again = () => {
       if (document.visibilityState !== "visible" || Date.now() - last < LIVE_REFRESH_MS - 1000) return;
       last = Date.now();
-      void reload();
+      void read();
     };
     const timer = window.setInterval(again, LIVE_REFRESH_MS);
     document.addEventListener("visibilitychange", again); // back on a tab left open since the morning: read at once
@@ -55,7 +64,7 @@ export function useShelf(): Shelf {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [isApproved, reload]);
+  }, [isApproved, read]);
 
-  return { ...state, reload };
+  return { ...state, busy, reload };
 }

@@ -29,14 +29,14 @@ export function Notice({ tone = "info", action, className = "", children, ...res
 }
 
 /** what: "The shelf", "The stores". Only the part that failed says so; the others stay. */
-export function LoadFailed({ what, onRetry, className }: { what: string; onRetry: () => void; className?: string }) {
+export function LoadFailed({ what, onRetry, busy, className }: { what: string; onRetry: () => void; busy?: boolean; className?: string }) {
   return (
     <Notice
       tone="attention"
       data-load-failed={what}
       className={className}
       action={
-        <Button size={32} onClick={onRetry}>
+        <Button size={32} busy={busy} onClick={onRetry}>
           Try again
         </Button>
       }
