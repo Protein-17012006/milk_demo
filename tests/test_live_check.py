@@ -148,6 +148,19 @@ def test_how_often_sam3_answered_is_said_and_flagged_from_more_than_one_in_five_
     ]
 
 
+def test_a_reading_with_few_cans_is_no_answer_of_sam3():
+    # it was never asked: a helper that died in the night must not look well for it
+    found = facts()
+    few = [c | {"extra_units": 0, "extra_why": "few cans"} for c in found.captures[-8:]]
+    told = [c | {"extra_why": "stopped"} for c in found.captures[-10:-8]]
+    assert sam3_line(replace(found, captures=[*found.captures[:-10], *told, *few])) == [
+        "! SAM 3: answered 0 of 2 readings in the last hour, 8 not asked (few cans); most often: stopped"
+    ]
+    assert sam3_line(replace(found, captures=[*found.captures[:-8], *few])) == [
+        "  SAM 3: answered 0 of 0 readings in the last hour, 8 not asked (few cans)"
+    ]
+
+
 def test_sam3_is_judged_on_the_last_hour_only():
     found = with_sam3(["stopped"] * 40 + [None] * 22)  # two readings a window, eleven windows from 15:30 to 16:20
     assert sam3_line(found) == ["  SAM 3: answered 22 of 22 readings in the last hour"]

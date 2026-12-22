@@ -155,8 +155,6 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     display = DisplayCheck(s.display_zone, s.display_min, s.display_refs) if s.display_zone else None
-    # SAM 3 beside the live release, if it asks for it: loads in its own process while the count goes on
-    finder = open_finder(s.slide_finder, s.display_zone, s.sam3_root)
     # A candidate release, if live.json names one: it reads each window's stored frames once the window is over
     releases_dir = os.environ.get("MILK_RELEASES_DIR")
     candidate = (
@@ -168,6 +166,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     if releases_dir:  # the models are loaded: say so, for the job runner that asked for this start
         release.write_worker_status(Path(releases_dir), s.model_version, candidate.version if candidate else None)
+    # SAM 3 beside the live release, if it asks for it: last, and it loads in its own process while the count goes on
+    finder = open_finder(s.slide_finder, s.display_zone, s.sam3_root)
     hub = HubClient(s.hub_url, s.internal_token)
     results = open_results(s.results_bucket, s.region, hub)
     smoother = CountSmoother(s.smooth_window)

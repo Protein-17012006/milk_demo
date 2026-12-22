@@ -202,6 +202,31 @@ def test_the_missed_cans_ride_on_every_stored_capture_and_change_nothing_else(tm
         assert [r["unit_count"] for r in record["rows"]] == [1] and record["flagged_rows"] == 0
 
 
+def test_the_finder_gets_the_whole_frame_in_frame_pixels_and_starts_when_the_worker_is_up(tmp_path, monkeypatch):
+    finder, asked = FakeFinder(), []
+
+    def open_finder(raw, zone, root):
+        asked.append((raw, zone, root, release.read_worker_status(tmp_path) is not None))
+        return finder
+
+    real = counter.config.load
+
+    def load(env_file):
+        return replace(
+            real(env_file), roi=(0.25, 0.5, 0.5, 0.5), display_zone=(0.1, 0.1, 0.8, 0.8), sam3_root="D:/sam3"
+        )
+
+    monkeypatch.setattr(counter, "open_finder", open_finder)
+    monkeypatch.setattr(counter.config, "load", load)
+    hub = run_worker(tmp_path, monkeypatch, ShadePipeline("candidate"), live_env={"MILK_SLIDE_FINDER": "sam3"})
+    assert asked == [("sam3", (0.1, 0.1, 0.8, 0.8), "D:/sam3", True)]
+    stored = [p["record"] for p in hub.of("/internal/persist")]
+    assert stored and len(finder.seen) == len(stored)
+    for record, (shape, shade, boxes) in zip(stored, finder.seen, strict=True):
+        assert shape == (120, 160, 3)  # the region the models read is 80 x 60, from 40, 60
+        assert boxes == [[shade + 40, 70, 20, 30]] == [d["box"] for d in record["detections"]]
+
+
 @pytest.mark.parametrize(("zone", "missing"), [(None, "MILK_DISPLAY_ZONE"), ("0.1,0.1,0.8,0.8", "MILK_SAM3_ROOT")])
 def test_the_live_release_asks_for_the_finder_and_a_machine_without_it_counts_on(tmp_path, monkeypatch, zone, missing):
     real = counter.config.load

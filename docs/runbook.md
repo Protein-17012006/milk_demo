@@ -77,8 +77,8 @@ The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop
   there too); a release made from the live one with `--set MILK_SLIDE_FINDER=sam3`, put live. It needs about 4 GB of GPU
   memory. A release that changes nothing else reads the same boxes, so a parallel run has nothing to compare: the finder
   runs with the live release only.
-  - Before: as the task's account (SYSTEM), `.venv-sam3\Scripts\python -m training.store_view.sam3_serve --weights _sam3\sam3`
-    from the clone must print `{"ready": true}` (end it with Ctrl+Z, Enter).
+  - Before: as the task's account (SYSTEM), `..\.venv-sam3\Scripts\python -m training.store_view.sam3_serve --weights
+    ..\_sam3\sam3` run in the clone's folder must print `{"ready": true}` (end it with Ctrl+Z, Enter).
   - After: `SAM 3 is ready` in the worker's log, and `extra_cans` in a new `results/.../<capture>.json`: `units` a number, or
     `why` there is none. With a backend that knows the field, `scripts/live_check.py` has a line for it.
   - Back: `Roll back` on the Model page. The number leaves the website within three captures.

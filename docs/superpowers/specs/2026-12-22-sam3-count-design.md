@@ -29,7 +29,8 @@ từng chút và cần nhãn của người. SAM 3 tìm theo chữ "can", không
 5. Lon thêm **không** vào hàng chờ soát, khung gán nhãn, các chỉ số trang Model hay CV Output.
 
 Khi SAM 3 chưa nạp xong, lỗi hoặc quá 3 giây: capture vẫn được lưu với số của model đang chạy, `extra_cans` ghi lí do, và
-backend giữ số lon thêm cũ thay vì kéo về 0. SAM 3 được khởi động lại, nhiều nhất 10 phút một lần.
+backend giữ số lon thêm cũ thay vì kéo về 0. SAM 3 được khởi động lại, nhiều nhất 10 phút một lần. Số cũ chỉ được giữ
+30 phút: SAM 3 không trở lại thì số lon thêm về 0. Các hộp không tên của chính release luôn tính theo capture mới nhất.
 
 **Bật và tắt:** `MILK_SLIDE_FINDER=sam3` trong release, nên Roll back là tắt. `MILK_SAM3_ROOT` trong `worker.env` chỉ chỗ đặt
 môi trường và trọng số. Không có vùng tủ thì không chạy.
@@ -73,14 +74,14 @@ ba kiểu cắt ảnh đã đo; kiểu cắt ở mục 2 chưa đo riêng. Code 
 | `training/store_view/sam3_boxes.py` | nhận vùng cắt theo từng ảnh |
 | `server/milk/counter.py`, `config.py` | gọi finder khi lưu capture; đọc cài đặt |
 | `backend/ingest/ingest_captures.py` | đọc `extra_cans`, cộng vào dòng `UNRECOGNIZED`, không tạo mục chờ soát |
-| `scripts/live_check.py` | một dòng: bao nhiêu capture của giờ qua có câu trả lời của SAM 3 |
+| `scripts/live_check.py` | một dòng: bao nhiêu capture của giờ qua có câu trả lời của SAM 3, bao nhiêu lần không hỏi vì ít hàng |
 | Tài liệu | `architecture.md`, `runbook.md`, `worker/README.md` |
 
 ## 6. Coi là xong khi
 
 1. Code mới chạy trên hộp đã lưu ra đúng các số ở mục 3.
 2. Tắt cài đặt thì bản ghi capture giống hệt hiện nay.
-3. Giết tiến trình SAM 3 giữa chừng: đếm vẫn chạy, capture ghi lí do, số cũ không về 0.
+3. Giết tiến trình SAM 3 giữa chừng: đếm vẫn chạy, capture ghi lí do, số cũ không về 0 trong 30 phút.
 4. Capture có lon thêm không tạo mục nào trong hàng chờ soát, và khung gán nhãn không có thêm hộp.
 5. Cả bộ test đạt.
 

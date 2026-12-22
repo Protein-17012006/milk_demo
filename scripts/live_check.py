@@ -79,12 +79,16 @@ def _sam3(facts: Facts) -> list[str]:
     hour = [
         c for c in facts.captures if facts.now - datetime.fromisoformat(c["capture_timestamp"]) <= timedelta(hours=1)
     ]
-    silent = Counter(c["extra_why"] for c in hour if "extra_why" in c)
-    answered = sum("extra_units" in c for c in hour)
-    asked = answered + silent.total()
-    if not asked:
+    told = [c for c in hour if "extra_units" in c or "extra_why" in c]
+    if not told:
         return []
-    why = f"; most often: {silent.most_common(1)[0][0]}" if silent else ""
+    few = sum(c.get("extra_why") == "few cans" for c in told)  # not asked: neither an answer nor a missing one
+    silent = Counter(c["extra_why"] for c in told if "extra_units" not in c)
+    asked = len(told) - few
+    answered = asked - silent.total()
+    why = (f", {few} not asked (few cans)" if few else "") + (
+        f"; most often: {silent.most_common(1)[0][0]}" if silent else ""
+    )
     return [
         f"{'!' if 5 * silent.total() > asked else ' '} SAM 3: answered {answered} of {asked} readings in the last hour{why}"
     ]

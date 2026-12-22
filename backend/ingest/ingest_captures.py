@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 import shelf
@@ -32,11 +33,13 @@ from ingest_core import (
     _aws_clients,
 )
 
+EXTRA_KEPT_FOR = timedelta(minutes=30)  # SAM 3's last number stands this long without a new answer
+
 
 def _extra_cans(raw: dict[str, Any]) -> dict[str, Any] | None:
-    """How many cans SAM 3 saw and the release missed (server/milk/finder.py): {"units": n}, or {"units": None, "why":
-    ...} when SAM 3 gave no answer. None when the worker sent none, or something that is no count. The boxes stay in
-    the capture's file in S3."""
+    """How many cans SAM 3 saw and the release missed (server/milk/finder.py): units, None when SAM 3 gave no answer,
+    and why when it was not asked or gave none. None when the worker sent nothing, or something that is no count. The
+    boxes stay in the capture's file in S3."""
     extra = raw.get("extra_cans")
     if not isinstance(extra, dict) or "units" not in extra:
         return None
@@ -45,7 +48,7 @@ def _extra_cans(raw: dict[str, Any]) -> dict[str, Any] | None:
         return {"units": None, "why": str(extra.get("why") or "no answer")}
     if type(units) is not int or units < 0:  # a bool is an int too
         return None
-    return {"units": units}
+    return {"units": units, "why": str(extra.get("why") or "")}
 
 
 def _normalize_record(raw: dict[str, Any], source_bucket: str = "") -> dict[str, Any]:
@@ -99,17 +102,18 @@ def master_aliases(ddb_resource) -> dict[str, tuple[str, str]]:
     return sku_master_aliases(rows)
 
 
-def _update_stock(stock_tbl, record: dict[str, Any], row: dict[str, Any], units: int) -> None:
+def _update_stock(
+    stock_tbl, record: dict[str, Any], row: dict[str, Any], units: int, prev_item: dict, **fields
+) -> None:
     """latest_stock of one product in the store: `units` of it on this capture, with the lower median of the last 3
-    captures as the number shown."""
-    key = {"store_id": record["store_id"], "sku_id": row["sku_id"] or UNRECOGNIZED}
-    prev_item = stock_tbl.get_item(Key=key).get("Item") or {}
+    captures as the number shown. prev_item is its row until now ({} for a new one)."""
     prev_recent = [int(x) for x in from_dynamodb(prev_item.get("recent_counts", []))]
     recent_counts = (prev_recent + [units])[-3:]
     stock_tbl.put_item(
         Item=to_dynamodb_safe(
             {
-                **key,
+                "store_id": record["store_id"],
+                "sku_id": row["sku_id"] or UNRECOGNIZED,
                 "sku_name": row["sku_name"] or "Unrecognized",
                 "model_alias": row.get("model_alias", ""),
                 "camera_id": record["camera_id"],
@@ -131,33 +135,39 @@ def _update_stock(stock_tbl, record: dict[str, Any], row: dict[str, Any], units:
                 "processing_time_ms": row["processing_time_ms"],
                 "faces_blurred": record["faces_blurred"],
                 "pipeline": record["pipeline"],
+                **fields,
             }
         )
     )
 
 
-def _unnamed_row(record: dict[str, Any], own: dict[str, Any] | None) -> dict[str, Any] | None:
-    """What this capture says of the units that matched no SKU: the release's own unrecognised row (`own`) with the
-    cans SAM 3 added to it; None when there is neither. For latest_stock only: a row of the capture is flagged, and
-    would ask a person to look at these cans at every capture."""
-    added = (record.get("extra_cans") or {"units": 0})["units"]
-    if own:
-        return {**own, "unit_count": own["unit_count"] + added}
-    if not added:
-        return None
-    return {
+def _update_unnamed(stock_tbl, record: dict[str, Any], own: dict[str, Any] | None) -> None:
+    """latest_stock of the units that matched no SKU: the release's own unrecognised row (`own`) and the cans SAM 3
+    added. Without an answer SAM 3's last number stands in, EXTRA_KEPT_FOR at most; the release's own units are those of
+    this capture either way. For latest_stock only: as a row of the capture the added cans would be flagged, and ask a
+    person to look at them every time."""
+    key = {"store_id": record["store_id"], "sku_id": UNRECOGNIZED}
+    prev_item = stock_tbl.get_item(Key=key).get("Item") or {}
+    extra, now, fields = record.get("extra_cans"), record["capture_timestamp"], {}
+    if extra and extra["units"] is not None:
+        fields = {"extra_units": extra["units"], "extra_at": now}
+    elif extra and "extra_at" in prev_item:
+        if datetime.fromisoformat(now) - datetime.fromisoformat(prev_item["extra_at"]) <= EXTRA_KEPT_FOR:
+            fields = {"extra_units": int(prev_item["extra_units"]), "extra_at": prev_item["extra_at"]}
+    row = own or {
         "reading_id": "",
         "sku_id": None,
         "sku_name": None,
         "capture_source": record["capture_source"],
         "image_filename": record["image_filename"],
-        "unit_count": added,
+        "unit_count": 0,
         "confidence_score": 0.0,
         "detection_method": "Visual",
         "bounding_box": [],
         "is_flagged": False,
         "processing_time_ms": record["processing_time_ms"],
     }
+    _update_stock(stock_tbl, record, row, row["unit_count"] + fields.get("extra_units", 0), prev_item, **fields)
 
 
 def ingest_capture(
@@ -204,12 +214,9 @@ def ingest_capture(
         if official_sku_id is None:
             unrecognized_units += mapped["unit_count"]
 
-    # How many cans SAM 3 added, or why it gave no answer; neither when the release does not ask it
-    extra = record.get("extra_cans")
-    no_answer = extra is not None and extra["units"] is None
-    extra_fields = (
-        {} if extra is None else {"extra_why": extra["why"]} if no_answer else {"extra_units": extra["units"]}
-    )
+    # How many cans SAM 3 added, and why when it was not asked or gave no answer
+    extra = record.get("extra_cans") or {}
+    extra_fields = {f"extra_{k}": extra[k] for k in ("units", "why") if extra.get(k) not in (None, "")}
 
     # Step 2: Deduplicate by (camera_id, capture_id)
     now_epoch = int(time.time())
@@ -264,7 +271,8 @@ def ingest_capture(
         sku_key = row["sku_id"] or UNRECOGNIZED
         seen_skus.add(sku_key)
         if row["sku_id"] is not None:
-            _update_stock(stock_tbl, record, row, row["unit_count"])
+            prev_item = stock_tbl.get_item(Key={"store_id": store_id, "sku_id": sku_key}).get("Item") or {}
+            _update_stock(stock_tbl, record, row, row["unit_count"], prev_item)
 
         # Step 5: Deduplicated review_queue per (camera_id, sku_id, flag_reason)
         if row["is_flagged"]:
@@ -294,10 +302,10 @@ def ingest_capture(
                 )
             )
 
-    if sees_display and not no_answer:  # without an answer the last number stays
-        unnamed = _unnamed_row(record, next((r for r in mapped_rows if r["sku_id"] is None), None))
-        if unnamed:
-            _update_stock(stock_tbl, record, unnamed, unnamed["unit_count"])
+    own = next((r for r in mapped_rows if r["sku_id"] is None), None)
+    if sees_display and (own or extra):
+        seen_skus.add(UNRECOGNIZED)
+        _update_unnamed(stock_tbl, record, own)
 
     if sees_display:
         # Nothing is counted down right after a move (this capture's place is far from the arrangement the tick
@@ -307,8 +315,6 @@ def ingest_capture(
         arranged = ((state.get("arrangements") or {}).get(camera_id) or {}).get("position")
         if not (position and arranged and shelf.far_apart(position, arranged)):
             away = frozenset(sku for sku, s in (state.get("skus") or {}).items() if not shelf.in_view(s))
-            if no_answer:
-                away |= {UNRECOGNIZED}
             _count_down_missing(stock_tbl, store_id, camera_id, capture_ts, seen_skus, away)
 
     # Step 6: Whether the camera sees the display, for the website (after the shelf numbers: a retry of this

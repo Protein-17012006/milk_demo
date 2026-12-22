@@ -86,7 +86,7 @@ def test_a_box_the_release_could_not_name_is_added_and_keeps_its_own_review_item
 
 
 @mock_aws
-def test_without_an_answer_the_last_number_stays(monkeypatch: pytest.MonkeyPatch):
+def test_without_an_answer_the_last_number_of_missed_cans_stays(monkeypatch: pytest.MonkeyPatch):
     api, ingest = _backend(monkeypatch)
     _ingest(ingest, CAMERA, "140700", [("hot160", 2)], extra_cans=seen(4))
     for hhmmss in ("141200", "141210", "141220"):
@@ -94,9 +94,64 @@ def test_without_an_answer_the_last_number_stays(monkeypatch: pytest.MonkeyPatch
     assert matched_no_sku(api) == 4
     row = capture("141200")
     assert row["extra_why"] == "loading" and "extra_units" not in row
-    _ingest(ingest, CAMERA, "141230", [("hot160", 2), (None, 1)], extra_cans=no_answer("no answer"))
-    assert matched_no_sku(api) == 4  # not down to the release's own 1
-    assert [item["unit_count"] for item in review_items()] == [1]
+
+
+@mock_aws
+def test_without_an_answer_the_releases_own_unrecognised_units_are_counted_as_ever(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, CAMERA, "140700", [("hot160", 2), (None, 1)], extra_cans=seen(4))
+    assert matched_no_sku(api) == 5
+    for hhmmss in ("141200", "141210"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2), (None, 6)], extra_cans=no_answer("stopped"))
+    assert matched_no_sku(api) == 6 + 4
+    for hhmmss in ("141700", "141710"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer("stopped"))
+    assert matched_no_sku(api) == 4
+
+
+@mock_aws
+def test_an_answer_is_kept_for_half_an_hour_and_no_longer(monkeypatch: pytest.MonkeyPatch):
+    # SAM 3 is started again within ten minutes; when it stays away, its last number must not stand for ever
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, CAMERA, "140700", [("hot160", 2)], extra_cans=seen(4))
+    for hhmmss in ("142200", "143200", "143700"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer())
+    assert matched_no_sku(api) == 4
+    for hhmmss in ("143710", "143720"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer())
+    assert matched_no_sku(api) == 0
+
+
+@mock_aws
+def test_a_machine_without_sam3_shows_the_releases_own_units_and_lets_them_go(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    off = no_answer("not set up: .venv-sam3")
+    _ingest(ingest, CAMERA, "140700", [("hot160", 2), (None, 3)], extra_cans=off)
+    assert matched_no_sku(api) == 3
+    for hhmmss in ("140710", "140720"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=off)
+    assert matched_no_sku(api) == 0
+
+
+@mock_aws
+def test_a_number_that_went_to_zero_is_not_brought_back_by_a_missing_answer(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    few = {"units": 0, "boxes": [], "why": "few cans"}
+    for hhmmss, extra in (("140700", seen(4)), ("140710", seen(4)), ("141200", few), ("141210", few)):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=extra)
+    assert matched_no_sku(api) == 0
+    assert (capture("141200")["extra_units"], capture("141200")["extra_why"]) == (0, "few cans")
+    for hhmmss in ("141700", "141710", "141720"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer())
+    assert matched_no_sku(api) == 0
+
+
+@mock_aws
+def test_the_row_just_written_is_never_counted_down_by_the_same_capture(monkeypatch: pytest.MonkeyPatch):
+    # the count-down reads the table right after the write, and may be given the row as it was before
+    _, ingest = _backend(monkeypatch)
+    assert _ingest(ingest, CAMERA, "140700", [("hot160", 2)], extra_cans=seen(4))["skus_updated"] == 2
+    assert _ingest(ingest, CAMERA, "140710", [("hot160", 2)])["skus_updated"] == 1
 
 
 @mock_aws

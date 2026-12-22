@@ -339,5 +339,5 @@ MILK_DISPLAY_ZONE=...                    # phải có: lon ngoài vùng tủ kh�
 - **`extra_cans`:** `{"units": 4, "boxes": [[x, y, w, h, điểm], ...], "ms": 190}`. Không có số thì `units` là `null` và `why`
   nói lí do: `loading`, `no answer` (quá 3 giây), `stopped` (chờ khởi động lại, nhiều nhất 10 phút một lần), `error`,
   `not set up: ...`. Ít hơn 3 sản phẩm thì `units` là 0 và `why` là `few cans`.
-- **SAM 3 hỏng:** worker vẫn đếm như thường. Log có dòng bắt đầu bằng `SAM 3`; chữ của chính nó có `sam3:` ở đầu.
+- **SAM 3 hỏng:** worker vẫn đếm như thường. Backend giữ số lon thêm cũ tối đa 30 phút rồi bỏ. Log có dòng bắt đầu bằng `SAM 3`; chữ của chính nó có `sam3:` ở đầu.
 - **Bản ứng viên** không chạy SAM 3, dù có đặt biến. Đặt sai giá trị thì bản ứng viên dừng.

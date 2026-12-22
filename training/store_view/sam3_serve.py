@@ -7,8 +7,8 @@ the worker's venv does not have, and whatever goes wrong here must not stop the 
     it is asked {"w": 740, "h": 640}, then w * h * 3 bytes      the picture, BGR
     it answers  {"boxes": [[x, y, w, h, score], ...], "ms": 190}   in that picture's pixels
 
-It ends when its stdin closes, so it never outlives the worker. An error ends it too, with the traceback in the worker's
-log: the worker starts a new one.
+It ends when its stdin closes, so it does not outlive the worker (one that is still loading finishes that first). An
+error ends it too, with the traceback in the worker's log: the worker starts a new one.
 
     python -m training.store_view.sam3_serve --weights <folder of SAM 3's weights>
 """

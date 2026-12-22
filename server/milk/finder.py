@@ -166,9 +166,9 @@ class Finder:
     def _extra(self, image: np.ndarray, detections: list[Detection]) -> dict:
         height, width = image.shape[:2]
         area = zone_area(self._zone, width, height)
+        why = self._not_ready()  # first: a process that died is started again while the shelf is empty too
         if sum(d.sku_id is not None and centred_in(d.box, area) for d in detections) < MIN_CANS:
             return {"units": 0, "boxes": [], "why": "few cans"}
-        why = self._not_ready()
         if why:
             return {"units": None, "why": why}
         x0, y0 = max(0, area[0] - MARGIN_PX), max(0, area[1] - MARGIN_PX)
@@ -201,8 +201,8 @@ class Finder:
         self._started_at = self._clock()
         try:
             self._helper = _Helper(self._command)
-        except OSError as exc:
-            log.error("SAM 3 cannot be started: %s", exc)
+        except Exception:  # noqa: BLE001 - no such program, no thread to be had: the count goes on
+            log.exception("SAM 3 cannot be started")
 
     def _stop(self, why: str) -> None:
         log.warning("SAM 3 is stopped (%s); the count goes on without it", why)
@@ -227,21 +227,31 @@ class NotSetUp:
         pass
 
 
+def _missing(zone: tuple | None, root: str | None) -> str | None:
+    """What this machine lacks to run SAM 3; None when it has everything."""
+    if zone is None:
+        return "MILK_DISPLAY_ZONE"
+    if not root:
+        return "MILK_SAM3_ROOT"
+    if not python_of(root).is_file():
+        return ".venv-sam3"
+    if not (weights_of(root) / "config.json").is_file():
+        return "_sam3/sam3"
+    return None
+
+
 def open_finder(
     raw: str | None, zone: tuple[float, float, float, float] | None, root: str | None
 ) -> Finder | NotSetUp | None:
-    """The finder the live release asks for (`raw` is its MILK_SLIDE_FINDER), or None when it asks for none."""
+    """The finder the live release asks for (`raw` is its MILK_SLIDE_FINDER), or None when it asks for none. Raises for
+    a mistyped setting only."""
     if not wanted(raw):
         return None
-    missing = None
-    if zone is None:
-        missing = "MILK_DISPLAY_ZONE"
-    elif not root:
-        missing = "MILK_SAM3_ROOT"
-    elif not python_of(root).is_file():
-        missing = ".venv-sam3"
-    elif not (weights_of(root) / "config.json").is_file():
-        missing = "_sam3/sam3"
+    try:
+        missing = _missing(zone, root)
+    except OSError:  # a folder this account may not look into
+        log.exception("SAM 3 cannot be set up")
+        missing = "see the worker's log"
     if missing:
         log.error("the release asks for SAM 3, but this machine is not set up for it: %s is missing", missing)
         return NotSetUp(missing)

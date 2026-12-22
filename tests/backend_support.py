@@ -117,7 +117,7 @@ def _ingest(
     display_score: float | None = None,
     flagged: tuple[str, ...] = (),
     extra_cans=None,
-) -> None:
+) -> dict:
     """Ingest one hub result of store DEMO-S01 taken on 21/11 at hhmmss (may carry a -2 suffix); counts are
     (model label, units), a label of None being boxes the release could not name. with_frame puts a fake frame in the hub bucket, as the hub does. display_visible sets
     the worker's field (False also sets a low display_score); None leaves it out, as old workers did. display_score
@@ -186,7 +186,9 @@ def _ingest(
     if extra_cans is not None:
         record["extra_cans"] = extra_cans
     normalized = ingest._normalize_record(record, source_bucket="test-hub-bucket")
-    assert ingest.ingest_capture(normalized)["status"] == "ingested"
+    done = ingest.ingest_capture(normalized)
+    assert done["status"] == "ingested"
+    return done
 
 
 def _table(name: str):

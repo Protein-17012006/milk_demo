@@ -37,7 +37,10 @@ while line := sys.stdin.buffer.readline():
         sys.exit("out of memory")
     if asked == plan.get("hangs_on"):
         time.sleep(60)
-    say({"boxes": plan.get("boxes", []), "ms": 7, "size": [size["w"], size["h"], pixels[0]]})
+    if "marked" in plan:  # a box where the picture's first white pixel is
+        spot = pixels.find(b"\\xff") // 3
+        plan["boxes"] = [[spot % size["w"], spot // size["w"], 70, 160, 0.9]]
+    say({"boxes": plan.get("boxes", []), "ms": 7})
 time.sleep(plan.get("lingers_s", 0))
 if "ended" in plan:
     pathlib.Path(plan["ended"]).write_text("ended")
@@ -114,6 +117,17 @@ def test_a_can_the_release_missed_is_counted_in_frame_pixels(start):
 )
 def test_a_box_that_is_no_missed_can_of_the_shelf_is_left_out(start, box, why):
     assert when_ready(start(boxes=[box]))["units"] == 0, why
+
+
+def test_sam3_is_shown_the_zone_with_its_margin_and_its_boxes_land_where_it_saw_them(start):
+    one = start(marked=True)
+    for x, y in ((1300, 400), (861, 119), (1410, 559)):  # inside, and at two corners of the zone
+        frame = FRAME.copy()
+        frame[y, x] = 255
+        frame[CROP[1] - 1, CROP[0] - 1] = 255  # just outside the picture it must be given
+        assert when_ready(one, frame, [det("hot160", 1000 + 100 * i, 230, 20, 20) for i in range(3)])["boxes"] == [
+            [x, y, 70, 160, 0.9]
+        ]
 
 
 def test_two_boxes_on_one_can_count_once(start):
@@ -194,6 +208,19 @@ def test_a_process_that_does_not_speak_the_protocol_is_given_up(first_line):
     one.close()
 
 
+def test_a_process_that_died_is_started_again_while_the_shelf_is_empty_too(start):
+    clock = Clock()
+    one = start(clock=clock, boxes=[in_crop(1300, 400)])
+    when_ready(one)
+    dead = one._helper
+    dead._process.kill()
+    dead._process.wait(10)
+    clock.now += finder.RESTART_S
+    assert one.extra(FRAME, []) == {"units": 0, "boxes": [], "why": "few cans"}
+    assert one._helper not in (None, dead)
+    assert when_ready(one)["units"] == 1
+
+
 def test_a_process_that_cannot_be_started_costs_nothing():
     one = Finder(ZONE, [str(Path("no") / "such" / "python")])
     assert one.extra(FRAME, THREE) == {"units": None, "why": "stopped"}
@@ -245,6 +272,13 @@ def test_the_helper_does_not_outlive_a_worker_that_is_killed(tmp_path):
     assert ended.exists()
 
 
+def machine_without_looking(tmp_path: Path) -> Path:
+    for file in (".venv-sam3/Scripts/python.exe", ".venv-sam3/bin/python", "_sam3/sam3/config.json"):
+        (tmp_path / file).parent.mkdir(parents=True)
+        (tmp_path / file).write_text("")
+    return tmp_path
+
+
 def machine(tmp_path: Path) -> Path:
     """The folder of the counting machine with SAM 3 in it."""
     for file in (finder.python_of(tmp_path), finder.weights_of(tmp_path) / "config.json"):
@@ -279,6 +313,16 @@ def test_a_machine_that_is_not_set_up_counts_on_and_says_what_is_missing(tmp_pat
     off = open_finder("sam3", ZONE, str(root))
     assert off.extra(FRAME, THREE)["why"] == "not set up: .venv-sam3"
     off.close()
+
+
+@pytest.mark.parametrize("trouble", [PermissionError("no right to look"), RuntimeError("can't start new thread")])
+def test_no_trouble_with_sam3_keeps_the_worker_from_starting(tmp_path, monkeypatch, trouble):
+    def broken(*args):
+        raise trouble
+
+    monkeypatch.setattr(finder, "_Helper" if isinstance(trouble, RuntimeError) else "python_of", broken)
+    got = open_finder("sam3", ZONE, str(machine_without_looking(tmp_path))).extra(FRAME, THREE)
+    assert got["units"] is None and got["why"] in ("stopped", "not set up: see the worker's log")
 
 
 def test_the_score_is_the_one_the_training_loop_uses():
