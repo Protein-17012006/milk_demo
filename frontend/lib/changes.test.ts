@@ -26,7 +26,13 @@ test("the time of a change, with the date on another day", () => {
 });
 
 test("an event after a gap says when the shelf was not seen", () => {
-  assert.equal(gapText({ after_gap: true, gap_from: "20261123-2025", gap_to: "20261124-0845" }), "between 20:30 and 08:45 (not measured)");
+  assert.equal(gapText({ after_gap: true, gap_from: "20261123-2025", gap_to: "20261124-0845" }), "between 20:30, 23 Nov and 08:45 (not measured)");
+  // days apart: the start says its day; the end is the day of the change, written just before
+  assert.equal(
+    gapText({ after_gap: true, gap_from: "20261218-1645", gap_to: "20261223-0600" }),
+    "between 16:50, 18 Dec and 06:00 (not measured)"
+  );
+  assert.equal(gapText({ after_gap: true, gap_from: "20261222-2355", gap_to: "20261223-0600" }), "between 00:00 and 06:00 (not measured)");
   assert.equal(gapText({}), null);
   assert.equal(gapText({ after_gap: true }), null);
 });

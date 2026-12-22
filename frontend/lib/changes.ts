@@ -2,7 +2,7 @@
 // one row, and what the team's answers to the alerts add up to.
 
 import type { ApiAlertAccuracy, ApiShelfEvent } from "./api-types";
-import { bucketIso, timeText } from "./time.ts";
+import { bucketIso, dayText, ictClock, ictDay, timeText } from "./time.ts";
 
 /** Alerts answered right or wrong before their share is said (ALERT_MIN_VERIFIED of the backend). */
 const ALERT_MIN_VERIFIED = 10;
@@ -26,18 +26,15 @@ export function changeText(e: Pick<ApiShelfEvent, "type" | "delta" | "level_afte
 
 export const changeTime = (e: Pick<ApiShelfEvent, "at">, now: Date): string => timeText(bucketIso(e.at), now);
 
-/** "20:30" for the end of bucket "YYYYMMDD-HHMM" (its start plus 5 minutes). */
-function bucketEnd(bucket: string): string {
-  const total = Number(bucket.slice(9, 11)) * 60 + Number(bucket.slice(11, 13)) + 5;
-  const h = Math.floor(total / 60) % 24;
-  return `${String(h).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
-}
-
 /** "between 20:30 and 08:45 (not measured)" for an event that came after a gap, from the end of the last measured
- * check before it to the start of the first one after; null for an event with no gap. */
+ * check before it to the start of the first one after; null for an event with no gap. A gap over more than one day
+ * says the day it began; the day it ended is that of the change, written just before. */
 export function gapText(e: { after_gap?: boolean; gap_from?: string; gap_to?: string }): string | null {
   if (!e.after_gap || !e.gap_from || !e.gap_to) return null;
-  return `between ${bucketEnd(e.gap_from)} and ${e.gap_to.slice(9, 11)}:${e.gap_to.slice(11, 13)} (not measured)`;
+  const from = new Date(Date.parse(bucketIso(e.gap_from)) + 5 * 60_000); // a bucket lasts 5 minutes
+  const to = bucketIso(e.gap_to);
+  const day = ictDay(from) === to.slice(0, 10) ? "" : `, ${dayText(ictDay(from))}`;
+  return `between ${ictClock(from)}${day} and ${to.slice(11, 16)} (not measured)`;
 }
 
 /** A shelf event with the earlier events it stands for. */
