@@ -27,7 +27,7 @@ test("a percent value is scaled to one decimal and labels follow the point", () 
     "%"
   );
   assert.deepEqual(rows, [
-    { label: "27/11", value: 64.4 },
-    { label: "09h", value: null },
+    { label: "27 Nov", value: 64.4 },
+    { label: "09:00", value: null },
   ]);
 });

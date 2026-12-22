@@ -1,8 +1,9 @@
-// How the trend chart turns API points into rows. A separate file with no runtime imports so node can test it.
+// How the trend chart turns API points into rows. A separate file so node can test it.
 import type { ApiTrendPoint } from "./api-types";
+import { dayText } from "./time.ts";
 
-/** "2026-11-27" → "27/11"; "20261128-09" → "09h". */
-const pointLabel = (t: string) => (t.includes("-") && t.length === 10 ? `${t.slice(8, 10)}/${t.slice(5, 7)}` : `${t.slice(9, 11)}h`);
+/** "2026-11-27" → "27 Nov"; "20261128-09" → "09:00". */
+const pointLabel = (t: string) => (t.includes("-") && t.length === 10 ? dayText(t) : `${t.slice(9, 11)}:00`);
 
 /** Rows for the trend chart. A point with no value stays null (never 0), so the line breaks there; a share from
  * the API (0.644) is drawn as a percent (64.4). */
