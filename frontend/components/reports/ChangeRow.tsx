@@ -5,6 +5,7 @@
 
 import React, { useState } from "react";
 import type { ApiShelfEvent } from "@/lib/api";
+import { changeId } from "@/lib/alert-walk";
 import { changeText, changeTime, earlierText, gapText, type EventFold } from "@/lib/changes";
 import { reliabilityLine } from "@/lib/reliability-ui";
 import { Button } from "@/components/ui/Button";
@@ -12,8 +13,6 @@ import { Button } from "@/components/ui/Button";
 /** The reliability line is left out under each change when the list says once that nothing is rated. */
 export const NONE_RATED = "Reliability: not rated yet, too few checked photos in the last 14 days.";
 export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 && items.every((e) => e.badge === "insufficient");
-
-export const changeId = (e: ApiShelfEvent): string => `${e.store_id}|${e.event_key}`;
 
 interface RowProps {
   now: Date;

@@ -9,6 +9,7 @@ import { createApiClient, type ApiShelfFrame } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryOptionsFrom } from "@/lib/category-ui";
 import { DEFAULT_DAYS } from "@/lib/over-time";
+import { readStamp } from "@/lib/read-turn";
 import { readingOf } from "@/lib/reading-line";
 import { frameLegend, shelfNowRows } from "@/lib/shelf-now";
 import { useNow } from "@/lib/use-now";
@@ -46,10 +47,10 @@ export function ReportsDashboard() {
   const categories = useMemo(() => categoryOptionsFrom(data?.items.map((p) => p.category) ?? []).slice(1), [data]);
 
   // Everything under the shelf card is read again when the shelf has a reading newer than the one the page opened
-  // with; until then the stamp stays empty, so opening the page reads each thing once.
+  // with; the shelf's first answer does not move the stamp, so opening the page reads each thing once.
   const [firstReading, setFirstReading] = useState<string | null>(null);
   if (reading && firstReading === null) setFirstReading(reading.at ?? "");
-  const stamp = reading?.at && firstReading !== null && reading.at !== firstReading ? reading.at : "";
+  const stamp = readStamp(reading?.at && firstReading !== null && reading.at !== firstReading ? reading.at : "", now);
 
   const kpi = useRead(isApproved ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
 
@@ -71,7 +72,7 @@ export function ReportsDashboard() {
       title="Dashboard"
       // a list that could not be read has no time to say; the shelf card says it failed
       line={shelf.failed && !data ? undefined : <ReadingLine reading={reading} />}
-      action={<ExportCsvButton kind="capture-log" lastReading={reading?.at ?? null} request={api.exportCsvLink} />}
+      action={<ExportCsvButton kind="capture-log" lastReading={data ? (reading?.at ?? null) : undefined} request={api.exportCsvLink} />}
     >
       {photoFailed && <LoadFailed what="The photo" onRetry={() => void openPhoto()} />}
       <ShelfCard
@@ -80,6 +81,7 @@ export function ReportsDashboard() {
         old={reading?.old ?? false}
         now={now}
         failed={shelf.failed && !data}
+        busy={shelf.busy}
         onRetry={() => void shelf.reload()}
         action={
           frameOf(data) && (
@@ -90,7 +92,7 @@ export function ReportsDashboard() {
         }
       />
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <OverTime
           api={api}
           approved={isApproved}
@@ -131,7 +133,8 @@ export function ReportsDashboard() {
           layers={frameLegend(photo.products)}
           legend
           onClose={() => setPhoto(null)}
-          onRetry={() => void shelf.reload().then((latest) => latest && setPhoto(frameOf(latest)))}
+          // only while the window is still open: it may have been closed during the read
+          onRetry={() => void shelf.reload().then((latest) => latest && setPhoto((open) => open && frameOf(latest)))}
         />
       )}
     </Page>
