@@ -30,10 +30,10 @@ const DAY_MS = 86_400_000;
 const num = (n: number) => n.toLocaleString("en-US");
 
 /** A change of a share in percentage points: "+4.2 pts"; "" without both values. */
-function points(current: number | null | undefined, previous: number | null | undefined): string {
+function pointsText(current: number | null | undefined, previous: number | null | undefined): string {
   if (current == null || previous == null) return "";
   const pts = (current - previous) * 100;
-  return `${pts < 0 ? "−" : "+"}${Math.abs(pts).toFixed(1)} pts`;
+  return `${pts < 0 ? "−" : "+"}${Math.abs(pts).toFixed(1)} pts vs before`;
 }
 
 export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodFigure[] {
@@ -46,9 +46,11 @@ export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodF
     unit: value === null ? "" : unit,
     change: value === null ? "" : change,
   });
-  const osa = kpi?.osa;
-  const restock = kpi?.restock_rate;
-  const period = kpi?.period;
+  // Nothing of this choice was counted: an older backend still sends 0 for some figures.
+  const counted = nothingCounted(kpi) ? null : kpi;
+  const osa = counted?.osa;
+  const restock = counted?.restock_rate;
+  const period = counted?.period;
   const rate = restock?.units_per_day ?? null;
   const before = restock?.previous_units_per_day;
   return [
@@ -58,7 +60,7 @@ export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodF
       "How often a product on the plan had at least 1 unit, in opening hours.",
       osa?.value == null ? null : `${Math.round(osa.value * 1000) / 10}%`,
       "",
-      points(osa?.value, osa?.previous)
+      pointsText(osa?.value, osa?.previous)
     ),
     figure(
       "oos",
@@ -83,6 +85,12 @@ export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodF
     ),
   ];
 }
+
+const nothingCounted = (kpi: ApiKpiResponse | null) => kpi?.osa?.blocked_reason === "no_checks";
+
+/** Whether the chart has a line to draw. */
+export const hasLine = (rows: { value: number | null }[], kpi: ApiKpiResponse | null): boolean =>
+  !nothingCounted(kpi) && rows.some((r) => r.value !== null);
 
 const noHours = (kpi: ApiKpiResponse | null) =>
   kpi?.osa?.blocked_reason === "no_hours" || kpi?.restock_rate?.blocked_reason === "no_hours";

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiKpiResponse } from "./api-types";
-import { DEFAULT_DAYS, PERIODS, emptyPeriodText, measuredText, periodFigures } from "./over-time.ts";
+import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, periodFigures } from "./over-time.ts";
 
 const kpi = (over: Partial<ApiKpiResponse> = {}): ApiKpiResponse =>
   ({
@@ -25,7 +25,7 @@ test("the periods on offer, 14 days first", () => {
 
 test("four figures, in order, with what each measures", () => {
   assert.deepEqual(short(kpi()), [
-    ["osa", "On-shelf availability", "81%", "", "+4.2 pts"],
+    ["osa", "On-shelf availability", "81%", "", "+4.2 pts vs before"],
     ["oos", "Times out of stock", "3", "", ""],
     ["restock_volume", "Restocked", "9.9", "units a day", "vs 13.6 before"],
     ["total_stock", "Units on the shelf", "11.4", "on average", ""],
@@ -50,7 +50,7 @@ test("nothing counted is a dash; 0 is a number; a drop has a real minus", () => 
   ];
   assert.deepEqual(short(null), dashes);
   const zero = kpi({ osa: { value: 0, previous: 0.04, blocked_reason: null }, period: { oos_started: 0, avg_units: 0 } });
-  assert.deepEqual(short(zero)[0], ["osa", "On-shelf availability", "0%", "", "−4.0 pts"]);
+  assert.deepEqual(short(zero)[0], ["osa", "On-shelf availability", "0%", "", "−4.0 pts vs before"]);
   assert.equal(short(zero)[1][2], "0");
   assert.equal(short(zero)[3][2], "0");
 });
@@ -89,4 +89,18 @@ test("with a reading inside the period it does not claim there was none", () => 
   assert.equal(emptyPeriodText(kpi(), 14, "2026-12-10T09:00:00+07:00", now), "Nothing was measured for this choice.");
   assert.equal(emptyPeriodText(kpi(), 1, "2026-12-23T09:00:00+07:00", now), "Nothing was measured for this choice.");
   assert.equal(emptyPeriodText(kpi(), 14, "2026-12-09T09:00:00+07:00", now), "No reading in the last 14 days. The last was at 09:00, 9 Dec.");
+});
+
+test("a choice never counted is four dashes and no line, even when an older backend sends zeros", () => {
+  const none = kpi({
+    osa: { value: null, previous: 0.7, blocked_reason: "no_checks" },
+    restock_rate: { units_per_day: 0, previous_units_per_day: 3, change_pct: null, measured_days: 9, blocked_reason: null },
+    period: { oos_started: 0, avg_units: 0 },
+  });
+  assert.deepEqual(periodFigures(none, 14).map((f) => [f.value, f.unit, f.change]), Array(4).fill(["—", "", ""]));
+  const zeros = [{ value: 0 }, { value: 0 }];
+  assert.equal(hasLine(zeros, none), false);
+  assert.equal(hasLine(zeros, kpi()), true);
+  assert.equal(hasLine(zeros, null), true); // the numbers could not be read: the line is all there is
+  assert.equal(hasLine([{ value: null }], kpi()), false);
 });

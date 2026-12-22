@@ -5,7 +5,7 @@
 
 import React, { useState } from "react";
 import type { ApiKpiResponse, createApiClient } from "@/lib/api";
-import { emptyPeriodText, measuredText, PERIODS, periodFigures, type PeriodTab } from "@/lib/over-time";
+import { emptyPeriodText, hasLine, measuredText, PERIODS, periodFigures, type PeriodTab } from "@/lib/over-time";
 import { trendRows } from "@/lib/trend-rows";
 import { useRead, type Read } from "@/lib/use-read";
 import { Card } from "@/components/ui/Card";
@@ -106,12 +106,11 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
             </p>
             {trend.failed && !rows ? (
               <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
-            ) : !rows ? (
+            ) : !rows || loading ? (
+              // the numbers say whether anything was counted: no line of zeros before they are in
               <SkeletonChart heightClass="h-[260px]" />
-            ) : rows.some((r) => r.value !== null) ? (
+            ) : hasLine(rows, kpi.data ?? null) ? (
               <TrendChart rows={rows} name={open.label} unit={unit} />
-            ) : loading ? (
-              <SkeletonChart heightClass="h-[260px]" />
             ) : (
               <div className="flex h-[260px] items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] px-6 text-center">
                 <p data-period-empty className="max-w-[360px] text-body text-[var(--text-muted)]">
