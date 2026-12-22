@@ -18,7 +18,7 @@ from api_core import (
     _parse_body,
 )
 from api_products import public_store
-from api_reads import _last_captures
+from api_reads import _last_captures, is_recent
 from common import DEFAULT_ALIAS_MAP, MILK_FLAG_THRESHOLD, from_dynamodb, scan_all, to_dynamodb_safe
 
 
@@ -130,7 +130,8 @@ def _handle_get_settings(event: dict[str, Any], user: dict[str, Any], ddb) -> di
             "timezone": {"value": "Asia/Ho_Chi_Minh (UTC+7)", "readonly": True},
             "flag_threshold": {"value": MILK_FLAG_THRESHOLD, "readonly": True},
             "stores": [
-                public_store(s, last_by_store.get(s["store_id"]), s["store_id"] in last_by_store) for s in stores
+                public_store(s, last_by_store.get(s["store_id"]), is_recent(last_by_store.get(s["store_id"])))
+                for s in stores
             ],
         },
         event,

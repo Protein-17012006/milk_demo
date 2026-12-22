@@ -13,6 +13,7 @@ from backend_support import (
     TH_MERGED,
     TH_OLD,
     _at,
+    _auth_event,
     _backend,
     _call,
     _ingest,
@@ -504,3 +505,29 @@ def test_a_viewers_list_has_no_confidence_or_code(monkeypatch: pytest.MonkeyPatc
     assert found and not any(set(api.TEAM_ITEM_FIELDS) & set(p) for p in found)
     assert _call(api, "GET", "/v1/search", groups="datagent", query={"q": "hot160"})[1]["total"] == 0
     assert _call(api, "GET", "/v1/search", groups="field_team", query={"q": "hot160"})[1]["total"] == 1
+
+
+@mock_aws
+def test_a_display_says_its_last_photo_and_the_opening_hours(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 2)], display_visible=True)
+    _shelf_plan()
+    (item,) = _table("test-shelf").query(
+        KeyConditionExpression="store_id = :s AND begins_with(#k, :d)",
+        ExpressionAttributeNames={"#k": "key"},
+        ExpressionAttributeValues={":s": "DEMO-S01", ":d": "display#"},
+    )["Items"]
+    (shown,) = _call(api, "GET", "/v1/products", groups="datagent")[1]["displays"]
+    assert shown["updated_at"] == item["updated_at"] == "2026-11-21T14:00:10+07:00"
+    assert (shown["open_time"], shown["close_time"]) == ("06:00", "22:00")
+    _table("test-shelf").put_item(Item={"store_id": "DEMO-S01", "key": "display#CAM-S01-A"})
+    _table("test-store-list").update_item(Key={"store_id": "DEMO-S01"}, UpdateExpression="REMOVE open_time, close_time")
+    (bare,) = _call(api, "GET", "/v1/products", groups="datagent")[1]["displays"]
+    assert (bare["updated_at"], bare["open_time"], bare["close_time"]) == (None, None, None)
+
+
+@mock_aws
+def test_a_preflight_is_remembered_for_two_hours(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    answer = api.lambda_handler(_auth_event("OPTIONS", "/v1/products"))
+    assert answer["headers"]["Access-Control-Max-Age"] == "7200"

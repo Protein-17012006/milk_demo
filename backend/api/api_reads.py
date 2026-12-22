@@ -94,17 +94,22 @@ CAPTURES_KEPT_DAYS = 7  # the ingest's CAPTURE_TTL_DAYS: a store without a captu
 
 
 def _last_captures(ddb, stores: list[dict[str, Any]]) -> dict[str, str]:
-    """Each store's newest capture time, for stores that sent one in the last CAPTURES_KEPT_DAYS days. Ingest keeps it
+    """Each store's newest capture time, whatever its age; a store that never sent one is left out. Ingest keeps it
     on the cameras' display# items: one small query a store, where the captures table took a scan of 30 MB."""
-    since = (_now() - timedelta(days=CAPTURES_KEPT_DAYS)).isoformat(timespec="seconds")
     newest: dict[str, str] = {}
     for store in stores:
         cond = Key("store_id").eq(store["store_id"]) & Key("key").begins_with("display#")
         rows = query_all(ddb.Table(SHELF_TABLE), KeyConditionExpression=cond)
         last = max((str(r.get("updated_at") or "") for r in rows), default="")
-        if last >= since:  # both ISO in UTC+7, so they compare as text
+        if last:
             newest[store["store_id"]] = last
     return newest
+
+
+def is_recent(at: str | None) -> bool:
+    """A capture of the last CAPTURES_KEPT_DAYS days: its store counts as active."""
+    since = (_now() - timedelta(days=CAPTURES_KEPT_DAYS)).isoformat(timespec="seconds")
+    return bool(at) and at >= since  # both ISO in UTC+7, so they compare as text
 
 
 def _processing_times(ddb, stores: list[dict[str, Any]], hours: int = 24) -> list[int]:
@@ -148,6 +153,9 @@ def _display_statuses(ddb, stores: list[dict[str, Any]]) -> list[dict[str, Any]]
                     "visible": item.get("visible", True) is not False,
                     "since": item.get("since"),
                     "last_visible_at": item.get("last_visible_at"),
+                    "updated_at": item.get("updated_at"),
+                    "open_time": store.get("open_time"),
+                    "close_time": store.get("close_time"),
                 }
             )
     return sorted(rows, key=lambda r: (r["store_id"], r["camera_id"]))

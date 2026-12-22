@@ -21,7 +21,7 @@ from api_core import (
     _presign_frame,
 )
 from api_products import _load_products_catalog, _no_reliability, _not_in_view_by_store, _reliability_by_name
-from api_reads import _display_statuses, _done_audits, _hours, _last_captures, _processing_times, _stores_for
+from api_reads import _display_statuses, _done_audits, _hours, _last_captures, _processing_times, _stores_for, is_recent
 from api_shelf_plan import _shelf_plan_view
 from audit_scoring import by_day, kpis
 from boto3.dynamodb.conditions import Key
@@ -46,7 +46,7 @@ def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
     return _json_response(
         200,
         {
-            "active_stores_monitored": len(_last_captures(ddb, every_store)),
+            "active_stores_monitored": sum(map(is_recent, _last_captures(ddb, every_store).values())),
             "total_stores": total_stores,
             "total_on_shelf_units": total_units,
             "unrecognized_units": unrecognized_units,

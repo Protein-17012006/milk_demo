@@ -27,7 +27,7 @@ from api_core import (
     _presign_frame,
     in_team,
 )
-from api_reads import _display_statuses, _done_audits, _last_captures, _shelf_states, _stores_for
+from api_reads import _display_statuses, _done_audits, _last_captures, _shelf_states, _stores_for, is_recent
 from api_shelf_plan import _suggested_skus
 from audit_scoring import sku_reliability
 from botocore.exceptions import ClientError
@@ -486,7 +486,10 @@ def _handle_get_stores(event: dict[str, Any], ddb) -> dict[str, Any]:
     stores = scan_all(ddb.Table(STORE_LIST_TABLE))
     last_by_store = _last_captures(ddb, stores)
 
-    enriched = [public_store(st, last_by_store.get(st["store_id"]), st["store_id"] in last_by_store) for st in stores]
+    enriched = [
+        public_store(st, last_by_store.get(st["store_id"]), is_recent(last_by_store.get(st["store_id"])))
+        for st in stores
+    ]
 
     return _json_response(
         200,

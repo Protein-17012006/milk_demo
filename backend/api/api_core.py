@@ -90,6 +90,7 @@ def _cors_headers(event: dict[str, Any]) -> dict[str, str]:
         "Access-Control-Allow-Origin": allow_origin,
         "Access-Control-Allow-Headers": "Authorization,Content-Type",
         "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
+        "Access-Control-Max-Age": "7200",  # a preflight is remembered for 2 hours: a re-read costs one Lambda, not two
         "Vary": "Origin",
     }
 

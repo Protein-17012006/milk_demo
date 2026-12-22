@@ -322,7 +322,8 @@ def test_stores_tell_their_newest_capture(monkeypatch: pytest.MonkeyPatch):
 
     found = stores("2026-11-21T14:10:00+07:00")
     assert (found["DEMO-S01"], found["DEMO-S02"]) == (("2026-11-21T14:05:10+07:00", True), (None, False))
-    assert stores("2026-11-29T14:10:00+07:00")["DEMO-S01"] == (None, False)  # gone after a week, as before
+    after_a_week = stores("2026-11-29T14:10:00+07:00")["DEMO-S01"]  # the date is kept, the store is not active
+    assert after_a_week == ("2026-11-21T14:05:10+07:00", False)
 
 
 @mock_aws
@@ -463,5 +464,22 @@ def test_products_list_cameras_that_cannot_see_the_display(monkeypatch: pytest.M
             "visible": False,
             "since": "2026-11-21T14:05:00+07:00",
             "last_visible_at": "2026-11-21T14:00:00+07:00",
+            "updated_at": "2026-11-21T14:05:00+07:00",
+            "open_time": None,
+            "close_time": None,
         }
     ]
+
+
+@mock_aws
+def test_the_last_photos_date_outlives_the_seven_days(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 2)])
+    _at(api, monkeypatch, "2026-11-29T14:00:10+07:00")  # 8 days after it
+    body = _call(api, "GET", "/v1/stores", groups="datagent")[1]
+    (store,) = body["items"]
+    assert store["last_capture_timestamp"] == "2026-11-21T14:00:10+07:00"
+    assert store["has_recent_capture"] is False and body["active_monitored"] == 0
+    (in_settings,) = _call(api, "GET", "/v1/settings", groups="datagent")[1]["stores"]
+    assert in_settings == store
+    assert _kpi(api)["active_stores_monitored"] == 0
