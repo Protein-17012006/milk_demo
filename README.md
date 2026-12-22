@@ -60,6 +60,7 @@ they are never written here. After a change run `infra/release.ps1`. The countin
 ## Data and privacy
 
 - No video is recorded. People and faces are blurred before a frame leaves the GPU machine; frames stay in a private,
-  encrypted bucket and are deleted after 30 days (the official hourly ones after 90).
+  encrypted bucket for 30 days (the official hourly ones for 90). With the store owner's consent, blurred copies are kept
+  on the team's own machines to check and improve the counting.
 - The stream leaves the store, so the store owner's written consent and a notice in the store come first.
 - Never commit keys, passwords, IP addresses, account ids, model weights or store images to this public repository.
