@@ -2,9 +2,10 @@
 // line that says when the numbers were read, and the legend of the shelf photo.
 // The numbers are the latest reading of each product (GET /products), the same ones the Category page lists. The
 // backend says which products are on the shelf plan and how each one's stock stands; nothing here recomputes that.
-// Imports are type-only so Node can run the unit tests without the Next.js path aliases.
 import type { ReliabilityBadge } from "./api-types";
+import { count } from "./format.ts";
 import type { Box } from "./frame-geometry";
+import { timeText } from "./time.ts";
 
 export type StockStatus = "OOS" | "LOW" | "IN_STOCK" | "NOT_IN_VIEW";
 
@@ -80,6 +81,7 @@ export interface ShelfNowSummary {
   low: number;
   /** Products whose place is not in view; their last readings are in no total. */
   notInView: number;
+  inStock: number;
 }
 
 export function shelfNowSummary(rows: ShelfNowRow[]): ShelfNowSummary {
@@ -89,8 +91,39 @@ export function shelfNowSummary(rows: ShelfNowRow[]): ShelfNowSummary {
     out: rows.filter((r) => r.status === "OOS").length,
     low: rows.filter((r) => r.status === "LOW").length,
     notInView: rows.filter((r) => r.status === "NOT_IN_VIEW").length,
+    inStock: rows.filter((r) => r.status === "IN_STOCK").length,
   };
 }
+
+export interface SummaryPart {
+  key: "units" | "out" | "low" | "not-in-view" | "in-stock";
+  n: number;
+  text: string;
+}
+
+/** The line under the shelf's heading, in parts: "12 units", "1 out of stock", "1 low", "3 in stock". A count of 0 is
+ * left out; when nothing needs a look it reads "9 units", "all 2 products in stock". */
+export function summaryParts(s: ShelfNowSummary): SummaryPart[] {
+  const parts: SummaryPart[] = [{ key: "units", n: s.units, text: count(s.units, "unit") }];
+  if (s.out > 0) parts.push({ key: "out", n: s.out, text: `${s.out} out of stock` });
+  if (s.low > 0) parts.push({ key: "low", n: s.low, text: `${s.low} low` });
+  if (s.notInView > 0) parts.push({ key: "not-in-view", n: s.notInView, text: `${s.notInView} not in view` });
+  if (s.inStock > 0) {
+    const all = s.inStock === s.products && s.products > 1;
+    parts.push({ key: "in-stock", n: s.inStock, text: all ? `all ${s.inStock} products in stock` : `${s.inStock} in stock` });
+  }
+  return parts;
+}
+
+/** The products Home names: out of stock, low, or not in view. */
+export const needsLook = (rows: ShelfNowRow[]): ShelfNowRow[] => rows.filter((r) => r.status !== "IN_STOCK");
+
+/** The rows shown before "Show all": every product that needs a look (they come first), filled up to `most`. */
+export const firstRows = (rows: ShelfNowRow[], most: number): ShelfNowRow[] =>
+  rows.slice(0, Math.max(most, needsLook(rows).length));
+
+/** No product of the list has a rating yet, so the list says it once above its rows. */
+export const noneRated = (rows: ShelfNowRow[]): boolean => rows.length > 0 && rows.every((r) => r.badge === "insufficient");
 
 const STATUS_LABELS = { OOS: "Out of stock", LOW: "Low", IN_STOCK: "In stock", NOT_IN_VIEW: "Not in view" } as const;
 
@@ -129,9 +162,9 @@ export function updatedText(asOf: string | null | undefined, now: Date): string 
 /** "since 12:15 · last seen 6 at 12:10", "since 12:15 · was out of stock at 12:10", or just "since 12:15" when
  * nothing was seen there before. */
 export function notInViewText(view: NotInView, now: Date): string {
-  const since = `since ${clockText(view.since, now)}`;
+  const since = `since ${timeText(view.since, now)}`;
   if (view.lastUnits === null || !view.lastAt) return since;
-  const at = clockText(view.lastAt, now);
+  const at = timeText(view.lastAt, now);
   return view.lastUnits === 0 ? `${since} · was out of stock at ${at}` : `${since} · last seen ${view.lastUnits} at ${at}`;
 }
 

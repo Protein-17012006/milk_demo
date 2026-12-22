@@ -75,6 +75,10 @@ export interface ApiDisplayStatus {
   visible: boolean;
   since: string | null;
   last_visible_at: string | null;
+  // the camera's newest photo, and its store's opening hours ("06:00"); a backend before 23/12/2026 leaves them out
+  updated_at?: string | null;
+  open_time?: string | null;
+  close_time?: string | null;
 }
 
 export interface ApiProductDetail {

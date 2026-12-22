@@ -3,6 +3,7 @@
 // (docs/superpowers/specs/2026-11-24-reliability-design.md, 1.3); this file only says it in words.
 
 import type { ApiReliability, ReliabilityBadge } from "./api-types";
+import { count } from "./format.ts";
 
 const LABELS: Record<ReliabilityBadge, string> = {
   high: "High",
@@ -27,6 +28,22 @@ export function badgeLabel(badge: ReliabilityBadge): "High" | "Medium" | "Low" |
  * Without enough samples it is "not rated": the details line and the tooltip give the counts. */
 export function badgePillText(badge: ReliabilityBadge): string {
   return `Reliability: ${badge === "insufficient" ? "not rated" : LABELS[badge]}`;
+}
+
+/** Under a product's name and on each change of the shelf: "Reliability: low", small, grey, lower case. */
+export const reliabilityLine = (badge: ReliabilityBadge): string => `Reliability: ${LABELS[badge].toLowerCase()}`;
+
+/** On the product's card: the badge and the numbers behind it in one sentence. Without enough samples no percent. */
+export function reliabilitySentence(r: ApiReliability): string {
+  const line = `${reliabilityLine(r.badge)}.`;
+  const days = "in the last 14 days";
+  if (r.badge === "insufficient" || r.found_right === null) {
+    return r.frames === 0
+      ? `${line} The team checked no photo of it ${days}.`
+      : `${line} The team checked it in ${count(r.frames, "photo")} ${days}, too few to say.`;
+  }
+  const confused = r.confused_as ? `, often read as ${r.confused_as}` : "";
+  return `${line} Found right ${Math.round(r.found_right * 100)}% of ${count(r.true_units, "unit")} in ${count(r.frames, "photo")} the team checked ${days}${confused}.`;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

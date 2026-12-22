@@ -14,13 +14,14 @@ export interface Region {
 /**
  * The union of the boxes, grown on every side by the largest box side, at least 1/6 of the frame wide,
  * widened to the frame's aspect ratio around its centre and kept inside the frame.
- * No boxes, or a region as large as the frame, gives the full frame.
+ * No boxes, or a region as large as the frame, gives the full frame. close: for the card of one product, with a third
+ * of that margin and down to 1/10 of the frame, so its few units fill the picture.
  */
-export function focusRegion(boxes: Box[], frameW: number, frameH: number): Region {
+export function focusRegion(boxes: Box[], frameW: number, frameH: number, close = false): Region {
   const full = { x: 0, y: 0, w: frameW, h: frameH };
   if (boxes.length === 0) return full;
 
-  const margin = Math.max(...boxes.map(([, , w, h]) => Math.max(w, h)));
+  const margin = Math.max(...boxes.map(([, , w, h]) => Math.max(w, h))) / (close ? 3 : 1);
   const x0 = Math.min(...boxes.map(([x]) => x)) - margin;
   const y0 = Math.min(...boxes.map(([, y]) => y)) - margin;
   const x1 = Math.max(...boxes.map(([x, , w]) => x + w)) + margin;
@@ -29,7 +30,7 @@ export function focusRegion(boxes: Box[], frameW: number, frameH: number): Regio
   const cy = (y0 + y1) / 2;
 
   const aspect = frameW / frameH;
-  let w = Math.max(x1 - x0, frameW / 6);
+  let w = Math.max(x1 - x0, frameW / (close ? 10 : 6));
   let h = y1 - y0;
   if (w / h > aspect) h = w / aspect;
   else w = h * aspect;

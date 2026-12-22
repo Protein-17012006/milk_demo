@@ -51,3 +51,15 @@ test("a box in the corner: the close-up is moved back inside the frame", () => {
 test("a box taller than the frame once grown: that side is cut to the frame", () => {
   assert.deepEqual(closeUpRegion([0, 0, 100, 1400], 2560, 1440), { x: 0, y: 0, w: 660, h: 1440 });
 });
+
+test("a product's card looks closer than the shelf photo", () => {
+  const cans: [number, number, number, number][] = [[1000, 600, 60, 130], [1060, 640, 60, 130]];
+  const wide = focusRegion(cans, 2560, 1440);
+  const close = focusRegion(cans, 2560, 1440, true);
+  assert.ok(close.w < wide.w * 0.8, `${close.w} of ${wide.w}`);
+  // every box stays whole inside the picture, with room around it
+  for (const [x, y, w, h] of cans) {
+    assert.ok(x > close.x && y > close.y && x + w < close.x + close.w && y + h < close.y + close.h);
+  }
+  assert.deepEqual(focusRegion([], 2560, 1440, true), { x: 0, y: 0, w: 2560, h: 1440 });
+});

@@ -7,9 +7,9 @@
 import type { ApiReviewQueueItem } from "./api-types";
 import type { SkuProduct } from "./products-ui";
 
-const CHECKED = new Set(["Đã xác nhận", "Đã sửa"]);
+const CHECKED = new Set(["Đã xác nhận", "Đã sửa", "Không chắc", "Không phải hàng mình"]);
 
-/** True until a person has confirmed or corrected the reading; an unknown status is still waiting. */
+/** True until a person has answered (right, wrong, unsure, not one of ours); an unknown status is still waiting. */
 export const isWaiting = (status: string | null | undefined) => !CHECKED.has(status ?? "");
 
 export interface ReviewSummary {
