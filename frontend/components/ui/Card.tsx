@@ -13,18 +13,20 @@ interface CardProps extends Omit<React.ComponentPropsWithRef<"section">, "title"
 
 export function Card({ title, note, action, flush = false, className = "", children, ...rest }: CardProps) {
   const headed = Boolean(title || note || action);
+  const bare = children === null || children === undefined || children === false;
   return (
     <section className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] ${className}`} {...rest}>
       {headed && (
-        <div className={`flex items-start justify-between gap-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
-          <div className="min-w-0">
-            {title && <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
-            {note && <div className="mt-0.5 text-body text-[var(--text-secondary)]">{note}</div>}
-          </div>
-          {action && <div className="shrink-0">{action}</div>}
+        // On a phone the note takes the whole width under the title and the act: beside the act it breaks into a tower.
+        <div className={`grid grid-cols-[minmax(0,1fr)_auto] content-start items-start gap-x-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
+          {title && <h2 className="col-start-1 text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
+          {note && <div className="col-span-2 col-start-1 mt-0.5 text-body text-[var(--text-secondary)] sm:col-span-1">{note}</div>}
+          {action && <div className="col-start-2 row-start-1 sm:row-span-2">{action}</div>}
         </div>
       )}
-      {flush ? (
+      {bare ? (
+        <div className="pb-4" />
+      ) : flush ? (
         <div className={headed ? "border-t border-[var(--border-subtle)]" : ""}>{children}</div>
       ) : (
         <div className={`px-5 pb-5 ${headed ? "pt-3" : "pt-5"}`}>{children}</div>
