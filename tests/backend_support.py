@@ -116,12 +116,14 @@ def _ingest(
     display_visible: bool | None = None,
     display_score: float | None = None,
     flagged: tuple[str, ...] = (),
+    extra_cans=None,
 ) -> None:
     """Ingest one hub result of store DEMO-S01 taken on 21/11 at hhmmss (may carry a -2 suffix); counts are
-    (model label, units). with_frame puts a fake frame in the hub bucket, as the hub does. display_visible sets
+    (model label, units), a label of None being boxes the release could not name. with_frame puts a fake frame in the hub bucket, as the hub does. display_visible sets
     the worker's field (False also sets a low display_score); None leaves it out, as old workers did. display_score
     sets the worker's score, as a worker that has learnt the display sends it. Rows of the labels in flagged are
-    flagged Low Confidence (0.5), as the worker flags them."""
+    flagged Low Confidence (0.5), as the worker flags them. extra_cans is the worker's field of that name; None leaves
+    it out, as a worker without the finder does."""
     capture_id = f"CAP-S01-20261121-{hhmmss}"
     ts = f"2026-11-21T{hhmmss[:2]}:{hhmmss[2:4]}:{hhmmss[4:6]}+07:00"
     image = f"{camera_id}_20261121_{hhmmss}.jpg"
@@ -145,11 +147,11 @@ def _ingest(
             "sku_id": label,
             "sku_name": label,
             "unit_count": units,
-            "confidence_score": 0.5 if label in flagged else 0.9,
+            "confidence_score": 0.0 if label is None else 0.5 if label in flagged else 0.9,
             "detection_method": "Visual",
             "bounding_box": [[10 + 60 * k, 20, 50, 80] for k in range(units)],
-            "is_flagged": label in flagged,
-            "flag_reason": "Low Confidence" if label in flagged else "",
+            "is_flagged": label is None or label in flagged,
+            "flag_reason": "Unrecognized" if label is None else "Low Confidence" if label in flagged else "",
             "processing_time_ms": 20,
         }
         for i, (label, units) in enumerate(counts, start=1)
@@ -181,6 +183,8 @@ def _ingest(
             record["display_score"] = 0.2
     if display_score is not None:
         record["display_score"] = display_score
+    if extra_cans is not None:
+        record["extra_cans"] = extra_cans
     normalized = ingest._normalize_record(record, source_bucket="test-hub-bucket")
     assert ingest.ingest_capture(normalized)["status"] == "ingested"
 

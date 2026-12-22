@@ -33,6 +33,21 @@ from ingest_core import (
 )
 
 
+def _extra_cans(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """How many cans SAM 3 saw and the release missed (server/milk/finder.py): {"units": n}, or {"units": None, "why":
+    ...} when SAM 3 gave no answer. None when the worker sent none, or something that is no count. The boxes stay in
+    the capture's file in S3."""
+    extra = raw.get("extra_cans")
+    if not isinstance(extra, dict) or "units" not in extra:
+        return None
+    units = extra["units"]
+    if units is None:
+        return {"units": None, "why": str(extra.get("why") or "no answer")}
+    if type(units) is not int or units < 0:  # a bool is an int too
+        return None
+    return {"units": units}
+
+
 def _normalize_record(raw: dict[str, Any], source_bucket: str = "") -> dict[str, Any]:
     rows = raw.get("rows")
     if rows is None and "rows_json" in raw:
@@ -67,6 +82,7 @@ def _normalize_record(raw: dict[str, Any], source_bucket: str = "") -> dict[str,
         "display_score": float(display_score) if display_score is not None else None,
         "display_visible": bool(raw.get("display_visible", True)),
         "detections": from_dynamodb(detections) if detections is not None else None,
+        "extra_cans": _extra_cans(raw),
         "counts": from_dynamodb(raw.get("counts") or {}),
         "rows": from_dynamodb(rows or []),
         "log": from_dynamodb(log or {}),
@@ -81,6 +97,67 @@ def master_aliases(ddb_resource) -> dict[str, tuple[str, str]]:
         return {}
     rows = scan_all(ddb_resource.Table(SKU_MASTER_TABLE), ProjectionExpression="sku_id, sku_name_vi, model_alias")
     return sku_master_aliases(rows)
+
+
+def _update_stock(stock_tbl, record: dict[str, Any], row: dict[str, Any], units: int) -> None:
+    """latest_stock of one product in the store: `units` of it on this capture, with the lower median of the last 3
+    captures as the number shown."""
+    key = {"store_id": record["store_id"], "sku_id": row["sku_id"] or UNRECOGNIZED}
+    prev_item = stock_tbl.get_item(Key=key).get("Item") or {}
+    prev_recent = [int(x) for x in from_dynamodb(prev_item.get("recent_counts", []))]
+    recent_counts = (prev_recent + [units])[-3:]
+    stock_tbl.put_item(
+        Item=to_dynamodb_safe(
+            {
+                **key,
+                "sku_name": row["sku_name"] or "Unrecognized",
+                "model_alias": row.get("model_alias", ""),
+                "camera_id": record["camera_id"],
+                "reading_id": row["reading_id"],
+                "capture_id": record["capture_id"],
+                "capture_timestamp": record["capture_timestamp"],
+                "capture_source": row["capture_source"],
+                "image_filename": row["image_filename"],
+                "image_key": record["image_key"],
+                "source_bucket": record.get("source_bucket", ""),
+                "unit_count": units,
+                "smoothed_count": lower_median(recent_counts),
+                "recent_counts": recent_counts,
+                "confidence_score": row["confidence_score"],
+                "detection_method": row["detection_method"],
+                "bounding_box_json": json.dumps(row["bounding_box"], separators=(",", ":")),
+                "is_flagged": row["is_flagged"],
+                "flag_reason": row.get("flag_reason", ""),
+                "processing_time_ms": row["processing_time_ms"],
+                "faces_blurred": record["faces_blurred"],
+                "pipeline": record["pipeline"],
+            }
+        )
+    )
+
+
+def _unnamed_row(record: dict[str, Any], own: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What this capture says of the units that matched no SKU: the release's own unrecognised row (`own`) with the
+    cans SAM 3 added to it; None when there is neither. For latest_stock only: a row of the capture is flagged, and
+    would ask a person to look at these cans at every capture."""
+    added = (record.get("extra_cans") or {"units": 0})["units"]
+    if own:
+        return {**own, "unit_count": own["unit_count"] + added}
+    if not added:
+        return None
+    return {
+        "reading_id": "",
+        "sku_id": None,
+        "sku_name": None,
+        "capture_source": record["capture_source"],
+        "image_filename": record["image_filename"],
+        "unit_count": added,
+        "confidence_score": 0.0,
+        "detection_method": "Visual",
+        "bounding_box": [],
+        "is_flagged": False,
+        "processing_time_ms": record["processing_time_ms"],
+    }
 
 
 def ingest_capture(
@@ -127,6 +204,13 @@ def ingest_capture(
         if official_sku_id is None:
             unrecognized_units += mapped["unit_count"]
 
+    # How many cans SAM 3 added, or why it gave no answer; neither when the release does not ask it
+    extra = record.get("extra_cans")
+    no_answer = extra is not None and extra["units"] is None
+    extra_fields = (
+        {} if extra is None else {"extra_why": extra["why"]} if no_answer else {"extra_units": extra["units"]}
+    )
+
     # Step 2: Deduplicate by (camera_id, capture_id)
     now_epoch = int(time.time())
     capture_item = to_dynamodb_safe(
@@ -149,6 +233,7 @@ def ingest_capture(
             "model_version": record.get("model_version") or "unknown",
             "display_visible": record.get("display_visible", True),
             **({"display_score": record["display_score"]} if record.get("display_score") is not None else {}),
+            **extra_fields,
             "detections_json": (
                 json.dumps(record["detections"], separators=(",", ":"))
                 if record.get("detections") is not None
@@ -178,41 +263,8 @@ def ingest_capture(
     for row in mapped_rows if sees_display else []:
         sku_key = row["sku_id"] or UNRECOGNIZED
         seen_skus.add(sku_key)
-
-        prev_item = stock_tbl.get_item(Key={"store_id": store_id, "sku_id": sku_key}).get("Item") or {}
-        prev_recent = [int(x) for x in from_dynamodb(prev_item.get("recent_counts", []))]
-        recent_counts = (prev_recent + [row["unit_count"]])[-3:]
-        smoothed = lower_median(recent_counts)
-
-        stock_tbl.put_item(
-            Item=to_dynamodb_safe(
-                {
-                    "store_id": store_id,
-                    "sku_id": sku_key,
-                    "sku_name": row["sku_name"] or "Unrecognized",
-                    "model_alias": row.get("model_alias", ""),
-                    "camera_id": camera_id,
-                    "reading_id": row["reading_id"],
-                    "capture_id": capture_id,
-                    "capture_timestamp": capture_ts,
-                    "capture_source": row["capture_source"],
-                    "image_filename": row["image_filename"],
-                    "image_key": record["image_key"],
-                    "source_bucket": record.get("source_bucket", ""),
-                    "unit_count": row["unit_count"],
-                    "smoothed_count": smoothed,
-                    "recent_counts": recent_counts,
-                    "confidence_score": row["confidence_score"],
-                    "detection_method": row["detection_method"],
-                    "bounding_box_json": json.dumps(row["bounding_box"], separators=(",", ":")),
-                    "is_flagged": row["is_flagged"],
-                    "flag_reason": row.get("flag_reason", ""),
-                    "processing_time_ms": row["processing_time_ms"],
-                    "faces_blurred": record["faces_blurred"],
-                    "pipeline": record["pipeline"],
-                }
-            )
-        )
+        if row["sku_id"] is not None:
+            _update_stock(stock_tbl, record, row, row["unit_count"])
 
         # Step 5: Deduplicated review_queue per (camera_id, sku_id, flag_reason)
         if row["is_flagged"]:
@@ -242,6 +294,11 @@ def ingest_capture(
                 )
             )
 
+    if sees_display and not no_answer:  # without an answer the last number stays
+        unnamed = _unnamed_row(record, next((r for r in mapped_rows if r["sku_id"] is None), None))
+        if unnamed:
+            _update_stock(stock_tbl, record, unnamed, unnamed["unit_count"])
+
     if sees_display:
         # Nothing is counted down right after a move (this capture's place is far from the arrangement the tick
         # last saw) or for a product the tick marked not in view: its place is outside the frame, not empty.
@@ -250,6 +307,8 @@ def ingest_capture(
         arranged = ((state.get("arrangements") or {}).get(camera_id) or {}).get("position")
         if not (position and arranged and shelf.far_apart(position, arranged)):
             away = frozenset(sku for sku, s in (state.get("skus") or {}).items() if not shelf.in_view(s))
+            if no_answer:
+                away |= {UNRECOGNIZED}
             _count_down_missing(stock_tbl, store_id, camera_id, capture_ts, seen_skus, away)
 
     # Step 6: Whether the camera sees the display, for the website (after the shelf numbers: a retry of this
