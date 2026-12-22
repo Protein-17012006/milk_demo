@@ -82,7 +82,8 @@ paths:
         Each item also has in_shelf_plan (on the saved shelf plan of a store, or on the suggested one when none is
         saved) and stock_status (OOS at 0 units, LOW at 1–2, IN_STOCK above; null off the plan). A plan SKU that was
         never seen is listed at 0 units. Team accounts (field_team, team_admin) also get model_alias,
-        confidence_score, is_flagged, flag_reason and capture_id per item; other accounts get none of them, the status
+        confidence_score, is_flagged, flag_reason, processing_time_ms and capture_id per item, and capture_id on each
+        of frames; other accounts get none of them, the status
         filter and the confidence sort do nothing for them and q does not match the alias. Each row of displays (one per
         camera) has camera_id, store_id, visible, since, last_visible_at, updated_at, open_time and close_time.
         The answer also has as_of (the newest capture time among the stock rows) and
@@ -110,7 +111,8 @@ paths:
       description: >-
         Groups allowed — datagent, field_team, team_admin. No account gets raw stores or corrections rows. Accounts
         outside the team get only store_id, camera_id, capture_timestamp, frame_presigned_url, unit_count,
-        smoothed_count, bounding_box and faces_blurred in cv_output, no model_alias in product_information and no
+        smoothed_count, bounding_box and faces_blurred in cv_output, only sku_id, sku_name_vi, sku_name_en, brand,
+        manufacturer, category, subcategory, pack_type, pack_size, barcode and image_url in product_information and no
         validation. The team's validation (of the reading on the card) has result, status (null when nobody was
         asked), expected_label, mismatch_type, reviewed_at, accuracy, reading_id, answer (right, wrong, unsure,
         not_ours or null), corrected_unit_count and label_request.
@@ -182,6 +184,10 @@ paths:
       responses:
         "200":
           description: confirm, unsure or not_ours taken; status and reviewed_at
+        "409":
+          description: >-
+            READING_REPLACED: confirm, unsure or not_ours while the queue row holds a newer reading and no correction
+            of this one exists; nothing is stored
         "201":
           description: >-
             correct: written to the corrections table and the review queue updated; correction_id, status,
@@ -302,7 +308,9 @@ paths:
           description: The saved or suggested plan; updated_by is sent to the team only
     put:
       summary: Save a store's shelf plan
-      description: Groups allowed — team_admin
+      description: >-
+        Groups allowed — team_admin. A body without expected_skus saves the hours and leaves the plan alone; an empty
+        list goes back to the suggestion.
       parameters:
         - name: store_id
           in: path

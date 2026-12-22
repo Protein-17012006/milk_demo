@@ -62,9 +62,12 @@ def _plan_skus(ddb, stores: list[dict[str, Any]]) -> set[str]:
     return plan
 
 
-def _latest_frames(s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+def _latest_frames(
+    s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dict[str, Any]], team: bool
+) -> list[dict[str, Any]]:
     """Per camera, the newest capture among its stock rows: a signed link to its frame (None when none was stored)
-    and, for each product counted in that very capture, its boxes. The numbers a viewer reads come from this frame."""
+    and, for each product counted in that very capture, its boxes. The numbers a viewer reads come from this frame; its
+    capture_id is sent to the team only."""
     by_camera: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in stock_items:
         if row.get("camera_id") and row.get("capture_id"):
@@ -86,7 +89,7 @@ def _latest_frames(s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dic
             {
                 "store_id": newest.get("store_id"),
                 "camera_id": camera_id,
-                "capture_id": newest["capture_id"],
+                **({"capture_id": newest["capture_id"]} if team else {}),
                 "capture_timestamp": newest.get("capture_timestamp"),
                 "frame_presigned_url": _presign_frame(s3, newest.get("image_key", ""), newest.get("source_bucket", "")),
                 "faces_blurred": int(newest.get("faces_blurred") or 0),
@@ -248,7 +251,41 @@ VIEWER_CV_FIELDS = (
     "bounding_box",
     "faces_blurred",
 )
-TEAM_ITEM_FIELDS = ("model_alias", "confidence_score", "is_flagged", "flag_reason", "reading_id", "capture_id")
+VIEWER_ITEM_FIELDS = (  # a row of /products and /search
+    "sku_id",
+    "sku_name",
+    "sku_name_en",
+    "brand",
+    "manufacturer",
+    "category",
+    "subcategory",
+    "pack_type",
+    "pack_size",
+    "barcode",
+    "image_url",
+    "in_sku_master",
+    "unit_count",
+    "stores_available",
+    "stores_total",
+    "capture_timestamp",
+    "in_shelf_plan",
+    "stock_status",
+    "not_in_view",
+    "reliability",
+)
+VIEWER_INFO_FIELDS = (  # the card's product_information
+    "sku_id",
+    "sku_name_vi",
+    "sku_name_en",
+    "brand",
+    "manufacturer",
+    "category",
+    "subcategory",
+    "pack_type",
+    "pack_size",
+    "barcode",
+    "image_url",
+)
 
 
 def public_store(store: dict[str, Any], last_at: str | None, recent: bool) -> dict[str, Any]:
@@ -258,7 +295,7 @@ def public_store(store: dict[str, Any], last_at: str | None, recent: bool) -> di
 
 
 def _viewers_row(product: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in product.items() if k not in TEAM_ITEM_FIELDS}
+    return {k: product[k] for k in VIEWER_ITEM_FIELDS if k in product}
 
 
 def _handle_get_products(event: dict[str, Any], user: dict[str, Any], s3, ddb) -> dict[str, Any]:
@@ -323,7 +360,7 @@ def _handle_get_products(event: dict[str, Any], user: dict[str, Any], s3, ddb) -
             "displays": _display_statuses(ddb, _stores_for(ddb, params)),
             # when the numbers were read, and the frame they were read from (with each product's boxes)
             "as_of": max((str(r.get("capture_timestamp") or "") for r in stock_items), default="") or None,
-            "frames": _latest_frames(s3, stock_items, {s["sku_id"]: s for s in sku_items}),
+            "frames": _latest_frames(s3, stock_items, {s["sku_id"]: s for s in sku_items}, team),
         },
         event,
     )
@@ -445,7 +482,7 @@ def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], user: dic
         body["validation"] = _validation(ddb, row.get("store_id", ""), sku_id, row.get("reading_id") or "")
     else:
         body["cv_output"] = {k: body["cv_output"][k] for k in VIEWER_CV_FIELDS}
-        body["product_information"] = {k: v for k, v in body["product_information"].items() if k != "model_alias"}
+        body["product_information"] = {k: body["product_information"].get(k) for k in VIEWER_INFO_FIELDS}
     return _json_response(200, body, event)
 
 

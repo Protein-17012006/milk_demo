@@ -54,7 +54,8 @@ def _handle_get_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
 
 
 def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
-    """team_admin saves opening hours and expected SKUs; the next shelf_tick recomputes the last 15 days."""
+    """team_admin saves opening hours and expected SKUs; the next shelf_tick recomputes the last 15 days. A body
+    without expected_skus saves the hours only; an empty list goes back to the suggestion."""
     store = _store_item(ddb, store_id)
     if not store:
         return _json_response(404, {"error": "STORE_NOT_FOUND"}, event)
@@ -62,6 +63,7 @@ def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
     open_time, close_time = str(body.get("open_time") or ""), str(body.get("close_time") or "")
     if not shelf.valid_hours(open_time, close_time):
         return _json_response(400, {"error": "INVALID_HOURS"}, event)
+    plan_sent = "expected_skus" in body
     skus = body.get("expected_skus") or []
     if not isinstance(skus, list) or not all(isinstance(s, str) for s in skus):
         return _json_response(400, {"error": "INVALID_SKUS"}, event)
@@ -69,7 +71,7 @@ def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
     unknown = sorted({s for s in skus if s not in known})
     if unknown:
         return _json_response(400, {"error": "UNKNOWN_SKU", "skus": unknown}, event)
-    if not skus and store.get("expected_skus") and not _suggested_skus(ddb, store_id):
+    if plan_sent and not skus and store.get("expected_skus") and not _suggested_skus(ddb, store_id):
         message = f"Nothing was seen in the last {shelf.SUGGEST_DAYS} days, so an empty list would wipe the saved plan."
         return _json_response(400, {"error": "NOTHING_SEEN", "message": message}, event)
     now_iso = _now().isoformat(timespec="seconds")
@@ -90,7 +92,7 @@ def _handle_put_shelf_plan(store_id: str, event: dict[str, Any], user: dict[str,
         update += ", expected_skus = :skus, expected_since = :since"
         values[":skus"] = sorted(set(skus))
         values[":since"] = {s: joined.get(s) or (last_save if s in before else now_iso) for s in values[":skus"]}
-    else:  # an empty list means: use the suggestion again
+    elif plan_sent:  # an empty list means: use the suggestion again
         update += " REMOVE expected_skus, expected_since"
     ddb.Table(STORE_LIST_TABLE).update_item(
         Key={"store_id": store_id}, UpdateExpression=update, ExpressionAttributeValues=values

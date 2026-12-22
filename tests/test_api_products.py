@@ -24,6 +24,7 @@ from backend_support import (
     _shelf_plan,
     _table,
 )
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 
@@ -349,7 +350,7 @@ def test_products_carry_the_newest_frame_with_each_products_boxes(monkeypatch: p
     api, ingest = _backend(monkeypatch)
     _ingest(ingest, "CAM-S01-A", "140010", [("original145", 1)], with_frame=True)
     _ingest(ingest, "CAM-S01-A", "140510", [("cheese145", 2), ("hot160", 1)], with_frame=True)
-    body = _call(api, "GET", "/v1/products", groups="datagent")[1]
+    body = _call(api, "GET", "/v1/products", groups="field_team")[1]
     assert body["as_of"] == "2026-11-21T14:05:10+07:00"
     (frame,) = body["frames"]
     assert (frame["camera_id"], frame["capture_id"]) == ("CAM-S01-A", "CAP-S01-20261121-140510")
@@ -476,7 +477,7 @@ def test_a_viewers_card_has_no_confidence_code_or_validation(monkeypatch: pytest
     assert status == 200
     assert set(body) == TEAM_CARD_KEYS - {"validation"}
     assert set(body["cv_output"]) == set(api.VIEWER_CV_FIELDS)
-    assert "model_alias" not in body["product_information"]
+    assert set(body["product_information"]) == set(api.VIEWER_INFO_FIELDS)
     assert not {"test-corrections", "test-review-queue"} & set(read)
     status, body = _call(api, "GET", f"/v1/products/{HOT}", groups="field_team")
     assert status == 200 and set(body) == TEAM_CARD_KEYS
@@ -492,9 +493,15 @@ def test_a_viewers_list_has_no_confidence_or_code(monkeypatch: pytest.MonkeyPatc
     def rows(groups: str, **query) -> list[dict]:
         return _call(api, "GET", "/v1/products", groups=groups, query=query)[1]["items"]
 
+    team_only = {"model_alias", "confidence_score", "is_flagged", "flag_reason", "reading_id", "capture_id"}
     plain = rows("datagent")
-    assert plain and not any(set(api.TEAM_ITEM_FIELDS) & set(p) for p in plain)
-    of_a_row = set(api.TEAM_ITEM_FIELDS) - {"reading_id"}  # a catalogue row has never carried a reading id
+    assert plain and not any(team_only & set(p) for p in plain)
+    assert not any(set(p) - set(api.VIEWER_ITEM_FIELDS) for p in plain)
+    assert "processing_time_ms" not in api.VIEWER_ITEM_FIELDS
+    frames = {g: _call(api, "GET", "/v1/products", groups=g)[1]["frames"] for g in ("datagent", "field_team")}
+    assert frames["datagent"] and not any("capture_id" in f for f in frames["datagent"])
+    assert all(f["capture_id"] for f in frames["field_team"])
+    of_a_row = team_only - {"reading_id"}  # a catalogue row has never carried a reading id
     assert all(of_a_row <= set(p) for p in rows("field_team"))
     for query in ({"status": "flagged"}, {"status": "validated"}, {"sort": "confidence_desc"}, {"q": "hot160"}):
         got = [p["sku_id"] for p in rows("datagent", **query)]
@@ -502,7 +509,7 @@ def test_a_viewers_list_has_no_confidence_or_code(monkeypatch: pytest.MonkeyPatc
     assert [p["sku_id"] for p in rows("field_team", status="flagged")] == [HOT]
     assert HOT in [p["sku_id"] for p in rows("field_team", q="hot160")]
     found = _call(api, "GET", "/v1/search", groups="datagent")[1]["products"]
-    assert found and not any(set(api.TEAM_ITEM_FIELDS) & set(p) for p in found)
+    assert found and not any(team_only & set(p) for p in found)
     assert _call(api, "GET", "/v1/search", groups="datagent", query={"q": "hot160"})[1]["total"] == 0
     assert _call(api, "GET", "/v1/search", groups="field_team", query={"q": "hot160"})[1]["total"] == 1
 
@@ -531,3 +538,17 @@ def test_a_preflight_is_remembered_for_two_hours(monkeypatch: pytest.MonkeyPatch
     api, _ = _backend(monkeypatch)
     answer = api.lambda_handler(_auth_event("OPTIONS", "/v1/products"))
     assert answer["headers"]["Access-Control-Max-Age"] == "7200"
+
+
+@mock_aws
+def test_settings_answer_when_the_shelf_table_cannot_be_read(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 2)])
+
+    def refuse(*_args):
+        raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "x"}}, "Query")
+
+    monkeypatch.setattr(api, "_last_captures", refuse)
+    status, body = _call(api, "GET", "/v1/settings")
+    (store,) = body["stores"]
+    assert (status, store["last_capture_timestamp"], store["has_recent_capture"]) == (200, None, False)

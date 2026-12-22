@@ -146,8 +146,21 @@ def test_an_answer_does_not_fall_on_a_newer_reading_in_the_queue(monkeypatch: py
     api, ingest = _backend(monkeypatch)
     old = _queued(api, ingest)
     _ingest(ingest, "CAM-S01-A", "140510", [("hot160", 1)], with_frame=True, flagged=("hot160",))
+    for action in ("confirm", "unsure", "not_ours"):
+        status, out = _answer(api, old, action)
+        assert (status, out["error"]) == (409, "READING_REPLACED") and out["message"]
+    assert _queue_status() == "Chờ duyệt" and _card(api)["answer"] is None and _corrections() == []
+
+
+@mock_aws
+def test_an_answer_that_withdraws_a_correction_is_taken_after_the_queue_moved_on(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    old = _queued(api, ingest)
+    assert _answer(api, old, "correct", corrected_sku_id=CHEESE)[0] == 201
+    _ingest(ingest, "CAM-S01-A", "140510", [("hot160", 1)], with_frame=True, flagged=("hot160",))
     assert _answer(api, old, "confirm")[0] == 200
-    assert _queue_status() == "Chờ duyệt" and _card(api)["answer"] is None
+    (row,) = _corrections()
+    assert (row["withdrawn"], row["answer"]) == (True, "right") and _queue_status() == "Chờ duyệt"
 
 
 @mock_aws
@@ -158,3 +171,40 @@ def test_a_made_up_reading_id_is_not_a_readings_id(monkeypatch: pytest.MonkeyPat
         body = {"store_id": "DEMO-S01", "sku_id": HOT, "reading_id": reading_id}
         assert _answer(api, body, "correct", corrected_sku_id=CHEESE)[0] == 201
     assert len({row["correction_id"] for row in _corrections()}) == 3
+
+
+@mock_aws
+def test_a_frame_put_in_line_while_an_answer_is_saved_stays_in_line(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    body = _queued(api, ingest)
+    assert _answer(api, body, "correct", corrected_sku_id=CHEESE)[0] == 201
+    real = api._of_reading
+
+    def read_then_ingest_queues(table, store_id, reading_id):
+        rows = real(table, store_id, reading_id)
+        for row in rows:
+            _table("test-corrections").update_item(
+                Key={"store_id": store_id, "correction_id": row["correction_id"]},
+                UpdateExpression="SET label_request = :q",
+                ExpressionAttributeValues={":q": "queued"},
+            )
+        return rows
+
+    monkeypatch.setattr(api, "_of_reading", read_then_ingest_queues)
+    assert _answer(api, body, "confirm")[0] == 200
+    (row,) = _corrections()
+    assert (row["label_request"], row["answer"]) == ("queued", "right")
+
+
+@mock_aws
+def test_a_queue_row_marked_corrected_without_a_correction_says_no_answer(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    body = _queued(api, ingest)
+    _table("test-review-queue").update_item(
+        Key={"store_id": "DEMO-S01", "queue_key": body["queue_key"]},
+        UpdateExpression="SET #s = :s",
+        ExpressionAttributeNames={"#s": "status"},
+        ExpressionAttributeValues={":s": "Đã sửa"},
+    )
+    seen = _card(api)
+    assert (seen["answer"], seen["reading_id"], seen["reviewed_at"], seen["status"]) == (None, None, None, "Đã sửa")

@@ -61,7 +61,8 @@ def _validation(ddb, store_id: str, sku_id: str, reading_id: str) -> dict[str, A
         reviewed_at = row.get("answered_at") or row.get("correction_date")
         status = next(_STATUS[action] for action, name in _ANSWER.items() if name == answer)
     else:
-        answer = next((_ANSWER[action] for action, name in _STATUS.items() if name == status), None)
+        # "wrong" comes from a correction row only: without one there is nothing to say what was right
+        answer = next((_ANSWER[a] for a, name in _STATUS.items() if a != "correct" and name == status), None)
         if answer:
             reviewed_at = queued[0].get("reviewed_at")
     correction = row if answer == "wrong" else {}
@@ -132,15 +133,21 @@ def _withdraw(table, rows: list[dict[str, Any]], answer: str, email: str, now_is
             ExpressionAttributeValues={":w": True, ":a": answer, ":t": now_iso, ":u": email},
         )
         if row.get("label_request") == "pending":
-            table.update_item(
-                Key=key,
-                UpdateExpression="SET label_request = :w",
-                ConditionExpression="label_request = :p",
-                ExpressionAttributeValues={":w": "withdrawn", ":p": "pending"},
-            )
+            try:
+                table.update_item(
+                    Key=key,
+                    UpdateExpression="SET label_request = :w",
+                    ConditionExpression="label_request = :p",
+                    ExpressionAttributeValues={":w": "withdrawn", ":p": "pending"},
+                )
+            except ClientError as exc:  # ingest put the frame in line since the row was read: it stays there
+                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
 
 
 def _handle_post_correction(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """One answer about one reading. Without a queue_key no queue row is written, so confirm, unsure and not_ours
+    then keep nothing unless they withdraw a correction: the card sends the key of the row it answers."""
     body = _parse_body(event)
     store_id = body.get("store_id") or "DEMO-S01"
     queue_key = body.get("queue_key", "")
@@ -156,7 +163,11 @@ def _handle_post_correction(event: dict[str, Any], user: dict[str, Any], ddb) ->
             fields = {"status": _STATUS[action], "reviewed_by": user["email"], "reviewed_at": now_iso}
             row = _answer_queue_row(ddb, store_id, queue_key, reading_id, **fields)
         answered = reading_id or _real_reading_id(row.get("reading_id"))
-        _withdraw(table, _of_reading(table, store_id, answered), _ANSWER[action], user["email"], now_iso)
+        earlier = _of_reading(table, store_id, answered)
+        if queue_key and reading_id and not row and not earlier:  # the queue moved on: nothing took the answer
+            message = "A newer reading of this product is waiting. Look at that one."
+            return _json_response(409, {"error": "READING_REPLACED", "message": message}, event)
+        _withdraw(table, earlier, _ANSWER[action], user["email"], now_iso)
         return _json_response(200, {"status": _STATUS[action], "reviewed_at": now_iso}, event)
 
     # A correction that changes nothing is not saved (operations-loop design 5.4): Confirm is the answer then.

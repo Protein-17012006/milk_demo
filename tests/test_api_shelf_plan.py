@@ -145,3 +145,25 @@ def test_an_empty_list_cannot_wipe_a_saved_plan_while_nothing_was_seen(monkeypat
     _table("test-shelf").put_item(Item={"store_id": "DEMO-S01", "key": "day#20261121", "confident_skus": [HOT]})
     status, body = _call(api, "PUT", PLAN_PATH, groups="team_admin", body=hours)
     assert (status, body["source"], body["expected_skus"]) == (200, "suggested", [HOT])
+
+
+@mock_aws
+def test_hours_alone_leave_the_plan_as_it_is(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _at(api, monkeypatch, "2026-11-21T15:00:00+07:00")
+    hours = {"open_time": "07:00", "close_time": "21:00"}
+
+    def store() -> dict:
+        return _table("test-store-list").get_item(Key={"store_id": "DEMO-S01"})["Item"]
+
+    status, body = _call(api, "PUT", PLAN_PATH, groups="team_admin", body=hours)  # a store without a plan
+    assert (status, body["open_time"]) == (200, "07:00") and "expected_skus" not in store()
+
+    since = {CHEESE: "2026-11-20T08:00:00+07:00"}
+    _shelf_plan(expected=(CHEESE,), expected_since=since)
+    for seen in (False, True):
+        if seen:
+            _table("test-shelf").put_item(Item={"store_id": "DEMO-S01", "key": "day#20261121", "confident_skus": [HOT]})
+        status, body = _call(api, "PUT", PLAN_PATH, groups="team_admin", body=hours)
+        assert (status, body["source"], body["expected_skus"]) == (200, "saved", [CHEESE])
+        assert (store()["expected_skus"], store()["expected_since"], store()["open_time"]) == ([CHEESE], since, "07:00")

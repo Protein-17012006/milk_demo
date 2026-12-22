@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 import uuid
@@ -19,6 +20,7 @@ from api_core import (
 )
 from api_products import public_store
 from api_reads import _last_captures, is_recent
+from botocore.exceptions import ClientError
 from common import DEFAULT_ALIAS_MAP, MILK_FLAG_THRESHOLD, from_dynamodb, scan_all, to_dynamodb_safe
 
 # The columns an import may carry; a new row also gets the defaults below where it carries none
@@ -149,7 +151,11 @@ def _handle_get_settings(event: dict[str, Any], user: dict[str, Any], ddb) -> di
     """Phase-1 Settings (5 approved sections per NHAT-P01 / doc p.14-15)."""
     prefs = from_dynamodb(ddb.Table(USER_PREFS_TABLE).get_item(Key={"user_sub": user["sub"]}).get("Item") or {})
     stores = scan_all(ddb.Table(STORE_LIST_TABLE))
-    last_by_store = _last_captures(ddb, stores)
+    try:
+        last_by_store = _last_captures(ddb, stores)
+    except ClientError as exc:  # a decoration of Settings: the page must still answer
+        print(json.dumps({"last_captures_failed": repr(exc)}))
+        last_by_store = {}
     return _json_response(
         200,
         {
