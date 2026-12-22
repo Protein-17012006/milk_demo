@@ -9,6 +9,7 @@ import { createApiClient, type ApiShelfFrame } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryOptionsFrom } from "@/lib/category-ui";
 import { DEFAULT_DAYS } from "@/lib/over-time";
+import { readStamp } from "@/lib/read-turn";
 import { readingOf } from "@/lib/reading-line";
 import { frameLegend, shelfNowRows } from "@/lib/shelf-now";
 import { useNow } from "@/lib/use-now";
@@ -46,10 +47,10 @@ export function ReportsDashboard() {
   const categories = useMemo(() => categoryOptionsFrom(data?.items.map((p) => p.category) ?? []).slice(1), [data]);
 
   // Everything under the shelf card is read again when the shelf has a reading newer than the one the page opened
-  // with; until then the stamp stays empty, so opening the page reads each thing once.
+  // with; the shelf's first answer does not move the stamp, so opening the page reads each thing once.
   const [firstReading, setFirstReading] = useState<string | null>(null);
   if (reading && firstReading === null) setFirstReading(reading.at ?? "");
-  const stamp = reading?.at && firstReading !== null && reading.at !== firstReading ? reading.at : "";
+  const stamp = readStamp(reading?.at && firstReading !== null && reading.at !== firstReading ? reading.at : "", now);
 
   const kpi = useRead(isApproved ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
 
@@ -80,6 +81,7 @@ export function ReportsDashboard() {
         old={reading?.old ?? false}
         now={now}
         failed={shelf.failed && !data}
+        busy={shelf.busy}
         onRetry={() => void shelf.reload()}
         action={
           frameOf(data) && (

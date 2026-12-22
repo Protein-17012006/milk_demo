@@ -108,13 +108,13 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
     >
       {alerts.failed && !alerts.data && (
         <div className="px-5 pt-3">
-          <LoadFailed what="The alerts" onRetry={alerts.reload} />
+          <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} />
         </div>
       )}
       <div className="px-5">
         {!items ? (
           changes.failed ? (
-            <LoadFailed what="The changes" onRetry={changes.reload} className="my-4" />
+            <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className="my-4" />
           ) : (
             <ChangesLoading rows={3} />
           )

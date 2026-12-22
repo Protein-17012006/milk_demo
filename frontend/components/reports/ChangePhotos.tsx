@@ -112,7 +112,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
   return (
     <div className="space-y-4">
       {links.failed ? (
-        <LoadFailed what="The photos" onRetry={links.reload} />
+        <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           {sides.map((side) => (
@@ -131,7 +131,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
                     loading={<Skeleton className="aspect-video w-full" />}
                     failed={
                       <div className="relative z-10">
-                        <LoadFailed what="The photo" onRetry={links.reload} />
+                        <LoadFailed what="The photo" onRetry={links.reload} busy={links.busy} />
                       </div>
                     }
                   />

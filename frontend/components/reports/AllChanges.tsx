@@ -97,7 +97,7 @@ export function AllChanges({ load, now, accuracy, onPhotos, onClose }: AllChange
 
       {!items ? (
         first.failed ? (
-          <LoadFailed what="The changes" onRetry={first.reload} className="mt-3" />
+          <LoadFailed what="The changes" onRetry={first.reload} busy={first.busy} className="mt-3" />
         ) : (
           <ChangesLoading rows={4} />
         )

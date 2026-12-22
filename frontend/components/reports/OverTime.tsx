@@ -70,7 +70,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
 
       <Card className="min-w-0 xl:col-span-8">
         <div className="space-y-3">
-          {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} />}
+          {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} />}
           <div role="tablist" aria-label="Figures of the period" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {figures.map((f) => (
               <button
@@ -105,7 +105,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
               {open.explain}
             </p>
             {trend.failed && !rows ? (
-              <LoadFailed what="The chart" onRetry={trend.reload} />
+              <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
             ) : !rows ? (
               <SkeletonChart heightClass="h-[260px]" />
             ) : rows.some((r) => r.value !== null) ? (
