@@ -24,11 +24,11 @@ export function AccountPanel({ themeSwitch = false }: { themeSwitch?: boolean })
       </div>
       <div className="flex flex-wrap gap-2">
         {themeSwitch && (
-          <Button size={32} icon={isDark ? Sun : Moon} onClick={toggle} data-theme-toggle>
+          <Button icon={isDark ? Sun : Moon} onClick={toggle} data-theme-toggle>
             {isDark ? "Light mode" : "Dark mode"}
           </Button>
         )}
-        <Button size={32} icon={LogOut} onClick={signOut}>
+        <Button icon={LogOut} onClick={signOut}>
           Log out
         </Button>
       </div>

@@ -83,7 +83,6 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
       action={
         isAdmin && !editing && plan && products ? (
           <Button
-            size={32}
             disabled={locked}
             onClick={() => {
               setSaved(false);
