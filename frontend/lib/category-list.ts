@@ -74,17 +74,45 @@ export type PhotoFacts = {
   units: number; // the number on the card
   status: StockStatus | null;
   notInView: Pick<NotInView, "since"> | null;
-  shown: number; // the number in this photo
+  numbered: boolean; // the card shows its number
+  shown: number; // the outlines in this photo
   takenAt: string | null;
 };
 
 /** Why the photo and the number on the card do not say the same, or null when they do. */
-export function photoNote({ units, status, notInView, shown, takenAt }: PhotoFacts, now: Date): string | null {
+export function photoNote({ units, status, notInView, numbered, shown, takenAt }: PhotoFacts, now: Date): string | null {
   const lastSeen = takenAt && shown > 0 ? `Last seen in this photo, ${timeText(takenAt, now)}.` : null;
   if (status === "NOT_IN_VIEW") {
     const since = notInView ? `Not in view since ${timeText(notInView.since, now)}.` : "Not in view.";
     return [since, lastSeen].filter(Boolean).join(" ");
   }
   if (units === 0) return lastSeen;
-  return shown === units ? null : `This photo shows ${shown}. The number above is the middle of the last three readings.`;
+  return !numbered || shown === units ? null : `This photo shows ${shown}. The number above is the middle of the last three readings.`;
+}
+
+type Detail = { cv_output: { reading_id?: string | null } };
+
+/**
+ * The detail the card takes from a fresh read. While the team corrects a reading, only that same reading may take its
+ * place (for its new photo link); a newer one waits until the form is closed.
+ */
+export function heldDetail<T extends Detail>(held: T | null, fresh: T, correcting: boolean): T {
+  return correcting && held && held.cv_output.reading_id !== fresh.cv_output.reading_id ? held : fresh;
+}
+
+type Address = Pick<History, "state" | "pushState" | "replaceState" | "back">;
+
+/** Opens a window of the list under its own address; `here` is the address now (path and query). */
+export function openWindow(history: Address, here: string, url: string): void {
+  if (here !== url) history.pushState({ fromList: true }, "", url);
+}
+
+/**
+ * Closes it. One the list opened is left by going back, so the browser's Back does not open it again; one reached from
+ * a link or a typed address gives its place to the list. Without a query there is no window left to close.
+ */
+export function closeWindow(history: Address, here: string): void {
+  if (!here.includes("?")) return;
+  if ((history.state as { fromList?: boolean } | null)?.fromList) history.back();
+  else history.replaceState(null, "", "/category/");
 }

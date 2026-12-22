@@ -8,11 +8,12 @@ import { ChevronDown, Search, X } from "lucide-react";
 import { createApiClient, type ApiProduct, type ApiReviewQueueItem } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
-import { findProduct, linesOf, matches, splitList } from "@/lib/category-list";
+import { closeWindow, findProduct, linesOf, matches, openWindow, splitList } from "@/lib/category-list";
 import { count } from "@/lib/format";
 import { CHECK_HREF, productHref } from "@/lib/links";
 import { answerPayload, type Answer, type Reading } from "@/lib/reading-answer";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
+import { NONE_RATED } from "@/lib/reliability-ui";
 import { readingsText, readingsToCheck } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
 import { useShelf } from "@/lib/use-shelf";
@@ -32,41 +33,61 @@ const FILTER_OVER = 12;
 /** The queue's photo links live 15 minutes. */
 const LINK_OLD_MS = 10 * 60_000;
 
-const goTo = (url: string) => window.history.pushState(null, "", url);
+const here = () => window.location.pathname + window.location.search;
 
 export function CategoryView() {
   const { isApproved, hasGroup, getIdToken } = useAuth();
   const team = hasGroup("field_team", "team_admin");
-  const { data, failed, reload } = useShelf();
+  const { data, failed, busy, reload } = useShelf();
   const now = useNow();
   const params = useSearchParams();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [restOpen, setRestOpen] = useState(false);
   const [queue, setQueue] = useState<{ items: ApiReviewQueueItem[] | null; failed: boolean }>({ items: null, failed: false });
+  const [rereading, setRereading] = useState(false); // someone waits on the queue: Try again, or the button
   const queueAt = useRef(0);
+  const newestRead = useRef(0); // an older answer that comes late is dropped
+  const closing = useRef(false); // going back takes a moment; a second close must not go back twice
 
-  const reread = useCallback(
-    () =>
-      createApiClient(getIdToken)
-        .getReviewQueue()
-        .then(
-          ({ items }) => {
+  const reread = useCallback(() => {
+    const call = ++newestRead.current;
+    return createApiClient(getIdToken)
+      .getReviewQueue()
+      .then(
+        ({ items }) => {
+          if (call === newestRead.current) {
             queueAt.current = Date.now();
             setQueue({ items, failed: false });
-            return items;
-          },
-          () => {
-            setQueue((held) => ({ ...held, failed: true }));
-            return null;
           }
-        ),
-    [getIdToken]
-  );
+          return items;
+        },
+        () => {
+          if (call === newestRead.current) setQueue((held) => ({ ...held, failed: true }));
+          return null;
+        }
+      );
+  }, [getIdToken]);
 
+  const items = data?.items ?? [];
+  const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
+
+  // the queue is read again with every new reading of the shelf, so a card knows which readings wait for an answer
+  const readAt = data ? (reading?.at ?? "") : failed ? "" : null;
   useEffect(() => {
-    if (isApproved && team) void reread();
-  }, [isApproved, team, reread]);
+    if (isApproved && team && readAt !== null) void reread();
+  }, [isApproved, team, reread, readAt]);
+
+  // each address of a window is closed once
+  useEffect(() => {
+    closing.current = false;
+  }, [params]);
+
+  const readForUser = async () => {
+    setRereading(true);
+    await reread();
+    setRereading(false);
+  };
 
   const send = (reading: Reading, answer: Answer) => {
     const body = answerPayload(reading, answer);
@@ -74,13 +95,17 @@ export function CategoryView() {
   };
 
   const openCheck = async () => {
-    if (Date.now() - queueAt.current > LINK_OLD_MS) await reread();
-    goTo(CHECK_HREF);
+    if (Date.now() - queueAt.current > LINK_OLD_MS) await readForUser();
+    openWindow(window.history, here(), CHECK_HREF);
   };
 
-  const items = data?.items ?? [];
+  const close = () => {
+    if (closing.current) return;
+    closing.current = true;
+    closeWindow(window.history, here());
+  };
+
   const { list, rest } = splitList(items);
-  const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
   const old = reading?.old ?? false;
   const searching = query.trim() !== "";
   const filterable = list.length > FILTER_OVER;
@@ -116,7 +141,7 @@ export function CategoryView() {
       }
       old={old}
       now={now}
-      onOpen={() => goTo(productHref(p.sku_name))}
+      onOpen={() => openWindow(window.history, here(), productHref(p.sku_name))}
     />
   );
 
@@ -162,7 +187,7 @@ export function CategoryView() {
         {team && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-[var(--text-secondary)] sm:ml-auto">
             {waiting > 0 && (
-              <Button data-readings-waiting={waiting} onClick={() => void openCheck()}>
+              <Button data-readings-waiting={waiting} busy={rereading} onClick={() => void openCheck()}>
                 {readingsText(waiting)}
               </Button>
             )}
@@ -170,13 +195,13 @@ export function CategoryView() {
           </div>
         )}
       </div>
-      {team && queue.failed && <LoadFailed what="The readings" onRetry={() => void reread()} />}
+      {team && queue.failed && <LoadFailed what="The readings" busy={rereading} onRetry={() => void readForUser()} />}
 
       <Card title="Products" action={data && <span className="text-note text-[var(--text-muted)]">{shelfHeading(old)}</span>} flush>
         {!data ? (
           failed ? (
             <div className="p-5">
-              <LoadFailed what="The products" onRetry={() => void reload()} />
+              <LoadFailed what="The products" busy={busy} onRetry={() => void reload()} />
             </div>
           ) : (
             <ProductRowsLoading />
@@ -187,7 +212,7 @@ export function CategoryView() {
           <>
             {unrated && (
               <p data-none-rated className="border-b border-[var(--border-subtle)] px-5 py-2 text-note text-[var(--text-muted)]">
-                Reliability: not rated yet, too few checked photos in the last 14 days.
+                {NONE_RATED}
               </p>
             )}
             {lines.map((line) => (
@@ -237,16 +262,17 @@ export function CategoryView() {
           products={items}
           listed={!restIds.has(card.sku_id)}
           old={old}
+          readAt={reading?.at ?? null}
           now={now}
           team={team}
           queue={queue.items}
           onSend={send}
           onReread={reread}
-          onClose={() => goTo("/category/")}
+          onClose={close}
         />
       )}
       {checking && data && queue.items && (
-        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={reread} onClose={() => goTo("/category/")} />
+        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={reread} onClose={close} />
       )}
     </Page>
   );

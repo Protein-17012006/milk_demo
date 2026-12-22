@@ -6,7 +6,7 @@ import React, { useState } from "react";
 import { ApiError } from "@/lib/api";
 import type { ApiProduct, ApiReviewQueueItem } from "@/lib/api-types";
 import { count } from "@/lib/format";
-import { mergeReadings, nextUnanswered, replaceReading, savedText, type Answer, type Reading } from "@/lib/reading-answer";
+import { afterAnswer, afterQueue, afterReplaced, savedText, startCheck, type Answer, type Reading } from "@/lib/reading-answer";
 import { readingsToCheck } from "@/lib/team-work";
 import { timeText } from "@/lib/time";
 import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
@@ -30,42 +30,46 @@ interface CheckReadingsProps {
 
 export function CheckReadings({ queue, products, now, onSend, onReread, onClose }: CheckReadingsProps) {
   // the readings keep their places while the queue is read again, so "2 of 8" and Back mean something
-  const [list, setList] = useState(() => readingsToCheck(queue));
-  const [current, setCurrent] = useState<string | null>(() => list[0]?.reading_id ?? null);
-  const [answers, setAnswers] = useState<ReadonlyMap<string, Answer>>(() => new Map());
-  const [done, setDone] = useState<string[]>([]); // answered, in the order first answered
+  const [check, setCheck] = useState(() => startCheck(readingsToCheck(queue)));
+  const [seen, setSeen] = useState(queue);
+  const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ saved: true } | { saved: false; text: string } | null>(null);
+  if (queue !== seen) {
+    setSeen(queue);
+    setCheck((held) => afterQueue(held, readingsToCheck(queue), sending));
+  }
 
+  const { list, current, done, answers } = check;
   const at = list.findIndex((item) => item.reading_id === current);
   const item = at === -1 ? null : list[at];
   const left = list.filter((i) => !answers.has(i.reading_id)).length;
   const place = item ? done.indexOf(item.reading_id) : -1;
   const before = place === -1 ? done[done.length - 1] : done[place - 1];
 
-  const send = async (reading: ApiReviewQueueItem, answer: Answer): Promise<boolean> => {
+  const save = async (reading: ApiReviewQueueItem, answer: Answer): Promise<boolean> => {
     try {
       await onSend(reading, answer);
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== "READING_REPLACED") return false;
       const fresh = await onReread();
       if (!fresh) return false;
-      const waiting = readingsToCheck(fresh);
-      const newer = waiting.find((i) => i.queue_key === reading.queue_key && i.reading_id !== reading.reading_id);
-      const next = replaceReading(mergeReadings(list, waiting), at, newer?.reading_id ?? null);
-      setList(next);
-      setCurrent(newer?.reading_id ?? next[nextUnanswered(next, new Set(answers.keys()), at - 1)]?.reading_id ?? null);
+      setCheck((held) => afterReplaced(held, reading, readingsToCheck(fresh)));
       setNotice({ saved: false, text: error.message });
       return true;
     }
-    const answered = new Map(answers).set(reading.reading_id, answer);
-    setAnswers(answered);
-    setDone((d) => (d.includes(reading.reading_id) ? d : [...d, reading.reading_id]));
+    setCheck((held) => afterAnswer(held, reading.reading_id, answer));
     setNotice({ saved: true });
-    setCurrent(list[nextUnanswered(list, new Set(answered.keys()), at)]?.reading_id ?? null);
-    void onReread().then((fresh) => {
-      if (fresh) setList((held) => mergeReadings(held, readingsToCheck(fresh)));
-    });
+    void onReread();
     return true;
+  };
+
+  const send = async (reading: ApiReviewQueueItem, answer: Answer) => {
+    setSending(reading.reading_id);
+    try {
+      return await save(reading, answer);
+    } finally {
+      setSending(null);
+    }
   };
 
   const back = before && (
@@ -73,7 +77,7 @@ export function CheckReadings({ queue, products, now, onSend, onReread, onClose 
       kind="quiet"
       onClick={() => {
         setNotice(null);
-        setCurrent(before);
+        setCheck((held) => ({ ...held, current: before }));
       }}
     >
       Back

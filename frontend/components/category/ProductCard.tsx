@@ -7,9 +7,9 @@ import { Maximize2 } from "lucide-react";
 import { ApiError, createApiClient } from "@/lib/api";
 import type { ApiProduct, ApiProductDetail, ApiReviewQueueItem } from "@/lib/api-types";
 import { useAuth } from "@/lib/auth";
-import { aboutText, photoNote } from "@/lib/category-list";
+import { aboutText, heldDetail, photoNote } from "@/lib/category-list";
 import { count } from "@/lib/format";
-import { checkedText, type Answer, type Reading } from "@/lib/reading-answer";
+import { cardReading, checkedText, type Answer, type Reading } from "@/lib/reading-answer";
 import { reliabilitySentence } from "@/lib/reliability-ui";
 import { readingsToCheck } from "@/lib/team-work";
 import { timeText } from "@/lib/time";
@@ -33,6 +33,8 @@ interface ProductCardProps {
   /** In the store's list, so its number may be told; the rest of the catalogue has none. */
   listed: boolean;
   old: boolean;
+  /** When the shelf was last read, whether or not this product was on it. */
+  readAt: string | null;
   now: Date;
   team: boolean;
   queue: ApiReviewQueueItem[] | null;
@@ -41,13 +43,16 @@ interface ProductCardProps {
   onClose: () => void;
 }
 
-export function ProductCard({ product, products, listed, old, now, team, queue, onSend, onReread, onClose }: ProductCardProps) {
+export function ProductCard({ product, products, listed, old, readAt, now, team, queue, onSend, onReread, onClose }: ProductCardProps) {
   const { getIdToken } = useAuth();
   const [detail, setDetail] = useState<{ data: ApiProductDetail; at: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const [large, setLarge] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  // said about one reading, and gone with it
+  const [notice, setNotice] = useState<{ readingId?: string | null; text: string } | null>(null);
   const editing = useRef(false); // a newer reading must not take the place of the one being corrected
+  const skipped = useRef(false); // one came meanwhile and is read when the form closes
+  const held = useRef<{ data: ApiProductDetail; at: number } | null>(null);
 
   const load = useCallback(
     () =>
@@ -55,24 +60,42 @@ export function ProductCard({ product, products, listed, old, now, team, queue, 
         .getProductDetail(product.sku_id)
         .then(
           (data) => {
-            setDetail({ data, at: Date.now() });
+            const kept = heldDetail(held.current?.data ?? null, data, editing.current);
+            if (kept === data) held.current = { data, at: Date.now() };
+            setDetail(held.current);
             setFailed(false);
+            return kept;
           },
-          () => setFailed(true)
+          () => {
+            setFailed(true);
+            return null;
+          }
         ),
     [getIdToken, product.sku_id]
   );
 
   // the number on the card moves with the list; the photo follows it
   useEffect(() => {
-    if (!editing.current) void load();
+    if (editing.current) skipped.current = true;
+    else void load();
   }, [load, product.capture_timestamp]);
+
+  const setEditing = useCallback(
+    (value: boolean) => {
+      editing.current = value;
+      if (value || !skipped.current) return;
+      skipped.current = false;
+      void load();
+    },
+    [load]
+  );
 
   const cv = detail?.data.cv_output;
   const url = cv?.frame_presigned_url;
   const away = product.stock_status === "NOT_IN_VIEW";
   const seen = Boolean(product.capture_timestamp) && (!cv || Boolean(cv.capture_timestamp));
   const layers = oneLayer(product.sku_name, cv?.bounding_box ?? []);
+  const inPhoto = cv?.bounding_box.length ?? 0;
   const note =
     cv &&
     photoNote(
@@ -80,30 +103,31 @@ export function ProductCard({ product, products, listed, old, now, team, queue, 
         units: product.unit_count,
         status: product.stock_status ?? null,
         notInView: product.not_in_view ?? null,
-        shown: cv.unit_count,
+        numbered: listed && !away,
+        shown: inPhoto,
         takenAt: cv.capture_timestamp,
       },
       now
     );
 
   const waiting = cv && readingsToCheck(queue ?? []).find((q) => q.reading_id === cv.reading_id);
-  const reading =
-    waiting ??
-    (cv?.store_id && cv.reading_id
-      ? { store_id: cv.store_id, reading_id: cv.reading_id, capture_id: cv.capture_id ?? undefined, sku_id: product.sku_id, unit_count: cv.unit_count }
-      : null);
+  const reading = waiting ?? (cv ? cardReading(cv, product.sku_id) : null);
   const checked = checkedText(detail?.data.validation, product.sku_id, now);
 
   const send = async (of: Reading, answer: Answer): Promise<boolean> => {
+    let refused: string | null = null;
     try {
       await onSend(of, answer);
-      setNotice("Saved.");
+      setNotice({ readingId: of.reading_id, text: "Saved." });
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== "READING_REPLACED") return false;
-      setNotice(error.message);
+      refused = error.message;
     }
     editing.current = false;
-    await Promise.all([load(), onReread()]);
+    skipped.current = false;
+    const [fresh] = await Promise.all([load(), onReread()]);
+    // the refusal is about the newer reading, which is the one now on the card
+    if (refused) setNotice({ readingId: fresh ? fresh.cv_output.reading_id : of.reading_id, text: refused });
     return true;
   };
 
@@ -121,7 +145,7 @@ export function ProductCard({ product, products, listed, old, now, team, queue, 
       <div className="relative">
         <BoxedPhoto
           url={url}
-          label={`${product.sku_name}, ${count(cv.unit_count, "unit")} outlined`}
+          label={`${product.sku_name}, ${count(inPhoto, "unit")} outlined`}
           layers={layers}
           focus={cv.bounding_box}
           close
@@ -171,8 +195,8 @@ export function ProductCard({ product, products, listed, old, now, team, queue, 
             ) : (
               <span className="text-note text-[var(--text-muted)]">Not on the shelf plan</span>
             )}
-            {product.capture_timestamp && (
-              <span className="ml-auto text-note text-[var(--text-muted)]">last reading {timeText(product.capture_timestamp, now)}</span>
+            {readAt && (
+              <span className="ml-auto text-note text-[var(--text-muted)]">last reading {timeText(readAt, now)}</span>
             )}
           </p>
           {photo}
@@ -180,7 +204,7 @@ export function ProductCard({ product, products, listed, old, now, team, queue, 
           {product.reliability && <p className="text-body text-[var(--text-secondary)]">{reliabilitySentence(product.reliability)}</p>}
           {team && cv && seen && (
             <div data-team-answer className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-              {notice && !(checked && notice === "Saved.") && <Notice>{notice}</Notice>}
+              {notice && notice.readingId === cv.reading_id && !(checked && notice.text === "Saved.") && <Notice>{notice.text}</Notice>}
               {checked ? (
                 <p className="text-body">
                   {checked}
@@ -194,9 +218,7 @@ export function ProductCard({ product, products, listed, old, now, team, queue, 
                     products={products}
                     wrongOnly={!waiting}
                     onSend={(answer) => send(reading, answer)}
-                    onEditing={(value) => {
-                      editing.current = value;
-                    }}
+                    onEditing={setEditing}
                   />
                 )
               )}

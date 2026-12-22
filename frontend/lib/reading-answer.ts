@@ -1,5 +1,5 @@
 // The answers the team gives about one reading: what is sent, and what is said back.
-import type { ApiValidation } from "./api-types";
+import type { ApiProductDetail, ApiValidation } from "./api-types";
 import { count } from "./format.ts";
 import { timeText } from "./time.ts";
 
@@ -13,6 +13,18 @@ export type Reading = {
   sku_id: string;
   unit_count: number;
 };
+
+/**
+ * The reading behind a card's photo, to be corrected; null when it cannot be named. Its number is the outlines in the
+ * photo: unit_count is counted down to 0 once the product is missed, while the photo stays.
+ */
+export function cardReading(
+  cv: Pick<ApiProductDetail["cv_output"], "store_id" | "reading_id" | "capture_id" | "bounding_box">,
+  sku: string
+): Reading | null {
+  if (!cv.store_id || !cv.reading_id) return null;
+  return { store_id: cv.store_id, reading_id: cv.reading_id, capture_id: cv.capture_id ?? undefined, sku_id: sku, unit_count: cv.bounding_box.length };
+}
 
 const NOT_THERE = "Not on the shelf (false reading)";
 
@@ -64,11 +76,17 @@ export function savedText(left: number): string {
 
 type Item = { reading_id: string };
 
-/** The readings in hand keep their places through a fresh read of the queue; new ones join at the end. */
-export function mergeReadings<T extends Item>(current: T[], fresh: T[]): T[] {
-  const latest = new Map(fresh.map((item) => [item.reading_id, item]));
-  const kept = current.map((item) => latest.get(item.reading_id) ?? item);
-  return [...kept, ...fresh.filter((item) => !current.some((c) => c.reading_id === item.reading_id))];
+/**
+ * The readings in hand keep their places through a fresh read of the queue; new ones join at the end. One that no
+ * longer waits was answered by someone else and leaves, unless it is in `keep` (answered here).
+ */
+export function mergeReadings<T extends Item>(current: T[], waiting: T[], keep: ReadonlySet<string>): T[] {
+  const latest = new Map(waiting.map((item) => [item.reading_id, item]));
+  const kept = current.filter((item) => latest.has(item.reading_id) || keep.has(item.reading_id));
+  return [
+    ...kept.map((item) => latest.get(item.reading_id) ?? item),
+    ...waiting.filter((item) => !current.some((c) => c.reading_id === item.reading_id)),
+  ];
 }
 
 /** Puts the product's newer reading where the replaced one stood; with none, the old one leaves. */
@@ -87,4 +105,59 @@ export function nextUnanswered<T extends Item>(list: T[], answered: ReadonlySet<
     if (!answered.has(list[at].reading_id)) return at;
   }
   return list.length;
+}
+
+/** The window of readings to check: what it lists, which one is open (null: none left), and what was answered here. */
+export type Check<T> = { list: T[]; current: string | null; done: string[]; answers: ReadonlyMap<string, Answer> };
+
+export function startCheck<T extends Item>(waiting: T[]): Check<T> {
+  return { list: waiting, current: waiting[0]?.reading_id ?? null, done: [], answers: new Map() };
+}
+
+export function afterAnswer<T extends Item>(check: Check<T>, id: string, answer: Answer): Check<T> {
+  const answers = new Map(check.answers).set(id, answer);
+  const at = check.list.findIndex((item) => item.reading_id === id);
+  return {
+    ...check,
+    answers,
+    done: check.done.includes(id) ? check.done : [...check.done, id],
+    current: check.list[nextUnanswered(check.list, new Set(answers.keys()), at)]?.reading_id ?? null,
+  };
+}
+
+/** The open reading stays; when it left the list, or none was open, the next one nobody answered opens. */
+function stillOpen<T extends Item>(before: T[], after: T[], current: string | null, answers: ReadonlyMap<string, Answer>): string | null {
+  const has = (id: string) => after.some((item) => item.reading_id === id);
+  if (current && has(current)) return current;
+  const at = before.findIndex((item) => item.reading_id === current);
+  const order = [...before.slice(at + 1), ...before.slice(0, at + 1), ...after];
+  return order.find((item) => has(item.reading_id) && !answers.has(item.reading_id))?.reading_id ?? null;
+}
+
+/** A fresh queue has come. `sending` is on its way to be saved: the queue may know before the save has returned. */
+export function afterQueue<T extends Item>(check: Check<T>, waiting: T[], sending: string | null = null): Check<T> {
+  const keep = new Set(check.answers.keys());
+  if (sending) keep.add(sending);
+  const list = mergeReadings(check.list, waiting, keep);
+  return { ...check, list, current: stillOpen(check.list, list, check.current, check.answers) };
+}
+
+/** The backend refused an answer (409): the product has been read again since. The old reading is forgotten. */
+export function afterReplaced<T extends Item & { queue_key?: string }>(
+  check: Check<T>,
+  old: { reading_id?: string; queue_key?: string },
+  waiting: T[]
+): Check<T> {
+  const newer = waiting.find((item) => item.queue_key === old.queue_key && item.reading_id !== old.reading_id)?.reading_id;
+  const answers = new Map(check.answers);
+  answers.delete(old.reading_id ?? "");
+  const merged = mergeReadings(check.list, waiting, new Set([...answers.keys(), old.reading_id ?? ""]));
+  const at = merged.findIndex((item) => item.reading_id === old.reading_id);
+  const list = at === -1 ? merged : replaceReading(merged, at, newer ?? null);
+  return {
+    list,
+    answers,
+    done: check.done.filter((id) => id !== old.reading_id),
+    current: newer ?? stillOpen(merged, list, old.reading_id ?? null, answers),
+  };
 }
