@@ -276,6 +276,7 @@ def _shelf_kpis(ddb, params: dict[str, Any]) -> dict[str, Any]:
         out["restock_rate"] = {**rate, **blocked}
         out["oos_now"] = {"count": None, "as_of": None, **blocked}
         out["coverage"] = None
+        out["period"] = {"oos_started": None, "avg_units": None}
     else:
         current_keys, previous_keys = _windows(days)
         current_rollups = _rollups_by_key(ddb, open_stores, current_keys)
@@ -302,6 +303,11 @@ def _shelf_kpis(ddb, params: dict[str, Any]) -> dict[str, Any]:
         }
         out["oos_now"] = _oos_now(ddb, open_stores, skus)
         out["coverage"] = _coverage(ddb, open_stores, current, current_keys[0])
+        counted = bool(current["checks"])
+        out["period"] = {
+            "oos_started": current["oos_started"] if counted else None,
+            "avg_units": _r(current["avg_total_units"], 1) if counted else None,
+        }
     out["alert_accuracy"] = _alert_accuracy(ddb, stores, days, skus)
     audits = _done_audits(ddb, stores, days)
     value = kpis(audits, [])["sku_identification_accuracy"]["value"] if audits else None

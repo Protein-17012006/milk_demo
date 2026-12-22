@@ -642,3 +642,26 @@ def test_model_summary_names_every_model_label(monkeypatch: pytest.MonkeyPatch):
     names = _call(api, "GET", "/v1/model/summary", query={"days": "0"})[1]["sku_names"]
     assert names["TMP-MLK-TH-01"] == TH_OLD  # a label whose own row no longer shows in /products
     assert names["cheese145"] == CHEESE
+
+
+@mock_aws
+def test_processing_time_is_the_chosen_versions(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    for hour, version, ms in (("20261121-13", "v2", 100), ("20261121-14", "v3", 300)):
+        _table("test-model-health").put_item(
+            Item={
+                "camera_id": "CAM-S01-A",
+                "hour": hour,
+                "captures": 2,
+                "model_versions": [version],
+                "processing_ms_median": ms,
+            }
+        )
+
+    def speed(**query) -> float | None:
+        status, summary = _call(api, "GET", "/v1/model/summary", query={"days": "0", **query})
+        assert status == 200
+        return summary["kpis"]["avg_processing_time_ms"]["value"]
+
+    assert (speed(model_version="v2"), speed(model_version="v3"), speed()) == (100, 300, 200)
+    assert speed(model_version="v9") is None

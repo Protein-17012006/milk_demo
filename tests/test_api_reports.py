@@ -483,3 +483,17 @@ def test_the_last_photos_date_outlives_the_seven_days(monkeypatch: pytest.Monkey
     (in_settings,) = _call(api, "GET", "/v1/settings", groups="datagent")[1]["stores"]
     assert in_settings == store
     assert _kpi(api)["active_stores_monitored"] == 0
+
+
+@mock_aws
+def test_the_period_says_how_often_a_product_ran_out_and_the_average_units(monkeypatch: pytest.MonkeyPatch):
+    api, _ = _backend(monkeypatch)
+    _at(api, monkeypatch, NOW)
+    _shelf_plan()
+    assert _kpi(api)["period"] == {"oos_started": None, "avg_units": None}  # no check yet
+    rollup = _rollup_item(3, 2, 0, units_sum=10)
+    rollup["skus"][CHEESE]["oos_started"] = 2
+    _put_shelf("day#20261127", **rollup)
+    assert _kpi(api)["period"] == {"oos_started": 2, "avg_units": 3.3}
+    _table("test-store-list").update_item(Key={"store_id": "DEMO-S01"}, UpdateExpression="REMOVE open_time")
+    assert _kpi(api)["period"] == {"oos_started": None, "avg_units": None}  # no opening hours

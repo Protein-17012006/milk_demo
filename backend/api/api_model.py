@@ -222,7 +222,7 @@ def _handle_model_summary(event: dict[str, Any], ddb) -> dict[str, Any]:
     processing = [
         float(h["processing_ms_median"])
         for h in health
-        if "processing_ms_median" in h
+        if "processing_ms_median" in h and (version == "all" or version in (h.get("model_versions") or []))
         for _ in range(int(h.get("captures", 0)))
     ]
     old_rule_frames = sum(1 for a in done if _before_current_rule(a))
