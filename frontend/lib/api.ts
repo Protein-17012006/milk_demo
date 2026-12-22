@@ -6,9 +6,7 @@ import { retryRead } from "./retry";
 import { dashboardQuery, type DashboardQuery } from "./shelf-ui";
 import type { ExportKind, ExportRange } from "./export-ui";
 import type {
-  ApiAuditDetail,
   ApiAuditListResponse,
-  ApiAuditVerdict,
   ApiCorrectionResponse,
   ApiEventPhotos,
   ApiExportLink,
@@ -105,16 +103,6 @@ async function requestWithAuth(
 
 export function createApiClient(getIdToken: TokenGetter) {
   return {
-    getHealth: async () => {
-      const res = await fetch(`${AWS_CONFIG.apiBaseUrl}/health`);
-      return res.json() as Promise<{
-        status: string;
-        service: string;
-        region: string;
-        flag_threshold: number;
-      }>;
-    },
-
     getProducts: (params?: {
       q?: string;
       category?: string;
@@ -226,22 +214,6 @@ export function createApiClient(getIdToken: TokenGetter) {
       if (options.oldRule) sp.set("old_rule", "1");
       return requestWithAuth(`/model/audits?${sp.toString()}`, getIdToken) as Promise<ApiAuditListResponse>;
     },
-
-    getAudit: (auditId: string) =>
-      requestWithAuth(`/model/audits/${encodeURIComponent(auditId)}`, getIdToken) as Promise<ApiAuditDetail>,
-
-    saveAudit: (
-      auditId: string,
-      body: {
-        verdicts: ApiAuditVerdict[];
-        missed: { sku_id: string | null; look_alikes?: string[]; x: number; y: number }[];
-        misses_checked: boolean;
-      }
-    ) =>
-      requestWithAuth(`/model/audits/${encodeURIComponent(auditId)}`, getIdToken, {
-        method: "PUT",
-        body: JSON.stringify(body),
-      }) as Promise<ApiAuditDetail>,
 
     getStudioFrame: (auditId: string) =>
       requestWithAuth(`/label/frames/${encodeURIComponent(auditId)}`, getIdToken) as Promise<ApiStudioFrame>,

@@ -103,7 +103,7 @@ export function LiveHealth({ health, metric, onMetricChange, displayCheck }: Liv
 
       {health === null ? (
         <div className="mt-3" aria-label="Loading live health">
-          <SkeletonChart heightClass="h-[240px]" variant="area" />
+          <SkeletonChart heightClass="h-[240px]" />
           <Skeleton className="mt-3 h-[14px] w-[72%]" />
         </div>
       ) : chart.rows.length === 0 ? (

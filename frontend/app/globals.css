@@ -6,9 +6,6 @@
 :root {
   --background: #ffffff;
   --foreground: #000000;
-  --border-card: #eff0f6;
-  --border-sidebar: rgba(103, 103, 103, 0.25);
-  --accent-orange: #ee730a;
 
   /* Polar-style app shell tokens (light) */
   --shell-bg: #f5f5f6;

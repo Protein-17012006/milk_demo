@@ -65,13 +65,6 @@ export function ptsChange(current: number | null, previous: number | null): stri
   return `${pts < 0 ? MINUS : "+"}${Math.abs(pts).toFixed(1)} pts`;
 }
 
-/** A percent change from the API: "+34%", "−12.5%"; null when there is nothing to compare. */
-export function pctChange(pct: number | null): string | null {
-  if (pct === null) return null;
-  const abs = Math.abs(pct);
-  return `${pct < 0 ? MINUS : "+"}${Number.isInteger(abs) ? abs : abs.toFixed(1)}%`;
-}
-
 /** What a blocked card says, so the reader knows what to do. */
 export function blockedText(reason: BlockedReason | string, storeName?: string): string {
   switch (reason) {
@@ -83,8 +76,6 @@ export function blockedText(reason: BlockedReason | string, storeName?: string):
       return "No checks in this period";
     case "no_previous":
       return "Needs the previous period's data to compare";
-    case "no_labels":
-      return "Label frames on the Model page";
     default:
       return "No data yet";
   }

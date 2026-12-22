@@ -89,7 +89,7 @@ export function TrendsInsightsChart({ trends, blockedText, loading = false }: Tr
 
       {loading ? (
         <div className="mt-3 min-h-0 w-full flex-1">
-          <SkeletonChart heightClass="h-full" variant="area" />
+          <SkeletonChart heightClass="h-full" />
         </div>
       ) : hasData ? (
         <div className="mt-3 min-h-0 w-full flex-1">

@@ -235,7 +235,7 @@ function MiniAnalyticsCard({
       {/* Chart Area */}
       <div className="mt-3">
         {loading ? (
-          <SkeletonChart heightClass="h-[170px]" variant="area" />
+          <SkeletonChart heightClass="h-[170px]" />
         ) : hasData ? (
           <div className="h-[170px] w-full">
             <ResponsiveContainer width="100%" height="100%">

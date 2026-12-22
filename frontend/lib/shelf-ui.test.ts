@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiShelfEvent } from "./api-types";
-import { alertAccuracyByTypeText, alertAccuracyText, blockedText, coverageText, dashboardQuery, displayBanner, gapText, eventLabel, eventText, oosDurationText, pctChange, ptsChange, timeAgo,
+import { alertAccuracyByTypeText, alertAccuracyText, blockedText, coverageText, dashboardQuery, displayBanner, gapText, eventLabel, eventText, oosDurationText, ptsChange, timeAgo,
   restockDefinition,
 } from "./shelf-ui.ts";
 
@@ -42,14 +42,10 @@ test("changes against the previous period", () => {
   assert.equal(ptsChange(0.66, 0.62), "+4.0 pts");
   assert.equal(ptsChange(0.62, 0.66), "−4.0 pts");
   assert.equal(ptsChange(0.6, null), null);
-  assert.equal(pctChange(34), "+34%");
-  assert.equal(pctChange(-12.5), "−12.5%");
-  assert.equal(pctChange(null), null);
 });
 
 test("a blocked card says what to do", () => {
   assert.equal(blockedText("no_hours", "DEMO-S01"), "Set opening hours for DEMO-S01 in Settings");
-  assert.equal(blockedText("no_labels"), "Label frames on the Model page");
   assert.equal(blockedText("no_previous"), "Needs the previous period's data to compare");
 });
 
