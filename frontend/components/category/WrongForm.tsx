@@ -1,0 +1,190 @@
+"use client";
+
+// The team's answer about one reading: the three buttons, and what was right when it is wrong. The check of readings
+// and a product's card ask it the same way.
+
+import React, { useState } from "react";
+import type { ApiProduct, ApiReviewQueueItem } from "@/lib/api-types";
+import { wrongPayload, type Answer, type Wrong } from "@/lib/reading-answer";
+import { Button } from "@/components/ui/Button";
+import { Select, TextField } from "@/components/ui/Field";
+import { Notice } from "@/components/ui/Notice";
+
+export type Asked = Pick<ApiReviewQueueItem, "sku_id" | "unit_count">;
+
+const PRESSED = "aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--surface-pill-hover)]";
+
+function productOptions(products: ApiProduct[], not: string) {
+  const others = products.filter((p) => p.sku_id !== not).sort((a, b) => a.sku_name.localeCompare(b.sku_name));
+  return [{ value: "", label: "Choose a product" }, ...others.map((p) => ({ value: p.sku_id, label: p.sku_name }))];
+}
+
+interface WrongFormProps {
+  reading: Asked;
+  products: ApiProduct[];
+  /** What was answered before, to start from. */
+  chosen: Wrong | null;
+  busy: boolean;
+  onSave: (wrong: Wrong) => void;
+  onBack: () => void;
+}
+
+export function WrongForm({ reading, products, chosen, busy, onSave, onBack }: WrongFormProps) {
+  const [kind, setKind] = useState<Wrong["kind"] | null>(chosen?.kind ?? null);
+  const [sku, setSku] = useState(chosen?.kind === "product" ? chosen.sku : "");
+  const [units, setUnits] = useState(chosen?.kind === "number" ? String(chosen.units) : "");
+
+  let wrong: Wrong | null = null;
+  if (kind === "product" && sku) wrong = { kind, sku };
+  if (kind === "number" && /^[1-9]\d?$/.test(units)) wrong = { kind, units: Number(units) };
+  if (kind === "none") wrong = { kind };
+  const ready = wrong !== null && wrongPayload(wrong, reading) !== null;
+
+  const choice = (value: Wrong["kind"], label: string) => (
+    <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-body">
+      <input type="radio" name="wrong" checked={kind === value} onChange={() => setKind(value)} className="h-4 w-4 accent-[var(--cta-bg)]" />
+      {label}
+    </label>
+  );
+
+  return (
+    <form
+      data-wrong-form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && wrong) onSave(wrong);
+      }}
+    >
+      <fieldset disabled={busy}>
+        <legend className="text-body font-medium">What is right?</legend>
+        {choice("product", "Another product")}
+        {kind === "product" && (
+          <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} className="mb-2 ml-6" />
+        )}
+        {choice("number", "Another number")}
+        {kind === "number" && (
+          <TextField
+            label="Number of units"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={99}
+            value={units}
+            onChange={(e) => setUnits(e.target.value)}
+            problem={units !== "" && Number(units) === reading.unit_count ? "That is the number read." : null}
+            className="mb-2 ml-6 w-40"
+          />
+        )}
+        {choice("none", "Not on the shelf")}
+      </fieldset>
+      <div className="mt-2 flex gap-2">
+        <Button kind="main" type="submit" disabled={!ready} busy={busy}>
+          Save
+        </Button>
+        <Button kind="quiet" onClick={onBack} disabled={busy}>
+          Back
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+interface ReadingQuestionProps {
+  reading: Asked;
+  products: ApiProduct[];
+  chosen?: Answer;
+  /** A reading that is not waiting for an answer: it can only be said to be wrong. */
+  wrongOnly?: boolean;
+  /** Saves; resolves to false when it could not. */
+  onSend: (answer: Answer) => Promise<boolean>;
+  /** While the form of a wrong reading is open. */
+  onEditing?: (editing: boolean) => void;
+}
+
+export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, onSend, onEditing }: ReadingQuestionProps) {
+  const unknown = reading.sku_id === "UNRECOGNIZED";
+  const [wrongOpen, setWrongOpen] = useState(false);
+  const [tried, setTried] = useState<Answer | undefined>(chosen);
+  const [sku, setSku] = useState(
+    chosen?.action === "correct" && chosen.wrong.kind === "product" ? chosen.wrong.sku : ""
+  );
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const open = (value: boolean) => {
+    setWrongOpen(value);
+    onEditing?.(value);
+  };
+
+  const send = async (answer: Answer) => {
+    setTried(answer);
+    setBusy(true);
+    setFailed(false);
+    const saved = await onSend(answer);
+    setBusy(false);
+    setFailed(!saved);
+    if (saved) open(false);
+  };
+
+  const plain = (action: "confirm" | "unsure" | "not_ours", label: string) => (
+    <Button className={PRESSED} aria-pressed={tried?.action === action} disabled={busy} onClick={() => void send({ action })}>
+      {label}
+    </Button>
+  );
+
+  let body: React.ReactNode;
+  if (unknown) {
+    body = (
+      <>
+        <p className="mb-2 text-body font-medium">What is it?</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} disabled={busy} className="w-full sm:w-auto sm:flex-1" />
+          <Button kind="main" disabled={!sku} busy={busy} onClick={() => void send({ action: "correct", wrong: { kind: "product", sku } })}>
+            Save
+          </Button>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {plain("not_ours", "Not one of ours")}
+          {plain("unsure", "Unsure")}
+        </div>
+      </>
+    );
+  } else if (wrongOpen) {
+    body = (
+      <WrongForm
+        reading={reading}
+        products={products}
+        chosen={tried?.action === "correct" ? tried.wrong : null}
+        busy={busy}
+        onSave={(wrong) => void send({ action: "correct", wrong })}
+        onBack={() => open(false)}
+      />
+    );
+  } else if (wrongOnly) {
+    body = <Button onClick={() => open(true)}>This reading is wrong</Button>;
+  } else {
+    body = (
+      <>
+        <p className="mb-2 text-body font-medium">Is this reading right?</p>
+        <div className="grid grid-cols-3 gap-2 sm:flex">
+          {plain("confirm", "Right")}
+          <Button className={PRESSED} aria-pressed={tried?.action === "correct"} disabled={busy} onClick={() => open(true)}>
+            Wrong
+          </Button>
+          {plain("unsure", "Unsure")}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div>
+      {body}
+      {failed && (
+        <Notice tone="problem" className="mt-2">
+          Not saved. Try again.
+        </Notice>
+      )}
+    </div>
+  );
+}
