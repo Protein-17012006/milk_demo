@@ -1,8 +1,10 @@
 "use client";
 
-// Settings: how each store is set up (cameras, opening hours, shelf plan), one card per store.
+// Settings: how each store is set up (cameras, opening hours, shelf plan), one card per store; an administrator
+// imports the catalogs here, and on a phone the account is here too.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AccountPanel } from "@/components/layout/AccountPanel";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
@@ -11,6 +13,7 @@ import { createApiClient, type ApiStore } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useNow } from "@/lib/use-now";
 import { useShelf } from "@/lib/use-shelf";
+import { ImportFiles } from "./ImportFiles";
 import { StoreCard } from "./StoreCard";
 
 export function SettingsView() {
@@ -23,6 +26,7 @@ export function SettingsView() {
     failed: false,
   });
   const [editing, setEditing] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
 
   const loadStores = useCallback(
     () =>
@@ -36,6 +40,12 @@ export function SettingsView() {
   useEffect(() => {
     if (isApproved) void loadStores();
   }, [isApproved, loadStores]);
+
+  const imported = () => {
+    void loadStores();
+    void shelf.reload();
+    setVersion((n) => n + 1);
+  };
 
   return (
     <Page title="Settings">
@@ -64,7 +74,7 @@ export function SettingsView() {
             now={now}
             isAdmin={hasGroup("team_admin")}
             isTeam={hasGroup("team_admin", "field_team")}
-            version={0}
+            version={version}
             editing={editing === store.store_id}
             locked={editing !== null && editing !== store.store_id}
             onEdit={() => setEditing(store.store_id)}
@@ -72,6 +82,15 @@ export function SettingsView() {
           />
         ))
       )}
+      {hasGroup("team_admin") && (
+        <ImportFiles api={api} storeIds={(stores ?? []).map((s) => s.store_id)} onImported={imported} />
+      )}
+      <p data-timezone-note className="text-note text-[var(--text-muted)]">
+        Every time on this site and in the CSV files is in Vietnam time (UTC+7).
+      </p>
+      <Card title="Account" className="md:hidden">
+        <AccountPanel themeSwitch />
+      </Card>
     </Page>
   );
 }

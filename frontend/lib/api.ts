@@ -20,7 +20,6 @@ import type {
   ApiProductDetail,
   ApiProductsResponse,
   ApiReviewQueueResponse,
-  ApiSettingsResponse,
   ApiShelfEventsResponse,
   ApiShelfPlan,
   ApiSkipped,
@@ -158,13 +157,13 @@ export function createApiClient(getIdToken: TokenGetter) {
       requestWithAuth("/imports/sku-master", getIdToken, {
         method: "POST",
         body: JSON.stringify({ items }),
-      }),
+      }) as Promise<{ imported: number }>,
 
     importStoreList: (items: Record<string, unknown>[]) =>
       requestWithAuth("/imports/store-list", getIdToken, {
         method: "POST",
         body: JSON.stringify({ items }),
-      }),
+      }) as Promise<{ imported: number }>,
 
     getKpi: (p: DashboardQuery = {}) =>
       requestWithAuth(`/kpi${dashboardQuery(p)}`, getIdToken) as Promise<ApiKpiResponse>,
@@ -196,9 +195,6 @@ export function createApiClient(getIdToken: TokenGetter) {
         method: "PUT",
         body: JSON.stringify(body),
       }) as Promise<ApiShelfPlan>,
-
-    getSettings: () =>
-      requestWithAuth("/settings", getIdToken) as Promise<ApiSettingsResponse>,
 
     // The backend writes the file and answers with a link: an answer over 6 MB cannot come back directly.
     exportCsvLink: (kind: ExportKind, range: ExportRange) =>
