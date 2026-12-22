@@ -62,7 +62,7 @@ test("a backend without period leaves its two figures as dashes", () => {
 });
 
 test("how much of the period was measured", () => {
-  assert.equal(measuredText(kpi(), 14), "Measured 9 of 14 days");
+  assert.equal(measuredText(kpi(), 14), "Measured on 9 of 14 days");
   assert.equal(measuredText(kpi(), 1), "Measured 9.5 of 12.5 open hours");
   assert.equal(measuredText(null, 14), null);
   assert.equal(measuredText(kpi({ coverage: null }), 1), null);

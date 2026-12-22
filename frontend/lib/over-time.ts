@@ -95,7 +95,7 @@ export function measuredText(kpi: ApiKpiResponse | null, days: number): string |
     return c ? `Measured ${c.measured_hours} of ${c.open_hours} open hours` : null;
   }
   const measured = kpi.restock_rate?.measured_days;
-  return measured === undefined ? null : `Measured ${measured} of ${days} days`;
+  return measured === undefined ? null : `Measured on ${measured} of ${days} days`;
 }
 
 /** In place of a chart with no point to draw. lastReading: the time of the shelf's last reading, ISO in UTC+7. */
