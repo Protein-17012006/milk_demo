@@ -3,7 +3,7 @@
 // The team's answer about one reading: the three buttons, and what was right when it is wrong. The check of readings
 // and a product's card ask it the same way.
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { ApiProduct, ApiReviewQueueItem } from "@/lib/api-types";
 import { wrongPayload, type Answer, type Wrong } from "@/lib/reading-answer";
 import { Button } from "@/components/ui/Button";
@@ -97,7 +97,7 @@ interface ReadingQuestionProps {
   wrongOnly?: boolean;
   /** Saves; resolves to false when it could not. */
   onSend: (answer: Answer) => Promise<boolean>;
-  /** While the form of a wrong reading is open. */
+  /** While the form of a wrong reading is open; keep it the same function between renders. */
   onEditing?: (editing: boolean) => void;
 }
 
@@ -111,10 +111,12 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const open = (value: boolean) => {
-    setWrongOpen(value);
-    onEditing?.(value);
-  };
+  // told from here, so that a form taken off the page is closed too
+  useEffect(() => {
+    if (!wrongOpen) return;
+    onEditing?.(true);
+    return () => onEditing?.(false);
+  }, [wrongOpen, onEditing]);
 
   const send = async (answer: Answer) => {
     setTried(answer);
@@ -123,7 +125,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
     const saved = await onSend(answer);
     setBusy(false);
     setFailed(!saved);
-    if (saved) open(false);
+    if (saved) setWrongOpen(false);
   };
 
   const plain = (action: "confirm" | "unsure" | "not_ours", label: string) => (
@@ -157,18 +159,18 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
         chosen={tried?.action === "correct" ? tried.wrong : null}
         busy={busy}
         onSave={(wrong) => void send({ action: "correct", wrong })}
-        onBack={() => open(false)}
+        onBack={() => setWrongOpen(false)}
       />
     );
   } else if (wrongOnly) {
-    body = <Button onClick={() => open(true)}>This reading is wrong</Button>;
+    body = <Button onClick={() => setWrongOpen(true)}>This reading is wrong</Button>;
   } else {
     body = (
       <>
         <p className="mb-2 text-body font-medium">Is this reading right?</p>
         <div className="grid grid-cols-3 gap-2 sm:flex">
           {plain("confirm", "Right")}
-          <Button className={PRESSED} aria-pressed={tried?.action === "correct"} disabled={busy} onClick={() => open(true)}>
+          <Button className={PRESSED} aria-pressed={tried?.action === "correct"} disabled={busy} onClick={() => setWrongOpen(true)}>
             Wrong
           </Button>
           {plain("unsure", "Unsure")}

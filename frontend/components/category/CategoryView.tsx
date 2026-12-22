@@ -237,6 +237,7 @@ export function CategoryView() {
           products={items}
           listed={!restIds.has(card.sku_id)}
           old={old}
+          readAt={reading?.at ?? null}
           now={now}
           team={team}
           queue={queue.items}

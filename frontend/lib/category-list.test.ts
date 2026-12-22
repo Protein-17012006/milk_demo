@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiProduct } from "./api-types";
-import { aboutText, findProduct, linesOf, matches, photoNote, splitList } from "./category-list.ts";
-import { productHref } from "./links.ts";
+import { aboutText, closeWindow, findProduct, heldDetail, linesOf, matches, openWindow, photoNote, splitList } from "./category-list.ts";
+import { CHECK_HREF, productHref } from "./links.ts";
 
 /** A product as a viewer gets it: none of the team's fields. */
 const product = (over: Partial<ApiProduct> = {}): ApiProduct => ({
@@ -110,7 +110,7 @@ test("what a product is, in one line, leaving out what is not known", () => {
 });
 
 const note = (over: Partial<Parameters<typeof photoNote>[0]>) =>
-  photoNote({ units: 3, status: "IN_STOCK", notInView: null, shown: 3, takenAt: "2026-12-18T16:35:00+07:00", ...over }, now);
+  photoNote({ units: 3, status: "IN_STOCK", notInView: null, numbered: true, shown: 3, takenAt: "2026-12-18T16:35:00+07:00", ...over }, now);
 
 test("the note under the photo says why the photo and the number differ", () => {
   assert.equal(note({}), null);
@@ -123,4 +123,55 @@ test("a product not in view says since when, and that the photo is the last that
   const away = { status: "NOT_IN_VIEW" as const, notInView: { since: "2026-12-23T08:15:00+07:00" } };
   assert.equal(note({ ...away, takenAt: "2026-12-23T08:10:00+07:00" }), "Not in view since 08:15. Last seen in this photo, 08:10.");
   assert.equal(note({ ...away, shown: 0 }), "Not in view since 08:15.");
+});
+
+test("a card that shows no number says nothing about the number above", () => {
+  assert.equal(note({ numbered: false, units: 1, shown: 3 }), null);
+  assert.equal(note({ numbered: false, units: 0, shown: 2 }), "Last seen in this photo, 16:35, 18 Dec.");
+});
+
+test("while a reading is being corrected only a link of that same reading takes its place", () => {
+  const detail = (reading_id: string, link: string) => ({ cv_output: { reading_id, link } });
+  const held = detail("RD-1", "old");
+  assert.equal(heldDetail(held, detail("RD-2", "new"), true), held);
+  assert.deepEqual(heldDetail(held, detail("RD-1", "new"), true), detail("RD-1", "new"));
+  assert.deepEqual(heldDetail(held, detail("RD-2", "new"), false), detail("RD-2", "new"));
+  assert.deepEqual(heldDetail(null, detail("RD-2", "new"), true), detail("RD-2", "new"));
+});
+
+/** A browser history that only notes what was asked of it. */
+function fakeHistory(state: unknown = null) {
+  const asked: unknown[][] = [];
+  return {
+    asked,
+    state,
+    pushState: (s: unknown, _: string, url?: string | URL | null) => void asked.push(["push", s, url]),
+    replaceState: (s: unknown, _: string, url?: string | URL | null) => void asked.push(["replace", s, url]),
+    back: () => void asked.push(["back"]),
+  };
+}
+
+test("a window opens once, however often it is asked for", () => {
+  const history = fakeHistory();
+  openWindow(history, "/category/", CHECK_HREF);
+  openWindow(history, CHECK_HREF, CHECK_HREF);
+  assert.deepEqual(history.asked, [["push", { fromList: true }, CHECK_HREF]]);
+});
+
+test("closing goes back when the list opened the window, so Back does not open it again", () => {
+  const history = fakeHistory({ fromList: true });
+  closeWindow(history, CHECK_HREF);
+  assert.deepEqual(history.asked, [["back"]]);
+});
+
+test("a window reached straight from its address is replaced by the list", () => {
+  const history = fakeHistory({ __NA: true });
+  closeWindow(history, "/category/?product=A");
+  assert.deepEqual(history.asked, [["replace", null, "/category/"]]);
+});
+
+test("a late second close, when the list is already there, leaves nothing", () => {
+  const history = fakeHistory({ fromList: true });
+  closeWindow(history, "/category/");
+  assert.deepEqual(history.asked, []);
 });
