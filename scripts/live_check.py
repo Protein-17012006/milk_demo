@@ -10,6 +10,7 @@ counting machine itself (GPU, tasks, logs) needs its own look: docs/runbook.md.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -73,6 +74,22 @@ def _runner(facts: Facts) -> str:
     return f"{'!' if silent > RUNNER_LATE else ' '} runner: seen {silent // timedelta(minutes=1)} min ago"
 
 
+def _sam3(facts: Facts) -> list[str]:
+    """How often SAM 3 answered the worker in the last hour (server/milk/finder.py); no line when it is not asked."""
+    hour = [
+        c for c in facts.captures if facts.now - datetime.fromisoformat(c["capture_timestamp"]) <= timedelta(hours=1)
+    ]
+    silent = Counter(c["extra_why"] for c in hour if "extra_why" in c)
+    answered = sum("extra_units" in c for c in hour)
+    asked = answered + silent.total()
+    if not asked:
+        return []
+    why = f"; most often: {silent.most_common(1)[0][0]}" if silent else ""
+    return [
+        f"{'!' if 5 * silent.total() > asked else ' '} SAM 3: answered {answered} of {asked} readings in the last hour{why}"
+    ]
+
+
 def report(facts: Facts) -> list[str]:
     live = facts.state.get("live", "unknown")
     lines = [f"  {facts.now:%d/%m/%Y %H:%M} (+07)", _windows(facts)]
@@ -84,6 +101,7 @@ def report(facts: Facts) -> list[str]:
             f"{' ' if same else '!'} newest reading {newest['capture_timestamp'][11:16]} by {model}"
             f"{'' if same else f', but the live release is {live}'}"
         )
+    lines += _sam3(facts)
     lines.append(f"  candidate: {facts.state.get('candidate') or 'none'}")
     lines.append(_runner(facts))
     errors = ", ".join(f"{name} {count}" for name, count in facts.lambda_errors.items())
@@ -114,7 +132,7 @@ def collect(session, camera: str, now: datetime) -> Facts:
     query = {
         "KeyConditionExpression": Key("camera_id").eq(camera)
         & Key("capture_id").begins_with(f"CAP-{camera.split('-')[1]}-{now:%Y%m%d}"),
-        "ProjectionExpression": "capture_timestamp, model_version",
+        "ProjectionExpression": "capture_timestamp, model_version, extra_units, extra_why",
     }
     captures: list[dict] = []
     while True:

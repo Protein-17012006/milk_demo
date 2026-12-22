@@ -121,6 +121,38 @@ def test_a_site_that_cannot_be_read_is_flagged():
     assert "website" in line
 
 
+def with_sam3(answers: list[str | None], clock: str = "16:27") -> live_check.Facts:
+    """A healthy day whose newest readings carry these answers of SAM 3: None for a count, else why there was none."""
+    found = facts(clock)
+    older, newest = found.captures[: -len(answers)], found.captures[-len(answers) :]
+    told = [
+        c | ({"extra_units": 4} if why is None else {"extra_why": why}) for c, why in zip(newest, answers, strict=True)
+    ]
+    return replace(found, captures=older + told)
+
+
+def sam3_line(found: live_check.Facts) -> list[str]:
+    return [line for line in report(found) if "SAM 3" in line]
+
+
+def test_sam3_is_not_mentioned_when_the_release_does_not_ask_it():
+    assert sam3_line(facts()) == []
+
+
+def test_how_often_sam3_answered_is_said_and_flagged_from_more_than_one_in_five_missing():
+    assert sam3_line(with_sam3([None] * 10)) == ["  SAM 3: answered 10 of 10 readings in the last hour"]
+    missing = ["loading", "no answer"]
+    assert sam3_line(with_sam3([None] * 8 + missing))[0].startswith("  SAM 3: answered 8 of 10 readings")
+    assert sam3_line(with_sam3([None] * 7 + ["stopped", *missing[:1], "stopped"])) == [
+        "! SAM 3: answered 7 of 10 readings in the last hour; most often: stopped"
+    ]
+
+
+def test_sam3_is_judged_on_the_last_hour_only():
+    found = with_sam3(["stopped"] * 40 + [None] * 22)  # two readings a window, eleven windows from 15:30 to 16:20
+    assert sam3_line(found) == ["  SAM 3: answered 22 of 22 readings in the last hour"]
+
+
 def test_the_report_fits_in_25_lines():
     worst = replace(
         facts(),
