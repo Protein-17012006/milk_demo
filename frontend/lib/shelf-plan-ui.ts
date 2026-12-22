@@ -54,15 +54,18 @@ export function notSeenTicked(
   return [...ticked].filter((sku) => !seen.has(sku) && !saved.has(sku)).sort((a, b) => a.localeCompare(b));
 }
 
-/** The products part of a save. An empty list is not sent for a store without a plan of its own (only the hours are
- * saved), and is refused when it would wipe a saved one. */
+/** The products part of a save. opened: the plan as the editor found it. Ticks left as they were are not sent, so an
+ * automatic list stays automatic. An empty list is never sent: a store on the automatic list saves its hours only,
+ * and a saved plan is not wiped. */
 export function planToSave(
   ticked: Iterable<string>,
-  savedPlan: boolean
+  opened: { skus: string[]; source: "saved" | "suggested" }
 ): { body: { expected_skus?: string[] }; problem: string | null } {
   const skus = [...ticked];
+  const before = new Set(opened.skus);
+  if (skus.length === before.size && skus.every((sku) => before.has(sku))) return { body: {}, problem: null };
   if (skus.length > 0) return { body: { expected_skus: skus }, problem: null };
-  return { body: {}, problem: savedPlan ? "Choose at least one product." : null };
+  return { body: {}, problem: opened.source === "saved" ? "Choose at least one product." : null };
 }
 
 const ERRORS: Record<string, string> = {
@@ -83,3 +86,7 @@ export function planMatches(name: string, query: string): boolean {
   const hay = plain(name);
   return plain(query).split(/\s+/).every((word) => hay.includes(word));
 }
+
+/** The server answers a missing time as if the hours were the wrong way round, so it is not asked. */
+export const hoursProblem = (open: string, close: string): string | null =>
+  open && close ? null : "Set both the opening and the closing time.";

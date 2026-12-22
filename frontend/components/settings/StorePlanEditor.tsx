@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { ApiError, type ApiShelfPlan, type createApiClient } from "@/lib/api";
-import { notSeenTicked, planError, planGroups, planLines, planMatches, planToSave, type PlanProduct } from "@/lib/shelf-plan-ui";
+import { hoursProblem, notSeenTicked, planError, planGroups, planLines, planMatches, planToSave, type PlanProduct } from "@/lib/shelf-plan-ui";
 
 interface EditorProps {
   storeId: string;
@@ -25,7 +25,9 @@ const LEGEND = "mb-1 text-body font-medium text-[var(--text-primary)]";
 export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCancel }: EditorProps) {
   const [openTime, setOpenTime] = useState(plan.open_time ?? "");
   const [closeTime, setCloseTime] = useState(plan.close_time ?? "");
-  const [ticked, setTicked] = useState(() => new Set(plan.expected_skus));
+  // the plan as it was when the editor opened: an import can read it again while the ticks are being changed
+  const [opened] = useState(() => ({ skus: plan.expected_skus, source: plan.source }));
+  const [ticked, setTicked] = useState(() => new Set(opened.skus));
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -63,7 +65,8 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
     ));
 
   const save = async () => {
-    const { body, problem: refused } = planToSave(ticked, savedPlan);
+    const { body, problem: unticked } = planToSave(ticked, opened);
+    const refused = hoursProblem(openTime, closeTime) ?? unticked;
     setProblem(refused);
     if (refused) return;
     setSaving(true);
@@ -82,6 +85,11 @@ export function StorePlanEditor({ storeId, plan, products, api, onSaved, onCance
         <TextField label="Closes" type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} className="w-[140px]" />
       </div>
 
+      {plan.source === "suggested" && (
+        <p className="text-body text-[var(--text-secondary)]">
+          This store uses the automatic list. It stays automatic until you tick or untick a product.
+        </p>
+      )}
       <fieldset>
         <legend className={LEGEND}>On the plan ({groups.onPlan.length})</legend>
         {boxes(groups.onPlan)}
