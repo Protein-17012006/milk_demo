@@ -21,6 +21,7 @@ import {
   leftInDay,
   legendEntries,
   loadDraft,
+  ownDrafts,
   lookBackNote,
   lostWasText,
   moveSpot,
@@ -1010,4 +1011,14 @@ test("a refused save of a waiting frame: opened again while it waits, gone on fr
   assert.equal(afterConflict(true, "skipped"), "finished");
   // a frame that was already done when opened (relabelling) is opened again
   assert.equal(afterConflict(false, "done"), "reopened");
+});
+
+test("a draft belongs to the account that wrote it", () => {
+  const kept = new Map<string, string>();
+  const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+  ownDrafts(store, "sub-anna").setItem("k", "anna's");
+  assert.equal(ownDrafts(store, "sub-anna").getItem("k"), "anna's");
+  assert.equal(ownDrafts(store, "sub-bao").getItem("k"), null);
+  ownDrafts(store, "sub-bao").removeItem("k");
+  assert.equal(ownDrafts(store, "sub-anna").getItem("k"), "anna's");
 });

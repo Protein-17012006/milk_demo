@@ -316,6 +316,16 @@ export function passedOver(frame: Pick<ApiStudioFrame, "studio">, relabel: boole
 
 const draftKey = (auditId: string) => `label-studio:draft:v1:${auditId}`;
 
+/** The browser's store as one account sees it: whoever logs in next must not take over a half-labelled frame. */
+export function ownDrafts(store: Pick<Storage, "getItem" | "setItem" | "removeItem">, owner: string): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
+  const own = (key: string) => `${key}:${owner}`;
+  return {
+    getItem: (key) => store.getItem(own(key)),
+    setItem: (key, value) => store.setItem(own(key), value),
+    removeItem: (key) => store.removeItem(own(key)),
+  };
+}
+
 export function saveDraft(store: Pick<Storage, "setItem">, auditId: string, s: FrameState): void {
   try {
     store.setItem(draftKey(auditId), JSON.stringify({ ...s, undo: [] }));

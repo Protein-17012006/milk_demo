@@ -25,6 +25,7 @@ import {
   goToSpot,
   keepEarlier,
   loadDraft,
+  ownDrafts,
   lookBackNote,
   moveSpot,
   nameMark,
@@ -65,13 +66,16 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The browser's storage, or a store that keeps nothing when it is blocked. */
-function storage(): Storage | Pick<Storage, "getItem" | "setItem" | "removeItem"> {
+function browserStore(): Storage | Pick<Storage, "getItem" | "setItem" | "removeItem"> {
   try {
     return window.localStorage;
   } catch {
     return { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
   }
 }
+
+/** The drafts of one account in it. */
+const storage = (owner: string) => ownDrafts(browserStore(), owner);
 
 /** Fields where a key is typing, not a command. */
 function isTyping(target: EventTarget | null): boolean {
@@ -111,7 +115,8 @@ interface LabelStudioProps {
  * 2026-12-02-label-studio-design, 5.3, 5.4 and 5.7).
  */
 export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = false }: LabelStudioProps) {
-  const { getIdToken } = useAuth();
+  const { getIdToken, user } = useAuth();
+  const owner = user?.sub ?? "";
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const [cursor, setCursor] = useState(0); // the place in auditIds
   const [currentId, setCurrentId] = useState<string | undefined>(auditIds[0]);
@@ -186,7 +191,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
           finishedRef.current(currentId, f, check.why);
           return;
         }
-        const fs = lookingBack ? openFrame(f) : (loadDraft(storage(), currentId, f) ?? openFrame(f));
+        const fs = lookingBack ? openFrame(f) : (loadDraft(storage(owner), currentId, f) ?? openFrame(f));
         setWork((prev) => (linkOnly && prev?.id === currentId ? { ...prev, frame: f } : { id: currentId, frame: f, fs }));
         const key = dayKey(f);
         setDayBoxes((prev) => ({ ...prev, [key]: { ...prev[key], [currentId]: f.ai_boxes.map((b) => b.box) } }));
@@ -197,7 +202,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     return () => {
       cancelled = true;
     };
-  }, [api, currentId, reloadTick, lookingBack, relabel]);
+  }, [api, currentId, reloadTick, lookingBack, relabel, owner]);
 
   // The picture's size comes from the picture; a link that fails (it expires after 15 minutes) is asked for again once.
   // Keyed on the loaded frame object, new after every load, so "Try again" reloads the picture even if its link is the same.
@@ -258,7 +263,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
    * once it is saved. */
   const apply = (next: FrameState) => {
     if (!work || !frame || next === work.fs || heldHere) return;
-    if (!back) saveDraft(storage(), work.id, next);
+    if (!back) saveDraft(storage(owner), work.id, next);
     setWork({ ...work, fs: next });
     setMessage(null);
     const spotChanged = next.active !== work.fs.active || work.fs.phase !== "spots";
@@ -324,7 +329,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   /** A frame that waited is finished now (lib afterConflict): its draft goes, the frames its day reports finished are
    * passed over, and the walk goes on as after a save, with a word on what happened. */
   const onFinished = (id: string, f: ApiStudioFrame, why: "conflict" | "return") => {
-    clearDraft(storage(), id);
+    clearDraft(storage(owner), id);
     for (const done of [id, ...finishedInDay(f.studio.day)]) settled.current.add(done);
     goOn(null, FINISHED_MEANWHILE[why]);
   };
@@ -343,7 +348,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     setBusy(true);
     try {
       const res = await api.saveStudioFrame(work.id, body);
-      if (!lookBack) clearDraft(storage(), work.id);
+      if (!lookBack) clearDraft(storage(owner), work.id);
       const shut = closedIds(res);
       for (const id of [work.id, ...shut, ...(res.saved ? passedOver(res.saved, relabel) : [])]) settled.current.add(id);
       onChanged();
@@ -353,8 +358,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       let note: { on: string; end: string } | null = null;
       if (lookBack && where.to === "next") {
         // the person's own frame closed by itself: what they had answered there is not stored, and they are told so
-        if (draftHeldWork(storage(), lookBack.id)) note = CLOSED_WITH_YOUR_WORK;
-        clearDraft(storage(), lookBack.id);
+        if (draftHeldWork(storage(owner), lookBack.id)) note = CLOSED_WITH_YOUR_WORK;
+        clearDraft(storage(owner), lookBack.id);
       }
       const times = closedTimes(shut, res.saved?.studio?.day ?? []);
       if (isAdmin && asKey) {
@@ -378,7 +383,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
         // the answers that still apply (lib loadDraft), a finished one with its answers as they are now (its draft
         // goes), else the walk goes on (lib conflictNote says which)
         setMessage(conflictNote(err.code, !!lookBack));
-        if (err.code === "FRAME_CHANGED" && !lookBack) clearDraft(storage(), work.id);
+        if (err.code === "FRAME_CHANGED" && !lookBack) clearDraft(storage(owner), work.id);
         if (!lookBack && frame.status === "pending") recheck.current = { id: work.id, why: "conflict" };
         keepAnswers.current = false;
         setReloadTick((t) => t + 1);
@@ -397,7 +402,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     setBusy(true);
     try {
       const res = await api.skipAudit(work.id, reason, note);
-      clearDraft(storage(), work.id);
+      clearDraft(storage(owner), work.id);
       const shut = closedIds(res);
       for (const id of [work.id, ...shut]) settled.current.add(id);
       onChanged();
