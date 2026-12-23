@@ -86,8 +86,8 @@ export function LoginView() {
     });
 
   /** The code and the temporary-password steps: when Cognito has forgotten the sign-in, only the first step helps. */
-  const answer = (at: AuthStep, ask: () => Promise<SignInResult>) =>
-    run(at, ask, arrived, (name, err) => {
+  const answer = (at: AuthStep, ask: () => Promise<SignInResult>, got = arrived) =>
+    run(at, ask, got, (name, err) => {
       if (wrongCode(name)) setCode("");
       if (name === PASSWORD_SAVED) {
         setPassword(newPassword);
@@ -171,9 +171,15 @@ export function LoginView() {
   }
   if (step === "new-password") {
     const empty = () => (newPassword ? null : "Enter a new password.");
+    // The temporary password is over: should the next step take too long, the form must hold the one that works.
+    const keepNewPassword = () =>
+      answer("setup", () => completeNewPassword(newPassword), (next) => {
+        setPassword(newPassword);
+        arrived(next);
+      });
     return (
       <AuthCard key={step} title="Choose a new password" lead="Your password was temporary. Choose your own." foot={back} arrived={moved}>
-        <form onSubmit={submit(empty, () => answer("setup", () => completeNewPassword(newPassword)))} noValidate className="space-y-4">
+        <form onSubmit={submit(empty, keepNewPassword)} noValidate className="space-y-4">
           <PasswordField label="New password" value={newPassword} onChange={setNewPassword} rules account={email} />
           {notice}
           {main("Save new password", "Saving...")}
