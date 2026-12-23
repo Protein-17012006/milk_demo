@@ -237,10 +237,11 @@ test("a count of kept answers has its thousands marked", () => {
 
 test("missed units without a visible flavour are one sentence", () => {
   assert.equal(
-    missedNoFlavourText([{ name: "Slide", units: 154 }, { name: "Vinamilk", units: 4 }]),
+    missedNoFlavourText([{ name: "Slide — flavour not visible", units: 154 }, { name: "Vinamilk — flavour not visible", units: 4 }]),
     "158 missed units had no visible flavour (154 Slide, 4 Vinamilk); the rows above leave them out."
   );
-  assert.equal(missedNoFlavourText([{ name: "Slide", units: 1 }]), "1 missed unit had no visible flavour (1 Slide); the rows above leave it out.");
+  assert.equal(missedNoFlavourText([{ name: "Slide — flavour not visible", units: 1 }]), "1 missed unit had no visible flavour (1 Slide); the rows above leave it out.");
+  assert.equal(missedNoFlavourText([{ name: "Flavour not visible", units: 2 }]), "2 missed units had no visible flavour (2 of no known brand); the rows above leave them out.");
   assert.equal(missedNoFlavourText([]), null);
   assert.equal(missedNoFlavourText(undefined), null);
 });

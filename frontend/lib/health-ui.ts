@@ -182,7 +182,7 @@ export function signRows(items: ApiModelHealthItem[], now: Date): SignRow[] {
         camera,
         last: formatHealth(key, value),
         at: iso === counted ? null : timeText(iso, now),
-        range: low === high ? low : `${low}–${high}`,
+        range: spanText(low, high),
       };
     }),
   }));
@@ -201,4 +201,11 @@ export function duplicateText(items: ApiModelHealthItem[]): string | null {
   const pairs = items.reduce((sum, i) => sum + (i.duplicate_pairs ?? 0), 0);
   if (pairs === 0) return null;
   return `${count(pairs, "pair")} of boxes sat on the same unit in the last 14 days; it should be 0.`;
+}
+
+/** From the lowest to the highest value, the unit said once. */
+export function spanText(low: string, high: string): string {
+  if (low === high) return low;
+  const unit = /( \D+|%)$/.exec(high)?.[0] ?? "";
+  return `${unit && low.endsWith(unit) ? low.slice(0, -unit.length) : low}–${high}`;
 }

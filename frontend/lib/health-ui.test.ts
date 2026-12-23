@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiModelHealthItem } from "./api-types";
-import { duplicateText, formatHealth, healthChart, lastHourIso, latestHealth, signRows } from "./health-ui.ts";
+import { duplicateText, formatHealth, healthChart, lastHourIso, latestHealth, signRows, spanText } from "./health-ui.ts";
 
 /** One camera-hour as GET /model/health returns it; fields the test does not set are absent, as for an hour with no box. */
 function hour(camera_id: string, h: string, fields: Partial<ApiModelHealthItem> = {}): ApiModelHealthItem {
@@ -103,4 +103,12 @@ test("boxes drawn twice are said only when there are any", () => {
     duplicateText([hour("CAM-A", "20261210-09", { duplicate_pairs: 1 }), hour("CAM-A", "20261218-16", { duplicate_pairs: 2 })]),
     "3 pairs of boxes sat on the same unit in the last 14 days; it should be 0."
   );
+});
+
+test("a range says its unit once", () => {
+  assert.equal(spanText("89 ms", "270 ms"), "89–270 ms");
+  assert.equal(spanText("0.0 units", "2.7 units"), "0.0–2.7 units");
+  assert.equal(spanText("0%", "100%"), "0–100%");
+  assert.equal(spanText("0.61", "0.84"), "0.61–0.84");
+  assert.equal(spanText("4%", "4%"), "4%");
 });

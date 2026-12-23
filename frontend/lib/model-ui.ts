@@ -359,7 +359,9 @@ export function noKeyLeftText(without: string[]): string | null {
 export function missedNoFlavourText(entries: { name: string; units: number }[] | undefined): string | null {
   const total = (entries ?? []).reduce((sum, e) => sum + e.units, 0);
   if (total === 0) return null;
-  const parts = entries!.map((e) => `${e.units.toLocaleString("en-US")} ${e.name}`).join(", ");
+  // The API names a group "Slide — flavour not visible", or only "Flavour not visible" when no product of it has a brand.
+  const brand = (name: string) => name.replace(/(^| — )flavour not visible$/i, "") || "of no known brand";
+  const parts = entries!.map((e) => `${e.units.toLocaleString("en-US")} ${brand(e.name)}`).join(", ");
   return `${count(total, "missed unit")} had no visible flavour (${parts}); the rows above leave ${total === 1 ? "it" : "them"} out.`;
 }
 
