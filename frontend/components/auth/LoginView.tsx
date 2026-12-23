@@ -201,7 +201,7 @@ export function LoginView() {
       <form onSubmit={submit(both, tryPassword)} noValidate className="space-y-4">
         <TextField id="login-email" name="email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <PasswordField id="login-password" name="password" label="Password" value={password} onChange={setPassword} />
-        <div className="!mt-1 flex justify-end">
+        <div className="-mt-2 flex justify-end">
           <button
             type="button"
             onClick={() => goTo("forgot")}
