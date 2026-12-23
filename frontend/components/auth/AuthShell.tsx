@@ -70,7 +70,8 @@ export function AuthCard({ title, lead, foot, children }: AuthCardProps) {
     <Card>
       <h1 className="text-page font-medium tracking-[-0.02em]">{title}</h1>
       {lead && <p className="mt-1 break-words text-body text-[var(--text-secondary)]">{lead}</p>}
-      <div className="mt-5 space-y-4">{children}</div>
+      {/* The typing area fills its 44 px box on a phone, so a touch anywhere in the box reaches it. */}
+      <div className="mt-5 space-y-4 [&_input]:self-stretch">{children}</div>
       {foot && <div className="mt-5 flex justify-center gap-1.5 text-body text-[var(--text-secondary)]">{foot}</div>}
     </Card>
   );

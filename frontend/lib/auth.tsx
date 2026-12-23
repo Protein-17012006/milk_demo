@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import {
   AuthenticationDetails,
+  CognitoIdToken,
   CognitoUser,
   CognitoUserAttribute,
   CognitoUserPool,
@@ -36,6 +37,26 @@ export type SignInResult =
   | { status: "MFA_SETUP_REQUIRED"; email: string; secretCode: string; otpauthUri: string };
 
 const TOTP_ISSUER = "Project A";
+
+/** What a log-in or sign-up act was refused with. code is Cognito's name for it ("NetworkError" when it could not be
+ * reached); lib/auth-ui.ts turns it into the sentence on the page, so AWS's own words never get there. */
+export class AuthError extends Error {
+  code: string;
+  constructor(code: string, message = "") {
+    super(message);
+    this.name = "AuthError";
+    this.code = code;
+  }
+}
+
+/** The library's errors are plain objects or errors; its name for them is in `code`. */
+function refusal(err: unknown): AuthError {
+  const e = (err ?? {}) as { code?: string; name?: string; message?: string };
+  return new AuthError(e.code ?? e.name ?? "", e.message ?? "");
+}
+
+/** The sign-in that a code or a new password belonged to is gone. */
+const gone = () => new AuthError("NotAuthorizedException", "No sign-in is waiting");
 
 /** otpauth:// URI that authenticator apps read from a QR code (Key URI Format). */
 export function buildOtpauthUri(email: string, secretCode: string): string {
@@ -79,8 +100,8 @@ function getUserPool(): CognitoUserPool {
   });
 }
 
-function extractUserFromSession(session: CognitoUserSession): AuthUser {
-  const payload = session.getIdToken().decodePayload() as Record<string, unknown>;
+function extractUser(token: CognitoIdToken): AuthUser {
+  const payload = token.decodePayload() as Record<string, unknown>;
   const rawGroups = payload["cognito:groups"];
   const list = Array.isArray(rawGroups)
     ? rawGroups.map(String)
@@ -105,7 +126,7 @@ function startTotpSetup(
   cognitoUser: CognitoUser,
   email: string,
   resolve: (result: SignInResult) => void,
-  reject: (err: Error) => void
+  reject: (err: AuthError) => void
 ): void {
   cognitoUser.associateSoftwareToken({
     associateSecretCode: (secretCode) =>
@@ -115,8 +136,11 @@ function startTotpSetup(
         secretCode,
         otpauthUri: buildOtpauthUri(email, secretCode),
       }),
-    onFailure: (err) =>
-      reject(new Error(err?.message || "Could not start authenticator setup.")),
+    onFailure: (err) => {
+      const why = refusal(err);
+      // On the first step "not authorized" would read as a wrong password, which was just accepted.
+      reject(why.code === "NotAuthorizedException" ? new AuthError("SetupFailed", why.message) : why);
+    },
   });
 }
 
@@ -146,7 +170,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     logins.current += 1;
     loggedInAs.current = cognitoUser.getUsername();
     pendingChallengeUserRef.current = null;
-    const authUser = extractUserFromSession(session);
+    const authUser = extractUser(session.getIdToken());
     setUser(authUser);
     return authUser;
   }, []);
@@ -164,7 +188,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const current = getUserPool().getCurrentUser();
       if (current) {
         current.getSession((err: Error | null, session: CognitoUserSession | null) => {
-          const found = !err && session?.isValid() ? extractUserFromSession(session) : null;
+          const found = !err && session?.isValid() ? extractUser(session.getIdToken()) : null;
           if (found && active) loggedInAs.current = current.getUsername();
           settle(found);
         });
@@ -220,7 +244,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   resolve(null);
                   return;
                 }
-                setUser(extractUserFromSession(refreshed));
+                setUser(extractUser(refreshed.getIdToken()));
                 resolve(refreshed.getIdToken().getJwtToken());
               }
             );
@@ -246,9 +270,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           onSuccess: (session) => {
             resolve({ status: "SIGNED_IN", user: enter(cognitoUser, session) });
           },
-          onFailure: (err) => {
-            reject(new Error(err?.message || "Invalid email or password."));
-          },
+          onFailure: (err) => reject(refusal(err)),
           newPasswordRequired: (userAttributes) => {
             pendingChallengeUserRef.current = cognitoUser;
             const cleaned = { ...(userAttributes as Record<string, unknown>) };
@@ -275,7 +297,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (newPassword: string): Promise<SignInResult> => {
       const cognitoUser = pendingChallengeUserRef.current;
       if (!cognitoUser) {
-        throw new Error("No pending password challenge. Please log in again.");
+        throw gone();
       }
       return new Promise<SignInResult>((resolve, reject) => {
         cognitoUser.completeNewPasswordChallenge(
@@ -285,11 +307,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             onSuccess: (session) => {
               resolve({ status: "SIGNED_IN", user: enter(cognitoUser, session) });
             },
-            onFailure: (err) => {
-              reject(
-                new Error(err?.message || "Failed to update temporary password.")
-              );
-            },
+            onFailure: (err) => reject(refusal(err)),
             totpRequired: () => {
               resolve({
                 status: "TOTP_REQUIRED",
@@ -310,7 +328,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const verifyTotpSetup = useCallback(async (code: string): Promise<SignInResult> => {
     const cognitoUser = pendingChallengeUserRef.current;
     if (!cognitoUser) {
-      throw new Error("No pending authenticator setup. Please log in again.");
+      throw gone();
     }
     return new Promise<SignInResult>((resolve, reject) => {
       cognitoUser.verifySoftwareToken(code.trim(), "Authenticator app", {
@@ -323,8 +341,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             () => resolve({ status: "SIGNED_IN", user: authUser })
           );
         },
-        onFailure: (err) =>
-          reject(new Error(err?.message || "That code did not match. Try the next one.")),
+        onFailure: (err) => reject(refusal(err)),
       });
     });
   }, [enter]);
@@ -332,7 +349,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const submitTotpCode = useCallback(async (code: string): Promise<SignInResult> => {
     const cognitoUser = pendingChallengeUserRef.current;
     if (!cognitoUser) {
-      throw new Error("No pending MFA challenge. Please log in again.");
+      throw gone();
     }
     return new Promise<SignInResult>((resolve, reject) => {
       cognitoUser.sendMFACode(
@@ -341,9 +358,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           onSuccess: (session) => {
             resolve({ status: "SIGNED_IN", user: enter(cognitoUser, session) });
           },
-          onFailure: (err) => {
-            reject(new Error(err?.message || "Invalid MFA verification code."));
-          },
+          onFailure: (err) => reject(refusal(err)),
         },
         "SOFTWARE_TOKEN_MFA"
       );
@@ -364,7 +379,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return new Promise((resolve, reject) => {
         pool.signUp(normalized, password, attrs, [], (err, result) => {
           if (err || !result) {
-            reject(new Error(err?.message || "Registration failed."));
+            reject(refusal(err));
             return;
           }
           resolve({ userConfirmed: Boolean(result.userConfirmed) });
@@ -384,7 +399,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return new Promise((resolve, reject) => {
         cognitoUser.confirmRegistration(code.trim(), true, (err) => {
           if (err) {
-            reject(new Error(err?.message || "Verification code invalid."));
+            reject(refusal(err));
             return;
           }
           resolve();
@@ -404,7 +419,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return new Promise((resolve, reject) => {
         cognitoUser.resendConfirmationCode((err) => {
           if (err) {
-            reject(new Error(err?.message || "Could not resend code."));
+            reject(refusal(err));
             return;
           }
           resolve();
@@ -423,8 +438,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return new Promise((resolve, reject) => {
       cognitoUser.forgotPassword({
         onSuccess: () => resolve(),
-        onFailure: (err) =>
-          reject(new Error(err?.message || "Could not start password reset.")),
+        onFailure: (err) => reject(refusal(err)),
       });
     });
   }, []);
@@ -439,8 +453,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return new Promise((resolve, reject) => {
         cognitoUser.confirmPassword(code.trim(), newPassword, {
           onSuccess: () => resolve(),
-          onFailure: (err) =>
-            reject(new Error(err?.message || "Password reset failed.")),
+          onFailure: (err) => reject(refusal(err)),
         });
       });
     },
