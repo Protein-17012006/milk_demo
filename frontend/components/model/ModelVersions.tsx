@@ -1,9 +1,15 @@
 "use client";
 
+// The live model version of each camera and, folded, what can be done about it: the candidate that runs in parallel,
+// how people's answers compare the two, the requests of a team admin and the history.
+
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { ApiCameraVersions, ApiModelVersions, VersionAction } from "@/lib/api";
 import {
   canPutLive,
+  madeText,
+  noPhotoNote,
   pollDelay,
   requestStatus,
   runLine,
@@ -14,13 +20,22 @@ import {
   verdictText,
   versionLabelsText,
 } from "@/lib/model-versions";
+import type { Read } from "@/lib/use-read";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { LoadFailed, Notice } from "@/components/ui/Notice";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface ModelVersionsProps {
-  load: () => Promise<ApiModelVersions>;
+  /** GET /model/versions, read by the page: it also says which version the accuracy is about. */
+  read: Read<ApiModelVersions>;
   send: (body: { camera_id: string; action: VersionAction; version_id?: string }) => Promise<unknown>;
   isAdmin: boolean;
   /** Product names for model labels. */
   names: Record<string, string>;
+  /** The newest photo of any store, ISO in UTC+7. */
+  lastPhoto: string | null;
+  now: Date;
 }
 
 interface Asking {
@@ -37,50 +52,29 @@ const VERDICT_TONE: Record<string, string> = {
   no_difference: "text-[var(--text-primary)]",
   waiting: "text-[var(--text-muted)]",
 };
+const ID = "font-mono text-body [overflow-wrap:anywhere] text-[var(--text-primary)]";
 
-/**
- * The live model version of each camera, the candidate that runs in parallel with it, how people's answers on the
- * labelled frames compare the two, and (team admin) the three requests: put the candidate live, discard it, roll back.
- * The counting machine carries a request out; this block shows it waiting until that machine has answered.
- */
-export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps) {
-  const [data, setData] = useState<ApiCameraVersions[] | null>(null);
+export function ModelVersions({ read, send, isAdmin, names, lastPhoto, now }: ModelVersionsProps) {
+  const cameras = read.data?.cameras;
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [sending, setSending] = useState(false);
-  const [tick, setTick] = useState(0);
-  const [readAt, setReadAt] = useState(0); // when the data on screen was read: the clock the block judges by
-
-  useEffect(() => {
-    let cancelled = false;
-    load()
-      .then((res) => {
-        if (cancelled) return;
-        setData(res.cameras);
-        setReadAt(Date.now());
-      })
-      .catch(() => {
-        // the rest of the Model page does not depend on this block: it stays hidden until it can be read
-        if (!cancelled) setData((old) => old ?? []);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [load, tick]);
+  const { reload, busy: reading, failed } = read;
 
   // while a request waits for a counting machine that gives signs of life, look again every few seconds, for
   // two minutes at most; otherwise once a minute
-  const waiting = (data ?? []).some((c) => requestStatus(c.state).kind === "waiting");
+  const waiting = (cameras ?? []).some((c) => requestStatus(c.state).kind === "waiting");
   const waitingSince = useRef<number | null>(null);
   useEffect(() => {
-    const now = Date.now();
+    if (reading) return; // the next wait starts when this read has answered
+    const at = Date.now();
     if (!waiting) waitingSince.current = null;
-    else if (waitingSince.current === null) waitingSince.current = now;
-    const quiet = (data ?? []).every((c) => runnerQuiet(c.state.runner_seen_at, now));
-    const delay = pollDelay({ waiting, quiet, waitedMs: waitingSince.current === null ? 0 : now - waitingSince.current });
-    const timer = setTimeout(() => setTick((n) => n + 1), delay);
+    else if (waitingSince.current === null) waitingSince.current = at;
+    const quiet = (cameras ?? []).every((c) => runnerQuiet(c.state.runner_seen_at, at));
+    const delay = pollDelay({ waiting, quiet, waitedMs: waitingSince.current === null ? 0 : at - waitingSince.current });
+    const timer = setTimeout(reload, delay);
     return () => clearTimeout(timer);
-  }, [waiting, tick, data]);
+  }, [waiting, cameras, reading, failed, reload]);
 
   const confirm = useCallback(async () => {
     if (!asking) return;
@@ -93,44 +87,98 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
     } finally {
       setSending(false);
       setAsking(null);
-      setTick((n) => n + 1);
+      reload();
     }
-  }, [asking, send]);
+  }, [asking, send, reload]);
 
-  if (!data || data.length === 0) return null;
+  if (!cameras) {
+    return failed ? (
+      <LoadFailed what="The model versions" onRetry={reload} busy={reading} />
+    ) : (
+      <Skeleton className="h-[72px] w-full" />
+    );
+  }
 
   return (
-    <section className="flex flex-col gap-3">
-      {data.map((camera) => {
-        const { state, candidate, versions } = camera;
-        const liveRow = versions.find((v) => v.version_id === state.live);
-        const request = requestStatus(state);
-        const busy = sending || request.kind === "waiting";
-        const rows = candidate ? skuRows(candidate.tally.per_sku, names) : [];
-        const quiet = runnerQuiet(state.runner_seen_at, readAt);
-        const askingHere = asking?.cameraId === camera.camera_id ? asking : null;
-        return (
-          <div
-            key={camera.camera_id}
-            data-model-versions={camera.camera_id}
-            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] p-5 text-[13px] leading-[1.5] text-[var(--text-secondary)]"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
-                Model versions{data.length > 1 ? ` · ${camera.camera_id}` : ""}
-              </h2>
-              <p data-version-live>
-                <span className="font-medium text-[var(--text-primary)]">Live:</span>{" "}
-                <span className="font-mono text-[12px] text-[var(--text-primary)]">{state.live ?? "—"}</span>, since{" "}
-                {sinceText(liveRow?.decided_at || liveRow?.created_at)}
-              </p>
-            </div>
+    <>
+      {cameras.map((camera) => (
+        <Camera
+          key={camera.camera_id}
+          camera={camera}
+          title={cameras.length > 1 ? `Live version · ${camera.camera_id}` : "Live version"}
+          isAdmin={isAdmin}
+          names={names}
+          note={noPhotoNote(lastPhoto, now)}
+          now={now}
+          asking={asking?.cameraId === camera.camera_id ? asking : null}
+          sending={sending}
+          error={error}
+          ask={setAsking}
+          confirm={confirm}
+        />
+      ))}
+    </>
+  );
+}
 
-            {candidate ? (
-              <div data-version-candidate className="mt-2.5">
+interface CameraProps {
+  camera: ApiCameraVersions;
+  title: string;
+  isAdmin: boolean;
+  names: Record<string, string>;
+  note: string | null;
+  now: Date;
+  asking: Asking | null;
+  sending: boolean;
+  error: string | null;
+  ask: (asking: Asking | null) => void;
+  confirm: () => void;
+}
+
+function Camera({ camera, title, isAdmin, names, note, now, asking, sending, error, ask, confirm }: CameraProps) {
+  const { state, candidate, versions } = camera;
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const request = requestStatus(state);
+  const busy = sending || request.kind === "waiting";
+  const quiet = runnerQuiet(state.runner_seen_at, now.getTime());
+  // open by itself when something in it needs a person
+  const open = picked ?? (Boolean(candidate) || request.kind !== "idle" || quiet || error !== null);
+  const rows = candidate ? skuRows(candidate.tally.per_sku, names) : [];
+  const made = madeText(versions.find((v) => v.version_id === state.live)?.created_at);
+  const line = [made, candidate ? "a candidate is waiting for a decision" : "no candidate", state.training?.enabled === false && "training is off"]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <Card data-model-versions={camera.camera_id}>
+      <div className="text-body text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <div className="min-w-0">
+            <p data-version-live className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-title font-medium text-[var(--text-primary)]">{title}</span>
+              <span className={ID}>{state.live ?? "—"}</span>
+            </p>
+            <p data-version-candidate={candidate ? undefined : "none"} className="mt-0.5">
+              {line.charAt(0).toUpperCase() + line.slice(1)}
+            </p>
+          </div>
+          <Button kind="quiet" size={32} aria-expanded={open} onClick={() => setPicked(!open)} className="-ml-3">
+            <ChevronRight
+              aria-hidden="true"
+              className={`h-4 w-4 transition-transform ${open ? "rotate-90" : ""}`}
+              strokeWidth={1.9}
+            />
+            {isAdmin ? "History and roll back" : "History"}
+          </Button>
+        </div>
+
+        {open && (
+          <div className="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3">
+            {candidate && (
+              <div data-version-candidate>
                 <p>
                   <span className="font-medium text-[var(--text-primary)]">Candidate:</span>{" "}
-                  <span className="font-mono text-[12px] text-[var(--text-primary)]">{candidate.version}</span> ·{" "}
+                  <span className={ID}>{candidate.version}</span> ·{" "}
                   {statusText(candidate.status, versions.find((v) => v.version_id === candidate.version)?.stopped_reason)} ·{" "}
                   {runLine(candidate.tally)}
                 </p>
@@ -138,8 +186,8 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                   {verdictText(candidate.verdict, names)}
                 </p>
                 {rows.length > 0 && (
-                  <table className="mt-3 w-full max-w-[560px] text-left text-[12.5px] text-[var(--text-primary)]">
-                    <thead className="border-b border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)]">
+                  <table className="mt-3 w-full max-w-[560px] text-left text-body text-[var(--text-primary)]">
+                    <thead className="border-b border-[var(--border-subtle)] text-note text-[var(--text-muted)]">
                       <tr>
                         <th className="py-1.5 pr-3 font-medium">Product</th>
                         <th className="py-1.5 pr-3 text-right font-medium">Units judged</th>
@@ -149,8 +197,8 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                     </thead>
                     <tbody className="divide-y divide-[var(--border-subtle)]">
                       {rows.map((r) => (
-                        <tr key={r.key} className="transition-colors hover:bg-[var(--surface-subtle)]">
-                          <td className="py-1.5 pr-3 text-[var(--text-primary)]">{r.name}</td>
+                        <tr key={r.key}>
+                          <td className="py-1.5 pr-3">{r.name}</td>
                           <td className="py-1.5 pr-3 text-right tabular-nums">{r.units}</td>
                           <td className="py-1.5 pr-3 text-right tabular-nums">{r.liveRight}</td>
                           <td className="py-1.5 text-right tabular-nums">{r.candRight}</td>
@@ -160,131 +208,113 @@ export function ModelVersions({ load, send, isAdmin, names }: ModelVersionsProps
                   </table>
                 )}
               </div>
-            ) : (
-              <p data-version-candidate="none" className="mt-2 text-[var(--text-muted)]">
-                No candidate version.
-              </p>
             )}
 
             {quiet && (
-              <p data-runner-quiet className="mt-2.5 text-[var(--danger-text)]">
-                The counting machine has not answered since {sinceText(state.runner_seen_at)}. A request waits
+              <p data-runner-quiet className="text-[var(--danger-text)]">
+                The counting machine has not answered since {sinceText(state.runner_seen_at, now)}. A request waits
                 until it is back, and is dropped if that takes more than 30 minutes.
               </p>
             )}
             {request.kind === "waiting" && !quiet && (
-              <p data-version-request="waiting" className="mt-2.5 text-[var(--cta-soft-text)]">
+              <p data-version-request="waiting" className="text-[var(--cta-soft-text)]">
                 Waiting for the counting machine…
               </p>
             )}
             {request.kind === "failed" && (
-              <p data-version-request="failed" className="mt-2.5 text-[var(--danger-text)]">
+              <p data-version-request="failed" className="text-[var(--danger-text)]">
                 {request.message}
               </p>
             )}
-            {error && <p className="mt-2.5 text-[var(--danger-text)]">{error}</p>}
+            {error && <p className="text-[var(--danger-text)]">{error}</p>}
 
-            {isAdmin && !askingHere && (
-              <div className="mt-3.5 flex flex-wrap gap-2">
+            {isAdmin && !asking && (
+              <div className="flex flex-wrap gap-2">
                 {candidate && (
                   <>
-                    <button
-                      type="button"
+                    <Button
+                      kind="main"
                       data-put-live
                       disabled={!canPutLive(candidate.verdict, isAdmin, busy)}
                       onClick={() =>
-                        setAsking({
+                        ask({
                           cameraId: camera.camera_id,
                           action: "put_live",
                           versionId: candidate.version,
                           question: `Put ${candidate.version} live? ${RESTART_NOTE}`,
                         })
                       }
-                      className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
                       Put live
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
                       data-discard
                       disabled={busy}
                       onClick={() =>
-                        setAsking({
+                        ask({
                           cameraId: camera.camera_id,
                           action: "discard",
                           versionId: candidate.version,
                           question: `Discard ${candidate.version}? It stops running in parallel; the live version is not touched.`,
                         })
                       }
-                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
                       Discard
-                    </button>
+                    </Button>
                   </>
                 )}
                 {state.previous && (
-                  <button
-                    type="button"
+                  <Button
                     data-roll-back
                     disabled={busy}
+                    className="max-w-full !whitespace-normal [overflow-wrap:anywhere]"
                     onClick={() =>
-                      setAsking({
+                      ask({
                         cameraId: camera.camera_id,
                         action: "rollback",
                         question: `Roll back to ${state.previous}? ${RESTART_NOTE}`,
                       })
                     }
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                   >
                     Roll back to {state.previous}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
-            {askingHere && (
-              <div
+            {asking && (
+              <Notice
+                tone="attention"
                 data-version-confirm
-                className="mt-3.5 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--cta-bg)]/25 bg-[var(--cta-soft-bg)] px-3.5 py-2.5 text-[var(--cta-soft-text)]"
+                action={
+                  <div className="flex gap-2">
+                    <Button size={32} busy={sending} onClick={confirm}>
+                      Confirm
+                    </Button>
+                    <Button kind="quiet" size={32} disabled={sending} onClick={() => ask(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                }
               >
-                <p className="min-w-0 flex-1">{askingHere.question}</p>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={confirm}
-                  className="inline-flex h-8 items-center justify-center rounded-full bg-[var(--cta-bg)] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:opacity-50 cursor-pointer"
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => setAsking(null)}
-                  className="inline-flex h-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
+                <p className="[overflow-wrap:anywhere]">{asking.question}</p>
+                {note && <p>{note}</p>}
+              </Notice>
             )}
 
             {versions.length > 0 && (
-              <details className="mt-3.5 text-[12.5px] text-[var(--text-muted)]">
-                <summary className="cursor-pointer select-none font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                  History
-                </summary>
-                <ul className="mt-1.5 flex flex-col gap-1">
-                  {versions.map((v) => (
-                    <li key={v.version_id}>
-                      <span className="font-mono text-[12px] text-[var(--text-primary)]">{v.version_id}</span> ·{" "}
-                      {statusText(v.status, v.stopped_reason)} · {sinceText(v.created_at).slice(0, 5)} ·{" "}
-                      <span data-version-labels>{versionLabelsText(v)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
+              <ul className="flex flex-col gap-1">
+                {versions.map((v) => (
+                  <li key={v.version_id}>
+                    <span className={ID}>{v.version_id}</span> · {statusText(v.status, v.stopped_reason)}
+                    {madeText(v.created_at) && ` · ${madeText(v.created_at)}`} ·{" "}
+                    <span data-version-labels>{versionLabelsText(v)}</span>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
-        );
-      })}
-    </section>
+        )}
+      </div>
+    </Card>
   );
 }

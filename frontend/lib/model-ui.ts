@@ -101,6 +101,10 @@ export const PERIODS: { key: DayPeriod; label: string; hours: string }[] = [
   { key: "evening", label: "Evening", hours: "from 17:00" },
 ];
 
+export const PERIOD_NOTE =
+  "Hours in UTC+7. Errors change with the light and with how the display is packed, so each time of day is scored " +
+  "on its own.";
+
 export const PRODUCT_NOTE =
   "Named right: of the boxes given this name. Found right: of its units really there.";
 
