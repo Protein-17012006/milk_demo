@@ -121,6 +121,13 @@ function extractUser(token: CognitoIdToken): AuthUser {
   };
 }
 
+/** Who the saved token says is logged in, for when it has run out and could not be renewed to ask. */
+function savedUser(account: CognitoUser): AuthUser | null {
+  const key = `CognitoIdentityServiceProvider.${AWS_CONFIG.cognitoClientId}.${account.getUsername()}.idToken`;
+  const token = window.localStorage.getItem(key);
+  return token ? extractUser(new CognitoIdToken({ IdToken: token })) : null;
+}
+
 /** Asks Cognito for a new TOTP secret for a user in the MFA_SETUP challenge. */
 function startTotpSetup(
   cognitoUser: CognitoUser,
@@ -188,7 +195,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const current = getUserPool().getCurrentUser();
       if (current) {
         current.getSession((err: Error | null, session: CognitoUserSession | null) => {
-          const found = !err && session?.isValid() ? extractUser(session.getIdToken()) : null;
+          // A server that could not be reached says nothing about the session: stay logged in, as the reads do.
+          const found = err ? (sessionOver(err) ? null : savedUser(current)) : session?.isValid() ? extractUser(session.getIdToken()) : null;
           if (found && active) loggedInAs.current = current.getUsername();
           settle(found);
         });
