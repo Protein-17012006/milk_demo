@@ -446,3 +446,15 @@ Phải thử trước khi viết, vì mới đọc trong tài liệu AWS: Cognit
 - **Người xem** cũng không nhận câu trả lời của đội trên từng cảnh báo, số đơn vị không khớp SKU và các số về máy đếm; ảnh kệ
   của họ không vẽ món còn nghi ngờ ngoài kế hoạch (luật 10).
 - **Thứ tự phát hành:** backend trước, website sau.
+
+Đo thật ngày 23/12/2026 (tài khoản quản trị, 1440 px, dữ liệu live), trong ngoặc là ước tính ở mục 1:
+
+| Trang | Chiều cao (px) | Số chữ | Nút và ô bấm |
+|---|---|---|---|
+| Home | 481 (525) | 71 (81) | 5 (4) |
+| Dashboard | 1.141 (1.070) | 283 (282) | 21 (16) |
+| Category | 629 (630) | 103 (115) | 9 (9) |
+| Settings | 525 (590) | 117 (114) | 4 (2) |
+| Trang giới thiệu | 785 (775) | 175 (175) | 1 (1) |
+
+Dashboard nhiều nút hơn ước tính vì năm dòng sản phẩm nay bấm được, mở thẻ ở Category. Điện thoại 390 px: Dashboard 2.749 → 1.959 px.
