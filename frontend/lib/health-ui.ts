@@ -5,7 +5,7 @@
 
 import type { ApiModelHealthItem } from "./api-types";
 import { count } from "./format.ts";
-import { timeText } from "./time.ts";
+import { dayText, timeText } from "./time.ts";
 
 export type HealthMetric = "conf_median" | "flagged_row_pct" | "jitter" | "processing_ms_median" | "captures";
 
@@ -88,8 +88,8 @@ const INFO = new Map(HEALTH_METRICS.map((m) => [m.key, m]));
 const HOUR = /^(\d{4})(\d{2})(\d{2})-(\d{2})$/;
 const HOUR_MS = 3_600_000;
 
-/** "20261123-22" (UTC+7) as "23/11 22h". */
-export const hourLabel = (hour: string) => `${hour.slice(6, 8)}/${hour.slice(4, 6)} ${hour.slice(9, 11)}h`;
+/** "20261123-22" (UTC+7) as "22:00, 23 Nov": always with its day, a chart spans several. */
+export const hourLabel = (hour: string) => `${hour.slice(9, 11)}:00, ${dayText(`${hour.slice(0, 4)}-${hour.slice(4, 6)}-${hour.slice(6, 8)}`)}`;
 
 // Hours are UTC+7 wall-clock hours; they are stepped as UTC to stay clear of the browser's time zone.
 function hourTime(hour: string): number | null {

@@ -16,9 +16,9 @@ test("hours without captures stay empty, so the line breaks there instead of joi
   );
   assert.deepEqual(chart.cameras, ["CAM-A"]);
   assert.deepEqual(chart.rows, [
-    { hour: "20261122-23", label: "22/11 23h", "CAM-A": 0.37 },
-    { hour: "20261123-00", label: "23/11 00h", "CAM-A": null },
-    { hour: "20261123-01", label: "23/11 01h", "CAM-A": 0.77 },
+    { hour: "20261122-23", label: "23:00, 22 Nov", "CAM-A": 0.37 },
+    { hour: "20261123-00", label: "00:00, 23 Nov", "CAM-A": null },
+    { hour: "20261123-01", label: "01:00, 23 Nov", "CAM-A": 0.77 },
   ]);
 });
 
@@ -38,8 +38,8 @@ test("each camera gets its own line", () => {
   );
   assert.deepEqual(chart.cameras, ["CAM-A", "CAM-B"]);
   assert.deepEqual(chart.rows, [
-    { hour: "20261123-10", label: "23/11 10h", "CAM-A": 7, "CAM-B": 5 },
-    { hour: "20261123-11", label: "23/11 11h", "CAM-A": null, "CAM-B": 9 },
+    { hour: "20261123-10", label: "10:00, 23 Nov", "CAM-A": 7, "CAM-B": 5 },
+    { hour: "20261123-11", label: "11:00, 23 Nov", "CAM-A": null, "CAM-B": 9 },
   ]);
 });
 
@@ -51,13 +51,13 @@ test("the latest value comes from the last hour that has one", () => {
   // conf_median is absent in an hour whose captures found no box
   const items = [hour("CAM-A", "20261123-21", { conf_median: 0.33 }), hour("CAM-A", "20261123-22")];
   assert.deepEqual(latestHealth(items, "conf_median"), [
-    { camera: "CAM-A", hour: "20261123-21", label: "23/11 21h", value: 0.33 },
+    { camera: "CAM-A", hour: "20261123-21", label: "21:00, 23 Nov", value: 0.33 },
   ]);
 });
 
 test("the latest share is a percentage too", () => {
   assert.deepEqual(latestHealth([hour("CAM-A", "20261123-22", { flagged_row_pct: 0.5 })], "flagged_row_pct"), [
-    { camera: "CAM-A", hour: "20261123-22", label: "23/11 22h", value: 50 },
+    { camera: "CAM-A", hour: "20261123-22", label: "22:00, 23 Nov", value: 50 },
   ]);
 });
 

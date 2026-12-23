@@ -210,14 +210,14 @@ test("what the answers did, with the training loop off", () => {
   const off = { ...DID, min_clean_labels: null, clean_new: null, checks: { same: 0, asked: 0 } };
   assert.deepEqual(didText({ ...off, frames: 0, scored: 0 }), ["You have labelled no frame in the last 7 days."]);
   assert.deepEqual(didText({ ...off, frames: 30, scored: 12 }), [
-    "You labelled 30 frames in the last 7 days: 12 count in the accuracy on Model, 18 are for training, which is switched off.",
+    "You labelled 30 frames in the last 7 days: 12 count in the accuracy on Model, 18 are for training or for comparing versions. Training is switched off.",
   ]);
   assert.deepEqual(didText({ ...off, frames: 2, scored: 1 }), [
-    "You labelled 2 frames in the last 7 days: 1 counts in the accuracy on Model, 1 is for training, which is switched off.",
+    "You labelled 2 frames in the last 7 days: 1 counts in the accuracy on Model, 1 is for training or for comparing versions. Training is switched off.",
   ]);
   assert.deepEqual(didText({ ...off, frames: 1, scored: 1 }), ["You labelled 1 frame in the last 7 days: 1 counts in the accuracy on Model."]);
   assert.deepEqual(didText({ ...off, frames: 3, scored: 0 }), [
-    "You labelled 3 frames in the last 7 days: 3 are for training, which is switched off.",
+    "You labelled 3 frames in the last 7 days: 3 are for training or for comparing versions. Training is switched off.",
   ]);
   // the live backend does not send `scored`: only how many
   assert.deepEqual(didText({ ...off, frames: 30 }), ["You labelled 30 frames in the last 7 days."]);
@@ -225,7 +225,7 @@ test("what the answers did, with the training loop off", () => {
 
 test("what the answers did, with the loop on or answers kept: a second sentence", () => {
   assert.deepEqual(didText({ ...DID, frames: 30, scored: 12, checks: { same: 0, asked: 0 } }), [
-    "You labelled 30 frames in the last 7 days: 12 count in the accuracy on Model, 18 are for training.",
+    "You labelled 30 frames in the last 7 days: 12 count in the accuracy on Model, 18 are for training or for comparing versions.",
     "212 of 300 flavour answers towards starting the next training run early.",
   ]);
   assert.deepEqual(didText({ ...DID, frames: 30, min_clean_labels: null, clean_new: null })[1], "27 of 29 checks gave the same answer as before.");

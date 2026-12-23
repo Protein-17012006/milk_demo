@@ -125,14 +125,14 @@ export function didText(did: ApiLabelDid): string[] {
   const training = trainingOn(did);
   const mine = `You labelled ${framesText(did.frames)} in the last ${did.days} days`;
   const parts: string[] = [];
+  let other = 0; // not scored: training frames and the ones that compare two versions, which the API does not tell apart
   if (typeof did.scored === "number") {
     if (did.scored > 0) parts.push(`${num(did.scored)} ${did.scored === 1 ? "counts" : "count"} in the accuracy on Model`);
-    const rest = did.frames - did.scored;
-    if (rest > 0) {
-      parts.push(`${num(rest)} ${rest === 1 ? "is" : "are"} for training${training ? "" : ", which is switched off"}`);
-    }
+    other = did.frames - did.scored;
+    if (other > 0) parts.push(`${num(other)} ${other === 1 ? "is" : "are"} for training or for comparing versions`);
   }
-  const lines = [parts.length ? `${mine}: ${parts.join(", ")}.` : `${mine}.`];
+  const off = other > 0 && !training ? " Training is switched off." : "";
+  const lines = [(parts.length ? `${mine}: ${parts.join(", ")}.` : `${mine}.`) + off];
   if (did.clean_new !== null && did.min_clean_labels !== null) {
     lines.push(`${num(did.clean_new)} of ${num(did.min_clean_labels)} flavour answers towards starting the next training run early.`);
   } else if (did.checks.asked > 0) {
