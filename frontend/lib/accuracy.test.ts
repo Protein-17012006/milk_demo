@@ -36,6 +36,8 @@ test("the sample sentence says how many frames on how many days, and what it tak
   assert.equal(sampleText(1, 1), "1 labelled frame on 1 day: too few to judge, it takes 10 frames on 2 days.");
   assert.equal(sampleText(413, 15), "413 labelled frames on 15 days.");
   assert.equal(sampleText(0, 0), "No labelled frame of this version yet.");
+  assert.equal(sampleText(0, 0, "14"), "No labelled frame in the last 14 days.");
+  assert.equal(sampleText(0, 0, "all"), "No labelled frame yet.");
 });
 
 test("with few samples the three numbers are counts: no percent, no target, no verdict", () => {
@@ -167,4 +169,19 @@ test("the menu lists the live version, the two ranges and the older versions wit
     { value: "unknown", label: "Before versions were recorded" },
   ]);
   assert.equal(menuOptions(null, [])[0].value, "14");
+});
+
+test("a mistake on a product without a row of its own still gets a line", () => {
+  const data = summary(2, 1, {
+    per_sku: [],
+    confusion: { rows: [], cols: [], cells: { "a|x": 1, "MISSED|y": 2 } },
+    sku_names: { a: "Cheese", x: "Original" },
+  });
+  assert.deepEqual(
+    productRows(data).map((r) => [r.name, r.named, r.found, r.wrong]),
+    [
+      ["y", "—", "—", ["2 not seen"]],
+      ["Original", "—", "—", ["1 read as Cheese"]],
+    ]
+  );
 });

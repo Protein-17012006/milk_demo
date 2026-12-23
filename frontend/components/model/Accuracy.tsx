@@ -53,11 +53,9 @@ function Numbers({ summary }: { summary: ApiModelSummary }) {
 export function Accuracy({ summary, choice, options, onChoice, onRelabel, finding, relabelFailed }: AccuracyProps) {
   const data = summary.data;
   const recent = choice === "14";
-  const sentence = data
-    ? data.n_audits === 0 && recent
-      ? "No labelled frame in the last 14 days."
-      : sampleText(data.n_audits, data.by_day.length)
-    : null;
+  const sentence = data ? sampleText(data.n_audits, data.by_day.length, choice) : null;
+  // the menu cuts a long version id off, and ids differ at their end
+  const version = ["live", "14", "all"].includes(choice) ? null : options.find((o) => o.value === choice)?.label;
   const kept = data ? keptText(data.kept) : null;
   const outside = data?.out_of_scope_share;
   const zoneDue =
@@ -80,6 +78,11 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="min-w-0 text-body text-[var(--text-secondary)]">
             {sentence ? <p data-sample>{sentence}</p> : !summary.failed && <Skeleton className="h-[18px] w-[280px] max-w-full" />}
+            {version && (
+              <p data-chosen-version className="font-mono [overflow-wrap:anywhere]">
+                {version}
+              </p>
+            )}
             {kept && <p data-kept-answers>{kept}</p>}
             {data && choice === "all" && data.old_rule_frames > 0 && (
               <div data-old-rule-frames className="flex flex-wrap items-center gap-2">

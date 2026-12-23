@@ -11,8 +11,11 @@ export function enoughSamples(s: { frames?: number; days?: number; true_units?: 
 }
 
 /** The sentence under "Accuracy": how much was labelled, and what it takes when that is too little. */
-export function sampleText(frames: number, days: number): string {
-  if (frames === 0) return "No labelled frame of this version yet.";
+export function sampleText(frames: number, days: number, choice = "live"): string {
+  if (frames === 0) {
+    if (choice === "14") return "No labelled frame in the last 14 days.";
+    return choice === "all" ? "No labelled frame yet." : "No labelled frame of this version yet.";
+  }
   const has = `${count(frames, "labelled frame")} on ${count(days, "day")}`;
   if (frames >= ENOUGH.frames && days >= ENOUGH.days) return `${has}.`;
   return `${has}: too few to judge, it takes ${ENOUGH.frames} frames on ${ENOUGH.days} days.`;
@@ -141,7 +144,12 @@ export interface ProductRow {
  * on its own samples, so it stays a count while the whole set is already a percent. */
 export function productRows(summary: ApiModelSummary): ProductRow[] {
   const all = mistakes(summary);
-  return summary.per_sku
+  const listed = new Set(summary.per_sku.map((r) => r.sku_id));
+  // a mistake can be on a product the API sends no row for; it still has to show
+  const unlisted = [...new Set(all.map((m) => m.sku))]
+    .filter((sku) => !listed.has(sku))
+    .map((sku_id) => ({ sku_id, model_units: 0, true_units: 0, id_accuracy: null, found_right: null, badge: undefined }));
+  return [...summary.per_sku, ...unlisted]
     .map((r) => {
       const mine = all.filter((m) => m.sku === r.sku_id);
       const isEnough = enoughSamples(r);
