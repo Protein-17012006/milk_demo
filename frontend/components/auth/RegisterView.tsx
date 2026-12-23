@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { Button, LinkButton } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
-import { AuthCard, FOOT_LINK } from "./AuthShell";
+import { AuthCard, FOOT_LINK, TAP } from "./AuthShell";
 import { EmailCodeStep } from "./EmailCodeStep";
 import { PasswordField } from "./PasswordField";
 import { useAct } from "./use-act";
@@ -32,10 +32,16 @@ export function RegisterView() {
         email={email}
         sent
         onConfirmed={() => setStep("done")}
+        // "Log in" too: a confirmation whose answer was lost leaves the address confirmed, with nothing left to do here.
         foot={
-          <button type="button" onClick={() => setStep("form")} className={`${FOOT_LINK} cursor-pointer max-md:py-2`}>
-            Change the email
-          </button>
+          <div className="flex gap-6">
+            <button type="button" onClick={() => setStep("form")} className={`${FOOT_LINK} ${TAP} cursor-pointer max-md:-my-0.5`}>
+              Change the email
+            </button>
+            <Link href="/login/" className={`${FOOT_LINK} ${TAP} max-md:-my-0.5`}>
+              Log in
+            </Link>
+          </div>
         }
       />
     );
@@ -59,7 +65,7 @@ export function RegisterView() {
       foot={
         <>
           Already have an account?
-          <Link href="/login/" className={FOOT_LINK}>
+          <Link href="/login/" className={`${FOOT_LINK} ${TAP} max-md:-my-2.5`}>
             Log in
           </Link>
         </>

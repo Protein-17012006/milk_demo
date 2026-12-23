@@ -52,7 +52,7 @@ export function SetupStep({ secretCode, otpauthUri }: { secretCode: string; otpa
         </div>
       )}
       <details open={phone || drawn?.url === null}>
-        <summary className={`w-fit cursor-pointer rounded text-body text-[var(--text-secondary)] max-md:py-2 ${FOCUS}`}>
+        <summary className={`w-fit cursor-pointer rounded text-body text-[var(--text-secondary)] max-md:-my-[2.5px] max-md:py-[10.5px] ${FOCUS}`}>
           Can&apos;t scan it? Type this key
         </summary>
         <p className="mt-2 select-all break-all rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-body">

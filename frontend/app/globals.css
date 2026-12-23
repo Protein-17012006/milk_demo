@@ -162,3 +162,8 @@ body {
     animation: none;
   }
 }
+
+/* Edge draws its own eye in a password box, beside the one of PasswordField. */
+input::-ms-reveal {
+  display: none;
+}

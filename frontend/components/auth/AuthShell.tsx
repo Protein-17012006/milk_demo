@@ -57,6 +57,9 @@ export function AuthShell({ children, wide = false }: AuthShellProps) {
 /** The link at the foot of a step, to the other page. */
 export const FOOT_LINK = `rounded font-medium text-[var(--text-primary)] underline-offset-4 hover:underline ${FOCUS}`;
 
+/** A text link or button, 40 px to a finger on a phone. Each user takes the height back with a negative margin. */
+export const TAP = "max-md:inline-flex max-md:min-h-10 max-md:items-center";
+
 interface AuthCardProps {
   title: string;
   /** One sentence under the title: what to do, or what was just sent. */

@@ -89,3 +89,7 @@ test("typed text sizes and hand-made orange buttons only become fewer", () => {
   assert.equal(copies(/text-\[[\d.]+px\]/g), TYPED_SIZES);
   assert.equal(copies(/\bbg-\[var\(--cta-bg\)\](?!\/)/g), ORANGE_BUTTONS);
 });
+
+test("Edge draws no eye of its own beside the password box's", () => {
+  assert.match(css, /input::-ms-reveal\s*\{\s*display:\s*none;/);
+});
