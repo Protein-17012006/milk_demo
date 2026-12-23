@@ -3,8 +3,9 @@
  * parallel with it, and what a team admin may ask for. The backend decides what is allowed (model_versions.can);
  * these only say what to show.
  */
-// Imports are type-only so Node can run the unit tests without the Next.js path aliases.
+// Imports are relative so Node can run the unit tests without the Next.js path aliases.
 import type { ApiVerdict, ApiVersionTally, ApiVersionsState } from "./api-types";
+import { dayText, ictDay } from "./time.ts";
 
 const STATUS: Record<string, string> = {
   candidate: "Waiting to start",
@@ -52,6 +53,12 @@ export function sinceText(iso?: string | null): string {
   if (Number.isNaN(ms)) return "—";
   const d = new Date(ms + 7 * 3600 * 1000);
   return `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+}
+
+/** "Made 10 Dec" from a version's created_at; null without one. */
+export function madeText(createdAt?: string | null): string | null {
+  const ms = createdAt ? Date.parse(createdAt) : NaN;
+  return Number.isNaN(ms) ? null : `Made ${dayText(ictDay(new Date(ms)))}`;
 }
 
 export type RequestStatus = { kind: "idle" } | { kind: "waiting" } | { kind: "failed"; message: string };

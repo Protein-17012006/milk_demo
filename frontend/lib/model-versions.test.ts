@@ -4,6 +4,7 @@ import {
   canPutLive,
   pollDelay,
   requestStatus,
+  madeText,
   runLine,
   runnerQuiet,
   sinceText,
@@ -73,6 +74,13 @@ test("a time reads as day/month hour:minute on the store's clock", () => {
   assert.equal(sinceText("2026-11-28T09:05:00+07:00"), "28/11 09:05");
   assert.equal(sinceText("2026-11-28T02:05:00Z"), "28/11 09:05");
   assert.equal(sinceText(undefined), "—");
+});
+
+test("the day a version was made, on the store's clock", () => {
+  assert.equal(madeText("2026-12-10T09:05:00+07:00"), "Made 10 Dec");
+  assert.equal(madeText("2026-12-09T20:00:00Z"), "Made 10 Dec"); // already the 10th in UTC+7
+  assert.equal(madeText(undefined), null);
+  assert.equal(madeText("soon"), null);
 });
 
 test("a request waits until the counting machine has answered that very request", () => {

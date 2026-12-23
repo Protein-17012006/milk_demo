@@ -1,15 +1,18 @@
 /**
- * The Model page's Live health block: what each hourly number means, and its chart data. The numbers come from
- * GET /model/health, worked out per camera-hour by backend/model_health.py from the captures.
+ * The Model page's daily signs: what each hourly number means, its last value and range, and its chart data. The
+ * numbers come from GET /model/health, worked out per camera-hour by backend/model_health.py from the captures.
  */
 
 import type { ApiModelHealthItem } from "./api-types";
+import { count } from "./format.ts";
 
 export type HealthMetric = "conf_median" | "flagged_row_pct" | "jitter" | "processing_ms_median" | "captures";
 
 export interface HealthMetricInfo {
   key: HealthMetric;
   label: string;
+  /** Which way is good, in a few words, under the label. */
+  good: string;
   /** What the number measures. */
   what: string;
   /** Which way is good, what is normal, and what a change usually means. */
@@ -25,6 +28,7 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
   {
     key: "conf_median",
     label: "Median confidence",
+    good: "higher is better; under 0.70 a person checks",
     what: "How sure the model is about the boxes it draws: the middle score of every box found that hour, from 0 to 1.",
     read:
       "Higher is better. A reading under 0.70 is flagged for a person to check (dashed line). A sudden fall usually " +
@@ -35,11 +39,12 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
   {
     key: "flagged_row_pct",
     label: "Flagged readings",
+    good: "lower is better",
     what:
       "Share of readings flagged that hour. A reading is one SKU in one capture; it is flagged when its confidence " +
       "is under 0.70 or its boxes matched no SKU.",
     read:
-      "Lower is better. Flagged readings go to the review queue on Category. Near 100% means the model doubts almost " +
+      "Lower is better. Flagged readings are listed for a person to check. Near 100% means the model doubts almost " +
       "everything it sees, as when the light is off or the shelf holds goods it does not know.",
     percent: true,
     format: (v) => `${Math.round(v)}%`,
@@ -47,6 +52,7 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
   {
     key: "jitter",
     label: "Count jumps",
+    good: "near 0 on a shelf nobody touches",
     what:
       "How much the count moves between two captures in a row: units that appeared or disappeared, added up over all " +
       "SKUs and averaged over the hour.",
@@ -57,16 +63,18 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
   },
   {
     key: "processing_ms_median",
-    label: "ms per frame",
+    label: "Time per image",
+    good: "limit 30,000 ms",
     what: "Time the model takes to count one capture, in milliseconds (the hour's median).",
     read:
-      "Lower is faster. Datagent's limit is 30 000 ms per image (KPI 11); a few hundred ms is normal on the GPU " +
+      "Lower is faster. Datagent's limit is 30,000 ms per image (KPI 11); a few hundred ms is normal on the GPU " +
       "machine. A rise means the machine is busy or slower.",
     format: (v) => `${Math.round(v)} ms`,
   },
   {
     key: "captures",
     label: "Captures per hour",
+    good: "steady while the store is open",
     what: "How many captures were counted and saved that hour.",
     read:
       "Shows that the camera, the stream and the counter were running. The number follows the counting schedule, so " +
@@ -74,17 +82,6 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
     format: (v) => String(Math.round(v)),
   },
 ];
-
-/** The Display check line of Live health (numbers from GET /model/summary, display_check). */
-export const DISPLAY_CHECK_INFO = {
-  what:
-    'Whether the worker\'s display check agreed with the labellers on the scoring frames: a labelled frame had the ' +
-    'display in view, a frame skipped as "Display not in view" did not. Only frames the check judged count: frames ' +
-    "from before the check, or from before the worker had learnt the display, are left out.",
-  read:
-    'Wrongly "not in view" drops 5-minute checks the Dashboard could have counted; wrongly "in view" lets an empty ' +
-    "space be counted as out of stock.",
-};
 
 const INFO = new Map(HEALTH_METRICS.map((m) => [m.key, m]));
 const HOUR = /^(\d{4})(\d{2})(\d{2})-(\d{2})$/;
@@ -157,4 +154,39 @@ export function latestHealth(
 export function formatHealth(metric: HealthMetric, value: number | null): string {
   const info = INFO.get(metric);
   return value === null || !info ? "—" : info.format(value);
+}
+
+export interface SignRow {
+  metric: HealthMetric;
+  label: string;
+  good: string;
+  /** One per camera with a number: its last counted hour and its lowest to highest; empty without any. */
+  values: { camera: string; last: string; range: string }[];
+}
+
+/** The five signs, each with what it was in the last counted hour and between which values it stayed. */
+export function signRows(items: ApiModelHealthItem[]): SignRow[] {
+  return HEALTH_METRICS.map(({ key, label, good }) => ({
+    metric: key,
+    label,
+    good,
+    values: latestHealth(items, key).map(({ camera, value }) => {
+      const all = items.flatMap((i) => (i.camera_id === camera ? (chartValue(i, key) ?? []) : []));
+      const [low, high] = [Math.min(...all), Math.max(...all)].map((v) => formatHealth(key, v));
+      return { camera, last: formatHealth(key, value), range: low === high ? low : `${low}–${high}` };
+    }),
+  }));
+}
+
+/** The latest hour anything was counted, as the ISO time lib/time.ts reads; null when nothing was. */
+export function lastHourIso(items: ApiModelHealthItem[]): string | null {
+  const last = items.map((i) => i.hour).filter((h) => HOUR.test(h)).sort().at(-1);
+  return last ? last.replace(HOUR, "$1-$2-$3T$4:00:00+07:00") : null;
+}
+
+/** Two boxes on one unit should never happen, so it is said only when it did. */
+export function duplicateText(items: ApiModelHealthItem[]): string | null {
+  const pairs = items.reduce((sum, i) => sum + (i.duplicate_pairs ?? 0), 0);
+  if (pairs === 0) return null;
+  return `${count(pairs, "pair")} of boxes sat on the same unit in the last 14 days; it should be 0.`;
 }

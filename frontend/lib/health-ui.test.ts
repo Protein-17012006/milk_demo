@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiModelHealthItem } from "./api-types";
-import { formatHealth, healthChart, latestHealth } from "./health-ui.ts";
+import { duplicateText, formatHealth, healthChart, lastHourIso, latestHealth, signRows } from "./health-ui.ts";
 
 /** One camera-hour as GET /model/health returns it; fields the test does not set are absent, as for an hour with no box. */
 function hour(camera_id: string, h: string, fields: Partial<ApiModelHealthItem> = {}): ApiModelHealthItem {
@@ -68,4 +68,31 @@ test("values are shown with their units", () => {
   assert.equal(formatHealth("processing_ms_median", 188.6), "189 ms");
   assert.equal(formatHealth("captures", 63), "63");
   assert.equal(formatHealth("conf_median", null), "—");
+});
+
+test("each sign gives its last hour and its lowest to highest over the days read", () => {
+  const items = [
+    hour("CAM-A", "20261210-09", { conf_median: 0.61, jitter: 0, processing_ms_median: 180, captures: 12 }),
+    hour("CAM-A", "20261215-10", { conf_median: 0.84, captures: 60 }),
+    hour("CAM-A", "20261218-16", { conf_median: 0.72, captures: 48 }),
+  ];
+  const rows = signRows(items);
+  assert.deepEqual(rows.map((r) => r.label), ["Median confidence", "Flagged readings", "Count jumps", "Time per image", "Captures per hour"]);
+  assert.deepEqual(rows[0].values, [{ camera: "CAM-A", last: "0.72", range: "0.61–0.84" }]);
+  assert.deepEqual(rows[1].values, []); // no hour had a share
+  assert.deepEqual(rows[2].values, [{ camera: "CAM-A", last: "0.0 units", range: "0.0 units" }]); // equal ends once
+  assert.ok(rows.every((r) => r.good.length > 0));
+});
+
+test("the last counted hour as a time", () => {
+  assert.equal(lastHourIso([hour("CAM-A", "20261218-16"), hour("CAM-B", "20261217-09")]), "2026-12-18T16:00:00+07:00");
+  assert.equal(lastHourIso([]), null);
+});
+
+test("boxes drawn twice are said only when there are any", () => {
+  assert.equal(duplicateText([hour("CAM-A", "20261218-16", { duplicate_pairs: 0 })]), null);
+  assert.equal(
+    duplicateText([hour("CAM-A", "20261210-09", { duplicate_pairs: 1 }), hour("CAM-A", "20261218-16", { duplicate_pairs: 2 })]),
+    "3 pairs of boxes sat on the same unit in the last 14 days; it should be 0."
+  );
 });
