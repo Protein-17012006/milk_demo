@@ -24,15 +24,17 @@ export function Fold({ title, note, standOpen = false, children }: FoldProps) {
         type="button"
         aria-expanded={open}
         onClick={() => setPicked(!open)}
-        className={`flex min-h-10 w-full cursor-pointer flex-wrap items-center gap-x-2 rounded-lg py-1.5 text-left text-body font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] ${FOCUS_INSIDE}`}
+        className={`flex min-h-10 w-full cursor-pointer items-center gap-x-2 rounded-lg py-1.5 text-left text-body font-medium text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] ${FOCUS_INSIDE}`}
       >
         <ChevronRight
           aria-hidden="true"
           className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform ${open ? "rotate-90" : ""}`}
           strokeWidth={1.9}
         />
-        <span>{title}</span>
-        {note && <span className="font-normal text-[var(--text-secondary)]">{note}</span>}
+        <span>
+          {title}
+          {note && <span className="font-normal text-[var(--text-secondary)]">{note}</span>}
+        </span>
       </button>
       {open && <div className="pb-2 pt-1">{children}</div>}
     </div>
