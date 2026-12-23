@@ -1,97 +1,24 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiLabelHome, type ApiLabelJob } from "@/lib/api";
-import {
-  HOW_IT_WORKS,
-  NOT_KEEPING,
-  WHAT_IT_DOES,
-  dayLabel,
-  didTiles,
-  dueText,
-  farText,
-  jobCost,
-  jobFacts,
-  jobTitle,
-  leadText,
-  nextJob,
-  pageEnterStarts,
-  vietnamDay,
-} from "@/lib/label-home";
+import { ASKS_EVERY_BOX, HOW_IT_WORKS, didText, headText, nextJob, pageEnterStarts, trainingOn } from "@/lib/label-home";
+import { Select } from "@/components/ui/Field";
+import { LoadFailed } from "@/components/ui/Notice";
+import { Page } from "@/components/ui/Page";
+import { JobList } from "./JobList";
 import { LabelStudio } from "./LabelStudio";
-import { Kbd } from "./ProductPicker";
 
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const H2 = "mb-3 mt-8 text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]";
-const CHIP = "ml-2.5 inline-block rounded-full px-2.5 py-0.5 align-[1px] text-[11.5px] font-medium";
-
-/** One job of the worklist: its number, title and chips, facts, what it does, cost and Start. Never an audit id. */
-function JobCard({ job, n, today, ready, onStart }: { job: ApiLabelJob; n: number; today: string; ready: boolean; onStart(): void }) {
-  const first = n === 1;
-  const facts = jobFacts(job);
-  const cost = jobCost(job);
-  const due = dueText(job.due);
-  const far = farText(job.far);
-  return (
-    <div
-      data-job={job.kind}
-      className={`mb-2.5 grid grid-cols-[44px_1fr_auto] items-start gap-x-4 gap-y-1 rounded-2xl border bg-[var(--canvas-bg)] px-5 py-4 transition-colors ${
-        first ? "border-[var(--cta-bg)]/50 ring-1 ring-[var(--cta-bg)]/25" : "border-[var(--border-subtle)] hover:border-[var(--border-strong)]"
-      }`}
-    >
-      <div
-        className={`row-span-3 flex h-9 w-9 items-center justify-center rounded-full text-[14px] font-semibold tabular-nums ${
-          first ? "bg-[var(--cta-bg)] text-white" : "bg-[var(--surface-pill)] text-[var(--text-secondary)]"
-        }`}
-      >
-        {n}
-      </div>
-      <div className="col-start-2 text-[15px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
-        {jobTitle(job, today)}
-        {due && <span data-due className={`${CHIP} bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]`}>{due}</span>}
-        {far && <span data-far className={`${CHIP} bg-[var(--danger-bg)] text-[var(--danger-text)]`}>{far}</span>}
-      </div>
-      <div data-facts className="col-start-2 text-[13.5px] text-[var(--text-secondary)]">
-        <b className="font-medium text-[var(--text-primary)]">{facts.lead}</b>
-        {facts.rest.map((part) => ` · ${part}`).join("")}
-      </div>
-      <div className="col-start-2 text-[13px] text-[var(--text-muted)]">
-        <b className="font-medium text-[var(--text-secondary)]">What it does:</b> {WHAT_IT_DOES[job.kind]}
-      </div>
-      <div className="col-start-3 row-span-3 row-start-1 flex flex-col items-end gap-2">
-        <div data-cost className="whitespace-nowrap text-right text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">
-          {cost.answers}
-          <small className="block text-right text-[12px] font-normal text-[var(--text-muted)]">{cost.time}</small>
-        </div>
-        <button
-          type="button"
-          data-start={first ? "all" : "job"}
-          disabled={!ready} // while the worklist is read again this card may already be done
-          onClick={onStart}
-          className={`inline-flex h-9 cursor-pointer items-center justify-center rounded-full px-4 text-[13px] font-medium transition-colors disabled:cursor-wait disabled:opacity-50 ${
-            first
-              ? "gap-2 bg-[var(--cta-bg)] text-white hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]"
-              : "gap-1.5 border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]"
-          }`}
-        >
-          Start
-          {first && (
-            <span className="ml-0.5">
-              <Kbd light>Enter</Kbd>
-            </span>
-          )}
-        </button>
-      </div>
-    </div>
-  );
-}
+const H2 = "text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]";
+const WORDS = "max-w-[92ch] text-body text-[var(--text-secondary)]";
 
 /**
- * The Label page (/label): today's work of one camera, most useful job first, what the person's answers did, and how
- * it works; Start opens the label studio on a job's frames (spec 2026-12-02-label-studio-design, 5.6). The first
- * job's Start (and Enter) runs the jobs one after another: when the studio closes after a job's last frame, the
- * worklist is read again and the next job with a frame not yet opened starts. A job's own Start runs only that job.
+ * The Label page (/label): the frames of one camera that wait, most useful job first, what the person's answers did, and
+ * how it works; Start opens the label studio on a job's frames (spec 2026-12-23-website-tidy-design, 4.5). The first
+ * row's Start (and Enter) runs the jobs one after another: when the studio closes after a job's last frame, the list is
+ * read again and the next job with a frame not yet opened starts. Another row's button runs only that job.
  */
 export function LabelHome() {
   const { isLoading, isApproved, hasGroup, getIdToken } = useAuth();
@@ -99,8 +26,8 @@ export function LabelHome() {
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const [cameraId, setCameraId] = useState<string | undefined>(undefined);
   const [home, setHome] = useState<ApiLabelHome | null>(null);
-  const [today, setToday] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState<Date | null>(null); // when the list was read
+  const [error, setError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   // the worklist asked for, and the one last read (or failed): between the two the shown list is old and starts nothing
   const want = `${cameraId ?? ""}|${reloadKey}`;
@@ -121,8 +48,8 @@ export function LabelHome() {
         if (cancelled) return;
         setReadKey(key);
         setHome(res);
-        setToday(vietnamDay(new Date()));
-        setError(null);
+        setNow(new Date());
+        setError(false);
         if (chainNext.current) {
           chainNext.current = false;
           const ids = nextJob(res.jobs, opened.current);
@@ -132,11 +59,11 @@ export function LabelHome() {
           }
         }
       })
-      .catch((err) => {
+      .catch(() => {
         if (cancelled) return;
         chainNext.current = false;
         setReadKey(key);
-        setError(errText(err));
+        setError(true);
       });
     return () => {
       cancelled = true;
@@ -183,133 +110,105 @@ export function LabelHome() {
   if (isLoading) return <div className="min-h-full bg-[var(--canvas-bg)]" aria-busy="true" />;
   if (!allowed) {
     return (
-      <div className="mx-auto max-w-[1200px] px-5 py-7 md:px-8">
-        <h1 className="border-b border-[var(--border-subtle)] pb-4 text-[24px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
-          Label
-        </h1>
-        <p data-label-denied className="mt-6 text-[14px] text-[var(--text-secondary)]">
-          The Label page is for the team that labels the shelf frames; sign in with a team account to use it.
+      <Page title="Label">
+        <p data-label-denied className="text-body text-[var(--text-secondary)]">
+          The Label page is for the team that labels the shelf frames; log in with a team account to use it.
         </p>
-      </div>
+      </Page>
     );
   }
 
   const jobs = home?.jobs ?? [];
-  const lead = leadText(jobs);
   return (
     // inert while the studio is open: nothing behind it takes the focus or a key (the studio itself is a portal)
-    <div inert={open ? true : undefined} className="min-h-full bg-[var(--canvas-bg)] text-[14px] text-[var(--text-primary)]">
-      <div
-        data-label-top
-        className="flex items-center gap-4 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-5 py-2.5 text-[var(--text-primary)] md:px-8"
+    <div inert={open ? true : undefined} className="min-h-full bg-[var(--canvas-bg)]">
+      <Page
+        title="Label"
+        line={
+          home &&
+          now && (
+            <p data-lead className="text-body text-[var(--text-secondary)]">
+              {headText(jobs, now)}
+            </p>
+          )
+        }
+        action={
+          home && home.cameras.length > 1 ? (
+            <Select
+              label="Camera"
+              value={home.camera_id ?? ""}
+              onChange={setCameraId}
+              options={home.cameras.map((c) => ({ value: c, label: c }))}
+            />
+          ) : undefined
+        }
       >
-        <b className="text-[14px] font-medium text-[var(--text-primary)]">Label studio</b>
-        {today && <span className="text-[13px] text-[var(--text-muted)]">{dayLabel(today)}</span>}
-        {home && home.cameras.length > 1 && (
-          <select
-            aria-label="Camera"
-            value={home.camera_id ?? ""}
-            onChange={(e) => setCameraId(e.target.value)}
-            className="ml-auto h-9 cursor-pointer rounded-xl border border-[var(--border-strong)] bg-[var(--canvas-bg)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none"
-          >
-            {home.cameras.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      <div className="mx-auto max-w-[960px] px-5 py-7 md:px-8">
-        <h1 className="text-[24px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">Today&apos;s work</h1>
-        {error && (
-          <div
-            data-label-error
-            className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--danger-text)]/20 bg-[var(--danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--danger-text)]"
-          >
-            <span>Could not read the worklist: {error}</span>
-            <button
-              type="button"
-              onClick={() => setReloadKey((k) => k + 1)}
-              className="inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)]"
-            >
-              Try again
-            </button>
-          </div>
-        )}
-        {!home && !error && <p className="mb-5 mt-1 text-[var(--text-muted)]">Loading…</p>}
-
+        {error && <LoadFailed what="The list of frames" busy={reading} onRetry={() => setReloadKey((k) => k + 1)} />}
         {home && (
           <>
-            <p data-lead className="mb-5 mt-1 text-[var(--text-secondary)]">
-              {lead.before}
-              {lead.strong && <b className="font-semibold text-[var(--text-primary)]">{lead.strong}</b>}
-              {lead.after}
-            </p>
-            {jobs.map((job, i) => (
-              <JobCard
-                key={`${job.kind}-${job.day ?? ""}`}
-                job={job}
-                n={i + 1}
-                today={today}
-                ready={!reading && !open}
-                onStart={() => start(job.audit_ids, i === 0)}
-              />
-            ))}
-
-            <h2 className={H2}>What your answers did · last {home.did.days} days</h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {didTiles(home.did).map((tile) => (
-                <div
-                  key={tile.key}
-                  data-tile={tile.key}
-                  className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-5 py-4"
-                >
-                  <b className="block text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] tabular-nums text-[var(--text-primary)]">
-                    {tile.big}
-                  </b>
-                  <span className="mt-1 block text-[12.5px] leading-[1.4] text-[var(--text-secondary)]">{tile.text}</span>
-                  {tile.bar !== undefined && (
-                    <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[var(--surface-pill)]">
-                      <i className="block h-full rounded-full bg-[var(--cta-bg)]" style={{ width: `${Math.round(tile.bar * 100)}%` }} />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <h2 className={H2}>How it works</h2>
-            {home.keeping ? (
-              <ol
-                data-how
-                className="m-0 list-decimal rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] py-4 pl-9 pr-5 text-[13.5px] leading-[1.7] text-[var(--text-secondary)]"
-              >
-                {HOW_IT_WORKS.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ol>
-            ) : (
-              <p
-                data-how
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] px-5 py-4 text-[13.5px] leading-[1.7] text-[var(--text-secondary)]"
-              >
-                {NOT_KEEPING}
-              </p>
+            {jobs.length > 0 && (
+              <div className="space-y-2">
+                <JobList
+                  key={home.camera_id ?? ""}
+                  jobs={jobs}
+                  training={trainingOn(home.did)}
+                  old={reading || !!open}
+                  onStart={(job, chain) => start(job.audit_ids, chain)}
+                />
+                <p className="text-note text-[var(--text-muted)] max-md:hidden">
+                  Start goes down these rows by itself. Close it any time: saved frames stay saved.
+                </p>
+                <p data-needs-computer className="text-note text-[var(--text-muted)] md:hidden">
+                  Labelling needs a computer screen.
+                </p>
+              </div>
             )}
+
+            <section className="space-y-1">
+              <h2 className={H2}>What your answers did</h2>
+              {didText(home.did).map((line, i) => (
+                <p key={line} data-tile={i === 0 ? "answers" : home.did.clean_new !== null ? "run" : "checks"} className={WORDS}>
+                  <ModelLink text={line} />
+                </p>
+              ))}
+            </section>
+
+            <section className="space-y-1">
+              <h2 className={H2}>How it works</h2>
+              <div data-how className={WORDS}>
+                {(home.keeping ? HOW_IT_WORKS : ASKS_EVERY_BOX).map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+            </section>
           </>
         )}
-      </div>
+      </Page>
 
       {open && (
         <LabelStudio
           key={open.run}
           auditIds={open.ids}
           onClose={closeStudio}
-          onChanged={() => undefined} // the worklist is read again when the studio closes
+          onChanged={() => undefined} // the list is read again when the studio closes
           isAdmin={hasGroup("team_admin")}
         />
       )}
     </div>
+  );
+}
+
+/** A sentence in which "Model" is a link to the Model page. */
+function ModelLink({ text }: { text: string }) {
+  const [before, after] = text.split(" on Model");
+  if (after === undefined) return <>{text}</>;
+  return (
+    <>
+      {before} on{" "}
+      <Link href="/model/" className="underline underline-offset-2 hover:text-[var(--text-primary)]">
+        Model
+      </Link>
+      {after}
+    </>
   );
 }
