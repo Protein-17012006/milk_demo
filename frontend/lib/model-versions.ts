@@ -5,7 +5,7 @@
  */
 // Imports are relative so Node can run the unit tests without the Next.js path aliases.
 import type { ApiVerdict, ApiVersionTally, ApiVersionsState } from "./api-types";
-import { dayText, ictDay } from "./time.ts";
+import { dayText, ictDay, timeText } from "./time.ts";
 
 const STATUS: Record<string, string> = {
   candidate: "Waiting to start",
@@ -45,14 +45,22 @@ export function runLine(tally: Pick<ApiVersionTally, "days" | "frames">): string
   return `${plural(tally.days, "day", "days")}, ${plural(tally.frames, "frame", "frames")} judged`;
 }
 
-const two = (n: number) => String(n).padStart(2, "0");
+const ICT_OFFSET_MS = 7 * 3_600_000;
 
-/** A moment as "28/11 09:05" on the store's clock (UTC+7), whatever offset it was written with. */
-export function sinceText(iso?: string | null): string {
+/** A moment as "09:05" today or "09:05, 28 Nov", on the store's clock, whatever offset it was written with. */
+export function sinceText(iso: string | null | undefined, now: Date): string {
   const ms = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(ms)) return "—";
-  const d = new Date(ms + 7 * 3600 * 1000);
-  return `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+  return timeText(new Date(ms + ICT_OFFSET_MS).toISOString(), now);
+}
+
+const DAY_MS = 24 * 3_600_000;
+
+/** Added to the confirm step when the last photo is over a day old: the counter is not running to answer. */
+export function noPhotoNote(lastPhoto: string | null | undefined, now: Date): string | null {
+  const taken = lastPhoto ? Date.parse(lastPhoto) : NaN;
+  if (Number.isNaN(taken) || now.getTime() - taken <= DAY_MS) return null;
+  return `No photo since ${timeText(lastPhoto!, now)}. This waits until the counter runs again, and blocks other requests.`;
 }
 
 /** "Made 10 Dec" from a version's created_at; null without one. */

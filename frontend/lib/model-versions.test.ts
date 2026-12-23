@@ -5,6 +5,7 @@ import {
   pollDelay,
   requestStatus,
   madeText,
+  noPhotoNote,
   runLine,
   runnerQuiet,
   sinceText,
@@ -70,10 +71,21 @@ test("the run line counts days and judged frames", () => {
   assert.equal(runLine({ days: 0, frames: 0 }), "0 days, 0 frames judged");
 });
 
-test("a time reads as day/month hour:minute on the store's clock", () => {
-  assert.equal(sinceText("2026-11-28T09:05:00+07:00"), "28/11 09:05");
-  assert.equal(sinceText("2026-11-28T02:05:00Z"), "28/11 09:05");
-  assert.equal(sinceText(undefined), "—");
+test("a time reads as every page writes it, on the store's clock", () => {
+  const now = new Date("2026-11-29T02:00:00Z"); // 09:00 on 29/11 in UTC+7
+  assert.equal(sinceText("2026-11-28T09:05:00+07:00", now), "09:05, 28 Nov");
+  assert.equal(sinceText("2026-11-29T01:05:00Z", now), "08:05");
+  assert.equal(sinceText(undefined, now), "—");
+});
+
+test("a request made while no photo arrives is said to wait", () => {
+  const now = new Date("2026-12-23T05:00:00Z"); // 12:00 on 23/12 in UTC+7
+  assert.equal(
+    noPhotoNote("2026-12-18T16:50:00+07:00", now),
+    "No photo since 16:50, 18 Dec. This waits until the counter runs again, and blocks other requests."
+  );
+  assert.equal(noPhotoNote("2026-12-22T12:30:00+07:00", now), null); // under a day
+  assert.equal(noPhotoNote(null, now), null); // nothing known
 });
 
 test("the day a version was made, on the store's clock", () => {

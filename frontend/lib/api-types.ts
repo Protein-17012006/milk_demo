@@ -387,14 +387,6 @@ export interface ApiLabelTally {
   missed: number;
 }
 
-/** GET /model/my-labels: what the signed-in labeller labelled. teaching = training, review and comparison frames;
- * in_live_version names the live version only when it was trained with people's labels. */
-export interface ApiMyLabels {
-  teaching: ApiLabelTally;
-  scoring: ApiLabelTally;
-  in_live_version: { version_id: string; live_since: string | null; label_frames: number } | null;
-}
-
 /** One labeller's agreement with the answer keys in one ISO week (GET /model/labellers, team admins only). */
 export interface ApiLabellerRow {
   labeller: string;
@@ -439,6 +431,8 @@ export interface ApiVersionsState {
   request?: ApiVersionRequest | null;
   last_result?: { request_id: string; ok: boolean; message: string; at: string } | null;
   runner_seen_at?: string;
+  /** Written by the training loop; older state rows have none. */
+  training?: { enabled?: boolean };
 }
 
 export interface ApiCameraVersions {
