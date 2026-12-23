@@ -2,6 +2,7 @@
 
 import React, { useCallback, useState } from "react";
 import Image from "next/image";
+import { Check } from "lucide-react";
 import type { ApiStudioFrame, ApiStudioProduct } from "@/lib/api";
 import { FLAVOUR_KEYS } from "@/lib/audit-labeling";
 import { productThumbnail } from "@/lib/product-thumbnail";
@@ -13,12 +14,9 @@ const SPECIAL_NAMES: Record<string, string> = {
   cant_tell: "Can't tell",
 };
 const SPECIAL_COLORS: Record<string, string> = { not_ours: "#7C3AED", not_goods: "#6B7280", cant_tell: "#9CA3AF" };
-// one colour per product, in the order of the frame's product list; orange is kept for "needs you", violet for
-// "not our product"
-const PALETTE = [
-  "#2563EB", "#16A34A", "#D9A400", "#9F1239", "#0891B2", "#DB2777", "#65A30D", "#DC2626",
-  "#0D9488", "#4F46E5", "#CA8A04", "#BE185D", "#0369A1", "#15803D", "#1D4ED8", "#A21CAF",
-];
+// one green for any product, with a tick at the box: no colour has to stand for a flavour (violet is "not our product",
+// orange "needs you")
+const GREEN = "#22C55E";
 
 /** Names, colours and pictures of the answers of one frame, from what the server sent. */
 export interface Catalog {
@@ -31,14 +29,14 @@ export interface Catalog {
 }
 
 export function catalogOf(frame: ApiStudioFrame): Catalog {
-  const byLabel = new Map(frame.products.map((p, i) => [p.label, { product: p, color: PALETTE[i % PALETTE.length] }]));
+  const byLabel = new Map(frame.products.map((p) => [p.label, p]));
   const choices = new Map(frame.sku_choices.map((c) => [c.label, c.name]));
   return {
     products: frame.products,
     name: (answer) =>
-      answer === null ? "" : SPECIAL_NAMES[answer] ?? byLabel.get(answer)?.product.name ?? choices.get(answer) ?? answer,
-    color: (answer) => (answer === null ? "#9CA3AF" : SPECIAL_COLORS[answer] ?? byLabel.get(answer)?.color ?? "#9CA3AF"),
-    image: (label) => productThumbnail(byLabel.get(label)?.product.image_url),
+      answer === null ? "" : SPECIAL_NAMES[answer] ?? byLabel.get(answer)?.name ?? choices.get(answer) ?? answer,
+    color: (answer) => (answer === null ? "#9CA3AF" : SPECIAL_COLORS[answer] ?? GREEN),
+    image: (label) => productThumbnail(byLabel.get(label)?.image_url),
     groupName: (lookAlikes) =>
       frame.missed_groups?.find((g) => g.look_alikes.join() === lookAlikes?.join())?.name ?? "Flavour not visible",
   };
@@ -103,12 +101,12 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                 }`}
                 style={on ? { borderColor: color, boxShadow: `inset 0 0 0 1.5px ${color}` } : undefined}
               >
+                {on && <Check aria-hidden="true" className="absolute right-1.5 top-1.5 h-3.5 w-3.5" style={{ color }} strokeWidth={3} />}
                 {withKeys && FLAVOUR_KEYS[i] && (
                   <span className="absolute left-[5px] top-[5px]">
                     <Kbd>{FLAVOUR_KEYS[i].toUpperCase()}</Kbd>
                   </span>
                 )}
-                <span className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full" style={{ background: color }} />
                 <Image src={catalog.image(label)} alt="" width={58} height={58} className="h-[58px] w-[58px] object-contain" />
                 <span className="line-clamp-2 text-center text-[12px] font-medium leading-[1.2] text-[var(--text-primary)]">
                   {catalog.name(label)}
@@ -158,7 +156,6 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                   }`}
                 >
                   <Image src={catalog.image(p.label)} alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" />
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: catalog.color(p.label) }} />
                   <span className="min-w-0 truncate">{p.name}</span>
                 </button>
               </li>

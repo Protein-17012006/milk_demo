@@ -3,8 +3,8 @@
 import React from "react";
 import { Kbd } from "./ProductPicker";
 
-/** The label studio's keys, opened from its top bar. */
-export function KeysPanel({ ref }: { ref: React.Ref<HTMLDivElement> }) {
+/** The label studio's keys, opened from its top bar. The keys of kept answers show only where an answer can be kept. */
+export function KeysPanel({ ref, keeping }: { ref: React.Ref<HTMLDivElement>; keeping: boolean }) {
   return (
     <div
       ref={ref}
@@ -18,13 +18,23 @@ export function KeysPanel({ ref }: { ref: React.Ref<HTMLDivElement> }) {
       <br />
       <Kbd>3</Kbd> not our product · <Kbd>4</Kbd> can&apos;t tell
       <br />
-      no box here now: <Kbd>1</Kbd> still there · <Kbd>2</Kbd> gone · <Kbd>3</Kbd> something else
-      <br />
+      {keeping && (
+        <>
+          no box here now: <Kbd>1</Kbd> still there · <Kbd>2</Kbd> gone · <Kbd>3</Kbd> something else
+          <br />
+        </>
+      )}
       <Kbd>←</Kbd> <Kbd>→</Kbd> previous / next spot
       <br />
       <Kbd>Enter</Kbd> next step, then save the frame
       <br />
-      <Kbd>Z</Kbd> or <Kbd>Ctrl</Kbd>+<Kbd>Z</Kbd> undo · <Kbd>K</Kbd> keep the earlier answer after a check
+      <Kbd>Z</Kbd> or <Kbd>Ctrl</Kbd>+<Kbd>Z</Kbd> undo
+      {keeping && (
+        <>
+          {" "}
+          · <Kbd>K</Kbd> keep the earlier answer after a check
+        </>
+      )}
       <br />
       <Kbd>F</Kbd> fit the shelf · <Kbd>H</Kbd> hide boxes
       <br />

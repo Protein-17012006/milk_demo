@@ -18,6 +18,8 @@ import {
   finishedInDay,
   goToSpot,
   keepEarlier,
+  leftInDay,
+  legendEntries,
   loadDraft,
   lookBackNote,
   lostWasText,
@@ -34,7 +36,6 @@ import {
   resolveLost,
   saveDraft,
   spotsLeft,
-  tallyAfterSave,
   toSaveBody,
   undo,
   walkOn,
@@ -968,15 +969,28 @@ test("a lost spot says what was there, and when", () => {
   assert.equal(lostWasText(null, "Slide Hot & Spicy 160g"), "This was Slide Hot & Spicy 160g.");
 });
 
-test("the session tally counts what the person gave, and nothing of a look back", () => {
-  const f = mixed();
-  f.studio.marks = [{ sku_id: "hot160", x: 1, y: 2, kept: true, from_time: "06:20" }];
-  let s = openFrame(f);
-  s = resolveLost(answerSpot(answerSpot(answerSpot(s, "hot160"), "not_ours"), "cheese160"), "gone");
-  s = nameMark(placeMark(s, 3, 4), "hot160");
-  const t0 = { answers: 2, boxes: 10, frames: 1 };
-  assert.deepEqual(tallyAfterSave(t0, s, 4, false), { answers: 2 + 3 + 1 + 1, boxes: 14, frames: 2 });
-  assert.deepEqual(tallyAfterSave(t0, s, 4, true), t0);
+test("the day strip's count is the hourly frames that still wait", () => {
+  const frame = (purpose: "scoring" | "training" | "review" | "compare", status: string) => ({ audit_id: "F", time: "06:00", purpose, status });
+  const day = [
+    frame("scoring", "pending"),
+    frame("training", "pending"),
+    frame("scoring", "done"),
+    frame("training", "kept"),
+    frame("scoring", "skipped"),
+    frame("review", "pending"), // no frame of an hour: the list on the page does not promise it
+    frame("compare", "pending"),
+  ];
+  assert.equal(leftInDay(day), 2);
+  assert.equal(leftInDay([]), 0);
+});
+
+test("the legend names only what the picture can show", () => {
+  const none = { you: 0, machine: 0 };
+  assert.deepEqual(legendEntries({ phase: "spots", marks: [] }, none), ["needs"]);
+  assert.deepEqual(legendEntries({ phase: "missed", marks: [] }, none), ["needs", "missed"]);
+  assert.deepEqual(legendEntries({ phase: "spots", marks: [{ sku_id: "a", x: 1, y: 2, kept: true }] }, none), ["needs", "missed"]);
+  assert.deepEqual(legendEntries({ phase: "spots", marks: [] }, { you: 3, machine: 1 }), ["kept", "needs"]);
+  assert.deepEqual(legendEntries({ phase: "spots", marks: [] }, { you: 0, machine: 4 }), ["machine", "needs"]);
 });
 
 test("the frames a day reports finished", () => {

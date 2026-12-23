@@ -598,6 +598,8 @@ export interface ApiLabelDid {
   checks: { same: number; asked: number };
   clean_new: number | null;
   min_clean_labels: number | null;
+  /** Of `frames`, those that count in the accuracy numbers; a backend before the tidy-up does not send it. */
+  scored?: number;
 }
 
 export interface ApiLabelHome {

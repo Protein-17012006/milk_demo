@@ -25,7 +25,6 @@ interface StudioFooterProps {
   isAdmin: boolean;
   asKey: boolean;
   onAsKey(on: boolean): void;
-  tally: { answers: number; boxes: number; frames: number };
   /** A finished frame opened from the day strip: no Skip; saving it goes back to the person's frame. */
   lookBack?: boolean;
 }
@@ -81,9 +80,9 @@ function SkipBox({ reason, onReason, busy, onSkip, onBack }: {
   );
 }
 
-/** The bottom of the studio's right panel: the step button, Skip…, the admin's answer key box and the session tally. */
+/** The bottom of the studio's right panel: the step button, Skip… and the admin's answer key box. */
 export function StudioFooter(props: StudioFooterProps) {
-  const { step, ready, busy, skipping, isAdmin, tally } = props;
+  const { step, ready, busy, skipping, isAdmin } = props;
   const [reason, setReason] = useState("blocked"); // remembered from one frame to the next
   const saved = step === "saved" || step === "saved-back";
   const label =
@@ -107,7 +106,9 @@ export function StudioFooter(props: StudioFooterProps) {
             data-go
             disabled={!ready}
             onClick={props.onGo}
-            className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-45"
+            className={`inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-45 ${
+              step === "spots" && !ready ? "invisible" : "" // out of sight until it can be pressed; its place is kept
+            }`}
           >
             {label}
             <span className="ml-1">
@@ -141,12 +142,6 @@ export function StudioFooter(props: StudioFooterProps) {
           </div>
         </>
       )}
-      <p data-session-tally className="text-center text-[12px] tabular-nums text-[var(--text-muted)]">
-        Today: <b className="font-semibold text-[var(--text-primary)]">{tally.answers}</b>{" "}
-        {tally.answers === 1 ? "answer" : "answers"} from you cover{" "}
-        <b className="font-semibold text-[var(--text-primary)]">{tally.boxes}</b> {tally.boxes === 1 ? "box" : "boxes"} on{" "}
-        <b className="font-semibold text-[var(--text-primary)]">{tally.frames}</b> {tally.frames === 1 ? "frame" : "frames"}.
-      </p>
     </div>
   );
 }

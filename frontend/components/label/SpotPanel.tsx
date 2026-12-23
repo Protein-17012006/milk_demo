@@ -221,12 +221,11 @@ function MissedStep({ frame, fs, catalog, saved, onMark }: Pick<SpotPanelProps, 
         <div data-saved-note className="rounded-xl bg-[var(--success-bg)] px-3 py-2 text-[12.5px] leading-snug text-[var(--success-text)]">
           Saved. Press <Kbd>Enter</Kbd> {saved === "your frame" ? "to go back to your frame" : "for the next frame"}.
         </div>
-      ) : (
+      ) : mine > 0 ? (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-[12.5px] leading-snug text-[var(--text-secondary)]">
-          {mine > 0 ? `${mine} new ${mine === 1 ? "mark" : "marks"} on this frame. ` : ""}Nothing more to add? Press{" "}
-          <Kbd>Enter</Kbd> to save.
+          {mine} new {mine === 1 ? "mark" : "marks"} on this frame.
         </div>
-      )}
+      ) : null}
     </>
   );
 }
@@ -254,7 +253,6 @@ function KeptSummary({ frame, fs, catalog }: Pick<SpotPanelProps, "frame" | "fs"
               key={answer}
               className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] text-[var(--text-secondary)]"
             >
-              <i className="h-2 w-2 rounded-full" style={{ background: catalog.color(answer) }} />
               {catalog.name(answer)} × {n}
             </span>
           ))}
@@ -288,10 +286,9 @@ export function SpotPanel(props: SpotPanelProps) {
     <>
       <div data-steps className="flex gap-1.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
         <div className={step(fs.phase === "spots", fs.phase !== "spots")}>
-          1 · New spots {answered}/{fs.spots.length}
+          1 · Spots {answered}/{fs.spots.length}
         </div>
         <div className={step(fs.phase === "missed", false)}>2 · Anything missed?</div>
-        <div className={step(false, false)}>3 · Save</div>
       </div>
       <div data-spot-body className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3 [&>*]:shrink-0">
         {note && (
@@ -316,15 +313,6 @@ export function SpotPanel(props: SpotPanelProps) {
             {box && size && frame.frame_url && <CloseUp url={frame.frame_url} size={size} box={box} brightness={brightness} />}
             <BoxSpot {...props} />
             <LostSpot {...props} />
-            <div className="text-[12px] leading-normal text-[var(--text-muted)]">
-              <Kbd>←</Kbd> <Kbd>→</Kbd> move between spots · <Kbd>Z</Kbd> undo
-              {spotsLeft(fs) === 0 ? (
-                <>
-                  {" "}
-                  · <Kbd>Enter</Kbd> next step
-                </>
-              ) : null}
-            </div>
           </>
         ) : (
           <MissedStep {...props} />

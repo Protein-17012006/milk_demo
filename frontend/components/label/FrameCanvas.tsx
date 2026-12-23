@@ -4,13 +4,20 @@ import React, { useEffect, useRef, useState } from "react";
 import type { ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
 import { pan, zoomAt, type View } from "@/lib/frame-view";
-import type { FrameState, Spot } from "@/lib/label-studio";
+import type { FrameState, LegendEntry, Spot } from "@/lib/label-studio";
 import { Kbd, type Catalog } from "./ProductPicker";
 
 const ORANGE = "#EE730A";
 /** A press that moves less than this many screen pixels is a click, not a drag. */
 const CLICK_SLOP = 4;
 const ZOOM_STEP = 0.85;
+const KEPT_MARK = "inline-block h-3 w-[18px] rounded-[2px] border-[1.5px] border-white/70";
+const LEGEND: Record<LegendEntry, { mark: string; text: string }> = {
+  kept: { mark: KEPT_MARK, text: "kept from earlier today" },
+  machine: { mark: KEPT_MARK, text: "decided by the machine" },
+  needs: { mark: "inline-block h-3 w-[18px] rounded-[2px] border-[2.5px] border-[#EE730A]", text: "needs you" },
+  missed: { mark: "inline-block h-3 w-3 rounded-full border-2 border-white bg-[#EE730A]", text: "missed unit" },
+};
 
 interface FrameCanvasProps {
   frame: ApiStudioFrame;
@@ -22,6 +29,7 @@ interface FrameCanvasProps {
   hide: boolean;
   brightness: number;
   catalog: Catalog;
+  legend: LegendEntry[];
   onView(view: View): void;
   /** Width / height of the drawing area, whenever it changes. */
   onAspect(aspect: number): void;
@@ -46,7 +54,7 @@ function toFrame(svg: SVGSVGElement, clientX: number, clientY: number): { x: num
   return { x: p.x, y: p.y };
 }
 
-/** What a spot's box is drawn in: orange until answered, then the answer's colour. */
+/** What a spot's box is drawn in: orange until answered, then the answer's colour (one green for any product). */
 function spotColor(spot: Spot, catalog: Catalog): string {
   if (spot.kind === "box") return spot.answer === null ? ORANGE : catalog.color(spot.answer);
   if (spot.result === "gone") return "#9CA3AF";
@@ -189,6 +197,7 @@ export function FrameCanvas(props: FrameCanvasProps) {
             const dashed = spot.kind === "lost" ? "8 5" : !done && !on ? "6 4" : undefined;
             return (
               <g key={`spot-${i}`} data-spot={i} className="cursor-pointer">
+                {done && spot.answer !== null && <title>{catalog.name(spot.answer)}</title>}
                 <rect x={x} y={y} width={w} height={h} fill={color} fillOpacity={on ? 0.06 : 0.14} stroke={color}
                   strokeWidth={on ? 4 : 2.6} strokeDasharray={dashed} vectorEffect="non-scaling-stroke" />
                 {on && (
@@ -222,22 +231,19 @@ export function FrameCanvas(props: FrameCanvasProps) {
             strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
         )}
       </svg>
-      <div className="pointer-events-none absolute bottom-2.5 left-3 flex gap-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-300 backdrop-blur-sm">
-        <span className="inline-flex items-center gap-1.5">
-          <em className="inline-block h-3 w-[18px] rounded-[2px] border-[1.5px] border-white/70" />
-          kept from earlier today
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <em className="inline-block h-3 w-[18px] rounded-[2px] border-[2.5px] border-[#EE730A]" />
-          needs you
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <em className="inline-block h-3 w-3 rounded-full border-2 border-white bg-[#EE730A]" />
-          missed unit
-        </span>
-      </div>
-      <div className="pointer-events-none absolute bottom-2.5 right-3 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-400 backdrop-blur-sm">
-        scroll = zoom · drag = move · <Kbd light>F</Kbd> fit · <Kbd light>H</Kbd> hide boxes
+      {/* one row that wraps: on a narrow picture the hint goes above the legend instead of over it */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex flex-wrap-reverse items-end justify-between gap-2">
+        <div data-legend className="flex flex-wrap gap-x-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-300 backdrop-blur-sm">
+          {props.legend.map((entry) => (
+            <span key={entry} className="inline-flex items-center gap-1.5">
+              <em className={LEGEND[entry].mark} />
+              {LEGEND[entry].text}
+            </span>
+          ))}
+        </div>
+        <div className="ml-auto rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-400 backdrop-blur-sm">
+          scroll = zoom · drag = move · <Kbd light>F</Kbd> fit · <Kbd light>H</Kbd> hide boxes · <Kbd light>Z</Kbd> undo
+        </div>
       </div>
     </div>
   );

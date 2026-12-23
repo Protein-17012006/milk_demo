@@ -499,6 +499,25 @@ export function finishedInDay(day: readonly ApiStudioDayFrame[]): string[] {
   return day.filter((d) => d.status === "done" || d.status === "kept" || d.status === "skipped").map((d) => d.audit_id);
 }
 
+/** The hourly frames of a day that still wait (the day strip also lists review and comparison frames, which are not
+ * counted: no hour owes them). */
+export function leftInDay(day: readonly ApiStudioDayFrame[]): number {
+  return day.filter((d) => (d.purpose === "scoring" || d.purpose === "training") && d.status === "pending").length;
+}
+
+export type LegendEntry = "kept" | "machine" | "needs" | "missed";
+
+/** The legend of the picture: "needs you" always; kept boxes when there are some (by the machine when no person gave
+ * any); missed units from the step that asks for them, or once a mark is there. */
+export function legendEntries(fs: Pick<FrameState, "phase" | "marks">, kept: { you: number; machine: number }): LegendEntry[] {
+  const entries: LegendEntry[] = [];
+  if (kept.you > 0) entries.push("kept");
+  else if (kept.machine > 0) entries.push("machine");
+  entries.push("needs");
+  if (fs.phase === "missed" || fs.marks.length > 0) entries.push("missed");
+  return entries;
+}
+
 /** A save refused with 409, the frame read again: "finished" when it was waiting when opened and is not now (the system
  * closed it, or someone saved it), else "reopened" with the answers that still apply. */
 export function afterConflict(wasWaiting: boolean, status: string): "reopened" | "finished" {
@@ -538,18 +557,3 @@ export const FINISHED_MEANWHILE: Record<"conflict" | "return", { on: string; end
     end: "The frame you were on was finished meanwhile (it closed by itself or someone saved it), and no frame of this list is left. Close the studio to see what waits now.",
   },
 };
-
-export interface Tally {
-  answers: number;
-  boxes: number;
-  frames: number;
-}
-
-/** The session line after a save of `fs` on a frame of `boxes` boxes: what the person gave (answers, lost results, own
- * marks). A look back's save counts nothing: its body repeats answers given before. */
-export function tallyAfterSave(t: Tally, fs: FrameState, boxes: number, lookBack: boolean): Tally {
-  if (lookBack) return t;
-  const body = toSaveBody(fs);
-  const marks = fs.marks.filter((m) => !m.kept).length;
-  return { answers: t.answers + body.answers.length + body.lost.length + marks, boxes: t.boxes + boxes, frames: t.frames + 1 };
-}
