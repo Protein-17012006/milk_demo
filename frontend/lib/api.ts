@@ -16,7 +16,6 @@ import type {
   ApiModelHealthItem,
   ApiModelSummary,
   ApiModelVersions,
-  ApiMyLabels,
   ApiProductDetail,
   ApiProductsResponse,
   ApiReviewQueueResponse,
@@ -251,7 +250,6 @@ export function createApiClient(getIdToken: TokenGetter) {
     getModelHealth: (days: number) =>
       requestWithAuth(`/model/health?days=${days}`, getIdToken) as Promise<{ items: ApiModelHealthItem[] }>,
 
-    getMyLabels: () => requestWithAuth("/model/my-labels", getIdToken) as Promise<ApiMyLabels>,
 
     /** Team admins only: the backend answers 403 to anyone else. */
     getLabellers: () => requestWithAuth("/model/labellers", getIdToken) as Promise<ApiLabellers>,
