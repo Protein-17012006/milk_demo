@@ -119,18 +119,6 @@ export function farText(far: number | null): string | null {
   return `${num(far)} ${far === 1 ? "can matches" : "cans match"} no known flavour`;
 }
 
-/** The lead line under "Today's work", in three parts so the page can put the answers in bold. */
-export function leadText(jobs: Pick<ApiLabelJob, "asks" | "minutes">[]): { before: string; strong: string; after: string } {
-  if (jobs.length === 0) return { before: "Nothing waits.", strong: "", after: "" };
-  const asks = jobs.reduce((n, j) => n + j.asks, 0);
-  const minutes = jobs.reduce((n, j) => n + j.minutes, 0);
-  return {
-    before: jobs.length === 1 ? "1 job: " : `${jobs.length} jobs, most useful first: `,
-    strong: `about ${plural(asks, "answer", "answers")}`,
-    after: `, roughly ${plural(minutes, "minute", "minutes")}.`,
-  };
-}
-
 /** What the person's answers did, in one sentence or two. */
 export function didText(did: ApiLabelDid): string[] {
   if (did.frames === 0) return [`You have labelled no frame in the last ${did.days} days.`];
