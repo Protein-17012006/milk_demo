@@ -1,10 +1,14 @@
 import React from "react";
-import { AuthShell } from "@/components/auth/AuthShell";
+import { AuthShell, SignedOutOnly } from "@/components/auth/AuthShell";
 
 export default function AuthGroupLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return <AuthShell>{children}</AuthShell>;
+  return (
+    <AuthShell>
+      <SignedOutOnly>{children}</SignedOutOnly>
+    </AuthShell>
+  );
 }
