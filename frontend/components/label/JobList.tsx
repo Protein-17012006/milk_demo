@@ -35,8 +35,9 @@ export function JobList({ jobs, training, old, onStart }: JobListProps) {
     return (
       <Fragment key={`${job.kind}-${job.day ?? ""}`}>
         {job.kind !== before?.kind && (
-          <p data-kind-sentence className="max-w-[92ch] px-5 py-2.5 text-body text-[var(--text-secondary)]">
-            {kindSentence(job.kind, training)}
+          <p data-kind-sentence className="px-5 py-2.5 text-body text-[var(--text-secondary)]">
+            {/* the width is the words', not the row's: the line under it runs across the box */}
+            <span className="block max-w-[92ch]">{kindSentence(job.kind, training)}</span>
           </p>
         )}
         <div data-job={job.kind} className={ROW}>
@@ -58,10 +59,10 @@ export function JobList({ jobs, training, old, onStart }: JobListProps) {
                 <>
                   Start <Kbd light>Enter</Kbd>
                 </>
-              ) : job.day ? (
-                "Only this day"
+              ) : job.kind === "run" || job.kind === "compare" ? (
+                "Only these" // no day: a set of questions
               ) : (
-                "Only these"
+                "Only this day"
               )}
             </Button>
           </div>

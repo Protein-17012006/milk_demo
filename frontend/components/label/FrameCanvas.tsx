@@ -231,16 +231,19 @@ export function FrameCanvas(props: FrameCanvasProps) {
             strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
         )}
       </svg>
-      <div data-legend className="pointer-events-none absolute bottom-2.5 left-3 flex gap-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-300 backdrop-blur-sm">
-        {props.legend.map((entry) => (
-          <span key={entry} className="inline-flex items-center gap-1.5">
-            <em className={LEGEND[entry].mark} />
-            {LEGEND[entry].text}
-          </span>
-        ))}
-      </div>
-      <div className="pointer-events-none absolute bottom-2.5 right-3 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-400 backdrop-blur-sm">
-        scroll = zoom · drag = move · <Kbd light>F</Kbd> fit · <Kbd light>H</Kbd> hide boxes · <Kbd light>Z</Kbd> undo
+      {/* one row that wraps: on a narrow picture the hint goes above the legend instead of over it */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex flex-wrap-reverse items-end justify-between gap-2">
+        <div data-legend className="flex flex-wrap gap-x-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-300 backdrop-blur-sm">
+          {props.legend.map((entry) => (
+            <span key={entry} className="inline-flex items-center gap-1.5">
+              <em className={LEGEND[entry].mark} />
+              {LEGEND[entry].text}
+            </span>
+          ))}
+        </div>
+        <div className="ml-auto rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-400 backdrop-blur-sm">
+          scroll = zoom · drag = move · <Kbd light>F</Kbd> fit · <Kbd light>H</Kbd> hide boxes · <Kbd light>Z</Kbd> undo
+        </div>
       </div>
     </div>
   );
