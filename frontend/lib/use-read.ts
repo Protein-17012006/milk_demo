@@ -13,12 +13,14 @@ export interface Read<T> {
   failed: boolean;
   /** A read asked for with reload() is on its way; what failed before it stays on show meanwhile. */
   busy: boolean;
+  /** When data was read, in ms; undefined without data. */
+  at?: number;
   reload: () => void;
 }
 
 /** key null: nothing to read yet (signed out, or not the team's). */
 export function useRead<T>(key: string | null, stamp: string, load: () => Promise<T>): Read<T> {
-  const [got, setGot] = useState<Record<string, { data?: T; failed: boolean; busy?: boolean }>>({});
+  const [got, setGot] = useState<Record<string, { data?: T; at?: number; failed: boolean; busy?: boolean }>>({});
   const [attempt, setAttempt] = useState(0);
   const asked = useRef(new Map<string, string>()); // per key, the stamp of the newest read
 
@@ -31,10 +33,10 @@ export function useRead<T>(key: string | null, stamp: string, load: () => Promis
     const newest = take(key);
     load().then(
       (data) => {
-        if (newest()) setGot((g) => ({ ...g, [key]: { data, failed: false } }));
+        if (newest()) setGot((g) => ({ ...g, [key]: { data, at: Date.now(), failed: false } }));
       },
       () => {
-        if (newest()) setGot((g) => ({ ...g, [key]: { data: g[key]?.data, failed: true } }));
+        if (newest()) setGot((g) => ({ ...g, [key]: { data: g[key]?.data, at: g[key]?.at, failed: true } }));
       }
     );
   }, [key, stamp, attempt, load, take]);
@@ -47,5 +49,5 @@ export function useRead<T>(key: string | null, stamp: string, load: () => Promis
   }, [key]);
 
   const current = key === null ? undefined : got[key];
-  return { data: current?.data, failed: current?.failed ?? false, busy: current?.busy ?? false, reload };
+  return { data: current?.data, at: current?.at, failed: current?.failed ?? false, busy: current?.busy ?? false, reload };
 }
