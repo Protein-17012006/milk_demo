@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiKpiResponse } from "./api-types";
-import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, periodFigures } from "./over-time.ts";
+import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures } from "./over-time.ts";
 
 const kpi = (over: Partial<ApiKpiResponse> = {}): ApiKpiResponse =>
   ({
@@ -103,4 +103,13 @@ test("a choice never counted is four dashes and no line, even when an older back
   assert.equal(hasLine(zeros, kpi()), true);
   assert.equal(hasLine(zeros, null), true); // the numbers could not be read: the line is all there is
   assert.equal(hasLine([{ value: null }], kpi()), false);
+});
+
+test("no change is said only of a period that was measured", () => {
+  const now = new Date("2027-01-05T10:00:00+07:00");
+  const last = "2026-12-18T16:40:00+07:00";
+  const none = kpi({ osa: { value: null, previous: null, blocked_reason: "no_checks" } });
+  assert.equal(noChangeText(kpi(), 14, last, now), "No change in this period.");
+  assert.equal(noChangeText(null, 14, last, now), "No change in this period."); // the numbers could not be read: the list still was
+  assert.equal(noChangeText(none, 14, last, now), "No reading in the last 14 days. The last was at 16:40, 18 Dec.");
 });

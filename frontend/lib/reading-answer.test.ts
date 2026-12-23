@@ -162,9 +162,9 @@ test("409 with nothing newer waiting: the next unanswered one opens", () => {
   const check = { ...start, current: "2" };
   const after = afterReplaced(check, queued("2"), [queued("1"), queued("3")]);
   assert.deepEqual([ids(after), after.current], [["1", "3"], "3"]);
-  // the queue may have dropped the old one before the 409 is dealt with
+  // the queue may know the newer reading before the 409 is dealt with: it takes the old one's place
   const late = afterReplaced(afterQueue(check, [queued("1"), queued("3"), queued("2b", "Q2")]), queued("2"), [queued("1"), queued("3"), queued("2b", "Q2")]);
-  assert.deepEqual([ids(late), late.current], [["1", "3", "2b"], "2b"]);
+  assert.deepEqual([ids(late), late.current], [["1", "2b", "3"], "2b"]);
 });
 
 const cv = {
@@ -179,4 +179,16 @@ test("the reading on a card counts the outlines in its photo, not the steadied n
   assert.deepEqual(cardReading(cv, "A"), { store_id: "S1", reading_id: "RD-1", capture_id: "CAP-1", sku_id: "A", unit_count: 4 });
   assert.equal(cardReading({ ...cv, reading_id: null }, "A"), null);
   assert.equal(cardReading({ ...cv, store_id: null }, "A"), null);
+});
+
+test("the shelf is read again while a reading is open: it stays, with what is being filled in, until it is answered", () => {
+  const start = startCheck([queued("A", "KA"), queued("B", "KB")]);
+  const reread = afterQueue(start, [queued("A2", "KA"), queued("B", "KB")]);
+  assert.deepEqual([ids(reread), reread.current], [["A", "B"], "A"]); // not A2: nobody has seen it yet
+  // once A is answered, its newer reading is one more to check
+  const answered = afterQueue(afterAnswer(reread, "A", right), [queued("A2", "KA"), queued("B", "KB")]);
+  assert.deepEqual([ids(answered), answered.current], [["A", "B", "A2"], "B"]);
+  // a colleague answered it: nothing of that product waits any more, so it leaves
+  const gone = afterQueue(start, [queued("B", "KB")]);
+  assert.deepEqual([ids(gone), gone.current], [["B"], "B"]);
 });

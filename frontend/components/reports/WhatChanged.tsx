@@ -4,10 +4,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { ApiAlertAccuracy, ApiShelfEvent, ApiShelfEventsResponse, ShelfVerdict, createApiClient } from "@/lib/api";
+import { ApiError, type ApiKpiResponse, type ApiShelfEvent, type ApiShelfEventsResponse, type ShelfVerdict, type createApiClient } from "@/lib/api";
 import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
 import { accuracyText, foldEvents } from "@/lib/changes";
 import { CHANGES_ID } from "@/lib/links";
+import { noChangeText } from "@/lib/over-time";
 import { NONE_RATED } from "@/lib/reliability-ui";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
 import { useRead } from "@/lib/use-read";
@@ -30,7 +31,10 @@ interface WhatChangedProps {
   /** Moves when the shelf has a newer reading: the changes are read again. */
   stamp: string;
   now: Date;
-  accuracy: ApiAlertAccuracy | undefined;
+  /** The numbers of the same choice: how often alerts were right, and whether anything was measured at all. */
+  kpi: ApiKpiResponse | null;
+  /** The time of the shelf's last reading, ISO in UTC+7. */
+  lastReading: string | null;
   /** Answers were saved and their window is closed: the accuracy has moved. */
   onAnswered: () => void;
 }
@@ -42,7 +46,7 @@ interface Viewer {
   walking: boolean;
 }
 
-export function WhatChanged({ api, approved, team, days, category, stamp, now, accuracy, onAnswered }: WhatChangedProps) {
+export function WhatChanged({ api, approved, team, days, category, stamp, now, kpi, lastReading, onAnswered }: WhatChangedProps) {
   const query = { days, category: category || undefined };
   const changes = useRead(approved ? `${days}|${category}` : null, stamp, () => api.getShelfEvents({ ...query, limit: 20 }));
   // The alerts do not follow the filters: an alert waits whatever the page is set to show.
@@ -88,14 +92,39 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
   const openOne = (e: ApiShelfEvent) => setViewer({ queue: [e], index: 0, walking: false });
   const current = viewer?.queue[viewer.index] ?? null;
 
+  // not when the window was closed, or another change opened, while an answer was on its way
+  const goOn = (from: ApiShelfEvent) =>
+    setViewer((v) => (v?.walking && v.queue[v.index] === from ? { ...v, index: v.index + 1 } : v));
+
+  // A new shelf plan works the last days out again, and an alert can be gone from them: the walk goes on without it.
+  const gone = (error: unknown, event: ApiShelfEvent): boolean => {
+    if (!(error instanceof ApiError) || error.code !== "EVENT_NOT_FOUND") return false;
+    alerts.reload();
+    goOn(event);
+    return true;
+  };
+
+  const loadPhotos = async (storeId: string, eventKey: string) => {
+    try {
+      return await api.getShelfEventPhotos(storeId, eventKey);
+    } catch (error) {
+      if (current) gone(error, current);
+      throw error;
+    }
+  };
+
   const answer = async (verdict: ShelfVerdict) => {
     if (!current) return;
-    await api.saveShelfEventVerdict(current.store_id, current.event_key, verdict);
+    try {
+      await api.saveShelfEventVerdict(current.store_id, current.event_key, verdict);
+    } catch (error) {
+      if (viewer?.walking && gone(error, current)) return;
+      throw error;
+    }
     unread.current = true;
     setGiven((g) => ({ ...g, [changeId(current)]: verdict }));
     alerts.reload();
-    // not when the window was closed, or another change opened, while the answer was on its way
-    setViewer((v) => (v?.walking && v.queue[v.index] === current ? { ...v, index: v.index + 1 } : v));
+    goOn(current);
   };
 
   return (
@@ -141,7 +170,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
             <ChangesLoading rows={3} />
           )
         ) : folds.length === 0 ? (
-          <p className="py-6 text-body text-[var(--text-muted)]">No change in this period.</p>
+          <p className="py-6 text-body text-[var(--text-muted)]">{noChangeText(kpi, days, lastReading, now)}</p>
         ) : (
           <>
             {unrated && <p className="pt-3 text-note text-[var(--text-muted)]">{NONE_RATED}</p>}
@@ -163,7 +192,8 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
         <AllChanges
           load={(kind, cursor) => api.getShelfEvents({ ...query, kind, limit: 20, cursor })}
           now={now}
-          accuracy={accuracyText(accuracy)}
+          accuracy={accuracyText(kpi?.alert_accuracy)}
+          empty={noChangeText(kpi, days, lastReading, now)}
           onPhotos={openOne}
           onClose={() => setAllOpen(false)}
         />
@@ -178,7 +208,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, a
           answered={alerts.data ? answeredCount(answered) : undefined}
           older={cursor ? (next.failed ? "failed" : "reading") : null}
           onRetryOlder={next.reload}
-          loadPhotos={api.getShelfEventPhotos}
+          loadPhotos={loadPhotos}
           onAnswer={answer}
           onClose={() => setViewer(null)}
         />

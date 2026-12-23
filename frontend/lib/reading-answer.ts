@@ -134,11 +134,17 @@ function stillOpen<T extends Item>(before: T[], after: T[], current: string | nu
   return order.find((item) => has(item.reading_id) && !answers.has(item.reading_id))?.reading_id ?? null;
 }
 
-/** A fresh queue has come. `sending` is on its way to be saved: the queue may know before the save has returned. */
-export function afterQueue<T extends Item>(check: Check<T>, waiting: T[], sending: string | null = null): Check<T> {
+/** A fresh queue has come. `sending` is on its way to be saved: the queue may know before the save has returned. When
+ * the shelf was read again, the row of the open reading names a newer one: the open one stays, with the answer being
+ * filled in, and the newer one joins the list once the open one is answered. */
+export function afterQueue<T extends Item & { queue_key?: string }>(check: Check<T>, waiting: T[], sending: string | null = null): Check<T> {
   const keep = new Set(check.answers.keys());
   if (sending) keep.add(sending);
-  const list = mergeReadings(check.list, waiting, keep);
+  const open = check.list.find((item) => item.reading_id === check.current);
+  const replaced = open?.queue_key !== undefined && !waiting.some((item) => item.reading_id === open.reading_id);
+  const newer = replaced ? waiting.find((item) => item.queue_key === open.queue_key) : undefined;
+  if (open && newer) keep.add(open.reading_id);
+  const list = mergeReadings(check.list, newer ? waiting.filter((item) => item !== newer) : waiting, keep);
   return { ...check, list, current: stillOpen(check.list, list, check.current, check.answers) };
 }
 

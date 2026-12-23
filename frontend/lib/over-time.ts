@@ -106,6 +106,10 @@ export function measuredText(kpi: ApiKpiResponse | null, days: number): string |
   return measured === undefined ? null : `Measured on ${measured} of ${days} days`;
 }
 
+/** In place of a list without a change: an unmeasured period is not one in which nothing changed. */
+export const noChangeText = (kpi: ApiKpiResponse | null, days: number, lastReading: string | null, now: Date): string =>
+  noHours(kpi) || nothingCounted(kpi) ? emptyPeriodText(kpi, days, lastReading, now) : "No change in this period.";
+
 /** In place of a chart with no point to draw. lastReading: the time of the shelf's last reading, ISO in UTC+7. */
 export function emptyPeriodText(kpi: ApiKpiResponse | null, days: number, lastReading: string | null, now: Date): string {
   if (noHours(kpi)) return "Opening hours are not set, so nothing is measured. An administrator sets them in Settings.";

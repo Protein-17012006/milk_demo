@@ -87,7 +87,7 @@ export function photoNote({ units, status, notInView, numbered, shown, takenAt }
     return [since, lastSeen].filter(Boolean).join(" ");
   }
   if (units === 0) return lastSeen;
-  return !numbered || shown === units ? null : `This photo shows ${shown}. The number above is the middle of the last three readings.`;
+  return !numbered || shown === units ? null : `This photo shows ${shown}. The number above is the middle of the last three photos.`;
 }
 
 type Detail = { cv_output: { reading_id?: string | null } };

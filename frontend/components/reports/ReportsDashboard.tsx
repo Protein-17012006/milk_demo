@@ -115,7 +115,8 @@ export function ReportsDashboard() {
             category={category}
             stamp={stamp}
             now={now}
-            accuracy={kpi.data?.alert_accuracy}
+            kpi={kpi.data ?? null}
+            lastReading={reading?.at ?? null}
             onAnswered={kpi.reload}
           />
         </div>

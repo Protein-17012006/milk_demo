@@ -30,7 +30,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--shell-bg)] text-[var(--text-primary)] md:flex-row">
       <Sidebar />
       {/* Polar's inset canvas: a rounded, hairline-bordered panel on the shell; full-bleed on a phone. */}
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--canvas-bg)] md:my-2 md:mr-2 md:rounded-2xl md:border md:border-[var(--border-subtle)] md:shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+      {/* relative: a label hidden for readers stands inside this box, or it would make the whole page longer than the screen */}
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--canvas-bg)] md:my-2 md:mr-2 md:rounded-2xl md:border md:border-[var(--border-subtle)] md:shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
         {state === "waiting" ? <WaitingPanel /> : children}
       </main>
       <BottomBar />

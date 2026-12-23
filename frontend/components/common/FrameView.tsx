@@ -74,7 +74,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
         </div>
 
         {legend && (
-          <ul data-frame-legend className="flex flex-wrap gap-x-4 gap-y-1 border-b border-white/10 bg-[#18181A] px-5 py-2 text-note">
+          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b border-white/10 bg-[#18181A] px-5 py-2 text-note">
             {layers.length === 0 && <li className="text-white/75">No product was counted in this photo.</li>}
             {layers.map((l) => (
               <li key={l.name} className="inline-flex items-center gap-1.5">
@@ -84,7 +84,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
             ))}
             {layers.length > 0 && (
               <li className="basis-full text-white/65">
-                The page shows the middle of the last three readings, so a number there can differ from this photo.
+                The page shows the middle of the last three photos, so a number there can differ from this photo.
               </li>
             )}
           </ul>

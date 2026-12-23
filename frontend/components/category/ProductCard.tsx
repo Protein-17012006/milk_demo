@@ -24,6 +24,7 @@ import { StockState } from "@/components/ui/StockState";
 import { ReadingQuestion } from "./WrongForm";
 
 const PHOTO = "h-[min(40dvh,300px)] w-full rounded-xl bg-[var(--surface-subtle)]";
+const SAVED = "Saved.";
 /** A photo link lives 15 minutes. */
 const LINK_OLD_MS = 10 * 60_000;
 
@@ -118,7 +119,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
     let refused: string | null = null;
     try {
       await onSend(of, answer);
-      setNotice({ readingId: of.reading_id, text: "Saved." });
+      setNotice({ readingId: of.reading_id, text: SAVED });
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== "READING_REPLACED") return false;
       refused = error.message;
@@ -126,8 +127,10 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
     editing.current = false;
     skipped.current = false;
     const [fresh] = await Promise.all([load(), onReread()]);
-    // the refusal is about the newer reading, which is the one now on the card
-    if (refused) setNotice({ readingId: fresh ? fresh.cv_output.reading_id : of.reading_id, text: refused });
+    // what is said belongs to the reading now on the card: a newer one may have come while the form was open
+    const shown = fresh ? fresh.cv_output.reading_id : of.reading_id;
+    if (refused) setNotice({ readingId: shown, text: refused });
+    else if (shown !== of.reading_id) setNotice({ readingId: shown, text: "Saved. The shelf was read again since." });
     return true;
   };
 
@@ -204,7 +207,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
           {product.reliability && <p className="text-body text-[var(--text-secondary)]">{reliabilitySentence(product.reliability)}</p>}
           {team && cv && seen && (
             <div data-team-answer className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-              {notice && notice.readingId === cv.reading_id && !(checked && notice.text === "Saved.") && <Notice>{notice.text}</Notice>}
+              {notice && notice.readingId === cv.reading_id && !(checked && notice.text === SAVED) && <Notice>{notice.text}</Notice>}
               {checked ? (
                 <p className="text-body">
                   {checked}

@@ -127,7 +127,7 @@ export function ModelQualityView() {
         const map: Record<string, string> = {};
         for (const p of res.items) if (p.model_alias) map[p.model_alias] = p.sku_name;
         setNames(map);
-        setFlagThreshold(res.flag_threshold);
+        setFlagThreshold(res.flag_threshold ?? null);
       })
       .catch(() => undefined); // names are a nicety: model labels are shown instead
     api

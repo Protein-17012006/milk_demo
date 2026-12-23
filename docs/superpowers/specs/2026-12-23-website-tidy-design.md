@@ -177,7 +177,7 @@ TH true MILK · Fresh Milk
 ```
 
 - **Thẻ sản phẩm:** số trên thẻ là số của danh sách. Ảnh cho thấy số khác thì có một câu nói vì sao (số hiển thị là số giữa của
-  ba lần đọc gần nhất).
+  ba ảnh gần nhất, chụp cách nhau vài giây trong một lần đọc).
 - Nhãn "Validated" bỏ. `Checked: right` hoặc `Checked: wrong, it is …` chỉ hiện khi chính lần đọc đang xem đã có người trả lời.
 - **Kiểm lần đọc (đội):** `8 readings to check` mở thẳng cái đầu tiên. Mỗi lần một ảnh, một câu hỏi `Is this reading right?`, ba
   nút như nhau `Right`, `Wrong`, `Unsure`; trả lời xong sang cái sau. `Back` quay lại cái vừa trả lời để sửa. Sau `Wrong` chọn:
@@ -441,5 +441,8 @@ Phải thử trước khi viết, vì mới đọc trong tài liệu AWS: Cognit
 - **Home** giữ dòng Reliability dưới tên sản phẩm (hình ở mục 4.1 bỏ cho ngắn). **Settings** ghi đủ tên sản phẩm.
 - **Kế hoạch kệ:** tập ô tích không đổi thì chỉ lưu giờ. Nhờ vậy tiệm đang dùng danh sách tự động vẫn tự động sau khi đặt giờ.
 - **Khoảng không đo** qua đêm hay nhiều ngày ghi cả ngày bắt đầu: `between 16:50, 18 Dec and 06:00 (not measured)`.
-- **Mất kết nối tới máy chủ đăng nhập** không còn làm người đang dùng bị đăng xuất.
+- **Phiên đăng nhập:** mất kết nối tới máy chủ đăng nhập không còn làm người đang dùng bị đăng xuất; đăng xuất đúng lúc token
+  đang được làm mới thì phiên cũ không sống lại.
+- **Người xem** cũng không nhận câu trả lời của đội trên từng cảnh báo, số đơn vị không khớp SKU và các số về máy đếm; ảnh kệ
+  của họ không vẽ món còn nghi ngờ ngoài kế hoạch (luật 10).
 - **Thứ tự phát hành:** backend trước, website sau.

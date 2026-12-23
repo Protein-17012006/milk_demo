@@ -95,7 +95,9 @@ export function CategoryView() {
   };
 
   const openCheck = async () => {
+    const page = window.location.pathname;
     if (Date.now() - queueAt.current > LINK_OLD_MS) await readForUser();
+    if (window.location.pathname !== page) return; // gone to another page while the queue was read
     openWindow(window.history, here(), CHECK_HREF);
   };
 
@@ -116,6 +118,7 @@ export function CategoryView() {
   const more = searching ? [] : rest.filter(inCategory);
   const unrated = list.length > 0 && list.every((p) => p.reliability?.badge === "insufficient");
   const waiting = readingsToCheck(queue.items ?? []).length;
+  const unmatched = data?.unrecognized_units ?? 0;
 
   const asked = params.get("product");
   const card = asked ? findProduct(items, asked) : null;
@@ -189,7 +192,7 @@ export function CategoryView() {
                 {readingsText(waiting)}
               </Button>
             )}
-            {data && data.unrecognized_units > 0 && <span>{count(data.unrecognized_units, "unit")} on the shelf matched no SKU</span>}
+            {unmatched > 0 && <span>{count(unmatched, "unit")} on the shelf matched no SKU</span>}
           </div>
         )}
       </div>

@@ -9,6 +9,7 @@ import { productHref } from "@/lib/links";
 import { productThumbnail } from "@/lib/product-thumbnail";
 import { reliabilityLine } from "@/lib/reliability-ui";
 import { notInViewText, type NotInView, type StockStatus } from "@/lib/shelf-now";
+import { FOCUS_INSIDE } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StockState } from "@/components/ui/StockState";
 
@@ -56,7 +57,7 @@ export function ProductRow({ name, imageUrl, units, status, badge, notInView, ol
         }}
         // On a phone the name keeps the whole first line and the count sits under it: a name cut to "Slide Chees…"
         // could be any of four products.
-        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 transition-colors hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none"
+        className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 transition-colors hover:bg-[var(--surface-subtle)] ${FOCUS_INSIDE}`}
       >
         <ProductPicture imageUrl={imageUrl} />
         <span className="min-w-0 flex-1 basis-[calc(100%-48px)] sm:basis-0">

@@ -26,7 +26,7 @@ export interface ApiProduct {
   barcode: string | null;
   image_url: string | null;
   in_sku_master: boolean;
-  unit_count: number; // steadied: the middle of the last three readings
+  unit_count: number; // steadied: the middle of the last three photos, which one reading takes seconds apart
   confidence_score?: number; // the team's
   is_flagged?: boolean; // the team's
   flag_reason?: string; // the team's
@@ -48,9 +48,9 @@ export interface ApiProduct {
 export interface ApiProductsResponse {
   items: ApiProduct[];
   total: number;
-  unrecognized_units: number;
+  unrecognized_units?: number; // the team's
   stores_total: number;
-  flag_threshold: number;
+  flag_threshold?: number; // the team's
   displays?: ApiDisplayStatus[]; // one per camera; older backends leave it out
   as_of?: string | null; // the newest capture time among the stock rows (ISO, UTC+7)
   frames?: ApiShelfFrame[]; // per camera, the frame the numbers were read from
@@ -189,11 +189,11 @@ export interface ApiKpiResponse {
   active_stores_monitored: number;
   total_stores: number;
   total_on_shelf_units: number;
-  unrecognized_units: number;
-  avg_processing_time_ms: number;
+  unrecognized_units?: number; // the team's
+  avg_processing_time_ms?: number; // the team's
   top_50_scope_note: string;
-  captures_count: number;
-  flag_threshold: number;
+  captures_count?: number; // the team's
+  flag_threshold?: number; // the team's
   // Shelf numbers for the Dashboard filters (spec 2026-11-24): null with blocked_reason when the data cannot say
   days?: number;
   osa?: { value: number | null; previous: number | null; blocked_reason: BlockedReason | null };
@@ -282,7 +282,7 @@ export interface ApiShelfEvent {
   after_gap?: boolean;
   gap_from?: string;
   gap_to?: string;
-  verdict?: ShelfVerdict; // what the team confirmed, once someone has
+  verdict?: ShelfVerdict; // the team's: what somebody answered
   badge?: ReliabilityBadge; // reliability of the SKU; older backends leave it out
   uncertain?: true; // set when the badge is "low"
 }

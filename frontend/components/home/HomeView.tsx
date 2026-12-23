@@ -14,7 +14,7 @@ import { useNow } from "@/lib/use-now";
 import { useShelf } from "@/lib/use-shelf";
 import { ReadingLine } from "@/components/common/ReadingLine";
 import { ShelfCard } from "@/components/common/ShelfCard";
-import { LinkButton } from "@/components/ui/Button";
+import { FOCUS_INSIDE, LinkButton } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Page } from "@/components/ui/Page";
 
@@ -69,7 +69,7 @@ function WaitingCard({ waiting }: { waiting: Waiting }) {
                 href={row.href}
                 prefetch={false}
                 data-waiting={row.key}
-                className="flex min-h-11 items-center gap-3 px-5 py-2 text-body transition-colors hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none"
+                className={`flex min-h-11 items-center gap-3 px-5 py-2 text-body transition-colors hover:bg-[var(--surface-subtle)] ${FOCUS_INSIDE}`}
               >
                 <span className="w-12 shrink-0 text-right text-title font-semibold tabular-nums">{row.n}</span>
                 <span className="min-w-0 flex-1 text-[var(--text-secondary)]">{row.text}</span>
@@ -104,8 +104,11 @@ export function HomeView() {
         onRetry={() => void reload()}
         busy={busy}
         action={
-          <LinkButton href="/dashboard/" kind="quiet" size={32} className="-mr-3">
-            Open the Dashboard
+          <LinkButton href="/dashboard/" kind="quiet" size={32} aria-label="Open the Dashboard" className="-mr-3">
+            {/* short enough on a phone to stand beside the heading */}
+            <span>
+              <span className="max-sm:hidden">Open the </span>Dashboard
+            </span>
             <ChevronRight className="h-4 w-4" strokeWidth={1.9} />
           </LinkButton>
         }

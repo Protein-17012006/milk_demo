@@ -36,6 +36,7 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
   const [{ plan, failed }, setState] = useState<{ plan: ApiShelfPlan | null; failed: boolean }>({ plan: null, failed: false });
   const [attempt, setAttempt] = useState(0);
   const [saved, setSaved] = useState(false);
+  const [opening, setOpening] = useState(false);
   const savedNote = useRef<HTMLDivElement>(null);
 
   // the button that saved is at the foot of the editor, which may be far below the top of the card
@@ -57,6 +58,19 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
       cancelled = true;
     };
   }, [api, store.store_id, version, attempt]);
+
+  // another administrator may have saved since this page was opened: Edit starts from the plan as it is now
+  const edit = async () => {
+    setSaved(false);
+    setOpening(true);
+    try {
+      setState({ plan: await api.getShelfPlan(store.store_id), failed: false });
+      onEdit();
+    } catch {
+      setState((s) => ({ ...s, failed: true }));
+    }
+    setOpening(false);
+  };
 
   const products = shelf.data?.items;
   const displays = (shelf.data?.displays ?? []).filter((d) => d.store_id === store.store_id);
@@ -88,13 +102,7 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
       }
       action={
         isAdmin && !editing && plan && products ? (
-          <Button
-            disabled={locked}
-            onClick={() => {
-              setSaved(false);
-              onEdit();
-            }}
-          >
+          <Button disabled={locked} busy={opening} onClick={() => void edit()}>
             Edit
           </Button>
         ) : null

@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from "react";
 import type { ApiProduct, ApiReviewQueueItem } from "@/lib/api-types";
 import { wrongPayload, type Answer, type Wrong } from "@/lib/reading-answer";
+import { useJustShown } from "@/lib/use-just-shown";
 import { Button } from "@/components/ui/Button";
 import { Select, TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -110,6 +111,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
   );
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const justShown = useJustShown(); // a double click on Right must not answer the next reading too
 
   // told from here, so that a form taken off the page is closed too
   useEffect(() => {
@@ -119,6 +121,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
   }, [wrongOpen, onEditing]);
 
   const send = async (answer: Answer) => {
+    if (justShown()) return;
     setTried(answer);
     setBusy(true);
     setFailed(false);

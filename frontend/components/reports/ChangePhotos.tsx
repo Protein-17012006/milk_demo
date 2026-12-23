@@ -9,10 +9,11 @@ import { changeId } from "@/lib/alert-walk";
 import { changeText, changeTime, confirmText, gapText, isAlert } from "@/lib/changes";
 import type { Box } from "@/lib/frame-geometry";
 import { bucketIso } from "@/lib/time";
+import { useJustShown } from "@/lib/use-just-shown";
 import { useRead } from "@/lib/use-read";
 import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
-import { Button, FOCUS } from "@/components/ui/Button";
+import { Button, FOCUS_INSIDE } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -77,6 +78,7 @@ export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...co
   return (
     <Dialog
       name="change-photos"
+      about={changeId(event)}
       size={820}
       title={event.sku_name}
       note={
@@ -102,6 +104,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
   const [tried, setTried] = useState<ShelfVerdict | null>(null); // stays pressed when it could not be saved
 
   const photos = links.data;
+  const justShown = useJustShown(photos !== undefined); // the buttons open with the photos
   // Both photos zoom to where the product is in either, so they show the same part of the shelf.
   const focus: Box[] = [...(photos?.before_boxes ?? []), ...(photos?.after_boxes ?? [])];
   const sides = [
@@ -111,6 +114,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
   const opened = sides.find((s) => s.title === large);
 
   const answer = async (v: ShelfVerdict) => {
+    if (justShown()) return; // the second half of a double click on the alert before
     setSaving(v);
     setTried(v);
     setNotSaved(false);
@@ -154,7 +158,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, onAnswer }: 
                     data-photo-open
                     aria-label={`${side.title}: open the photo large`}
                     onClick={() => setLarge(side.title)}
-                    className={`absolute inset-0 cursor-zoom-in rounded-xl -outline-offset-2 ${FOCUS}`}
+                    className={`absolute inset-0 cursor-zoom-in rounded-xl ${FOCUS_INSIDE}`}
                   />
                 </div>
               ) : (

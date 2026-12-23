@@ -75,13 +75,12 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
       <Card className="flex min-w-0 flex-col xl:col-span-8 [&>div]:flex [&>div]:flex-1 [&>div]:flex-col">
         <div className="flex flex-1 flex-col gap-3">
           {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} />}
-          <div role="tablist" aria-label="Figures of the period" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div role="group" aria-label="Figures of the period" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {figures.map((f) => (
               <button
                 key={f.tab}
                 type="button"
-                role="tab"
-                aria-selected={tab === f.tab}
+                aria-pressed={tab === f.tab}
                 data-kpi={f.tab}
                 data-kpi-value={loading ? undefined : f.value}
                 onClick={() => setTab(f.tab)}
@@ -104,7 +103,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
             ))}
           </div>
 
-          <div role="tabpanel" className="flex flex-1 flex-col gap-3">
+          <div className="flex flex-1 flex-col gap-3">
             <p data-trend-explainer className="text-body text-[var(--text-secondary)]">
               {open.explain}
             </p>

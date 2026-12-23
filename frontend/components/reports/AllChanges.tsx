@@ -41,6 +41,8 @@ interface AllChangesProps {
   now: Date;
   /** "Alerts confirmed right: 7 of 10", or null. */
   accuracy: string | null;
+  /** What an empty list means: nothing changed, or nothing was measured. */
+  empty: string;
   onPhotos: (e: ApiShelfEvent) => void;
   onClose: () => void;
 }
@@ -51,7 +53,7 @@ interface Older {
   cursor: string | null;
 }
 
-export function AllChanges({ load, now, accuracy, onPhotos, onClose }: AllChangesProps) {
+export function AllChanges({ load, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
   const [kind, setKind] = useState<ChangeKind>("all");
   const first = useRead(kind, "", () => load(kind));
   const [older, setOlder] = useState<Older | null>(null);
@@ -103,7 +105,7 @@ export function AllChanges({ load, now, accuracy, onPhotos, onClose }: AllChange
           <ChangesLoading rows={4} />
         )
       ) : items.length === 0 && !cursor ? (
-        <p className="py-6 text-body text-[var(--text-muted)]">No change in this period.</p>
+        <p className="py-6 text-body text-[var(--text-muted)]">{empty}</p>
       ) : (
         <>
           {unrated && <p className="pt-3 text-note text-[var(--text-muted)]">{NONE_RATED}</p>}

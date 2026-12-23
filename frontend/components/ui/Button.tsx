@@ -24,6 +24,8 @@ const KINDS = {
 };
 const SIZES = { 36: "h-9 px-4 max-md:h-10", 32: "h-8 px-3 max-md:h-10" };
 export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cta-bg)]";
+/** The same, drawn inside: for a row or a photo that touches the edge of its card. */
+export const FOCUS_INSIDE = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--cta-bg)]";
 
 function look({ kind = "neutral", size = 36, block = false }: Look, className: string): string {
   return `${block ? "flex w-full" : "inline-flex"} shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full text-body font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS} ${SIZES[size]} ${KINDS[kind]} ${className}`;

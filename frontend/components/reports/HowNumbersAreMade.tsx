@@ -3,7 +3,7 @@
 import React from "react";
 
 const LINES = [
-  "The shelf is read every 5 minutes in opening hours. The number shown is the middle of the last three readings.",
+  "The shelf is read every 5 minutes in opening hours. A reading takes a few photos, seconds apart; the number shown is the middle of the last three.",
   "Low: 1 or 2 units left. Out of stock: none left.",
   "Not in view: the camera cannot see the product's place, so it does not count as out of stock.",
   "A change counts once two readings in a row show it (10 minutes). Dropped: 3 or more units fewer, with 3 or more still there. Restocked: 2 or more units more.",

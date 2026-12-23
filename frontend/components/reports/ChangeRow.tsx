@@ -27,7 +27,7 @@ function Change({ item, more, now, showStore, unrated, onPhotos }: RowProps & { 
   return (
     <article data-shelf-event={item.type} className="flex items-end justify-between gap-3">
       <div className="min-w-0">
-        <h3 className="truncate text-body font-medium text-[var(--text-primary)]">{item.sku_name}</h3>
+        <h3 className="line-clamp-3 text-body font-medium text-[var(--text-primary)]">{item.sku_name}</h3>
         <p className="text-note text-[var(--text-secondary)]">
           {changeText(item)} · {changeTime(item, now)}
           {showStore && ` · ${item.store_name}`}
@@ -44,7 +44,7 @@ function Change({ item, more, now, showStore, unrated, onPhotos }: RowProps & { 
           </p>
         )}
       </div>
-      <Button size={32} onClick={() => onPhotos(item)}>
+      <Button size={32} aria-label={`Photos of ${item.sku_name}`} onClick={() => onPhotos(item)}>
         Photos
       </Button>
     </article>

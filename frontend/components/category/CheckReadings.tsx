@@ -89,6 +89,7 @@ export function CheckReadings({ queue, products, now, onSend, onReread, onClose 
   return (
     <Dialog
       name="check-readings"
+      about={item?.reading_id ?? "none left"}
       size={680}
       title={item ? `Readings to check · ${at + 1} of ${list.length}` : "Readings to check"}
       onClose={onClose}

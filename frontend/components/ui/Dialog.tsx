@@ -3,23 +3,20 @@
 // The site's one window, built on the browser's <dialog>: Esc and a click outside close it, the page behind it cannot
 // be reached, and the focus goes back to what opened it. A window opened from a window lies over it.
 
-import React, { useId, useLayoutEffect, useRef } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
+import { useJustShown } from "@/lib/use-just-shown";
 import { IconButton } from "./Button";
-
-/** A click this soon after opening is the second half of a double click on what opened the window. */
-const JUST_OPENED_MS = 400;
 
 /** What turns a <dialog> into a window that is open as long as it is on the page. */
 export function useModal(onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
-  const openedAt = useRef(0);
+  const justOpened = useJustShown();
   const pressedOutside = useRef(false); // a press that began inside, such as marking text, does not close the window
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
-    openedAt.current = performance.now();
     return () => dialog.close(); // gives the focus back
   }, []);
   return {
@@ -39,7 +36,7 @@ export function useModal(onClose: () => void) {
     },
     onClick: (e: React.MouseEvent) => {
       const outside = e.target === ref.current && pressedOutside.current;
-      if (outside && performance.now() - openedAt.current > JUST_OPENED_MS) onClose();
+      if (outside && !justOpened()) onClose();
     },
   };
 }
@@ -59,11 +56,15 @@ interface DialogProps {
   children: React.ReactNode;
   /** A name for checks: becomes data-dialog. */
   name?: string;
+  /** What the window is about. When it changes (the next alert), the title takes the focus and is read aloud. */
+  about?: string;
 }
 
-export function Dialog({ title, note, picture, size = 480, onClose, footer, children, name }: DialogProps) {
+export function Dialog({ title, note, picture, size = 480, onClose, footer, children, name, about }: DialogProps) {
   const modal = useModal(onClose);
   const titleId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus({ preventScroll: true }), [about]);
   return (
     <dialog
       {...modal}
@@ -75,7 +76,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, chil
         <div className="flex items-start gap-3 px-5 pb-3 pt-4">
           {picture}
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-title font-medium tracking-[-0.01em]">
+            <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-medium tracking-[-0.01em] outline-none">
               {title}
             </h2>
             {note && <div className="mt-0.5 text-body text-[var(--text-secondary)]">{note}</div>}
