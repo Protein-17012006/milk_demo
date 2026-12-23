@@ -22,6 +22,25 @@ export function statusText(status: string, reason?: string | null): string {
   return STATUS[status] ?? status;
 }
 
+const RESTART_NOTE = "The counting worker restarts; counting pauses for about a minute.";
+
+/** The question of a confirm step. A release that runs in parallel stops with a discard and with a roll back, and the
+ * worker restarts for it (ops/decide.py). */
+export function confirmQuestion(
+  action: "put_live" | "discard" | "rollback",
+  camera: { candidate: { version: string; status: string } | null; previous?: string | null }
+): string {
+  const { candidate, previous } = camera;
+  const running = candidate?.status === "parallel";
+  if (action === "put_live") return `Put ${candidate?.version} live? ${RESTART_NOTE}`;
+  if (action === "rollback") {
+    const ends = running ? ` The parallel run of ${candidate.version} ends too.` : "";
+    return `Roll back to ${previous}?${ends} ${RESTART_NOTE}`;
+  }
+  const what = running ? "It stops running in parallel; the live version" : "The live version";
+  return `Discard ${candidate?.version}? ${what} is not touched.${running ? ` ${RESTART_NOTE}` : ""}`;
+}
+
 /** How the parallel run stands, as one sentence. `names` gives product names for model labels. */
 export function verdictText(v: ApiVerdict, names: Record<string, string> = {}): string {
   if (v.state === "waiting") return `Needs ${v.missing.join(" and ")} before a decision.`;

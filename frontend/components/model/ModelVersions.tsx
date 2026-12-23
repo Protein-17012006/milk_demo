@@ -9,6 +9,7 @@ import type { ApiCameraVersions, ApiModelVersions, VersionAction } from "@/lib/a
 import {
   candidateText,
   canPutLive,
+  confirmQuestion,
   keptChoice,
   madeText,
   noPhotoNote,
@@ -24,6 +25,7 @@ import {
   type Choice,
 } from "@/lib/model-versions";
 import type { Read } from "@/lib/use-read";
+import { refusedText } from "@/lib/model-ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
@@ -48,7 +50,6 @@ interface Asking {
   question: string;
 }
 
-const RESTART_NOTE = "The counting worker restarts; counting pauses for about a minute.";
 const VERDICT_TONE: Record<string, string> = {
   better: "text-[var(--success-text)]",
   worse: "text-[var(--danger-text)]",
@@ -86,7 +87,7 @@ export function ModelVersions({ read, send, isAdmin, names, lastPhoto, now }: Mo
     try {
       await send({ camera_id: asking.cameraId, action: asking.action, version_id: asking.versionId });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The request could not be sent.");
+      setError(refusedText(err, "The request could not be sent. Try again."));
     } finally {
       setSending(false);
       setAsking(null);
@@ -255,7 +256,7 @@ function Camera({ camera, title, isAdmin, names, note, now, readAt, asking, send
                           cameraId: camera.camera_id,
                           action: "put_live",
                           versionId: candidate.version,
-                          question: `Put ${candidate.version} live? ${RESTART_NOTE}`,
+                          question: confirmQuestion("put_live", { candidate }),
                         })
                       }
                     >
@@ -269,7 +270,7 @@ function Camera({ camera, title, isAdmin, names, note, now, readAt, asking, send
                           cameraId: camera.camera_id,
                           action: "discard",
                           versionId: candidate.version,
-                          question: `Discard ${candidate.version}? It stops running in parallel; the live version is not touched.`,
+                          question: confirmQuestion("discard", { candidate }),
                         })
                       }
                     >
@@ -286,7 +287,7 @@ function Camera({ camera, title, isAdmin, names, note, now, readAt, asking, send
                       askHere({
                         cameraId: camera.camera_id,
                         action: "rollback",
-                        question: `Roll back to ${state.previous}? ${RESTART_NOTE}`,
+                        question: confirmQuestion("rollback", { candidate, previous: state.previous }),
                       })
                     }
                   >

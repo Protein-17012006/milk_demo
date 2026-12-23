@@ -13,6 +13,7 @@ import {
   sinceText,
   skuRows,
   statusText,
+  confirmQuestion,
   verdictText,
   versionLabelsText,
 } from "./model-versions.ts";
@@ -167,4 +168,18 @@ test("closing the block by hand holds only while the situation stays the same; o
   const opened = { open: true, situation: "waiting" };
   assert.equal(keptChoice(opened, "failed"), opened);
   assert.equal(keptChoice(null, "failed"), null);
+});
+
+test("a confirm step says when counting restarts and when the parallel run ends", () => {
+  const restart = "The counting worker restarts; counting pauses for about a minute.";
+  const running = { version: "v3", status: "parallel" };
+  const waiting = { version: "v3", status: "candidate" };
+  assert.equal(confirmQuestion("put_live", { candidate: running, previous: "v1" }), `Put v3 live? ${restart}`);
+  assert.equal(
+    confirmQuestion("discard", { candidate: running, previous: "v1" }),
+    `Discard v3? It stops running in parallel; the live version is not touched. ${restart}`
+  );
+  assert.equal(confirmQuestion("discard", { candidate: waiting, previous: "v1" }), "Discard v3? The live version is not touched.");
+  assert.equal(confirmQuestion("rollback", { candidate: null, previous: "v1" }), `Roll back to v1? ${restart}`);
+  assert.equal(confirmQuestion("rollback", { candidate: running, previous: "v1" }), `Roll back to v1? The parallel run of v3 ends too. ${restart}`);
 });

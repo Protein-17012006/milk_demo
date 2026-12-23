@@ -4,7 +4,7 @@
 
 import React, { useState } from "react";
 import type { ApiLabellers } from "@/lib/api";
-import { noKeyLeftText, pct, stoppedText } from "@/lib/model-ui";
+import { noKeyLeftText, pct, refusedText, stoppedText } from "@/lib/model-ui";
 import { timeText } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
@@ -42,7 +42,7 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
       await setKey(auditId, false);
       setRemoved((n) => n + 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(refusedText(err, "Not saved. Try again."));
     } finally {
       setRemoving(null);
     }
