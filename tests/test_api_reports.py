@@ -297,10 +297,10 @@ def test_kpi_capture_numbers_are_of_the_last_day(monkeypatch: pytest.MonkeyPatch
             ExpressionAttributeValues={":ms": ms},
         )
     _at(api, monkeypatch, "2026-11-22T12:00:00+07:00")  # the capture of 11:00 is over a day old
-    kpi = _kpi(api)
+    kpi = _kpi(api, groups="field_team")
     assert (kpi["captures_count"], kpi["active_stores_monitored"], kpi["avg_processing_time_ms"]) == (3, 1, 30)
     _at(api, monkeypatch, "2026-11-29T12:00:00+07:00")  # nothing for over a week
-    kpi = _kpi(api)
+    kpi = _kpi(api, groups="field_team")
     assert (kpi["captures_count"], kpi["active_stores_monitored"], kpi["avg_processing_time_ms"]) == (0, 0, 0)
 
 

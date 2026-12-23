@@ -22,7 +22,9 @@ def no_answer(why: str = "loading") -> dict:
 
 def matched_no_sku(api) -> int:
     """The number in "N units on the shelf matched no SKU", above the products of the Category page."""
-    return json.loads(api.lambda_handler(_auth_event("GET", "/v1/products"))["body"])["unrecognized_units"]
+    return json.loads(api.lambda_handler(_auth_event("GET", "/v1/products", groups="field_team"))["body"])[
+        "unrecognized_units"
+    ]
 
 
 def capture(hhmmss: str) -> dict:

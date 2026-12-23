@@ -368,8 +368,8 @@ def _rollup_item(checks: int, available: int, restock_units: int, units_sum: int
     return {"checks": checks, "max_total": max_total, "confident_skus": [CHEESE], "skus": {CHEESE: sku}}
 
 
-def _kpi(api, **query) -> dict:
-    status, body = _call(api, "GET", "/v1/kpi", groups="datagent", query=query)
+def _kpi(api, groups: str = "datagent", **query) -> dict:
+    status, body = _call(api, "GET", "/v1/kpi", groups=groups, query=query)
     assert status == 200
     return body
 

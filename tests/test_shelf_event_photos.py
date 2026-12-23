@@ -133,7 +133,7 @@ def test_recompute_keeps_photos_and_verdicts(monkeypatch: pytest.MonkeyPatch):
     _tick(ingest)
     assert s3_calls == []  # the event came back with both photos known: no HeadObject, no CopyObject
     assert {k: _oos_event()[k] for k in photos} == photos
-    items = _call(api, "GET", "/v1/shelf-events", groups="datagent")[1]["items"]
+    items = _call(api, "GET", "/v1/shelf-events", groups="field_team")[1]["items"]
     assert [(i["event_key"], i["verdict"]) for i in items] == [(OOS_KEY, "wrong")]
     assert f"verdict#{OOS_KEY}" in {i["event_key"] for i in _table("test-shelf-events").scan()["Items"]}
     assert len(_bucket_keys()) == 2
@@ -208,8 +208,10 @@ def test_events_list_never_shows_verdict_items(monkeypatch: pytest.MonkeyPatch):
     assert [i["event_key"] for i in items] == [OOS_KEY] and "verdict" not in items[0]
     status, body = _verify(api, "unsure")
     assert (status, body["verdict"]) == (200, "unsure")
-    items = _call(api, "GET", "/v1/shelf-events", groups="datagent")[1]["items"]
+    items = _call(api, "GET", "/v1/shelf-events", groups="field_team")[1]["items"]
     assert [(i["event_key"], i["verdict"]) for i in items] == [(OOS_KEY, "unsure")]
+    items = _call(api, "GET", "/v1/shelf-events", groups="datagent")[1]["items"]
+    assert [i["event_key"] for i in items] == [OOS_KEY] and "verdict" not in items[0]  # what the team said is theirs
     key = {"store_id": "DEMO-S01", "event_key": f"verdict#{OOS_KEY}"}
     saved = _table("test-shelf-events").get_item(Key=key)["Item"]
     assert (saved["type"], saved["sku_id"], saved["at"]) == ("OOS", CHEESE, "20261121-1410")

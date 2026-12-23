@@ -62,12 +62,18 @@ def _plan_skus(ddb, stores: list[dict[str, Any]]) -> set[str]:
     return plan
 
 
+def _doubtful(sku_id: str, is_flagged: Any, plan: set[str]) -> bool:
+    """A flagged reading of a product off the shelf plan. The team's pages fold it away by its flag; a viewer is not
+    told what is flagged, so to a viewer it counts as nothing: in the list, on the shelf photo and on its card."""
+    return bool(is_flagged) and sku_id not in plan
+
+
 def _latest_frames(
-    s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dict[str, Any]], team: bool
+    s3, stock_items: list[dict[str, Any]], sku_map: dict[str, dict[str, Any]], team: bool, plan: set[str]
 ) -> list[dict[str, Any]]:
     """Per camera, the newest capture among its stock rows: a signed link to its frame (None when none was stored)
     and, for each product counted in that very capture, its boxes. The numbers a viewer reads come from this frame; its
-    capture_id is sent to the team only."""
+    capture_id, and what the model was unsure of off the plan, are for the team only."""
     by_camera: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in stock_items:
         if row.get("camera_id") and row.get("capture_id"):
@@ -79,6 +85,8 @@ def _latest_frames(
         products = []
         for row in rows:
             if row["capture_id"] != newest["capture_id"] or row["sku_id"] == UNRECOGNIZED:
+                continue
+            if not team and _doubtful(row["sku_id"], row.get("is_flagged"), plan):
                 continue
             boxes = json.loads(row["bounding_box_json"]) if row.get("bounding_box_json") else []
             if boxes:
@@ -294,11 +302,10 @@ def public_store(store: dict[str, Any], last_at: str | None, recent: bool) -> di
     return {field: row.get(field) for field in STORE_FIELDS}
 
 
-def _viewers_row(product: dict[str, Any]) -> dict[str, Any]:
-    """The viewer's part of a product. A doubtful reading of a product off the shelf plan counts as none: the team's
-    page folds it away by its flag, which a viewer is not told."""
+def _viewers_row(product: dict[str, Any], plan: set[str] | None = None) -> dict[str, Any]:
+    """The viewer's part of a product; plan: the SKUs on the shelf plan, where the answer speaks of it."""
     row = {k: product[k] for k in VIEWER_ITEM_FIELDS if k in product}
-    if product.get("in_shelf_plan") is False and product["is_flagged"]:
+    if plan is not None and _doubtful(product["sku_id"], product["is_flagged"], plan):
         row.update(unit_count=0, stores_available=0)
     return row
 
@@ -318,9 +325,8 @@ def _handle_get_products(event: dict[str, Any], user: dict[str, Any], s3, ddb) -
     stock_items, sku_items, store_items = tables
     states = _shelf_states(ddb, store_items)
     not_in_view = _merge_not_in_view(_not_in_view_by_store(ddb, store_items, states), states)
-    products, unrecognized_units, total_stores = _load_products_catalog(
-        ddb, tables, _plan_skus(ddb, store_items), not_in_view
-    )
+    plan = _plan_skus(ddb, store_items)
+    products, unrecognized_units, total_stores = _load_products_catalog(ddb, tables, plan, not_in_view)
 
     filtered = []
     for p in products:
@@ -353,19 +359,18 @@ def _handle_get_products(event: dict[str, Any], user: dict[str, Any], s3, ddb) -
     for p in filtered:
         p["reliability"] = reliability.get(p["sku_id"]) or _no_reliability()
     if not team:
-        filtered = [_viewers_row(p) for p in filtered]
+        filtered = [_viewers_row(p, plan) for p in filtered]
     return _json_response(
         200,
         {
             "items": filtered,
             "total": len(filtered),
-            "unrecognized_units": unrecognized_units,
+            **({"unrecognized_units": unrecognized_units, "flag_threshold": MILK_FLAG_THRESHOLD} if team else {}),
             "stores_total": total_stores,
-            "flag_threshold": MILK_FLAG_THRESHOLD,
             "displays": _display_statuses(ddb, _stores_for(ddb, params)),
             # when the numbers were read, and the frame they were read from (with each product's boxes)
             "as_of": max((str(r.get("capture_timestamp") or "") for r in stock_items), default="") or None,
-            "frames": _latest_frames(s3, stock_items, {s["sku_id"]: s for s in sku_items}, team),
+            "frames": _latest_frames(s3, stock_items, {s["sku_id"]: s for s in sku_items}, team, plan),
         },
         event,
     )
@@ -487,6 +492,9 @@ def _handle_get_product_detail(sku_id_raw: str, event: dict[str, Any], user: dic
         body["validation"] = _validation(ddb, row.get("store_id", ""), sku_id, row.get("reading_id") or "")
     else:
         body["cv_output"] = {k: body["cv_output"][k] for k in VIEWER_CV_FIELDS}
+        flagged = (latest or {}).get("is_flagged")  # the plan is read only when it matters
+        if flagged and _doubtful(sku_id, flagged, _plan_skus(ddb, scan_all(ddb.Table(STORE_LIST_TABLE)))):
+            body["cv_output"].update(unit_count=0, smoothed_count=0, bounding_box=[])
         body["product_information"] = {k: body["product_information"].get(k) for k in VIEWER_INFO_FIELDS}
     return _json_response(200, body, event)
 

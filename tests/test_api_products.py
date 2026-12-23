@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 
 import pytest
 from backend_support import (
@@ -104,7 +105,7 @@ def test_a_store_without_hours_is_blocked_not_zero(monkeypatch: pytest.MonkeyPat
     api, _ = _backend(monkeypatch)
     _at(api, monkeypatch, NOW)
     _put_shelf("day#20261127", **_rollup_item(100, 64, 201))
-    kpi = _kpi(api)
+    kpi = _kpi(api, groups="field_team")
     assert (kpi["osa"]["value"], kpi["osa"]["blocked_reason"]) == (None, "no_hours")
     assert kpi["restock_rate"]["blocked_reason"] == "no_hours" and kpi["oos_now"]["blocked_reason"] == "no_hours"
     assert "total_on_shelf_units" in kpi and "captures_count" in kpi
@@ -526,8 +527,31 @@ def test_a_doubtful_unit_off_the_plan_does_not_look_like_stock_to_a_viewer(monke
 
     assert units("field_team")[HOT] == 2
     assert (units("datagent")[HOT], units("datagent")[CHEESE]) == (0, 5)
+    # nor does the shelf photo name it, or its own card outline it: every part of the site says the same
+    named = {
+        g: _call(api, "GET", "/v1/products", groups=g)[1]["frames"][0]["products"] for g in ("datagent", "field_team")
+    }
+    assert [p["sku_id"] for p in named["datagent"]] == [CHEESE]
+    assert [p["sku_id"] for p in named["field_team"]] == [CHEESE, HOT]
+    hot = f"/v1/products/{urllib.parse.quote(HOT)}"
+    card = _call(api, "GET", hot, groups="datagent")[1]["cv_output"]
+    assert (card["unit_count"], card["smoothed_count"], card["bounding_box"]) == (0, 0, [])
+    assert _call(api, "GET", hot, groups="field_team")[1]["cv_output"]["unit_count"] == 2
+
     _shelf_plan(expected=(CHEESE, HOT))  # on the plan it is the shelf's number, the one the Dashboard counts
     assert units("datagent")[HOT] == 2
+    assert _call(api, "GET", hot, groups="datagent")[1]["cv_output"]["unit_count"] == 2
+
+
+@mock_aws
+def test_the_teams_own_counts_are_not_sent_to_a_viewer(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _ingest(ingest, "CAM-S01-A", "140010", [("cheese145", 5)])
+    team_only = {"/v1/products": {"unrecognized_units", "flag_threshold"}}
+    team_only["/v1/kpi"] = {"unrecognized_units", "flag_threshold", "avg_processing_time_ms", "captures_count"}
+    for path, fields in team_only.items():
+        assert not fields & set(_call(api, "GET", path, groups="datagent")[1]), path
+        assert fields <= set(_call(api, "GET", path, groups="field_team")[1]), path
 
 
 @mock_aws

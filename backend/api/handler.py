@@ -233,7 +233,7 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             return _handle_export_csv("capture-log", event, s3, ddb)
 
         if method == "GET" and route_path == "/kpi":
-            return _handle_kpi(event, ddb)
+            return _handle_kpi(event, user, ddb)
 
         if method == "GET" and route_path == "/reports/series":
             return _handle_reports_series(event, ddb)
@@ -242,7 +242,7 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             return _handle_reports_trends(event, ddb)
 
         if method == "GET" and route_path == "/shelf-events":
-            return _handle_shelf_events(event, ddb)
+            return _handle_shelf_events(event, user, ddb)
 
         if method == "GET" and route_path == "/shelf-events/photos":
             return _handle_shelf_event_photos(event, s3, ddb)

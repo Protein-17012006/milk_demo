@@ -85,7 +85,8 @@ paths:
         confidence_score, is_flagged, flag_reason, processing_time_ms and capture_id per item, and capture_id on each
         of frames; other accounts get none of them, the status
         filter and the confidence sort do nothing for them, q does not match the alias, and a doubtful (flagged) reading
-        of a product off the shelf plan counts as 0 units. Each row of displays (one per
+        of a product off the shelf plan counts as 0 units and is not in frames. unrecognized_units and flag_threshold are
+        sent to team accounts only. Each row of displays (one per
         camera) has camera_id, store_id, visible, since, last_visible_at, updated_at, open_time and close_time.
         The answer also has as_of (the newest capture time among the stock rows) and
         frames: per camera the newest capture, with a signed link to its frame (null when none was stored) and, for
@@ -276,7 +277,8 @@ paths:
       responses:
         "200":
           description: >-
-            KPI metrics object; captures_count and avg_processing_time_ms cover the last 24 hours.
+            KPI metrics object; captures_count and avg_processing_time_ms cover the last 24 hours and are sent, with
+            unrecognized_units and flag_threshold, to team accounts only.
             active_stores_monitored counts stores with a recent capture. period is {oos_started, avg_units} of the
             days asked for, both null without opening hours or checks.
   /reports/series:

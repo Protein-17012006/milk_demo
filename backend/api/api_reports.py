@@ -19,6 +19,7 @@ from api_core import (
     _now,
     _parse_body,
     _presign_frame,
+    in_team,
 )
 from api_products import _load_products_catalog, _no_reliability, _not_in_view_by_store, _reliability_by_name
 from api_reads import _display_statuses, _done_audits, _hours, _last_captures, _processing_times, _stores_for, is_recent
@@ -29,13 +30,22 @@ from botocore.exceptions import ClientError
 from common import MILK_FLAG_THRESHOLD, UNRECOGNIZED, from_dynamodb, query_all, scan_all, to_dynamodb_safe
 
 
-def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
+def _model_counts(ddb, stores: list[dict[str, Any]], unrecognized_units: int) -> dict[str, Any]:
+    """The part of /kpi that is about the model and the worker: the team's."""
+    # Per A7 (doc p.7): avg_processing_time_ms = mean of one value per capture, here of the last 24 hours
+    read_times = _processing_times(ddb, stores)
+    proc_times = [ms for ms in read_times if ms > 0]  # 0 = unknown
+    return {
+        "unrecognized_units": unrecognized_units,
+        "avg_processing_time_ms": round(sum(proc_times) / len(proc_times)) if proc_times else 0,
+        "captures_count": len(read_times),
+        "flag_threshold": MILK_FLAG_THRESHOLD,
+    }
+
+
+def _handle_kpi(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     products, unrecognized_units, total_stores = _load_products_catalog(ddb)
     every_store = _stores_for(ddb, {})
-    # Per A7 (doc p.7): avg_processing_time_ms = mean of one value per capture, here of the last 24 hours
-    read_times = _processing_times(ddb, every_store)
-    proc_times = [ms for ms in read_times if ms > 0]  # 0 = unknown
-    avg_proc_ms = round(sum(proc_times) / len(proc_times)) if proc_times else 0
     params = event.get("queryStringParameters") or {}
     hidden = _not_in_view_by_store(ddb, _stores_for(ddb, params))
     if hidden or params.get("store_id") or _category_skus(ddb, params.get("category")) is not None:
@@ -49,11 +59,8 @@ def _handle_kpi(event: dict[str, Any], ddb) -> dict[str, Any]:
             "active_stores_monitored": sum(map(is_recent, _last_captures(ddb, every_store).values())),
             "total_stores": total_stores,
             "total_on_shelf_units": total_units,
-            "unrecognized_units": unrecognized_units,
-            "avg_processing_time_ms": avg_proc_ms,
+            **(_model_counts(ddb, every_store, unrecognized_units) if in_team(user) else {}),
             "top_50_scope_note": TOP_50_NOTE,
-            "captures_count": len(read_times),
-            "flag_threshold": MILK_FLAG_THRESHOLD,
             "displays": _display_statuses(ddb, _stores_for(ddb, params)),
             **_shelf_kpis(ddb, params),
         },
@@ -352,8 +359,9 @@ def _handle_reports_trends(event: dict[str, Any], ddb) -> dict[str, Any]:
     return _json_response(200, {"metric": metric, "days": days, "points": points}, event)
 
 
-def _handle_shelf_events(event: dict[str, Any], ddb) -> dict[str, Any]:
-    """Shelf events newest first, filtered by kind (all, alerts, restocked), store and category, a page at a time."""
+def _handle_shelf_events(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
+    """Shelf events newest first, filtered by kind (all, alerts, restocked), store and category, a page at a time.
+    What somebody answered about an event (verdict) is told to the team only."""
     params = event.get("queryStringParameters") or {}
     days = _days_param(params)
     kind = params.get("kind") or "all"
@@ -368,7 +376,7 @@ def _handle_shelf_events(event: dict[str, Any], ddb) -> dict[str, Any]:
     reliability = _reliability_by_name(ddb, stores, list(master.values()))
     items = []
     for store in stores:
-        verdicts = _verdicts_of(ddb, store["store_id"])
+        verdicts = _verdicts_of(ddb, store["store_id"]) if in_team(user) else {}
         for item in _events_of(ddb, store["store_id"], first):
             if kind == "alerts" and item["type"] not in ALERT_TYPES:
                 continue
