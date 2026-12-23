@@ -37,7 +37,7 @@ import {
   resolveLost,
   saveDraft,
   spotsLeft,
-  tallyAfterSave,
+  legendEntries,
   toSaveBody,
   undo,
   walkOn,
@@ -54,10 +54,10 @@ import { StudioFooter } from "./StudioFooter";
 
 // the four kinds of frame and what each is for, as the labelling overlay says them
 const PURPOSE_TEXT: Record<string, string> = {
-  compare: "Comparison frame — a frame a candidate model version read differently; never scored",
-  review: "Review frame — machine-unsure cans; your choice teaches the auto-labeller, never scored",
-  training: "Training frame — teaches the flavour gallery, never scored",
-  scoring: "Scoring frame — counts in the accuracy numbers",
+  compare: "Comparison frame: a frame a candidate model version read differently; never scored",
+  review: "Review frame: cans the machine was not sure of, never scored",
+  training: "Training frame: for training the model, never scored",
+  scoring: "Scoring frame: counts in the accuracy numbers",
 };
 
 const dayKey = (f: ApiStudioFrame) => `${f.camera_id}|${f.capture_timestamp.slice(0, 10)}`;
@@ -140,7 +140,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   // the end of the list reached with a word to read first (a frame finished meanwhile): the studio stays open on it
   const [ended, setEnded] = useState<string | null>(null);
   const [closed, setClosed] = useState<string[]>([]); // frames the last save closed by themselves
-  const [tally, setTally] = useState({ answers: 0, boxes: 0, frames: 0 });
   const [reloadTick, setReloadTick] = useState(0);
   // a look back: a finished frame of the day opened from the day strip is on screen; `id` is the frame the person was
   // on (its unsaved answers stay in its draft) and `waiting` whether it waited then
@@ -347,7 +346,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       if (!lookBack) clearDraft(storage(), work.id);
       const shut = closedIds(res);
       for (const id of [work.id, ...shut, ...(res.saved ? passedOver(res.saved, relabel) : [])]) settled.current.add(id);
-      setTally((t) => tallyAfterSave(t, fs, frame.ai_boxes.length, !!lookBack));
       onChanged();
       // after a look back: back to the person's frame, unless the save closed it (then on to the next of the list); the
       // server's next only after saving a frame that was waiting when it was opened (lib afterSave)
@@ -503,6 +501,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   }, []);
 
   const kept = frame && fs ? keptCounts(frame, fs) : { you: 0, machine: 0 };
+  // answers kept from earlier make the counts of the frame mean something (and K, and "no box here now")
+  const hasKept = kept.you + kept.machine > 0;
   const goReady = heldHere ? true : fs ? (fs.phase === "spots" ? spotsLeft(fs) === 0 : canSave(fs)) && !busy : false;
   const closedText = closed.every(Boolean)
     ? `${closed.join(", ")} had nothing new and closed by ${closed.length === 1 ? "itself" : "themselves"}`
@@ -521,7 +521,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
         data-top-bar
         className="relative flex items-center gap-4 border-b border-[var(--border-subtle)] bg-[var(--shell-bg)] px-4 py-2 text-[var(--text-primary)]"
       >
-        <span className="text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">Label studio</span>
+        <span className="shrink-0 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] max-lg:hidden">Label studio</span>
         {frame && (
           <span className="shrink-0 text-[13px] text-[var(--text-secondary)]">
             {frame.camera_id} · {dayLabel(frame.capture_timestamp)}
@@ -535,7 +535,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             onOpen={busy || heldHere ? null : openDay}
           />
         )}
-        <div className="ml-auto flex items-center gap-3 text-[var(--text-secondary)]">
+        <div className="ml-auto flex shrink-0 items-center gap-3 text-[var(--text-secondary)]">
           <label className="flex items-center gap-1.5 text-[12px]">
             Brightness
             <input
@@ -566,7 +566,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             <X className="h-4 w-4" />
           </button>
         </div>
-        {keysOpen && <KeysPanel ref={keysRef} />}
+        {keysOpen && <KeysPanel ref={keysRef} keeping={!!frame && (frame.studio.keeping || hasKept || frame.studio.lost.length > 0)} />}
       </div>
 
       <div
@@ -579,15 +579,17 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
               {frame.capture_timestamp.slice(11, 16)}
             </b>
             <span>{PURPOSE_TEXT[frame.purpose] ?? PURPOSE_TEXT.scoring}</span>
-            {!back && (
+            {!back && hasKept && (
               // a look back asks every box again: "kept" and "for you" would say the opposite of what happened
               <>
-                <span
-                  data-kept-pill
-                  className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]"
-                >
-                  {kept.you} kept from earlier today
-                </span>
+                {kept.you > 0 && (
+                  <span
+                    data-kept-pill
+                    className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]"
+                  >
+                    {kept.you} kept from earlier today
+                  </span>
+                )}
                 {kept.machine > 0 && (
                   <span className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]">
                     {kept.machine} decided by the machine
@@ -612,10 +614,10 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             <span className="flex-1" />
             {isAdmin && (
               <span data-technical className="text-[12px] text-[var(--text-muted)]">
-                <span className="font-mono">{frame.capture_id}</span> · {frame.capture_timestamp} · Model {frame.model_version}
+                <span className="font-mono">{frame.capture_id}</span> · Model {frame.model_version}
               </span>
             )}
-            <span className="tabular-nums text-[var(--text-secondary)]">{plural(frame.ai_boxes.length, "box", "boxes")}</span>
+            {hasKept && <span className="tabular-nums text-[var(--text-secondary)]">{plural(frame.ai_boxes.length, "box", "boxes")}</span>}
           </>
         )}
       </div>
@@ -691,6 +693,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             hide={hide}
             brightness={brightness}
             catalog={catalog}
+            legend={legendEntries(fs, kept)}
             onView={(v) => setMoved({ key: viewKey, view: v })}
             onAspect={setAspect}
             onKeptClick={(boxId) => apply(reopenBox(fs, boxId, frame))}
@@ -732,7 +735,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             isAdmin={isAdmin}
             asKey={asKey}
             onAsKey={setAsKey}
-            tally={tally}
             lookBack={!!back}
           />
         </aside>

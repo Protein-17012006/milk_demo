@@ -2,7 +2,7 @@
 
 import React from "react";
 import type { ApiStudioDayFrame } from "@/lib/api";
-import { dayMarkOpens } from "@/lib/label-studio";
+import { dayMarkOpens, leftInDay } from "@/lib/label-studio";
 
 const KIND: Record<string, string> = {
   scoring: "scoring frame",
@@ -46,13 +46,13 @@ interface DayStripProps {
 /** One mark per frame of the camera's day, in capture order; a saved frame, or one closed by itself, opens as a look
  * back (lib dayMarkOpens). Never shows a frame's id. */
 export function DayStrip({ day, currentId, homeId, onOpen }: DayStripProps) {
-  const done = day.filter((f) => f.status === "done" || f.status === "kept").length;
+  // it has the width the bar leaves: the marks shrink, they never reach under the controls at the right
   return (
-    <div data-day-strip className="ml-1.5 flex min-w-0 items-center gap-[5px]">
+    <div data-day-strip className="flex min-w-0 flex-1 items-center gap-[2px] overflow-hidden py-1 pl-1 lg:gap-[5px]">
       {day.map((f, i) => {
         const { className, text } = look(f, f.audit_id === currentId);
         const title = `${f.time} · ${KIND[f.purpose] ?? "frame"} · ${text}`;
-        const mark = `block h-2.5 w-[22px] shrink-0 rounded-[3px] border-[1.5px] ${className}`;
+        const mark = `block h-2.5 min-w-[5px] flex-[0_1_22px] rounded-[3px] border-[1.5px] ${className}`;
         if (onOpen && dayMarkOpens(f, currentId, homeId)) {
           return (
             <button
@@ -70,7 +70,7 @@ export function DayStrip({ day, currentId, homeId, onOpen }: DayStripProps) {
         return <i key={`${i}-${f.time}`} data-day-mark={text} title={title} className={mark} />;
       })}
       <span className="ml-2 shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
-        {done} of {day.length} {day.length === 1 ? "frame" : "frames"} done
+        {leftInDay(day)} left
       </span>
     </div>
   );
