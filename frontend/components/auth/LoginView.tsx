@@ -22,7 +22,7 @@ type Step = "login" | "code" | "setup" | "new-password" | "forgot" | "reset" | "
 type Setup = Extract<SignInResult, { status: "MFA_SETUP_REQUIRED" }>;
 
 export function LoginView() {
-  const { signIn, completeNewPassword, submitTotpCode, verifyTotpSetup, forgotPassword, resendConfirmationCode } = useAuth();
+  const { signIn, completeNewPassword, submitTotpCode, verifyTotpSetup, forgotPassword, resendConfirmationCode, abandonSignIn } = useAuth();
   const { busy, problem, setProblem, clear, run } = useAct();
   const [step, setStep] = useState<Step>("login");
   const [email, setEmail] = useState("");
@@ -34,15 +34,18 @@ export function LoginView() {
   const [news, setNews] = useState<string | null>(null);
   const [codeSent, setCodeSent] = useState(false);
   const [sendProblem, setSendProblem] = useState<string | null>(null);
+  const [moved, setMoved] = useState(false); // not the first step the page showed
 
   const goTo = (next: Step, say: string | null = null) => {
     clear();
+    setMoved(true);
     setStep(next);
     setCode("");
     setNewPassword("");
     setNews(say);
   };
   const backToLogin = () => {
+    abandonSignIn(); // an answer still on its way must not log anybody in
     setPassword("");
     goTo("login");
   };
@@ -74,7 +77,11 @@ export function LoginView() {
     run("login", () => signIn(email, password), arrived, (name) => {
       if (name === "UserNotConfirmedException") finishSignUp();
       else if (name === "PasswordResetRequiredException") goTo("forgot", "Your password has to be reset. We email you a code to set a new one.");
-      else return false;
+      else {
+        // the button that had the cursor was off while it waited
+        document.getElementById("login-password")?.focus();
+        return false;
+      }
       return true;
     });
 
@@ -165,9 +172,9 @@ export function LoginView() {
   if (step === "new-password") {
     const empty = () => (newPassword ? null : "Enter a new password.");
     return (
-      <AuthCard key={step} title="Set a new password" lead="Your password was temporary. Choose your own." foot={back}>
+      <AuthCard key={step} title="Choose a new password" lead="Your password was temporary. Choose your own." foot={back} arrived={moved}>
         <form onSubmit={submit(empty, () => answer("setup", () => completeNewPassword(newPassword)))} noValidate className="space-y-4">
-          <PasswordField label="New password" value={newPassword} onChange={setNewPassword} rules />
+          <PasswordField label="New password" value={newPassword} onChange={setNewPassword} rules account={email} />
           {notice}
           {main("Save new password", "Saving...")}
         </form>
@@ -178,7 +185,7 @@ export function LoginView() {
     const empty = () => (email.trim() ? null : "Enter your email.");
     const send = () => run("forgot", () => forgotPassword(email), () => goTo("reset"));
     return (
-      <AuthCard key={step} title="Reset your password" lead={news ?? "We email you a code to set a new password."} foot={back}>
+      <AuthCard key={step} title="Reset your password" lead={news ?? "We email you a code to set a new password."} foot={back} arrived={moved}>
         <form onSubmit={submit(empty, send)} noValidate className="space-y-4">
           <TextField label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           {notice}
@@ -193,6 +200,7 @@ export function LoginView() {
     <AuthCard
       key={step}
       title="Log in"
+      arrived={moved}
       lead={news ?? undefined}
       foot={
         <>

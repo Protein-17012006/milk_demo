@@ -14,12 +14,15 @@ type PasswordFieldProps = Omit<React.ComponentPropsWithRef<"input">, "value" | "
   onChange: (value: string) => void;
   /** A new password: show what it still lacks. Cognito decides, so a missing rule blocks nothing. */
   rules?: boolean;
+  /** Whose password it is, where the form has no email box: a password manager needs it to save the right one. */
+  account?: string;
 };
 
-export function PasswordField({ label, value, onChange, rules = false, ...input }: PasswordFieldProps) {
+export function PasswordField({ label, value, onChange, rules = false, account, ...input }: PasswordFieldProps) {
   const [shown, setShown] = useState(false);
   return (
     <div>
+      {account && <input type="email" name="username" autoComplete="username" value={account} readOnly hidden />}
       <TextField
         label={label}
         value={value}

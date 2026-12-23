@@ -51,7 +51,7 @@ export function ResetStep({ email, onDone, foot }: { email: string; onDone: () =
     <AuthCard title="Choose a new password" lead={`We sent a code to ${address}.`} foot={foot}>
       <form onSubmit={submit} noValidate className="space-y-4">
         <CodeField value={code} onChange={setCode} showLabel />
-        <PasswordField label="New password" value={password} onChange={setPassword} rules />
+        <PasswordField label="New password" value={password} onChange={setPassword} rules account={address} />
         {problem && <Notice tone="problem">{problem}</Notice>}
         {news && <Notice>{news}</Notice>}
         <Button kind="main" type="submit" block busy={save.busy}>

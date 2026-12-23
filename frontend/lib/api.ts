@@ -56,6 +56,7 @@ async function requestWithAuth(
   init: RequestInit = {},
   expectText = false
 ): Promise<unknown> {
+  const isRead = !init.method || init.method.toUpperCase() === "GET";
   const execute = async (forceRefresh: boolean) => {
     const token = await getIdToken(forceRefresh);
     const headers = new Headers(init.headers);
@@ -65,19 +66,19 @@ async function requestWithAuth(
     if (init.body && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    return fetch(`${AWS_CONFIG.apiBaseUrl}${path}`, {
-      ...init,
-      headers,
-    });
+    const ask = () =>
+      fetch(`${AWS_CONFIG.apiBaseUrl}${path}`, {
+        ...init,
+        headers,
+      });
+    // reads are tried again when Lambda is busy (lib/retry.ts); writes are sent once. The token is asked for once:
+    // without a connection each ask waits for the library.
+    return isRead ? retryRead(ask) : ask();
   };
 
-  // reads are tried again when Lambda is busy (lib/retry.ts); writes are sent once
-  const isRead = !init.method || init.method.toUpperCase() === "GET";
-  const send = (forceRefresh: boolean) => (isRead ? retryRead(() => execute(forceRefresh)) : execute(forceRefresh));
-
-  let res = await send(false);
+  let res = await execute(false);
   if (res.status === 401) {
-    res = await send(true);
+    res = await execute(true);
   }
 
   if (!res.ok) {

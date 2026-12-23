@@ -2,7 +2,7 @@
 
 // The bar and the column the public pages share, and the card every step of log in and sign up is drawn in.
 
-import React, { useEffect } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -65,14 +65,29 @@ interface AuthCardProps {
   /** One sentence under the title: what to do, or what was just sent. */
   lead?: string;
   foot?: React.ReactNode;
+  /** The card took the place of another step: unless a box in it took the cursor, the title does. */
+  arrived?: boolean;
   children: React.ReactNode;
 }
 
-export function AuthCard({ title, lead, foot, children }: AuthCardProps) {
+export function AuthCard({ title, lead, foot, arrived = false, children }: AuthCardProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const leadId = useId();
+  // The button that was pressed is gone with its step; without this a screen reader hears nothing of the new one.
+  useEffect(() => {
+    const title = heading.current;
+    if (arrived && title && !title.parentElement?.contains(document.activeElement)) title.focus();
+  }, [arrived]);
   return (
     <Card>
-      <h1 className="text-page font-medium tracking-[-0.02em]">{title}</h1>
-      {lead && <p className="mt-1 break-words text-body text-[var(--text-secondary)]">{lead}</p>}
+      <h1 ref={heading} tabIndex={-1} aria-describedby={lead ? leadId : undefined} className="text-page font-medium tracking-[-0.02em] outline-none">
+        {title}
+      </h1>
+      {lead && (
+        <p id={leadId} className="mt-1 break-words text-body text-[var(--text-secondary)]">
+          {lead}
+        </p>
+      )}
       {/* The typing area fills its 44 px box on a phone, so a touch anywhere in the box reaches it. */}
       <div className="mt-5 space-y-4 [&_input]:self-stretch">{children}</div>
       {foot && <div className="mt-5 flex justify-center gap-1.5 text-body text-[var(--text-secondary)]">{foot}</div>}

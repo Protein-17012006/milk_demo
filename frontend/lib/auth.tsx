@@ -19,6 +19,7 @@ import {
 } from "amazon-cognito-identity-js";
 import { stopAtRefusal } from "./cognito-retry";
 import { AWS_CONFIG } from "./config";
+import { dropLateSession, otherTab, sameUser, waitFor } from "./session";
 import { sessionOver } from "./shell-ui";
 
 export type CognitoGroup = "team_admin" | "field_team" | "datagent";
@@ -88,6 +89,8 @@ interface AuthContextValue {
     code: string,
     newPassword: string
   ) => Promise<void>;
+  /** The person left a step of logging in: what Cognito still answers to it logs nobody in. */
+  abandonSignIn: () => void;
   signOut: () => void;
 }
 
@@ -157,17 +160,14 @@ function startTotpSetup(
   });
 }
 
-/**
- * A renewal that Cognito answers after its account has logged out: the library has already written the tokens back
- * into this browser. Takes them out again, and names the account that is logged in now, if any, as the last one.
- */
-function dropLateSession(late: CognitoUser, loggedInAs: string | null): void {
-  if (late.getUsername() === loggedInAs) return; // the same person is back: the tokens are theirs
-  late.signOut();
-  if (loggedInAs) {
-    window.localStorage.setItem(`CognitoIdentityServiceProvider.${AWS_CONFIG.cognitoClientId}.LastAuthUser`, loggedInAs);
-  }
-}
+/** The key under which the library keeps the name of the last account logged in. */
+const LAST_USER_KEY = `CognitoIdentityServiceProvider.${AWS_CONFIG.cognitoClientId}.LastAuthUser`;
+
+/** How long opening a page waits for Cognito before going on as when it cannot be reached. */
+const OPENING_WAIT_MS = 3000;
+
+/** The account of this tab's log in, to write its tokens back with; the library's types do not list cacheTokens. */
+type Held = CognitoUser & { cacheTokens(): void };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -177,37 +177,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pendingChallengeUserRef = useRef<CognitoUser | null>(null);
   const pendingChallengeAttrsRef = useRef<Record<string, unknown>>({});
   const pendingChallengeEmailRef = useRef(""); // as typed: after SRP the library's own name is an id
-  const attempts = useRef(0); // goes up with every signIn: an older one's late answer must not replace a newer one's
+  const attempts = useRef(0); // goes up with every signIn and every one left: an older one's late answer logs nobody in
   const logins = useRef(0); // goes up with every log in and log out: what was asked before belongs to another session
   const loggedInAs = useRef<string | null>(null); // the library's name of the account
+  const held = useRef<Held | null>(null); // the account object of a log in made in this tab
 
   const enter = useCallback((cognitoUser: CognitoUser, session: CognitoUserSession): AuthUser => {
     logins.current += 1;
     loggedInAs.current = cognitoUser.getUsername();
+    held.current = cognitoUser as Held;
     pendingChallengeUserRef.current = null;
     const authUser = extractUser(session.getIdToken());
     setUser(authUser);
     return authUser;
   }, []);
 
+  /** enter, unless the person has left this sign-in since it was sent. */
+  const arrive = useCallback(
+    (attempt: number, cognitoUser: CognitoUser, session: CognitoUserSession): AuthUser | null => {
+      if (attempt === attempts.current) return enter(cognitoUser, session);
+      dropLateSession(cognitoUser, held.current);
+      return null;
+    },
+    [enter]
+  );
+
   // Restore the saved Cognito session on opening
   useEffect(() => {
     let active = true;
     const settle = (found: AuthUser | null) => {
       if (!active) return;
-      setUser(found);
+      setUser((old) => (found && sameUser(old, found) ? old : found));
       setIsLoading(false);
     };
     const nobody = () => queueMicrotask(() => settle(null)); // said after this pass of drawing, not during it
     try {
       const current = getUserPool().getCurrentUser();
       if (current) {
-        current.getSession((err: Error | null, session: CognitoUserSession | null) => {
-          // A server that could not be reached says nothing about the session: stay logged in, as the reads do.
-          const found = err ? (sessionOver(err) ? null : savedUser(current)) : session?.isValid() ? extractUser(session.getIdToken()) : null;
-          if (found && active) loggedInAs.current = current.getUsername();
+        const asked = logins.current;
+        const show = (found: AuthUser | null) => {
+          if (active) loggedInAs.current = found ? current.getUsername() : null;
           settle(found);
-        });
+        };
+        waitFor<{ err: Error | null; session: CognitoUserSession | null }>(
+          (done) => current.getSession((err: Error | null, session: CognitoUserSession | null) => done({ err, session })),
+          OPENING_WAIT_MS,
+          () => {
+            if (logins.current === asked) show(savedUser(current)); // no answer yet: as when it cannot be reached
+          },
+          ({ err, session }) => {
+            if (logins.current !== asked) {
+              // somebody logged in or out while it was on its way
+              dropLateSession(current, held.current);
+              if (active) setIsLoading(false);
+              return;
+            }
+            // A server that could not be reached says nothing about the session: stay logged in, as the reads do.
+            show(err ? (sessionOver(err) ? null : savedUser(current)) : session?.isValid() ? extractUser(session.getIdToken()) : null);
+          }
+        );
       } else {
         nobody();
       }
@@ -219,16 +247,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  /** Forgets who this tab shows. */
+  const leave = useCallback(() => {
+    logins.current += 1;
+    loggedInAs.current = null;
+    held.current = null;
+    setUser(null);
+    setIsLoading(false);
+  }, []);
+
+  // Another tab logged out, or logged another account in: this one must not go on under the old name.
+  useEffect(() => {
+    const heard = (event: StorageEvent) => {
+      if (event.key !== LAST_USER_KEY && event.key !== null) return; // null: all of the storage was cleared
+      const change = otherTab(loggedInAs.current, window.localStorage.getItem(LAST_USER_KEY));
+      if (change === "gone") leave();
+      else if (change === "changed") window.location.reload(); // read the other account's session from the start
+    };
+    window.addEventListener("storage", heard);
+    return () => window.removeEventListener("storage", heard);
+  }, [leave]);
+
   const getIdToken = useCallback(
     async (forceRefresh = false): Promise<string | null> => {
       const pool = getUserPool();
       const current = pool.getCurrentUser();
-      if (!current) return null;
+      if (!current) {
+        if (loggedInAs.current) leave(); // the browser holds no session any more
+        return null;
+      }
 
       const asked = logins.current;
       const tooLate = () => {
         if (asked === logins.current) return false;
-        dropLateSession(current, loggedInAs.current);
+        dropLateSession(current, held.current);
         return true;
       };
       return new Promise<string | null>((resolve) => {
@@ -243,7 +295,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               resolve(null);
               return;
             }
+            // getSession renews a token that ran out by itself, so the groups can change here too
+            const renewed = (to: CognitoUserSession) => {
+              const found = extractUser(to.getIdToken());
+              setUser((old) => (sameUser(old, found) ? old : found));
+            };
             if (!forceRefresh && session.isValid()) {
+              renewed(session);
               resolve(session.getIdToken().getJwtToken());
               return;
             }
@@ -260,7 +318,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   resolve(null);
                   return;
                 }
-                setUser(extractUser(refreshed.getIdToken()));
+                renewed(refreshed);
                 resolve(refreshed.getIdToken().getJwtToken());
               }
             );
@@ -268,7 +326,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
       });
     },
-    []
+    [leave]
   );
 
   const signIn = useCallback(
@@ -292,7 +350,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return new Promise<SignInResult>((resolve, reject) => {
         cognitoUser.authenticateUser(authDetails, {
           onSuccess: (session) => {
-            resolve({ status: "SIGNED_IN", user: enter(cognitoUser, session) });
+            const user = arrive(attempt, cognitoUser, session);
+            if (user) resolve({ status: "SIGNED_IN", user });
+            else reject(gone());
           },
           onFailure: (err) => reject(refusal(err)),
           newPasswordRequired: (userAttributes) => {
@@ -314,7 +374,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       });
     },
-    [enter]
+    [arrive]
   );
 
   const completeNewPassword = useCallback(
@@ -324,13 +384,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw gone();
       }
       const email = pendingChallengeEmailRef.current;
+      const attempt = attempts.current;
       return new Promise<SignInResult>((resolve, reject) => {
         cognitoUser.completeNewPasswordChallenge(
           newPassword,
           pendingChallengeAttrsRef.current,
           {
             onSuccess: (session) => {
-              resolve({ status: "SIGNED_IN", user: enter(cognitoUser, session) });
+              const user = arrive(attempt, cognitoUser, session);
+              if (user) resolve({ status: "SIGNED_IN", user });
+              else reject(gone());
             },
             onFailure: (err) => reject(refusal(err)),
             totpRequired: () => {
@@ -343,7 +406,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
       });
     },
-    [enter]
+    [arrive]
   );
 
   /** Confirms the first code from a newly added authenticator; signs the user in. */
@@ -352,10 +415,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!cognitoUser) {
       throw gone();
     }
+    const attempt = attempts.current;
     return new Promise<SignInResult>((resolve, reject) => {
       cognitoUser.verifySoftwareToken(code.trim(), "Authenticator app", {
         onSuccess: (session) => {
-          const authUser = enter(cognitoUser, session);
+          const authUser = arrive(attempt, cognitoUser, session);
+          if (!authUser) return reject(gone());
           // Make TOTP the user's preferred MFA; the pool already requires MFA, so a failure here is harmless.
           cognitoUser.setUserMfaPreference(
             null,
@@ -366,26 +431,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         onFailure: (err) => reject(refusal(err)),
       });
     });
-  }, [enter]);
+  }, [arrive]);
 
   const submitTotpCode = useCallback(async (code: string): Promise<SignInResult> => {
     const cognitoUser = pendingChallengeUserRef.current;
     if (!cognitoUser) {
       throw gone();
     }
+    const attempt = attempts.current;
     return new Promise<SignInResult>((resolve, reject) => {
       cognitoUser.sendMFACode(
         code.trim(),
         {
           onSuccess: (session) => {
-            resolve({ status: "SIGNED_IN", user: enter(cognitoUser, session) });
+            const user = arrive(attempt, cognitoUser, session);
+            if (user) resolve({ status: "SIGNED_IN", user });
+            else reject(gone());
           },
           onFailure: (err) => reject(refusal(err)),
         },
         "SOFTWARE_TOKEN_MFA"
       );
     });
-  }, [enter]);
+  }, [arrive]);
 
   const signUp = useCallback(
     async (
@@ -482,15 +550,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const signOut = useCallback(() => {
-    const pool = getUserPool();
-    const current = pool.getCurrentUser();
-    current?.signOut();
-    logins.current += 1;
-    loggedInAs.current = null;
+  const abandonSignIn = useCallback(() => {
+    attempts.current += 1;
     pendingChallengeUserRef.current = null;
-    setUser(null);
   }, []);
+
+  const signOut = useCallback(() => {
+    getUserPool().getCurrentUser()?.signOut();
+    pendingChallengeUserRef.current = null;
+    leave();
+  }, [leave]);
 
   const hasGroup = useCallback(
     (...allowed: CognitoGroup[]) => {
@@ -517,6 +586,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resendConfirmationCode,
       forgotPassword,
       confirmForgotPassword,
+      abandonSignIn,
       signOut,
     }),
     [
@@ -533,6 +603,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resendConfirmationCode,
       forgotPassword,
       confirmForgotPassword,
+      abandonSignIn,
       signOut,
     ]
   );
