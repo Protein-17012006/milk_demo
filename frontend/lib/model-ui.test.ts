@@ -37,7 +37,7 @@ test("counts, confidences and times keep their own units", () => {
   assert.equal(kpiDisplay("avg_confidence_incorrect", { value: 0.8867, target: ["<", 0.5], met: false, n: 3 }).text, "0.89");
   assert.deepEqual(
     kpiDisplay("avg_processing_time_ms", { value: 54.4, target: ["<=", 30000], met: true, n: 900 }),
-    { text: "54 ms", targetText: "≤ 30000 ms", tone: "met" }
+    { text: "54 ms", targetText: "≤ 30,000 ms", tone: "met" }
   );
 });
 

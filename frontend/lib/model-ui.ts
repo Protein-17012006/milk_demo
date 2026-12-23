@@ -56,7 +56,7 @@ export function kpiDisplay(name: string, kpi: KpiValue): { text: string; targetT
     target = (v) => `${Math.round(v * 100)}%`;
   } else if (name === "avg_processing_time_ms") {
     value = (v) => `${Math.round(v)} ms`;
-    target = (v) => `${v} ms`;
+    target = (v) => `${v.toLocaleString("en-US")} ms`;
   } else {
     value = (v) => v.toFixed(2);
     target = (v) => `${v}`;
