@@ -46,30 +46,34 @@ interface DayStripProps {
 /** One mark per frame of the camera's day, in capture order; a saved frame, or one closed by itself, opens as a look
  * back (lib dayMarkOpens). Never shows a frame's id. */
 export function DayStrip({ day, currentId, homeId, onOpen }: DayStripProps) {
-  // it has the width the bar leaves: the marks shrink, they never reach under the controls at the right
+  // It has the width the bar leaves: the marks shrink, they never reach under the controls at the right. The count
+  // stands outside the box that cuts them; a day of many frames draws them closer, so the last one stays in reach.
+  const gap = day.length > 35 ? "gap-px xl:gap-[3px]" : "gap-[2px] lg:gap-[5px]";
   return (
-    <div data-day-strip className="flex min-w-0 flex-1 items-center gap-[2px] overflow-hidden py-1 pl-1 lg:gap-[5px]">
-      {day.map((f, i) => {
-        const { className, text } = look(f, f.audit_id === currentId);
-        const title = `${f.time} · ${KIND[f.purpose] ?? "frame"} · ${text}`;
-        const mark = `block h-2.5 min-w-[5px] flex-[0_1_22px] rounded-[3px] border-[1.5px] ${className}`;
-        if (onOpen && dayMarkOpens(f, currentId, homeId)) {
-          return (
-            <button
-              key={`${i}-${f.time}`}
-              type="button"
-              data-day-mark={text}
-              data-day-open
-              title={`${title} · click to open it`}
-              aria-label={`${title} · open it`}
-              onClick={() => onOpen(f.audit_id)}
-              className={`${mark} cursor-pointer p-0 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--text-primary)]`}
-            />
-          );
-        }
-        return <i key={`${i}-${f.time}`} data-day-mark={text} title={title} className={mark} />;
-      })}
-      <span className="ml-2 shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
+    <div data-day-strip className="flex min-w-0 flex-1 items-center">
+      <div className={`flex min-w-0 items-center overflow-hidden p-1 ${gap}`}>
+        {day.map((f, i) => {
+          const { className, text } = look(f, f.audit_id === currentId);
+          const title = `${f.time} · ${KIND[f.purpose] ?? "frame"} · ${text}`;
+          const mark = `block h-2.5 w-[22px] min-w-[3px] shrink rounded-[3px] border-[1.5px] ${className}`;
+          if (onOpen && dayMarkOpens(f, currentId, homeId)) {
+            return (
+              <button
+                key={`${i}-${f.time}`}
+                type="button"
+                data-day-mark={text}
+                data-day-open
+                title={`${title} · click to open it`}
+                aria-label={`${title} · open it`}
+                onClick={() => onOpen(f.audit_id)}
+                className={`${mark} cursor-pointer p-0 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--text-primary)]`}
+              />
+            );
+          }
+          return <i key={`${i}-${f.time}`} data-day-mark={text} title={title} className={mark} />;
+        })}
+      </div>
+      <span className="ml-1 shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
         {leftInDay(day)} left
       </span>
     </div>
