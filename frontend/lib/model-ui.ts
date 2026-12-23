@@ -5,7 +5,7 @@
  */
 
 import type { ApiInterval, ApiModelSummary, ApiStat, DayPeriod } from "./api-types";
-import { enoughSamples } from "./accuracy.ts";
+import { ENOUGH, enoughSamples } from "./accuracy.ts";
 import { count } from "./format.ts";
 import { dayText } from "./time.ts";
 
@@ -27,7 +27,7 @@ export const KPI_ORDER: { name: string; label: string; hint: string }[] = [
   { name: "false_detection_rate", label: "False detection", hint: "Boxes on something that is not one of our SKUs" },
   { name: "avg_confidence_correct", label: "Confidence when right", hint: "Average score of boxes named right" },
   { name: "avg_confidence_incorrect", label: "Confidence when wrong", hint: "Average score of wrong boxes (the model should doubt them)" },
-  { name: "avg_processing_time_ms", label: "Processing time", hint: "Model time per frame" },
+  { name: "avg_processing_time_ms", label: "Processing time", hint: "Model time per photo" },
   { name: "unrecognized_product_rate", label: "Unrecognized", hint: "Boxes the model could not name" },
 ];
 
@@ -164,14 +164,20 @@ export function kpiRows(summary: ApiModelSummary): KpiRow[] {
   return KPI_ORDER.flatMap(({ name, label, hint }) => {
     const kpi = summary.kpis[name];
     if (!kpi) return [];
-    const isEnough = enough(sample, kpi.n);
+    // processing time is measured on every photo counted and needs no labels
+    const isEnough = name === "avg_processing_time_ms" ? kpi.n > 0 : enough(sample, kpi.n);
     const [one, many] = COUNTED[name];
     const shown = kpiDisplay(name, kpi);
+    // count accuracy is an average closeness, not a share of rows: "x of n" would be a count nobody made
+    const value =
+      name === "unit_count_accuracy_avg"
+        ? isEnough ? shown.text : "—"
+        : PERCENT.has(name) ? shareText(kpi.value, kpi.n, isEnough) : shown.text;
     const row: KpiRow = {
       key: name,
       label,
       hint,
-      value: PERCENT.has(name) ? shareText(kpi.value, kpi.n, isEnough) : shown.text,
+      value,
       ci: isEnough ? kpiCiText(name, kpi.ci) : "",
       target: shown.targetText,
       sample: count(kpi.n, one, many),
@@ -224,21 +230,23 @@ export function ourRows(summary: ApiModelSummary): KpiRow[] {
     );
   }
   if (checks) {
+    // only the frames that still have their check count, not every labelled frame of the filter
+    const checked = { frames: checks.frames, days: sample.days };
     const agree = checks.presence_agree;
     const off = checks.count_mae;
     const last = ", last 15 days";
     const none = { value: "—", ci: "", sample: NO_CHECKS, verdict: "" as const, tone: "none" as const };
-    const same = statRow("check_presence", "5-minute checks: same answer on the shelf or not", "The numbers Home uses, against the labelled frames", agree, sample, last);
+    const same = statRow("check_presence", "5-minute checks: same answer on the shelf or not", "The numbers Home uses, against the labelled frames", agree, checked, last);
     rows.push(agree.value === null ? { ...same, ...none } : same);
     const units: KpiRow = {
       key: "check_count_mae",
       label: "5-minute checks: units off per product",
       hint: "Mean units between the 5-minute check and the labelled frame",
       value: off.value === null ? "—" : off.value.toFixed(2),
-      ci: enough(sample, off.n) ? ciText(off.ci, "number") : "",
+      ci: enough(checked, off.n) ? ciText(off.ci, "number") : "",
       target: "",
       sample: `${count(off.n, "SKU row")}${last}`,
-      ...judge(enough(sample, off.n), null),
+      ...judge(enough(checked, off.n), null),
     };
     rows.push(off.value === null ? { ...units, ...none } : units);
   }
@@ -275,14 +283,18 @@ export function ourRows(summary: ApiModelSummary): KpiRow[] {
   return rows;
 }
 
-/** One row per labelled day. A day is a handful of frames, so it never gets a verdict. */
+/** One row per labelled day, never with a verdict. A day under the frames a judgement takes says "too few" instead of
+ * a percent; the API sends no denominators per day, so its frames alone say it. */
 export function dayRows(summary: ApiModelSummary): { day: string; frames: number; name: string; count: string }[] {
-  return summary.by_day.map((d) => ({
-    day: dayText(d.day),
-    frames: d.audits,
-    name: pct(d.overall_identification_accuracy),
-    count: pct(d.exact_or_minor_rate),
-  }));
+  return summary.by_day.map((d) => {
+    const text = (value: number | null) => (value !== null && d.audits < ENOUGH.frames ? "too few" : pct(value));
+    return {
+      day: dayText(d.day),
+      frames: d.audits,
+      name: text(d.overall_identification_accuracy),
+      count: text(d.exact_or_minor_rate),
+    };
+  });
 }
 
 export interface PeriodRow {

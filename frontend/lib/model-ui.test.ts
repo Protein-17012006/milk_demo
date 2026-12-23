@@ -8,6 +8,7 @@ import {
   keptText,
   kpiCiText,
   kpiDisplay,
+  KPI_ORDER,
   kpiRows,
   missedNoFlavourLines,
   noKeyLeftText,
@@ -109,7 +110,7 @@ test("with few samples a KPI is a count, without interval or verdict", () => {
 test("our measures: empty shelves, the 5-minute checks over the last 15 days, the display check and other goods", () => {
   const data = summary(20, 2, {
     presence: { agree: stat(0.9, 100), false_empty: stat(0.1, 30), missed_empty: stat(0, 40) },
-    check_level: { frames: 4, count_mae: stat(1.3333, 30), count_bias: stat(-0.5, 30), presence_agree: stat(0.875, 40) },
+    check_level: { frames: 12, count_mae: stat(1.3333, 30), count_bias: stat(-0.5, 30), presence_agree: stat(0.875, 40) },
     display_check: { agree: stat(null, 2), false_not_visible: 1, false_visible: 0 },
   });
   const got = byKey(ourRows(data));
@@ -135,7 +136,10 @@ test("5-minute checks with nothing in the last 15 days say so", () => {
 });
 
 test("a day has its frames and two numbers, a dash for one it cannot give", () => {
-  assert.deepEqual(dayRows(summary(1, 1)), [{ day: "10 Dec", frames: 1, name: "50.0%", count: "—" }]);
+  assert.deepEqual(dayRows(summary(1, 1)), [{ day: "10 Dec", frames: 1, name: "too few", count: "—" }]);
+  const full = summary(10, 1);
+  full.by_day[0].audits = 10;
+  assert.deepEqual(dayRows(full), [{ day: "10 Dec", frames: 10, name: "50.0%", count: "—" }]);
 });
 
 test("times of day: counts where there are few, a product only where it has enough somewhere", () => {
@@ -185,4 +189,35 @@ test("the Model page says how much was kept from earlier answers", () => {
   assert.equal(keptText({ answers: 2, kept: 1 }), "1 of 2 answers were kept from an earlier answer the same day.");
   assert.equal(keptText({ answers: 40, kept: 0 }), null);
   assert.equal(keptText(undefined), null);
+});
+
+test("count accuracy is an average closeness, so with few samples it is never written as a count", () => {
+  const data = summary(2, 1);
+  data.kpis.unit_count_accuracy_avg = { value: 0.5, target: [">=", 0.75], met: false, n: 9 };
+  const row = byKey(kpiRows(data)).unit_count_accuracy_avg;
+  assert.deepEqual([row.value, row.sample, row.verdict], ["—", "9 SKU rows", "too few"]);
+  data.n_audits = 20;
+  data.by_day = summary(20, 2).by_day;
+  data.kpis.unit_count_accuracy_avg.n = 30;
+  assert.equal(byKey(kpiRows(data)).unit_count_accuracy_avg.value, "50.0%");
+});
+
+test("processing time needs no labels: only its own photos say whether it is judged", () => {
+  const data = summary(2, 1);
+  data.kpis.avg_processing_time_ms = { value: 210, target: ["<=", 30000], met: true, n: 4000 };
+  const row = byKey(kpiRows(data)).avg_processing_time_ms;
+  assert.deepEqual([row.value, row.sample, row.verdict, row.tone], ["210 ms", "4,000 photos", "met", "met"]);
+});
+
+test("the 5-minute checks are judged on the frames that had a check, not on all the labelled frames", () => {
+  const data = summary(20, 2, {
+    check_level: { frames: 4, count_mae: stat(0.5, 30, [0.2, 0.8]), count_bias: stat(0, 30), presence_agree: stat(0.9, 20, [0.8, 1]) },
+  });
+  const got = byKey(ourRows(data));
+  assert.deepEqual([got.check_presence.value, got.check_presence.ci, got.check_presence.verdict], ["18 of 20", "", "too few"]);
+  assert.deepEqual([got.check_count_mae.value, got.check_count_mae.ci, got.check_count_mae.verdict], ["0.50", "", "too few"]);
+});
+
+test("processing time is counted per photo", () => {
+  assert.equal(KPI_ORDER.find((k) => k.name === "avg_processing_time_ms")?.hint, "Model time per photo");
 });
