@@ -4,17 +4,19 @@ import { test } from "node:test";
 import type { ApiLabelDid, ApiLabelJob } from "./api-types.ts";
 import {
   dayLabel,
-  didTiles,
+  didText,
   dueText,
   farText,
+  foldDays,
+  foldText,
+  headText,
   jobCost,
   jobFacts,
   jobTitle,
-  leadText,
+  kindSentence,
   nextJob,
   pageEnterStarts,
-  vietnamDay,
-  WHAT_IT_DOES,
+  trainingOn,
 } from "./label-home.ts";
 
 function job(fields: Partial<ApiLabelJob>): ApiLabelJob {
@@ -54,62 +56,6 @@ test("a day is shown as weekday, day and month", () => {
   assert.equal(dayLabel("not a day"), "not a day");
 });
 
-test("today is the day in Vietnam", () => {
-  assert.equal(vietnamDay(new Date("2026-12-03T16:59:00Z")), "2026-12-03");
-  assert.equal(vietnamDay(new Date("2026-12-03T17:00:00Z")), "2026-12-04"); // midnight in Vietnam
-  assert.equal(vietnamDay(new Date("2026-12-03T00:30:00+07:00")), "2026-12-03");
-});
-
-test("a job's title says its kind and day; a shelf job of today is today's shelf", () => {
-  const today = "2026-12-04";
-  assert.equal(jobTitle(job({ kind: "run", day: null }), today), "Questions from the training run");
-  assert.equal(jobTitle(job({ kind: "compare", day: null }), today), "Comparison frames");
-  assert.equal(jobTitle(job({ kind: "test_day", day: "2026-12-03" }), today), "Test day · Thu 3 Dec");
-  assert.equal(jobTitle(job({ kind: "shelf", day: "2026-12-04" }), today), "Today's shelf · Fri 4 Dec");
-  assert.equal(jobTitle(job({ kind: "shelf", day: "2026-11-30" }), today), "Shelf · Mon 30 Nov");
-  assert.equal(jobTitle(job({ kind: "test_day", day: null }), today), "Test day");
-});
-
-test("every kind of job says what it does", () => {
-  assert.equal(
-    WHAT_IT_DOES.run,
-    "Decides what the next model learns. A can nobody answers is greyed out of the training pictures."
-  );
-  assert.equal(WHAT_IT_DOES.compare, "Helps decide sooner whether the new model version can go live.");
-  assert.equal(
-    WHAT_IT_DOES.test_day,
-    "This day joins the fixed test that every new model must pass before it can go live."
-  );
-  assert.equal(
-    WHAT_IT_DOES.shelf,
-    "Keeps the accuracy numbers on the Model page current. Each flavour answer also adds a crop to the colour gallery."
-  );
-});
-
-test("a job's facts: frames, boxes, then kept and closed only when there are some", () => {
-  // `closed` counts the job's waiting frames that will close by themselves (the server's estimate): a frame already
-  // closed is no longer in the job
-  assert.deepEqual(jobFacts(job({ frames: 31, boxes: 402, kept: 364, closed: 12 })), {
-    lead: "31 frames",
-    rest: ["402 boxes", "364 kept", "12 with nothing new will close by themselves"],
-  });
-  assert.deepEqual(jobFacts(job({ frames: 1, boxes: 1, kept: 0, closed: 0 })), { lead: "1 frame", rest: ["1 box"] });
-  assert.deepEqual(jobFacts(job({ frames: 2, boxes: 3940, kept: 1, closed: 1 })).rest, [
-    "3,940 boxes",
-    "1 kept",
-    "1 with nothing new will close by itself",
-  ]);
-});
-
-test("a job's cost: answers, about when estimated, and minutes", () => {
-  assert.deepEqual(jobCost(job({ asks: 23, about: false, minutes: 5 })), { answers: "23 answers", time: "about 5 min" });
-  assert.deepEqual(jobCost(job({ asks: 38, about: true, minutes: 7 })), {
-    answers: "about 38 answers",
-    time: "about 7 min",
-  });
-  assert.deepEqual(jobCost(job({ asks: 1, minutes: 1 })), { answers: "1 answer", time: "about 1 min" });
-});
-
 test("the due chip shows the closing time in Vietnam, and only when there is one", () => {
   assert.equal(dueText("2026-12-05T21:00:00+07:00"), "closes Sat 21:00");
   assert.equal(dueText("2026-12-05T14:00:00+00:00"), "closes Sat 21:00");
@@ -123,40 +69,6 @@ test("the far-cans chip only for a number above 0", () => {
   assert.equal(farText(1), "1 can matches no known flavour");
   assert.equal(farText(0), null);
   assert.equal(farText(null), null);
-});
-
-test("the lead line adds up the jobs; with no job nothing waits", () => {
-  const jobs = [job({ asks: 23, minutes: 5 }), job({ asks: 38, minutes: 7 }), job({ asks: 14, minutes: 3 })];
-  const lead = leadText(jobs);
-  assert.equal(`${lead.before}${lead.strong}${lead.after}`, "3 jobs, most useful first: about 75 answers, roughly 15 minutes.");
-  assert.equal(lead.strong, "about 75 answers");
-  const one = leadText([job({ asks: 1, minutes: 1 })]);
-  assert.equal(`${one.before}${one.strong}${one.after}`, "1 job: about 1 answer, roughly 1 minute.");
-  assert.deepEqual(leadText([]), { before: "Nothing waits.", strong: "", after: "" });
-});
-
-test("what the answers did: three tiles, none showing a null, checks only once asked", () => {
-  assert.deepEqual(didTiles(DID), [
-    { key: "answers", big: "212", text: "answers from you covered 3,940 boxes on 331 frames" },
-    {
-      key: "run",
-      big: "212 / 300",
-      text: "flavour answers towards starting the next training run early",
-      bar: 212 / 300,
-    },
-    { key: "checks", big: "27 of 29", text: "checks gave the same answer as before (kept answers asked again)" },
-  ]);
-  const quiet = didTiles({ ...DID, answers: 1, boxes: 1, frames: 1, checks: { same: 0, asked: 0 }, clean_new: null });
-  assert.deepEqual(quiet, [{ key: "answers", big: "1", text: "answer from you covered 1 box on 1 frame" }]);
-  assert.deepEqual(
-    didTiles({ ...DID, min_clean_labels: null }).map((t) => t.key),
-    ["answers", "checks"]
-  );
-  assert.equal(didTiles({ ...DID, clean_new: 450 })[1].bar, 1); // past the mark: a full bar
-  assert.equal(didTiles({ ...DID, min_clean_labels: 0 })[1].bar, 1);
-  for (const tile of didTiles({ ...DID, clean_new: null, min_clean_labels: null })) {
-    assert.ok(!/null|undefined|NaN/.test(`${tile.big} ${tile.text}`));
-  }
 });
 
 test("Enter on the page starts the first job, unless a control of the page has the focus", () => {
@@ -186,4 +98,136 @@ test("after a job, the page opens the first job that still has a frame not opene
   assert.deepEqual(nextJob(jobs, new Set(["REV-1", "REV-2", "AUD-1"])), ["TRN-1"]);
   assert.equal(nextJob(jobs, new Set(["REV-1", "REV-2", "AUD-1", "TRN-1", "AUD-2"])), null);
   assert.equal(nextJob([], new Set()), null);
+});
+
+const NOW = new Date("2026-12-23T10:00:00+07:00");
+/** Shelf days from 18 Dec back, one job each, as the server sends them. */
+const days = (n: number) =>
+  Array.from({ length: n }, (_, i) => job({ day: `2026-12-${String(18 - i).padStart(2, "0")}`, audit_ids: [`AUD-${i}`] }));
+
+test("the head counts the frames that wait and says how old the newest day is", () => {
+  const jobs = [job({ day: "2026-12-18", frames: 19 }), job({ day: "2026-12-17", frames: 392 })];
+  assert.equal(headText(jobs, NOW), "411 frames to label, newest from Fri 18 Dec (5 days ago)");
+  assert.equal(headText([job({ day: "2026-12-22", frames: 1 })], NOW), "1 frame to label, newest from Tue 22 Dec (yesterday)");
+  // a day is not a time: today's frames are never "10 h ago"
+  assert.equal(headText([job({ day: "2026-12-23", frames: 2 })], NOW), "2 frames to label, newest from Wed 23 Dec (today)");
+  // the newest day, whatever job comes first; jobs of no day do not hide it
+  assert.equal(
+    headText([job({ kind: "run", day: null, frames: 3 }), job({ kind: "test_day", day: "2026-12-03" }), job({ day: "2026-12-18" })], NOW),
+    "5 frames to label, newest from Fri 18 Dec (5 days ago)"
+  );
+  assert.equal(headText([job({ kind: "compare", day: null, frames: 3 })], NOW), "3 frames to label");
+});
+
+test("with nothing waiting the head says when frames come", () => {
+  assert.equal(headText([], NOW), "Nothing to label. New frames come while the camera is on, two every opening hour.");
+});
+
+test("the training loop is on when it sends the number of labels it waits for", () => {
+  assert.equal(trainingOn({ ...DID, min_clean_labels: 300 }), true);
+  assert.equal(trainingOn({ ...DID, min_clean_labels: 0 }), true);
+  assert.equal(trainingOn({ ...DID, min_clean_labels: null }), false);
+});
+
+test("each kind of job says what it does, true to the training loop", () => {
+  assert.equal(
+    kindSentence("shelf", false),
+    "Each opening hour gives two frames. The scored one counts in the accuracy on Model and in Reliability. The training one changes nothing while training is off; its answers are stored."
+  );
+  assert.equal(
+    kindSentence("shelf", true),
+    "Each opening hour gives two frames. The scored one counts in the accuracy on Model and in Reliability. The training one teaches the next model your flavour answers."
+  );
+  assert.equal(
+    kindSentence("run", false),
+    "Questions from a training run. Training is switched off, so these answers are stored and change nothing yet."
+  );
+  assert.equal(kindSentence("run", true), "Decides what the next model learns. A can nobody answers is greyed out of the training pictures.");
+  for (const on of [true, false]) {
+    assert.equal(kindSentence("compare", on), "Helps decide sooner whether the new model version can go live.");
+    assert.equal(kindSentence("test_day", on), "This day joins the fixed test that every new model must pass before it can go live.");
+  }
+});
+
+test("a row is named by its day, a job without days by its kind", () => {
+  assert.equal(jobTitle(job({ day: "2026-12-18" })), "Fri 18 Dec");
+  assert.equal(jobTitle(job({ kind: "test_day", day: "2026-12-03" })), "Test day · Thu 3 Dec");
+  assert.equal(jobTitle(job({ kind: "test_day", day: null })), "Test day");
+  assert.equal(jobTitle(job({ kind: "run", day: null })), "Questions from the training run");
+  assert.equal(jobTitle(job({ kind: "compare", day: null })), "Comparison frames");
+});
+
+test("a row's facts: the frames; boxes only where something is kept or closes by itself", () => {
+  assert.equal(jobFacts(job({ frames: 19, boxes: 261 })), "19 frames");
+  assert.equal(jobFacts(job({ frames: 1 })), "1 frame");
+  assert.equal(
+    jobFacts(job({ frames: 31, boxes: 402, kept: 364, closed: 12 })),
+    "31 frames · 402 boxes · 364 kept · 12 with nothing new will close by themselves"
+  );
+  assert.equal(jobFacts(job({ frames: 2, boxes: 3940, closed: 1 })), "2 frames · 3,940 boxes · 1 with nothing new will close by itself");
+});
+
+test("a row's cost: minutes up to 89, half hours from 90", () => {
+  assert.equal(jobCost(job({ asks: 261, minutes: 53 })), "261 answers, about 53 min");
+  assert.equal(jobCost(job({ asks: 38, about: true, minutes: 8 })), "about 38 answers, about 8 min");
+  assert.equal(jobCost(job({ asks: 1, minutes: 1 })), "1 answer, about 1 min");
+  assert.equal(jobCost(job({ asks: 445, minutes: 89 })), "445 answers, about 89 min");
+  assert.equal(jobCost(job({ asks: 456, minutes: 92 })), "456 answers, about 1.5 h");
+  assert.equal(jobCost(job({ asks: 450, minutes: 90 })), "450 answers, about 1.5 h");
+  assert.equal(jobCost(job({ asks: 600, minutes: 120 })), "600 answers, about 2 h");
+});
+
+test("15 days: the newest 3 are shown, 12 are folded", () => {
+  const { shown, folded } = foldDays(days(15));
+  assert.deepEqual(shown.map((j) => j.day), ["2026-12-18", "2026-12-17", "2026-12-16"]);
+  assert.equal(folded.length, 12);
+  assert.equal(foldText(folded), "12 older days, back to Fri 4 Dec");
+});
+
+test("a single older day is not folded", () => {
+  assert.equal(foldDays(days(4)).shown.length, 4);
+  assert.equal(foldDays(days(4)).folded.length, 0);
+  assert.equal(foldDays(days(5)).folded.length, 2);
+  assert.deepEqual(foldDays([]), { shown: [], folded: [] });
+});
+
+test("only shelf days fold; the other jobs stay, in the server's order", () => {
+  const jobs = [job({ kind: "run", day: null }), job({ kind: "compare", day: null }), job({ kind: "test_day", day: "2026-12-01" }), ...days(6)];
+  const { shown, folded } = foldDays(jobs);
+  assert.deepEqual(shown.map((j) => j.kind), ["run", "compare", "test_day", "shelf", "shelf", "shelf"]);
+  assert.equal(folded.length, 3);
+});
+
+test("a check sheet on its own is one frame like any other", () => {
+  // the backend of today gives it a day of its own; the newer one leaves it out, and then nothing waits
+  const sheet = job({ day: "2026-12-23", frames: 1, asks: 14, minutes: 3 });
+  assert.equal(headText([sheet], NOW), "1 frame to label, newest from Wed 23 Dec (today)");
+  assert.deepEqual(foldDays([sheet]), { shown: [sheet], folded: [] });
+});
+
+test("what the answers did, with the training loop off", () => {
+  const off = { ...DID, min_clean_labels: null, clean_new: null, checks: { same: 0, asked: 0 } };
+  assert.deepEqual(didText({ ...off, frames: 0, scored: 0 }), ["You have labelled no frame in the last 7 days."]);
+  assert.deepEqual(didText({ ...off, frames: 30, scored: 12 }), [
+    "You labelled 30 frames in the last 7 days: 12 count in the accuracy on Model, 18 are for training, which is switched off.",
+  ]);
+  assert.deepEqual(didText({ ...off, frames: 2, scored: 1 }), [
+    "You labelled 2 frames in the last 7 days: 1 counts in the accuracy on Model, 1 is for training, which is switched off.",
+  ]);
+  assert.deepEqual(didText({ ...off, frames: 1, scored: 1 }), ["You labelled 1 frame in the last 7 days: 1 counts in the accuracy on Model."]);
+  assert.deepEqual(didText({ ...off, frames: 3, scored: 0 }), [
+    "You labelled 3 frames in the last 7 days: 3 are for training, which is switched off.",
+  ]);
+  // the live backend does not send `scored`: only how many
+  assert.deepEqual(didText({ ...off, frames: 30 }), ["You labelled 30 frames in the last 7 days."]);
+});
+
+test("what the answers did, with the loop on or answers kept: a second sentence", () => {
+  assert.deepEqual(didText({ ...DID, frames: 30, scored: 12, checks: { same: 0, asked: 0 } }), [
+    "You labelled 30 frames in the last 7 days: 12 count in the accuracy on Model, 18 are for training.",
+    "212 of 300 flavour answers towards starting the next training run early.",
+  ]);
+  assert.deepEqual(didText({ ...DID, frames: 30, min_clean_labels: null, clean_new: null })[1], "27 of 29 checks gave the same answer as before.");
+  assert.equal(didText({ ...DID, frames: 30 }).length, 2); // never more than two
+  assert.equal(didText({ ...DID, frames: 0 }).length, 1);
 });

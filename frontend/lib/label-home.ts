@@ -1,11 +1,12 @@
 /**
- * The Label page's words and numbers, from what GET /label/home returns: each job's title, what it does, its facts and
- * its cost; the lead line; the tiles of what the person's answers did; and which job the page opens after one is done.
- * Plain functions: no React, no clock (today is passed in). Spec docs/superpowers/specs/2026-12-02-label-studio-design.md
- * 5.6. Nothing here ever puts an audit id into a text: some frames are hidden test frames.
+ * The Label page's words and numbers, from what GET /label/home returns: the line of what waits, what each kind of job
+ * does, the rows and which of them fold, what the person's answers did, and which job the page opens after one is done.
+ * Plain functions: no React, no clock (the time is passed in). Spec docs/superpowers/specs/2026-12-23-website-tidy-design.md
+ * 4.5. Nothing here ever puts an audit id into a text: some frames are hidden test frames.
  */
 
 import type { ApiLabelDid, ApiLabelJob } from "./api-types";
+import { ageText, ictDay } from "./time.ts";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -26,44 +27,80 @@ export function dayLabel(timestamp: string): string {
   return `${WEEKDAYS[weekday]} ${d} ${MONTHS[m - 1]}`;
 }
 
-/** The day in Vietnam at `now`, as YYYY-MM-DD. */
-export function vietnamDay(now: Date): string {
-  return new Date(now.getTime() + VIETNAM_MS).toISOString().slice(0, 10);
-}
-
-/** A job's title by its kind; a shelf job of `today` (Vietnam) is today's shelf. */
-export function jobTitle(job: Pick<ApiLabelJob, "kind" | "day">, today: string): string {
+/** A row's name: a shelf row is its day, the other jobs say what they are. */
+export function jobTitle(job: Pick<ApiLabelJob, "kind" | "day">): string {
   if (job.kind === "run") return "Questions from the training run";
   if (job.kind === "compare") return "Comparison frames";
-  const on = job.day ? ` · ${dayLabel(job.day)}` : "";
-  if (job.kind === "test_day") return `Test day${on}`;
-  return job.day === today ? `Today's shelf${on}` : `Shelf${on}`;
+  if (job.kind === "test_day") return job.day ? `Test day · ${dayLabel(job.day)}` : "Test day";
+  return job.day ? dayLabel(job.day) : "Shelf frames";
 }
 
-/** The "What it does" sentence of each kind of job. */
-export const WHAT_IT_DOES: Record<ApiLabelJob["kind"], string> = {
-  run: "Decides what the next model learns. A can nobody answers is greyed out of the training pictures.",
-  compare: "Helps decide sooner whether the new model version can go live.",
-  test_day: "This day joins the fixed test that every new model must pass before it can go live.",
-  shelf:
-    "Keeps the accuracy numbers on the Model page current. Each flavour answer also adds a crop to the colour gallery.",
-};
+/** Whether the training loop is on: only then does the API send the number of labels the next run waits for. */
+export const trainingOn = (did: Pick<ApiLabelDid, "min_clean_labels">): boolean => did.min_clean_labels !== null;
 
-/** A job's facts line: the frames (shown first, in bold), then boxes, kept (when some) and closed (when some). The job's
- * frames all wait; `closed` is how many of them the server expects to close by themselves (a frame already closed is
- * no longer in the job). */
-export function jobFacts(job: Pick<ApiLabelJob, "frames" | "boxes" | "kept" | "closed">): { lead: string; rest: string[] } {
-  const rest = [plural(job.boxes, "box", "boxes")];
-  if (job.kept > 0) rest.push(`${num(job.kept)} kept`);
-  if (job.closed > 0) {
-    rest.push(`${num(job.closed)} with nothing new will close by ${job.closed === 1 ? "itself" : "themselves"}`);
+const framesText = (n: number) => plural(n, "frame", "frames");
+
+/** The line under the page's name: how many frames wait and how old the newest day is. */
+export function headText(jobs: Pick<ApiLabelJob, "frames" | "day">[], now: Date): string {
+  if (jobs.length === 0) return "Nothing to label. New frames come while the camera is on, two every opening hour.";
+  const waiting = `${framesText(jobs.reduce((n, j) => n + j.frames, 0))} to label`;
+  const newest = jobs.reduce<string>((last, j) => (j.day && j.day > last ? j.day : last), "");
+  if (!newest) return waiting;
+  // a day has no time of its own: today's is "today", never "10 h ago"
+  const age = newest.slice(0, 10) >= ictDay(now) ? "today" : ageText(newest, now);
+  return `${waiting}, newest from ${dayLabel(newest)} (${age})`;
+}
+
+/** What a kind of job does, one sentence or a few, true whether the training loop is on or off. */
+export function kindSentence(kind: ApiLabelJob["kind"], training: boolean): string {
+  if (kind === "run") {
+    return training
+      ? "Decides what the next model learns. A can nobody answers is greyed out of the training pictures."
+      : "Questions from a training run. Training is switched off, so these answers are stored and change nothing yet.";
   }
-  return { lead: plural(job.frames, "frame", "frames"), rest };
+  if (kind === "compare") return "Helps decide sooner whether the new model version can go live.";
+  if (kind === "test_day") return "This day joins the fixed test that every new model must pass before it can go live.";
+  const last = training
+    ? "The training one teaches the next model your flavour answers."
+    : "The training one changes nothing while training is off; its answers are stored.";
+  return `Each opening hour gives two frames. The scored one counts in the accuracy on Model and in Reliability. ${last}`;
 }
 
-/** What a job costs: its answers ("about" when the number is an estimate) and its minutes. */
-export function jobCost(job: Pick<ApiLabelJob, "asks" | "about" | "minutes">): { answers: string; time: string } {
-  return { answers: `${job.about ? "about " : ""}${plural(job.asks, "answer", "answers")}`, time: `about ${job.minutes} min` };
+/** A row's facts: the frames; the boxes only where some answers are kept or some frames close by themselves, which is
+ * what makes the number of boxes mean something. The job's frames all wait; `closed` is how many of them the server
+ * expects to close by themselves. */
+export function jobFacts(job: Pick<ApiLabelJob, "frames" | "boxes" | "kept" | "closed">): string {
+  const parts = [framesText(job.frames)];
+  if (job.kept > 0 || job.closed > 0) parts.push(plural(job.boxes, "box", "boxes"));
+  if (job.kept > 0) parts.push(`${num(job.kept)} kept`);
+  if (job.closed > 0) {
+    parts.push(`${num(job.closed)} with nothing new will close by ${job.closed === 1 ? "itself" : "themselves"}`);
+  }
+  return parts.join(" · ");
+}
+
+/** "about 53 min" up to 89 minutes, then in half hours, "about 1.5 h". */
+const timeText = (minutes: number) => (minutes < 90 ? `about ${num(minutes)} min` : `about ${num(Math.round(minutes / 30) / 2)} h`);
+
+/** What a job costs: its answers ("about" when the number is an estimate) and its time. */
+export function jobCost(job: Pick<ApiLabelJob, "asks" | "about" | "minutes">): string {
+  return `${job.about ? "about " : ""}${plural(job.asks, "answer", "answers")}, ${timeText(job.minutes)}`;
+}
+
+const DAYS_SHOWN = 3;
+
+/** The rows shown and the rows behind the fold, both in the server's order: the newest three shelf days stay out, and
+ * every job that is not a shelf day. One older day alone is not worth a fold. */
+export function foldDays(jobs: ApiLabelJob[]): { shown: ApiLabelJob[]; folded: ApiLabelJob[] } {
+  const older = jobs.filter((j) => j.kind === "shelf").slice(DAYS_SHOWN);
+  if (older.length < 2) return { shown: jobs, folded: [] };
+  return { shown: jobs.filter((j) => !older.includes(j)), folded: older };
+}
+
+/** The fold's name: "12 older days, back to Fri 4 Dec". */
+export function foldText(folded: Pick<ApiLabelJob, "day">[]): string {
+  const oldest = folded.reduce<string>((first, j) => (j.day && (!first || j.day < first) ? j.day : first), "");
+  return `${plural(folded.length, "older day", "older days")}${oldest ? `, back to ${dayLabel(oldest)}` : ""}`;
 }
 
 /** The due chip, "closes Sat 21:00" in Vietnam time; null without a due time; a time that cannot be read is shown as
@@ -94,44 +131,26 @@ export function leadText(jobs: Pick<ApiLabelJob, "asks" | "minutes">[]): { befor
   };
 }
 
-export interface DidTile {
-  key: "answers" | "run" | "checks";
-  big: string;
-  text: string;
-  /** How far the bar is filled, 0 to 1 (the training-run tile only). */
-  bar?: number;
-}
-
-/** The tiles of "What your answers did": answers always; the training run's progress when both of its numbers are
- * known; the checks once at least one was asked. No tile ever shows a null. */
-export function didTiles(did: ApiLabelDid): DidTile[] {
-  const tiles: DidTile[] = [
-    {
-      key: "answers",
-      big: num(did.answers),
-      text: `${did.answers === 1 ? "answer" : "answers"} from you covered ${plural(did.boxes, "box", "boxes")} on ${plural(
-        did.frames,
-        "frame",
-        "frames"
-      )}`,
-    },
-  ];
+/** What the person's answers did, in one sentence or two. */
+export function didText(did: ApiLabelDid): string[] {
+  if (did.frames === 0) return [`You have labelled no frame in the last ${did.days} days.`];
+  const training = trainingOn(did);
+  const mine = `You labelled ${framesText(did.frames)} in the last ${did.days} days`;
+  const parts: string[] = [];
+  if (typeof did.scored === "number") {
+    if (did.scored > 0) parts.push(`${num(did.scored)} ${did.scored === 1 ? "counts" : "count"} in the accuracy on Model`);
+    const rest = did.frames - did.scored;
+    if (rest > 0) {
+      parts.push(`${num(rest)} ${rest === 1 ? "is" : "are"} for training${training ? "" : ", which is switched off"}`);
+    }
+  }
+  const lines = [parts.length ? `${mine}: ${parts.join(", ")}.` : `${mine}.`];
   if (did.clean_new !== null && did.min_clean_labels !== null) {
-    tiles.push({
-      key: "run",
-      big: `${num(did.clean_new)} / ${num(did.min_clean_labels)}`,
-      text: "flavour answers towards starting the next training run early",
-      bar: did.min_clean_labels > 0 ? Math.min(1, did.clean_new / did.min_clean_labels) : 1,
-    });
+    lines.push(`${num(did.clean_new)} of ${num(did.min_clean_labels)} flavour answers towards starting the next training run early.`);
+  } else if (did.checks.asked > 0) {
+    lines.push(`${num(did.checks.same)} of ${num(did.checks.asked)} checks gave the same answer as before.`);
   }
-  if (did.checks.asked > 0) {
-    tiles.push({
-      key: "checks",
-      big: `${num(did.checks.same)} of ${num(did.checks.asked)}`,
-      text: "checks gave the same answer as before (kept answers asked again)",
-    });
-  }
-  return tiles;
+  return lines;
 }
 
 /** "How it works", while answers are kept within the day. */
@@ -141,8 +160,11 @@ export const HOW_IT_WORKS = [
   "One look for units the model missed, then Enter saves. A frame with nothing new never reaches you.",
 ];
 
-/** "How it works" while keeping answers within the day is switched off. */
-export const NOT_KEEPING = "Every box of a frame is asked for now; remembering answers within the day is not switched on yet.";
+/** "How it works" while every box of a frame is asked. */
+export const ASKS_EVERY_BOX = [
+  "Say what each box is: one key per product, 3 for not our product, 4 when you can't tell (behind the blur, for example).",
+  "Then click every unit that has no box, and press Enter to save.",
+];
 
 const samePath = (a: string, b: string) => (a.replace(/\/+$/, "") || "/") === (b.replace(/\/+$/, "") || "/");
 
