@@ -14,6 +14,7 @@ import {
   jobFacts,
   jobTitle,
   kindSentence,
+  mayStart,
   nextJob,
   pageEnterStarts,
   trainingOn,
@@ -230,4 +231,13 @@ test("what the answers did, with the loop on or answers kept: a second sentence"
   assert.deepEqual(didText({ ...DID, frames: 30, min_clean_labels: null, clean_new: null })[1], "27 of 29 checks gave the same answer as before.");
   assert.equal(didText({ ...DID, frames: 30 }).length, 2); // never more than two
   assert.equal(didText({ ...DID, frames: 0 }).length, 1);
+});
+
+test("a job starts only from the list just read, on a computer screen, with no studio open", () => {
+  const ready = { reading: false, failed: false, open: false, narrow: false };
+  assert.equal(mayStart(ready), true);
+  assert.equal(mayStart({ ...ready, reading: true }), false); // the studio just closed: some rows are done
+  assert.equal(mayStart({ ...ready, failed: true }), false); // the new read failed: the rows shown are the old ones
+  assert.equal(mayStart({ ...ready, open: true }), false);
+  assert.equal(mayStart({ ...ready, narrow: true }), false); // a phone: labelling needs a computer screen
 });

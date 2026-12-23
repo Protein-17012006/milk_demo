@@ -177,6 +177,13 @@ export function pageEnterStarts(control: { tag: string; path?: string | null } |
   return control.tag === "a" && !!control.path && samePath(control.path, pathname);
 }
 
+/** Whether a row may open the studio, by its button or by Enter: not from a list that is read again or whose new read
+ * failed (frames labelled a moment ago are still in it), not under an open studio, and not on a screen too narrow for
+ * the studio. */
+export function mayStart(state: { reading: boolean; failed: boolean; open: boolean; narrow: boolean }): boolean {
+  return !state.reading && !state.failed && !state.open && !state.narrow;
+}
+
 /** After a job is done: the frames of the first job (in the reloaded worklist) that has one not yet opened in this
  * run, else null. A frame opened and left pending (its picture failed, say) is not opened again in the same run. */
 export function nextJob(jobs: Pick<ApiLabelJob, "audit_ids">[], opened: ReadonlySet<string>): string[] | null {

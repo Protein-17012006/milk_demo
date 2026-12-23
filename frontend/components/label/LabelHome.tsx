@@ -3,16 +3,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth";
-import { createApiClient, type ApiLabelHome, type ApiLabelJob } from "@/lib/api";
-import { ASKS_EVERY_BOX, HOW_IT_WORKS, didText, headText, nextJob, pageEnterStarts, trainingOn } from "@/lib/label-home";
+import { createApiClient, type ApiLabelHome } from "@/lib/api";
+import { ASKS_EVERY_BOX, HOW_IT_WORKS, didText, headText, mayStart, nextJob, pageEnterStarts, trainingOn } from "@/lib/label-home";
+import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { JobList } from "./JobList";
 import { LabelStudio } from "./LabelStudio";
 
 const H2 = "text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]";
 const WORDS = "max-w-[92ch] text-body text-[var(--text-secondary)]";
+/** Narrower than this there is no studio: no button (CSS md:) and no Enter. */
+const NARROW = "(max-width: 767px)";
 
 /**
  * The Label page (/label): the frames of one camera that wait, most useful job first, what the person's answers did, and
@@ -70,9 +74,10 @@ export function LabelHome() {
     };
   }, [allowed, api, cameraId, reloadKey]);
 
-  /** Opens the studio on a job; nothing while one is open (a key reaching the page behind it) or the list is old. */
+  /** Opens the studio on a job; nothing while one is open (a key reaching the page behind it), the list is old, or the
+   * screen is narrow (lib mayStart). */
   const start = (ids: string[], chain: boolean) => {
-    if (ids.length === 0 || open || reading) return;
+    if (ids.length === 0 || !mayStart({ reading, failed: error, open: !!open, narrow: window.matchMedia(NARROW).matches })) return;
     opened.current = new Set(ids);
     setOpen((prev) => ({ ids, chain, run: (prev?.run ?? 0) + 1 }));
   };
@@ -85,9 +90,9 @@ export function LabelHome() {
   };
 
   // Enter on the page starts the first job (lib pageEnterStarts: not while a control of the page has the focus, except
-  // the menu link of this page); never while the studio is open or the worklist is being read
+  // the menu link of this page); start() has the other conditions
   const onKey = (e: KeyboardEvent) => {
-    if (open || reading || e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
     const control = target?.closest?.("button, a, input, select, textarea, [contenteditable='true']") ?? null;
     const path = control instanceof HTMLAnchorElement ? new URL(control.href, window.location.href).pathname : null;
@@ -144,6 +149,17 @@ export function LabelHome() {
         }
       >
         {error && <LoadFailed what="The list of frames" busy={reading} onRetry={() => setReloadKey((k) => k + 1)} />}
+        {!home && !error && (
+          <Card flush data-jobs-loading aria-busy="true">
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="px-5 py-4">
+                  <Skeleton className="h-4 w-full max-w-[28rem]" />
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
         {home && (
           <>
             {jobs.length > 0 && (
@@ -152,7 +168,7 @@ export function LabelHome() {
                   key={home.camera_id ?? ""}
                   jobs={jobs}
                   training={trainingOn(home.did)}
-                  old={reading || !!open}
+                  old={reading || error || !!open}
                   onStart={(job, chain) => start(job.audit_ids, chain)}
                 />
                 <p className="text-note text-[var(--text-muted)] max-md:hidden">
