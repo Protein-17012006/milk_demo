@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiModelSummary, ApiStat } from "./api-types";
-import { enoughSamples, headlines, sampleText, wentWrong } from "./accuracy.ts";
+import { enoughSamples, headlines, menuOptions, productRows, sampleText, summaryQuery, wentWrong } from "./accuracy.ts";
 
 const stat = (value: number | null, n: number): ApiStat => ({ value, ci: null, n });
 
@@ -114,4 +114,57 @@ test("what went wrong is written on the product really there", () => {
     { sku: "b", text: "3 on something else" },
     { sku: "c", text: "1 on something else" },
   ]);
+});
+
+test("products with most mistakes come first, as counts while there are few samples", () => {
+  const sku = (sku_id: string, over: object) => ({
+    sku_id, model_units: 4, true_units: 4, id_accuracy: 1, found_right: 1, frames: 2, days: 1, badge: "insufficient", ...over,
+  });
+  const data = summary(2, 1, {
+    per_sku: [
+      sku("a", {}),
+      sku("b", { model_units: 3, true_units: 4, id_accuracy: 1, found_right: 0.75 }),
+      sku("c", { model_units: 0, true_units: 2, id_accuracy: null, found_right: 0 }),
+    ] as ApiModelSummary["per_sku"],
+    confusion: { rows: [], cols: [], cells: { "MISSED|b": 1, "MISSED|c": 2 } },
+    sku_names: { a: "Apple", b: "Berry", c: "Cream" },
+  });
+  assert.deepEqual(productRows(data), [
+    { sku: "c", name: "Cream", named: "—", found: "0 of 2", wrong: ["2 not seen"], badge: "insufficient" },
+    { sku: "b", name: "Berry", named: "3 of 3", found: "3 of 4", wrong: ["1 not seen"], badge: "insufficient" },
+    { sku: "a", name: "Apple", named: "4 of 4", found: "4 of 4", wrong: [], badge: "insufficient" },
+  ]);
+});
+
+test("a product with enough samples of its own shows percents, and a dash for what an older backend leaves out", () => {
+  const data = summary(30, 3, {
+    per_sku: [
+      { sku_id: "a", model_units: 25, true_units: 20, id_accuracy: 0.8, found_right: 0.9, frames: 12, days: 2 },
+      { sku_id: "b", model_units: 5, true_units: 5, id_accuracy: 1 },
+    ] as ApiModelSummary["per_sku"],
+  });
+  assert.deepEqual(
+    productRows(data).map((r) => [r.named, r.found]),
+    [["80.0%", "90.0%"], ["5 of 5", "—"]]
+  );
+});
+
+test("the menu choice says what to ask the summary for", () => {
+  assert.deepEqual(summaryQuery("live", "v2"), { choice: "live", days: 0, version: "v2" });
+  assert.equal(summaryQuery("live", undefined), null); // the versions are not read yet
+  assert.deepEqual(summaryQuery("live", null), { choice: "14", days: 14 }); // no live version to be had
+  assert.deepEqual(summaryQuery("14", undefined), { choice: "14", days: 14 });
+  assert.deepEqual(summaryQuery("all", "v2"), { choice: "all", days: 0 });
+  assert.deepEqual(summaryQuery("v1", "v2"), { choice: "v1", days: 0, version: "v1" });
+});
+
+test("the menu lists the live version, the two ranges and the older versions with labelled frames", () => {
+  assert.deepEqual(menuOptions("v2", ["v2", "v1", "unknown"]), [
+    { value: "live", label: "Live version" },
+    { value: "14", label: "Last 14 days" },
+    { value: "all", label: "All time" },
+    { value: "v1", label: "v1" },
+    { value: "unknown", label: "Before versions were recorded" },
+  ]);
+  assert.equal(menuOptions(null, [])[0].value, "14");
 });

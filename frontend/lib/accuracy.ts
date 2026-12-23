@@ -1,6 +1,6 @@
 // The numbers at the top of the Model page: whether the labelled frames are enough to judge, the three headline
 // numbers and what went wrong with each product.
-import type { ApiModelSummary } from "./api-types";
+import type { ApiModelSummary, ReliabilityBadge } from "./api-types";
 import { count } from "./format.ts";
 
 /** The sample rule of backend/audit_scoring.py (design 1.3). */
@@ -96,11 +96,22 @@ const MISSED = "MISSED";
 const UNRECOGNIZED = "UNRECOGNIZED";
 const NOT_PRODUCTS = new Set(["NOT_PRODUCT", "OTHER_GOODS"]);
 
+interface Mistake {
+  sku: string;
+  rank: number;
+  units: number;
+  text: string;
+}
+
 /** What the confusion table says went wrong, one entry per product and kind: on the product really there, or, for a
  * box on something that is none of ours, on the product the model saw in it. */
 export function wentWrong(summary: ApiModelSummary): { sku: string; text: string }[] {
+  return mistakes(summary).map(({ sku, text }) => ({ sku, text }));
+}
+
+function mistakes(summary: ApiModelSummary): Mistake[] {
   const names = summary.sku_names ?? {};
-  const found: { sku: string; rank: number; units: number; text: string }[] = [];
+  const found: Mistake[] = [];
   for (const [cell, units] of Object.entries(summary.confusion.cells)) {
     const [said, truth] = cell.split("|");
     if (said === truth || units === 0) continue;
@@ -114,7 +125,73 @@ export function wentWrong(summary: ApiModelSummary): { sku: string; text: string
       found.push({ sku: truth, rank: 0, units, text: `${units} read as ${names[said] ?? said}` });
     }
   }
-  return found
-    .sort((a, b) => a.sku.localeCompare(b.sku) || a.rank - b.rank || b.units - a.units)
-    .map(({ sku, text }) => ({ sku, text }));
+  return found.sort((a, b) => a.sku.localeCompare(b.sku) || a.rank - b.rank || b.units - a.units);
+}
+
+export interface ProductRow {
+  sku: string;
+  name: string;
+  named: string;
+  found: string;
+  wrong: string[];
+  badge?: ReliabilityBadge;
+}
+
+/** Each product both ways, the ones with most mistakes first and then the ones with most units. A product is judged
+ * on its own samples, so it stays a count while the whole set is already a percent. */
+export function productRows(summary: ApiModelSummary): ProductRow[] {
+  const all = mistakes(summary);
+  return summary.per_sku
+    .map((r) => {
+      const mine = all.filter((m) => m.sku === r.sku_id);
+      const isEnough = enoughSamples(r);
+      const both = (value: number | null | undefined, of: number) => {
+        if (value === null || value === undefined || of === 0) return "—";
+        return isEnough ? share(value) : `${Math.round(value * of)} of ${of}`;
+      };
+      return {
+        units: r.true_units,
+        lost: mine.reduce((sum, m) => sum + m.units, 0),
+        row: {
+          sku: r.sku_id,
+          name: summary.sku_names?.[r.sku_id] ?? r.sku_id,
+          named: both(r.id_accuracy, r.model_units),
+          found: both(r.found_right, r.true_units),
+          wrong: mine.map((m) => m.text),
+          badge: r.badge,
+        },
+      };
+    })
+    .sort((a, b) => b.lost - a.lost || b.units - a.units || a.row.name.localeCompare(b.row.name))
+    .map((p) => p.row);
+}
+
+export interface SummaryQuery {
+  choice: string;
+  days: number;
+  version?: string;
+}
+
+/** What GET /model/summary is asked for under a choice of "Frames from". live: the live version's id, undefined while
+ * the versions are not read, null when there is none to be had; then "Live version" becomes "Last 14 days". */
+export function summaryQuery(choice: string, live: string | null | undefined): SummaryQuery | null {
+  if (choice === "live") {
+    if (live === undefined) return null;
+    return live === null ? { choice: "14", days: 14 } : { choice, days: 0, version: live };
+  }
+  if (choice === "14") return { choice, days: 14 };
+  if (choice === "all") return { choice, days: 0 };
+  return { choice, days: 0, version: choice };
+}
+
+/** The menu. seen: every version a summary has named as having labelled frames. */
+export function menuOptions(live: string | null | undefined, seen: string[]): { value: string; label: string }[] {
+  return [
+    ...(live === null ? [] : [{ value: "live", label: "Live version" }]),
+    { value: "14", label: "Last 14 days" },
+    { value: "all", label: "All time" },
+    ...seen
+      .filter((v) => v !== live)
+      .map((v) => ({ value: v, label: v === "unknown" ? "Before versions were recorded" : v })),
+  ];
 }
