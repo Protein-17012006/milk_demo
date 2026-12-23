@@ -17,6 +17,7 @@ import {
   CognitoUserPool,
   CognitoUserSession,
 } from "amazon-cognito-identity-js";
+import { stopAtRefusal } from "./cognito-retry";
 import { AWS_CONFIG } from "./config";
 import { sessionOver } from "./shell-ui";
 
@@ -37,6 +38,9 @@ export type SignInResult =
   | { status: "MFA_SETUP_REQUIRED"; email: string; secretCode: string; otpauthUri: string };
 
 const TOTP_ISSUER = "Project A";
+
+/** The new password was accepted, and only the step after it failed. */
+export const PASSWORD_SAVED = "PasswordSavedSetupFailed";
 
 /** What a log-in or sign-up act was refused with. code is Cognito's name for it ("NetworkError" when it could not be
  * reached); lib/auth-ui.ts turns it into the sentence on the page, so AWS's own words never get there. */
@@ -94,10 +98,12 @@ const VALID_GROUPS = new Set<CognitoGroup>([
 ]);
 
 function getUserPool(): CognitoUserPool {
-  return new CognitoUserPool({
+  const pool = new CognitoUserPool({
     UserPoolId: AWS_CONFIG.cognitoUserPoolId,
     ClientId: AWS_CONFIG.cognitoClientId,
   });
+  stopAtRefusal((pool as unknown as { client: unknown }).client);
+  return pool;
 }
 
 function extractUser(token: CognitoIdToken): AuthUser {
@@ -170,6 +176,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const pendingChallengeUserRef = useRef<CognitoUser | null>(null);
   const pendingChallengeAttrsRef = useRef<Record<string, unknown>>({});
+  const pendingChallengeEmailRef = useRef(""); // as typed: after SRP the library's own name is an id
+  const attempts = useRef(0); // goes up with every signIn: an older one's late answer must not replace a newer one's
   const logins = useRef(0); // goes up with every log in and log out: what was asked before belongs to another session
   const loggedInAs = useRef<string | null>(null); // the library's name of the account
 
@@ -273,6 +281,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         Password: password,
       });
 
+      const attempt = ++attempts.current;
+      /** Holds the sign-in that the next step will answer. */
+      const hold = () => {
+        if (attempt !== attempts.current) return;
+        pendingChallengeUserRef.current = cognitoUser;
+        pendingChallengeEmailRef.current = normalized;
+      };
+
       return new Promise<SignInResult>((resolve, reject) => {
         cognitoUser.authenticateUser(authDetails, {
           onSuccess: (session) => {
@@ -280,19 +296,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           },
           onFailure: (err) => reject(refusal(err)),
           newPasswordRequired: (userAttributes) => {
-            pendingChallengeUserRef.current = cognitoUser;
+            hold();
             const cleaned = { ...(userAttributes as Record<string, unknown>) };
             delete cleaned.email_verified;
             delete cleaned.email;
-            pendingChallengeAttrsRef.current = cleaned;
+            if (attempt === attempts.current) pendingChallengeAttrsRef.current = cleaned;
             resolve({ status: "NEW_PASSWORD_REQUIRED", email: normalized });
           },
           totpRequired: () => {
-            pendingChallengeUserRef.current = cognitoUser;
+            hold();
             resolve({ status: "TOTP_REQUIRED", email: normalized });
           },
           mfaSetup: () => {
-            pendingChallengeUserRef.current = cognitoUser;
+            hold();
             startTotpSetup(cognitoUser, normalized, resolve, reject);
           },
         });
@@ -307,6 +323,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!cognitoUser) {
         throw gone();
       }
+      const email = pendingChallengeEmailRef.current;
       return new Promise<SignInResult>((resolve, reject) => {
         cognitoUser.completeNewPasswordChallenge(
           newPassword,
@@ -317,13 +334,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             },
             onFailure: (err) => reject(refusal(err)),
             totpRequired: () => {
-              resolve({
-                status: "TOTP_REQUIRED",
-                email: cognitoUser.getUsername(),
-              });
+              resolve({ status: "TOTP_REQUIRED", email });
             },
             mfaSetup: () => {
-              startTotpSetup(cognitoUser, cognitoUser.getUsername(), resolve, reject);
+              startTotpSetup(cognitoUser, email, resolve, (why) => reject(new AuthError(PASSWORD_SAVED, why.message)));
             },
           }
         );

@@ -8,6 +8,7 @@ export type AuthStep = "login" | "code" | "setup" | "sign-up" | "email-code" | "
 const TOO_MANY = "Too many tries. Wait a few minutes, then try again.";
 const WEAK = "The password needs at least 8 characters, upper and lower case letters, a number and a symbol.";
 const CONFIRMED = "This email is already confirmed. Log in.";
+const ASK_RESET = "Ask an administrator to reset your password.";
 const OTHER = "Something went wrong. Try again.";
 
 /** A sign-in that Cognito no longer knows: only the first step can go on from there. */
@@ -25,7 +26,9 @@ export function authErrorText(code: string, step: AuthStep, message = ""): strin
       if (/attempts exceeded/i.test(message)) return TOO_MANY;
       if (endsSignIn(code, step)) return "That took too long. Log in again.";
       if (step === "email-code") return CONFIRMED;
+      if (step === "forgot") return ASK_RESET; // Cognito resets no password for this account
       if (step !== "login") return OTHER;
+      if (/temporary password/i.test(message)) return ASK_RESET; // it ran out
       return /disabled/i.test(message) ? "This account is switched off. Ask an administrator." : "Wrong email or password.";
     case "UserNotFoundException":
       return step === "login" ? "Wrong email or password." : OTHER;
@@ -40,7 +43,8 @@ export function authErrorText(code: string, step: AuthStep, message = ""): strin
       return WEAK;
     case "InvalidParameterException":
       if (step === "email-code") return /already confirmed/i.test(message) ? CONFIRMED : OTHER;
-      if (/password/i.test(message)) return WEAK;
+      // Only where a new password is typed: the forgot step's message can say "password" about the address.
+      if (/password/i.test(message) && ["sign-up", "reset", "setup"].includes(step)) return WEAK;
       return step === "sign-up" || step === "forgot" ? "Check the email address." : OTHER;
     case "LimitExceededException":
     case "TooManyRequestsException":

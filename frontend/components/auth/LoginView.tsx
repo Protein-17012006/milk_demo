@@ -6,11 +6,11 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { authProblem, endsSignIn, wrongCode, type AuthStep } from "@/lib/auth-ui";
-import { useAuth, type SignInResult } from "@/lib/auth";
+import { PASSWORD_SAVED, useAuth, type SignInResult } from "@/lib/auth";
 import { Button, FOCUS } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
-import { AuthCard, FOOT_LINK } from "./AuthShell";
+import { AuthCard, FOOT_LINK, TAP } from "./AuthShell";
 import { CodeField, isCode, NOT_A_CODE } from "./CodeField";
 import { EmailCodeStep } from "./EmailCodeStep";
 import { PasswordField } from "./PasswordField";
@@ -82,6 +82,11 @@ export function LoginView() {
   const answer = (at: AuthStep, ask: () => Promise<SignInResult>) =>
     run(at, ask, arrived, (name, err) => {
       if (wrongCode(name)) setCode("");
+      if (name === PASSWORD_SAVED) {
+        setPassword(newPassword);
+        goTo("login", "Your new password is saved. Log in again.");
+        return true;
+      }
       if (!endsSignIn(name, at)) return false;
       goTo("login");
       setProblem(authProblem(err, at));
@@ -102,7 +107,7 @@ export function LoginView() {
     </Button>
   );
   const back = (
-    <button type="button" onClick={backToLogin} className={`${FOOT_LINK} cursor-pointer max-md:py-2`}>
+    <button type="button" onClick={backToLogin} className={`${FOOT_LINK} ${TAP} cursor-pointer max-md:-my-0.5`}>
       Back to log in
     </button>
   );
@@ -192,7 +197,7 @@ export function LoginView() {
       foot={
         <>
           No account yet?
-          <Link href="/register/" className={FOOT_LINK}>
+          <Link href="/register/" className={`${FOOT_LINK} ${TAP} max-md:-my-2.5`}>
             Sign up
           </Link>
         </>
@@ -205,7 +210,7 @@ export function LoginView() {
           <button
             type="button"
             onClick={() => goTo("forgot")}
-            className={`cursor-pointer rounded text-note text-[var(--text-secondary)] underline-offset-4 hover:underline max-md:py-2 ${FOCUS}`}
+            className={`cursor-pointer rounded text-note text-[var(--text-secondary)] underline-offset-4 hover:underline ${TAP} max-md:-my-1 ${FOCUS}`}
           >
             Forgot your password?
           </button>

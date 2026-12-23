@@ -49,6 +49,18 @@ test("an address, a password, a limit, no connection", () => {
   says("NetworkError", STEPS, "No connection. Try again.", "Network error");
 });
 
+test("the forgot step has no password box, so it never talks about one", () => {
+  says("InvalidParameterException", ["forgot"], "Check the email address.", "Cannot reset password for the user as there is no registered/verified email or phone_number");
+  says("InvalidParameterException", ["setup"], PASSWORD, "Value at 'password' failed to satisfy constraint");
+  says("InvalidParameterException", ["login", "code"], ELSE, "Value at 'password' failed to satisfy constraint");
+});
+
+test("a password only an administrator can reset", () => {
+  const ask = "Ask an administrator to reset your password.";
+  says("NotAuthorizedException", ["login"], ask, "Temporary password has expired and must be reset by an administrator.");
+  says("NotAuthorizedException", ["forgot"], ask, "User password cannot be reset in the current state.");
+});
+
 test("anything else gets one plain sentence, never AWS's own words", () => {
   const raw = "arn:aws:lambda trigger exploded";
   for (const code of ["InternalErrorException", "UserLambdaValidationException", "", "constructor", "toString"]) says(code, STEPS, ELSE, raw);
