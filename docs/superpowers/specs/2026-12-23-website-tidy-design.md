@@ -223,7 +223,8 @@ Daily signs, no labels needed                        Last hour   Last 14 days
 - Ma trận nhầm lẫn thành cột `What went wrong`. Biểu đồ theo ngày thành bảng nhỏ trong mục gập. Sức khoẻ hằng ngày là năm dòng
   thấy cùng lúc, bấm dòng nào mở biểu đồ dòng đó.
 - `Put live`, `Discard`, `Roll back` giữ nguyên luật và bước xác nhận. Có bản ứng viên thì khối đó tự mở; `Put live` là nút cam
-  duy nhất. Khi ảnh cuối đã quá một ngày, bước xác nhận nói thêm rằng lệnh sẽ chờ tới khi máy đếm chạy lại.
+  duy nhất. Khi ảnh cuối đã quá một ngày, bước xác nhận nói thêm: máy đếm không nhận lệnh trong 30 phút thì không đổi gì,
+  và tới khi nó trả lời thì lệnh này chặn các lệnh khác.
 - **Sửa:** mục tiêu 75% gắn vào `Exact + minor` chứ không vào `Minor error`; sai số của lượt kiểm 5 phút lấy trị tuyệt đối
   (hiện thừa và thiếu bù nhau thành 0); ngày làm ra bản release ghi là `Made`, không phải `Live since`; máy tắt nhiều ngày
   thì chấm màu cam, không còn ghi "store is closed".

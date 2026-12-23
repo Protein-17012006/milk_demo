@@ -60,7 +60,31 @@ const DAY_MS = 24 * 3_600_000;
 export function noPhotoNote(lastPhoto: string | null | undefined, now: Date): string | null {
   const taken = lastPhoto ? Date.parse(lastPhoto) : NaN;
   if (Number.isNaN(taken) || now.getTime() - taken <= DAY_MS) return null;
-  return `No photo since ${timeText(lastPhoto!, now)}. This waits until the counter runs again, and blocks other requests.`;
+  // the machine refuses a request it gets to late (ops/decide.py), and the backend takes no other one before its answer
+  return (
+    `No photo since ${timeText(lastPhoto!, now)}. If the counting machine does not get to this within 30 minutes, ` +
+    "nothing is changed; until it answers, this blocks other requests."
+  );
+}
+
+/** The candidate, on the closed line: a decision is asked for only once the parallel run has a verdict. */
+export function candidateText(candidate: { status: string; verdict: Pick<ApiVerdict, "state"> } | null): string {
+  if (!candidate) return "no candidate";
+  if (candidate.verdict.state !== "waiting") return "a candidate is waiting for a decision";
+  if (candidate.status === "parallel") return "a candidate is running in parallel";
+  return `a candidate is ${statusText(candidate.status).toLowerCase()}`;
+}
+
+/** What a person last chose for the folded block, and the situation it was chosen in. */
+export interface Choice {
+  open: boolean;
+  situation: string;
+}
+
+/** Closing by hand holds only while the situation stays: a request that fails or a machine that goes silent later
+ * must show. Opening by hand holds. */
+export function keptChoice(choice: Choice | null, situation: string): Choice | null {
+  return choice && (choice.open || choice.situation === situation) ? choice : null;
 }
 
 /** "Made 10 Dec" from a version's created_at; null without one. */

@@ -7,7 +7,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { ApiCameraVersions, ApiModelVersions, VersionAction } from "@/lib/api";
 import {
+  candidateText,
   canPutLive,
+  keptChoice,
   madeText,
   noPhotoNote,
   pollDelay,
@@ -19,6 +21,7 @@ import {
   statusText,
   verdictText,
   versionLabelsText,
+  type Choice,
 } from "@/lib/model-versions";
 import type { Read } from "@/lib/use-read";
 import { Button } from "@/components/ui/Button";
@@ -110,6 +113,7 @@ export function ModelVersions({ read, send, isAdmin, names, lastPhoto, now }: Mo
           names={names}
           note={noPhotoNote(lastPhoto, now)}
           now={now}
+          readAt={read.at ?? now.getTime()}
           asking={asking?.cameraId === camera.camera_id ? asking : null}
           sending={sending}
           error={error}
@@ -128,6 +132,8 @@ interface CameraProps {
   names: Record<string, string>;
   note: string | null;
   now: Date;
+  /** When the data on show was read: a website that cannot read says nothing about the counting machine. */
+  readAt: number;
   asking: Asking | null;
   sending: boolean;
   error: string | null;
@@ -135,17 +141,25 @@ interface CameraProps {
   confirm: () => void;
 }
 
-function Camera({ camera, title, isAdmin, names, note, now, asking, sending, error, ask, confirm }: CameraProps) {
+function Camera({ camera, title, isAdmin, names, note, now, readAt, asking, sending, error, ask, confirm }: CameraProps) {
   const { state, candidate, versions } = camera;
-  const [picked, setPicked] = useState<boolean | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(null);
   const request = requestStatus(state);
   const busy = sending || request.kind === "waiting";
-  const quiet = runnerQuiet(state.runner_seen_at, now.getTime());
+  const quiet = runnerQuiet(state.runner_seen_at, readAt);
   // open by itself when something in it needs a person
-  const open = picked ?? (Boolean(candidate) || request.kind !== "idle" || quiet || error !== null);
+  const situation = [candidate?.version, state.request?.id, request.kind, quiet, error !== null].join("|");
+  const kept = keptChoice(choice, situation);
+  if (kept !== choice) setChoice(kept);
+  const open = kept?.open ?? (Boolean(candidate) || request.kind !== "idle" || quiet || error !== null);
+  // a confirm step must not vanish because what had opened the block has passed
+  const askHere = (next: Asking) => {
+    setChoice({ open: true, situation });
+    ask(next);
+  };
   const rows = candidate ? skuRows(candidate.tally.per_sku, names) : [];
   const made = madeText(versions.find((v) => v.version_id === state.live)?.created_at);
-  const line = [made, candidate ? "a candidate is waiting for a decision" : "no candidate", state.training?.enabled === false && "training is off"]
+  const line = [made, candidateText(candidate), state.training?.enabled === false && "training is off"]
     .filter(Boolean)
     .join(", ");
 
@@ -162,7 +176,7 @@ function Camera({ camera, title, isAdmin, names, note, now, asking, sending, err
               {line.charAt(0).toUpperCase() + line.slice(1)}
             </p>
           </div>
-          <Button kind="quiet" size={32} aria-expanded={open} onClick={() => setPicked(!open)} className="-ml-3">
+          <Button kind="quiet" size={32} aria-expanded={open} onClick={() => setChoice({ open: !open, situation })} className="-ml-3">
             <ChevronRight
               aria-hidden="true"
               className={`h-4 w-4 transition-transform ${open ? "rotate-90" : ""}`}
@@ -237,7 +251,7 @@ function Camera({ camera, title, isAdmin, names, note, now, asking, sending, err
                       data-put-live
                       disabled={!canPutLive(candidate.verdict, isAdmin, busy)}
                       onClick={() =>
-                        ask({
+                        askHere({
                           cameraId: camera.camera_id,
                           action: "put_live",
                           versionId: candidate.version,
@@ -251,7 +265,7 @@ function Camera({ camera, title, isAdmin, names, note, now, asking, sending, err
                       data-discard
                       disabled={busy}
                       onClick={() =>
-                        ask({
+                        askHere({
                           cameraId: camera.camera_id,
                           action: "discard",
                           versionId: candidate.version,
@@ -269,7 +283,7 @@ function Camera({ camera, title, isAdmin, names, note, now, asking, sending, err
                     disabled={busy}
                     className="max-w-full !whitespace-normal [overflow-wrap:anywhere]"
                     onClick={() =>
-                      ask({
+                      askHere({
                         cameraId: camera.camera_id,
                         action: "rollback",
                         question: `Roll back to ${state.previous}? ${RESTART_NOTE}`,

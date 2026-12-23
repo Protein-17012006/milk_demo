@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  candidateText,
   canPutLive,
+  keptChoice,
   pollDelay,
   requestStatus,
   madeText,
@@ -82,7 +84,8 @@ test("a request made while no photo arrives is said to wait", () => {
   const now = new Date("2026-12-23T05:00:00Z"); // 12:00 on 23/12 in UTC+7
   assert.equal(
     noPhotoNote("2026-12-18T16:50:00+07:00", now),
-    "No photo since 16:50, 18 Dec. This waits until the counter runs again, and blocks other requests."
+    "No photo since 16:50, 18 Dec. If the counting machine does not get to this within 30 minutes, nothing is changed; " +
+      "until it answers, this blocks other requests."
   );
   assert.equal(noPhotoNote("2026-12-22T12:30:00+07:00", now), null); // under a day
   assert.equal(noPhotoNote(null, now), null); // nothing known
@@ -144,4 +147,24 @@ test("a version says whether people's labels are in it", () => {
   assert.equal(versionLabelsText({ label_frames: 60, labellers: 3 }), "Trained with 60 labelled frames from 3 people.");
   assert.equal(versionLabelsText({ label_frames: 1, labellers: 1 }), "Trained with 1 labelled frame from 1 person.");
   assert.equal(versionLabelsText({ label_frames: 60 }), "Trained with 60 labelled frames.");
+});
+
+test("the closed line asks for a decision only when the parallel run can be decided", () => {
+  const candidate = (state: ApiVerdict["state"], status: string) => ({ status, verdict: { state } });
+  assert.equal(candidateText(null), "no candidate");
+  assert.equal(candidateText(candidate("waiting", "parallel")), "a candidate is running in parallel");
+  assert.equal(candidateText(candidate("waiting", "candidate")), "a candidate is waiting to start");
+  assert.equal(candidateText(candidate("waiting", "stopped")), "a candidate is stopped");
+  for (const state of ["better", "worse", "no_difference"] as const) {
+    assert.equal(candidateText(candidate(state, "parallel")), "a candidate is waiting for a decision");
+  }
+});
+
+test("closing the block by hand holds only while the situation stays the same; opening it holds", () => {
+  const closed = { open: false, situation: "waiting" };
+  assert.equal(keptChoice(closed, "waiting"), closed);
+  assert.equal(keptChoice(closed, "failed"), null);
+  const opened = { open: true, situation: "waiting" };
+  assert.equal(keptChoice(opened, "failed"), opened);
+  assert.equal(keptChoice(null, "failed"), null);
 });
