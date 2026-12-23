@@ -58,7 +58,7 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
   const version = ["live", "14", "all"].includes(choice) ? null : options.find((o) => o.value === choice)?.label;
   const kept = data ? keptText(data.kept) : null;
   const outside = data?.out_of_scope_share;
-  const zoneDue =
+  const manyUnjudged =
     data &&
     outside &&
     (outside.value ?? 0) > OUT_OF_SCOPE_LIMIT &&
@@ -87,9 +87,13 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
             {data && choice === "all" && data.old_rule_frames > 0 && (
               <div data-old-rule-frames className="flex flex-wrap items-center gap-2">
                 <p>{`${count(data.old_rule_frames, "frame")} ${data.old_rule_frames === 1 ? "was" : "were"} labelled before rule B.`}</p>
-                <Button kind="quiet" size={32} data-relabel-old-frames busy={finding} onClick={onRelabel}>
+                {/* the label studio needs a wide screen, as on the Label page */}
+                <Button kind="quiet" size={32} data-relabel-old-frames busy={finding} onClick={onRelabel} className="max-md:hidden">
                   Relabel
                 </Button>
+                <p data-needs-computer className="text-note text-[var(--text-muted)] md:hidden">
+                  Labelling needs a computer screen.
+                </p>
               </div>
             )}
             {relabelFailed && <p className="text-[var(--danger-text)]">The frames to relabel could not be loaded.</p>}
@@ -113,9 +117,10 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
         {data && (
           <>
             <Numbers summary={data} />
-            {zoneDue && (
-              <p data-out-of-scope-share className="text-body text-[var(--danger-text)]">
-                {pct(outside!.value)} of the boxes are on goods that are not ours; above 5% the counting needs a zone.
+            {manyUnjudged && (
+              <p data-out-of-scope-share className="text-body text-[var(--text-secondary)]">
+                {pct(outside!.value)} of the boxes could not be judged (almost hidden, on a lower tier, or the flavour
+                is unclear) and are left out of every number.
               </p>
             )}
             {data.n_audits > 0 && <ProductsTable summary={data} reliability={recent} />}

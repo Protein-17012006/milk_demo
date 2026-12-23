@@ -4,9 +4,9 @@
 
 import React, { useState } from "react";
 import type { ApiModelSummary } from "@/lib/api-types";
-import { productRows, type ProductRow } from "@/lib/accuracy";
-import { PRODUCT_NOTE, missedNoFlavourLines } from "@/lib/model-ui";
-import { reliabilityLine } from "@/lib/reliability-ui";
+import { noneRated, productRows, type ProductRow } from "@/lib/accuracy";
+import { PRODUCT_NOTE, missedNoFlavourText } from "@/lib/model-ui";
+import { NONE_RATED, reliabilityLine } from "@/lib/reliability-ui";
 import { count } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
 
@@ -42,6 +42,8 @@ export function ProductsTable({ summary, reliability }: { summary: ApiModelSumma
   const clean = rows.length > SHOWN ? rows.filter((r) => r.wrong.length === 0) : [];
   const shown = all || clean.length === 0 ? rows : rows.filter((r) => r.wrong.length > 0);
   if (rows.length === 0) return null;
+  const unrated = reliability && noneRated(rows);
+  const noFlavour = missedNoFlavourText(summary.missed_flavour_not_visible);
   return (
     <div data-per-sku>
       <div className={`${GRID} border-b border-[var(--border-subtle)] pb-1.5 text-note font-medium text-[var(--text-muted)]`}>
@@ -50,9 +52,10 @@ export function ProductsTable({ summary, reliability }: { summary: ApiModelSumma
         <span className="max-sm:hidden">Found right</span>
         <span className="max-sm:hidden">What went wrong</span>
       </div>
+      {unrated && <p className="pt-2 text-note text-[var(--text-muted)]">{NONE_RATED}</p>}
       <ul className="divide-y divide-[var(--border-subtle)]">
         {shown.map((row) => (
-          <Row key={row.sku} row={row} reliability={reliability} />
+          <Row key={row.sku} row={row} reliability={reliability && !unrated} />
         ))}
       </ul>
       {clean.length > 0 && (
@@ -61,11 +64,7 @@ export function ProductsTable({ summary, reliability }: { summary: ApiModelSumma
         </Button>
       )}
       <p className="mt-1 text-note text-[var(--text-muted)]">{PRODUCT_NOTE}</p>
-      {missedNoFlavourLines(summary.missed_flavour_not_visible).map((line) => (
-        <p key={line} className="text-note text-[var(--text-muted)]">
-          {line}
-        </p>
-      ))}
+      {noFlavour && <p className="text-note text-[var(--text-muted)]">{noFlavour}</p>}
     </div>
   );
 }

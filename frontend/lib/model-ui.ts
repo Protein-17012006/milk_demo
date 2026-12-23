@@ -7,7 +7,7 @@
 import type { ApiInterval, ApiModelSummary, ApiStat, DayPeriod } from "./api-types";
 import { ENOUGH, enoughSamples } from "./accuracy.ts";
 import { count } from "./format.ts";
-import { dayText } from "./time.ts";
+import { dayText, ictDay } from "./time.ts";
 
 export interface KpiValue {
   value: number | null;
@@ -73,14 +73,6 @@ export function pct(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`;
 }
 
-const MINUS = "−";
-
-/** A signed mean with one decimal and the site's minus sign: "+0.7", "−2.0"; "0.0" has no sign. */
-export function signedText(value: number): string {
-  const text = Math.abs(value).toFixed(1);
-  return Number(text) === 0 ? text : `${value < 0 ? MINUS : "+"}${text}`;
-}
-
 /** A 95% interval: "(75–83%)" for shares, "(0.50–0.83)" for counts and scores; "" without one (under 2 frames) and
  * when both ends read the same, which says nothing. */
 export function ciText(ci: ApiInterval | undefined, unit: "percent" | "number" = "percent"): string {
@@ -120,7 +112,7 @@ export interface KpiRow {
   tone: Tone;
 }
 
-/** The zone that keeps other goods out of the count is due above this share (design 24/11, 1.2a). */
+/** Above this share of boxes that could not be judged, the page says so above the products. */
 export const OUT_OF_SCOPE_LIMIT = 0.05;
 
 // what the n of each KPI counts
@@ -214,11 +206,13 @@ function statRow(key: string, label: string, hint: string, stat: ApiStat, sample
   };
 }
 
-const NO_CHECKS = "no labelled frame of the last 15 days";
+const NO_CHECKS = "no labelled frame has a 5-minute check from the last 15 days";
+const NO_UNITS = "no units on either side, last 15 days";
+const CHECK_DAYS = 15; // how long a 5-minute check is kept
 
-/** Our own measures under Datagent's: empty shelves, the 5-minute checks, the display check and the boxes on
- * goods that are not ours. A measure an older backend does not send has no row. */
-export function ourRows(summary: ApiModelSummary): KpiRow[] {
+/** Our own measures under Datagent's: empty shelves, the 5-minute checks, the display check and the boxes nobody
+ * could judge. A measure an older backend does not send has no row. */
+export function ourRows(summary: ApiModelSummary, now: Date = new Date()): KpiRow[] {
   const sample = sampleOf(summary);
   const rows: KpiRow[] = [];
   const { presence, check_level: checks, display_check: display, out_of_scope_share: outside } = summary;
@@ -231,11 +225,14 @@ export function ourRows(summary: ApiModelSummary): KpiRow[] {
   }
   if (checks) {
     // only the frames that still have their check count, not every labelled frame of the filter
-    const checked = { frames: checks.frames, days: sample.days };
+    // the API sends no days for them: the labelled days young enough to still have a check
+    const since = ictDay(new Date(now.getTime() - CHECK_DAYS * 86_400_000));
+    const checked = { frames: checks.frames, days: summary.by_day.filter((d) => d.day >= since).length };
     const agree = checks.presence_agree;
     const off = checks.count_mae;
     const last = ", last 15 days";
-    const none = { value: "—", ci: "", sample: NO_CHECKS, verdict: "" as const, tone: "none" as const };
+    const why = checks.frames === 0 ? NO_CHECKS : NO_UNITS;
+    const none = { value: "—", ci: "", sample: why, verdict: "" as const, tone: "none" as const };
     const same = statRow("check_presence", "5-minute checks: same answer on the shelf or not", "The numbers Home uses, against the labelled frames", agree, checked, last);
     rows.push(agree.value === null ? { ...same, ...none } : same);
     const units: KpiRow = {
@@ -272,12 +269,12 @@ export function ourRows(summary: ApiModelSummary): KpiRow[] {
     rows.push({
       key: "out_of_scope_share",
       label: "Out of scope boxes",
-      hint: "Boxes on goods that are not ours",
+      hint: "Boxes that could not be judged (almost hidden, lower tier, flavour unclear), left out of every number",
       value: shareText(outside.value, outside.n, isEnough),
       ci: "",
-      target: `≤ ${Math.round(OUT_OF_SCOPE_LIMIT * 100)}%`,
+      target: "",
       sample: count(outside.n, "box", "boxes"),
-      ...judge(isEnough, outside.value <= OUT_OF_SCOPE_LIMIT),
+      ...judge(isEnough, null),
     });
   }
   return rows;
@@ -340,7 +337,7 @@ export function periodSkuRows(periods: NonNullable<ApiModelSummary["by_period"]>
 /** How much of the labelled frames' answers were kept from an earlier answer the same day; null when none was. */
 export function keptText(kept: { answers: number; kept: number } | undefined): string | null {
   if (!kept || kept.kept === 0) return null;
-  return `${kept.kept} of ${count(kept.answers, "answer was", "answers were")} kept from an earlier answer the same day.`;
+  return `${kept.kept.toLocaleString("en-US")} of ${count(kept.answers, "answer was", "answers were")} kept from an earlier answer the same day.`;
 }
 
 /** For team admins: the closed title of "Labeller agreement" and, inside, whose checks have stopped because no
@@ -358,9 +355,18 @@ export function noKeyLeftText(without: string[]): string | null {
   );
 }
 
-/** One line per look-alike group: missed cans whose flavour was not visible, kept out of the per-SKU numbers. */
-export function missedNoFlavourLines(entries: { name: string; units: number }[] | undefined): string[] {
-  return (entries ?? []).map(
-    (e) => `${e.name}: ${e.units} missed ${e.units === 1 ? "unit" : "units"}, left out of the per-SKU numbers.`
-  );
+/** Missed cans whose flavour was not visible, by look-alike group, in one sentence; null without any. */
+export function missedNoFlavourText(entries: { name: string; units: number }[] | undefined): string | null {
+  const total = (entries ?? []).reduce((sum, e) => sum + e.units, 0);
+  if (total === 0) return null;
+  const parts = entries!.map((e) => `${e.units.toLocaleString("en-US")} ${e.name}`).join(", ");
+  return `${count(total, "missed unit")} had no visible flavour (${parts}); the rows above leave ${total === 1 ? "it" : "them"} out.`;
+}
+
+/** What to say when a request or a save was refused: the server's own reason, else `fallback`. A browser's words
+ * ("Failed to fetch") or a bare HTTP number help nobody. */
+export function refusedText(err: unknown, fallback: string): string {
+  const e = err as { name?: string; status?: number; code?: string; message?: string } | null;
+  const own = e?.name === "ApiError" && (e.status ?? 500) < 500 && !e.code?.startsWith("HTTP_");
+  return own && e.message ? e.message : fallback;
 }

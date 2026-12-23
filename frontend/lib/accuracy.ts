@@ -88,7 +88,7 @@ export function headlines(summary: ApiModelSummary): Headline[] {
     }),
     // Datagent sets no target for this one, so it is never green or red
     headline("seen", "Seen when it is there", sample, seen, "product", {
-      detail: seen ? `${seen.right} of ${count(seen.of, "product")}` : "",
+      detail: seen ? `${seen.right.toLocaleString("en-US")} of ${count(seen.of, "product")}` : "",
       tone: "none",
     }),
   ];
@@ -106,12 +106,20 @@ interface Mistake {
   text: string;
 }
 
-/** What the confusion table says went wrong, one entry per product and kind: on the product really there, or, for a
- * box on something that is none of ours, on the product the model saw in it. */
-export function wentWrong(summary: ApiModelSummary): { sku: string; text: string }[] {
-  return mistakes(summary).map(({ sku, text }) => ({ sku, text }));
+/** The name of the product read, without the words it starts with in common with the one really there ("Slide"),
+ * unless only a size would be left. */
+function shortName(said: string, truth: string): string {
+  if (said === truth) return said; // nothing would tell the two apart
+  const words = said.split(" ");
+  const other = truth.split(" ");
+  let same = 0;
+  while (same < words.length - 1 && words[same] === other[same]) same += 1;
+  while (same > 0 && /^\d/.test(words[same])) same -= 1;
+  return words.slice(same).join(" ");
 }
 
+/** What the confusion table says went wrong, one entry per product and kind: on the product really there, or, for a
+ * box on something that is none of ours, on the product the model saw in it. The most units come first. */
 function mistakes(summary: ApiModelSummary): Mistake[] {
   const names = summary.sku_names ?? {};
   const found: Mistake[] = [];
@@ -119,16 +127,16 @@ function mistakes(summary: ApiModelSummary): Mistake[] {
     const [said, truth] = cell.split("|");
     if (said === truth || units === 0) continue;
     if (NOT_PRODUCTS.has(truth)) {
-      if (said !== UNRECOGNIZED) found.push({ sku: said, rank: 3, units, text: `${units} on something else` });
+      if (said !== UNRECOGNIZED) found.push({ sku: said, rank: 3, units, text: `${count(units, "box", "boxes")} on other goods` });
     } else if (said === MISSED) {
       found.push({ sku: truth, rank: 1, units, text: `${units} not seen` });
     } else if (said === UNRECOGNIZED) {
       found.push({ sku: truth, rank: 2, units, text: `${units} given no name` });
     } else {
-      found.push({ sku: truth, rank: 0, units, text: `${units} read as ${names[said] ?? said}` });
+      found.push({ sku: truth, rank: 0, units, text: `${units} read as ${shortName(names[said] ?? said, names[truth] ?? truth)}` });
     }
   }
-  return found.sort((a, b) => a.sku.localeCompare(b.sku) || a.rank - b.rank || b.units - a.units);
+  return found.sort((a, b) => a.sku.localeCompare(b.sku) || b.units - a.units || a.rank - b.rank);
 }
 
 export interface ProductRow {
@@ -172,6 +180,12 @@ export function productRows(summary: ApiModelSummary): ProductRow[] {
     })
     .sort((a, b) => b.lost - a.lost || b.units - a.units || a.row.name.localeCompare(b.row.name))
     .map((p) => p.row);
+}
+
+/** Whether no product on show has a rating: the list then says so once instead of on every row. */
+export function noneRated(rows: { badge?: ReliabilityBadge }[]): boolean {
+  const rated = rows.filter((r) => r.badge);
+  return rated.length > 0 && rated.every((r) => r.badge === "insufficient");
 }
 
 export interface SummaryQuery {

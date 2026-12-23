@@ -5,9 +5,11 @@
 import React from "react";
 import type { ApiModelSummary } from "@/lib/api-types";
 import { kpiRows, ourRows, type KpiRow } from "@/lib/model-ui";
+import { useNow } from "@/lib/use-now";
 import { Fold } from "./Fold";
 
-const GRID = "grid grid-cols-2 gap-x-3 sm:grid-cols-[minmax(0,1fr)_110px_90px_130px_70px]";
+// five columns only from lg: beside the open menu a narrower box leaves the names no width
+const GRID = "grid grid-cols-2 gap-x-3 lg:grid-cols-[minmax(0,1fr)_110px_90px_130px_70px]";
 const TONE: Record<KpiRow["tone"], string> = {
   met: "text-[var(--success-text)]",
   missed: "text-[var(--danger-text)]",
@@ -19,7 +21,7 @@ function Rows({ rows }: { rows: KpiRow[] }) {
     <ul className="divide-y divide-[var(--border-subtle)]">
       {rows.map((r) => (
         <li key={r.key} data-kpi={r.key} className={`${GRID} py-2 text-body text-[var(--text-secondary)]`}>
-          <div className="min-w-0 max-sm:col-span-2">
+          <div className="min-w-0 max-lg:col-span-2">
             <p className="font-medium text-[var(--text-primary)]">{r.label}</p>
             <p className="text-note text-[var(--text-muted)]">{r.hint}</p>
           </div>
@@ -43,7 +45,7 @@ function Rows({ rows }: { rows: KpiRow[] }) {
 }
 
 export function KpiTable({ summary }: { summary: ApiModelSummary }) {
-  const ours = ourRows(summary);
+  const ours = ourRows(summary, useNow());
   return (
     <Fold title="Datagent KPIs: all 12, with target and sample">
       <Rows rows={kpiRows(summary)} />

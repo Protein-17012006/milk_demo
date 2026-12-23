@@ -10,14 +10,16 @@ import {
   kpiDisplay,
   KPI_ORDER,
   kpiRows,
-  missedNoFlavourLines,
+  missedNoFlavourText,
+  refusedText,
   noKeyLeftText,
   ourRows,
   periodRows,
   periodSkuRows,
-  signedText,
   stoppedText,
 } from "./model-ui.ts";
+
+const NOW = new Date("2026-12-23T10:00:00+07:00");
 
 test("a share is shown as a percentage beside its target", () => {
   assert.deepEqual(
@@ -54,10 +56,6 @@ test("a KPI's interval follows the KPI's unit", () => {
   assert.equal(kpiCiText("overall_identification_accuracy", [0.5, 0.625]), "(50–63%)");
   assert.equal(kpiCiText("unit_count_mae", [0.6667, 2]), "(0.67–2.00)");
   assert.equal(kpiCiText("avg_processing_time_ms", undefined), "");
-});
-
-test("a signed mean keeps the site's minus sign and drops the sign at zero", () => {
-  assert.deepEqual([signedText(-2), signedText(0.6667), signedText(-0.04)], ["−2.0", "+0.7", "0.0"]);
 });
 
 const stat = (value: number | null, n: number, ci: [number, number] | null = null): ApiStat => ({ value, ci, n });
@@ -113,12 +111,14 @@ test("our measures: empty shelves, the 5-minute checks over the last 15 days, th
     check_level: { frames: 12, count_mae: stat(1.3333, 30), count_bias: stat(-0.5, 30), presence_agree: stat(0.875, 40) },
     display_check: { agree: stat(null, 2), false_not_visible: 1, false_visible: 0 },
   });
-  const got = byKey(ourRows(data));
+  const got = byKey(ourRows(data, NOW));
   assert.equal(got.false_empty.value, "10.0%");
   assert.deepEqual([got.check_presence.value, got.check_presence.sample], ["87.5%", "40 SKU rows, last 15 days"]);
   assert.deepEqual([got.check_count_mae.value, got.check_count_mae.sample], ["1.33", "30 SKU rows, last 15 days"]);
   assert.deepEqual([got.display_check.value, got.display_check.sample], ["—", "2 of the 10 frames it needs"]);
-  assert.deepEqual([got.out_of_scope_share.value, got.out_of_scope_share.target, got.out_of_scope_share.verdict], ["10.0%", "≤ 5%", "not met"]);
+  assert.deepEqual([got.out_of_scope_share.value, got.out_of_scope_share.target, got.out_of_scope_share.verdict], ["10.0%", "", ""]);
+  assert.equal(got.out_of_scope_share.tone, "none");
+  assert.match(got.out_of_scope_share.hint, /could not be judged/);
 });
 
 test("5-minute checks with nothing in the last 15 days say so", () => {
@@ -127,10 +127,10 @@ test("5-minute checks with nothing in the last 15 days say so", () => {
     out_of_scope_share: { value: null, n: 0 },
   });
   assert.deepEqual(
-    ourRows(data).map((r) => [r.key, r.value, r.sample]),
+    ourRows(data, NOW).map((r) => [r.key, r.value, r.sample]),
     [
-      ["check_presence", "—", "no labelled frame of the last 15 days"],
-      ["check_count_mae", "—", "no labelled frame of the last 15 days"],
+      ["check_presence", "—", "no labelled frame has a 5-minute check from the last 15 days"],
+      ["check_count_mae", "—", "no labelled frame has a 5-minute check from the last 15 days"],
     ]
   );
 });
@@ -173,16 +173,6 @@ test("the admin block says whose checks have stopped and what a new key takes", 
   );
 });
 
-test("missed cans whose flavour was not visible get their own line", () => {
-  assert.deepEqual(missedNoFlavourLines([{ name: "Slide — flavour not visible", units: 3 }]), [
-    "Slide — flavour not visible: 3 missed units, left out of the per-SKU numbers.",
-  ]);
-  assert.deepEqual(missedNoFlavourLines([{ name: "Slide — flavour not visible", units: 1 }]), [
-    "Slide — flavour not visible: 1 missed unit, left out of the per-SKU numbers.",
-  ]);
-  assert.deepEqual(missedNoFlavourLines(undefined), []);
-});
-
 test("the Model page says how much was kept from earlier answers", () => {
   assert.equal(keptText({ answers: 40, kept: 12 }), "12 of 40 answers were kept from an earlier answer the same day.");
   assert.equal(keptText({ answers: 1, kept: 1 }), "1 of 1 answer was kept from an earlier answer the same day.");
@@ -213,11 +203,52 @@ test("the 5-minute checks are judged on the frames that had a check, not on all 
   const data = summary(20, 2, {
     check_level: { frames: 4, count_mae: stat(0.5, 30, [0.2, 0.8]), count_bias: stat(0, 30), presence_agree: stat(0.9, 20, [0.8, 1]) },
   });
-  const got = byKey(ourRows(data));
+  const got = byKey(ourRows(data, NOW));
   assert.deepEqual([got.check_presence.value, got.check_presence.ci, got.check_presence.verdict], ["18 of 20", "", "too few"]);
   assert.deepEqual([got.check_count_mae.value, got.check_count_mae.ci, got.check_count_mae.verdict], ["0.50", "", "too few"]);
 });
 
 test("processing time is counted per photo", () => {
   assert.equal(KPI_ORDER.find((k) => k.name === "avg_processing_time_ms")?.hint, "Model time per photo");
+});
+
+test("a check of an empty shelf on both sides has no unit to be off by, and says that", () => {
+  const data = summary(20, 2, {
+    check_level: { frames: 12, count_mae: stat(null, 0), count_bias: stat(null, 0), presence_agree: stat(1, 192) },
+  });
+  const got = byKey(ourRows(data, NOW));
+  assert.deepEqual([got.check_count_mae.value, got.check_count_mae.sample], ["—", "no units on either side, last 15 days"]);
+});
+
+test("the 5-minute checks count the days of the last 15, not every day of the filter", () => {
+  const data = summary(20, 10, {
+    check_level: { frames: 11, count_mae: stat(0.5, 118, [0.31, 0.72]), count_bias: stat(0, 118), presence_agree: stat(0.93, 180, [0.9, 0.96]) },
+  });
+  // ten days of labels, only the last of them inside the 15 days
+  data.by_day = data.by_day.map((d, i) => ({ ...d, day: i === 9 ? "2026-12-22" : `2026-11-0${i + 1}` }));
+  const got = byKey(ourRows(data, NOW));
+  assert.deepEqual([got.check_presence.value, got.check_presence.ci, got.check_presence.verdict], ["167 of 180", "", "too few"]);
+  assert.deepEqual([got.check_count_mae.ci, got.check_count_mae.verdict], ["", "too few"]);
+});
+
+test("a count of kept answers has its thousands marked", () => {
+  assert.equal(keptText({ answers: 1413, kept: 1225 }), "1,225 of 1,413 answers were kept from an earlier answer the same day.");
+});
+
+test("missed units without a visible flavour are one sentence", () => {
+  assert.equal(
+    missedNoFlavourText([{ name: "Slide", units: 154 }, { name: "Vinamilk", units: 4 }]),
+    "158 missed units had no visible flavour (154 Slide, 4 Vinamilk); the rows above leave them out."
+  );
+  assert.equal(missedNoFlavourText([{ name: "Slide", units: 1 }]), "1 missed unit had no visible flavour (1 Slide); the rows above leave it out.");
+  assert.equal(missedNoFlavourText([]), null);
+  assert.equal(missedNoFlavourText(undefined), null);
+});
+
+test("only the server's own reason is shown when something was refused", () => {
+  const api = (status: number, code: string, message: string) => Object.assign(new Error(message), { name: "ApiError", status, code });
+  assert.equal(refusedText(api(409, "REQUEST_PENDING", "Another request waits."), "Not saved. Try again."), "Another request waits.");
+  assert.equal(refusedText(api(500, "HTTP_500", "Request failed (500)"), "Not saved. Try again."), "Not saved. Try again.");
+  assert.equal(refusedText(api(401, "HTTP_401", "Unauthorized"), "Not saved. Try again."), "Not saved. Try again.");
+  assert.equal(refusedText(new TypeError("Failed to fetch"), "Not saved. Try again."), "Not saved. Try again.");
 });

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiModelSummary, ApiStat } from "./api-types";
-import { enoughSamples, headlines, menuOptions, productRows, sampleText, summaryQuery, wentWrong } from "./accuracy.ts";
+import { enoughSamples, headlines, menuOptions, noneRated, productRows, sampleText, summaryQuery } from "./accuracy.ts";
 
 const stat = (value: number | null, n: number): ApiStat => ({ value, ci: null, n });
 
@@ -91,31 +91,53 @@ test("a number with nothing to divide by is a dash, and so is one an older backe
   );
 });
 
-test("what went wrong is written on the product really there", () => {
+test("what went wrong is written on the product really there, the biggest mistake first", () => {
   const data = summary(2, 1, {
+    per_sku: [],
     confusion: {
       rows: [],
       cols: [],
       cells: {
         "a|a": 5, // right
         "b|a": 1,
-        "MISSED|a": 2,
-        "UNRECOGNIZED|a": 1,
-        "b|NOT_PRODUCT": 3,
+        "MISSED|a": 12,
+        "UNRECOGNIZED|a": 2,
+        "b|NOT_PRODUCT": 2,
         "c|OTHER_GOODS": 1,
         "UNRECOGNIZED|OTHER_GOODS": 4, // another brand left unnamed: right
         "UNRECOGNIZED|NOT_PRODUCT": 1, // no product name was given to anything
       },
     },
-    sku_names: { b: "Sour Cream & Onion 150g" },
+    sku_names: { a: "Slide Cheese 145g", b: "Slide Sour Cream & Onion 150g", c: "Other" },
   });
-  assert.deepEqual(wentWrong(data), [
-    { sku: "a", text: "1 read as Sour Cream & Onion 150g" },
-    { sku: "a", text: "2 not seen" },
-    { sku: "a", text: "1 given no name" },
-    { sku: "b", text: "3 on something else" },
-    { sku: "c", text: "1 on something else" },
-  ]);
+  assert.deepEqual(Object.fromEntries(productRows(data).map((r) => [r.sku, r.wrong])), {
+    a: ["12 not seen", "2 given no name", "1 read as Sour Cream & Onion 150g"],
+    b: ["2 boxes on other goods"],
+    c: ["1 box on other goods"],
+  });
+});
+
+test("the start both names share is left out, but never down to a size alone", () => {
+  const read = (truth: string, said: string) => {
+    const data = summary(2, 1, { per_sku: [], confusion: { rows: [], cols: [], cells: { "said|truth": 1 } }, sku_names: { truth, said } });
+    return productRows(data)[0].wrong[0];
+  };
+  assert.equal(read("Slide Cheese 145g", "Slide Cheese 75g"), "1 read as Cheese 75g");
+  assert.equal(read("Vinamilk Original 180ml", "Slide Cheese 145g"), "1 read as Slide Cheese 145g");
+  assert.equal(read("Slide Cheese", "Slide Cheese"), "1 read as Slide Cheese");
+});
+
+test("a list where nothing is rated says so once, not on every row", () => {
+  const row = (badge?: "insufficient" | "high") => ({ badge });
+  assert.equal(noneRated([row("insufficient"), row("insufficient"), row()]), true);
+  assert.equal(noneRated([row("insufficient"), row("high")]), false);
+  assert.equal(noneRated([row()]), false); // an older backend sends no badge
+});
+
+test("thousands are written the same way on both sides of \"of\"", () => {
+  const data = summary(40, 3);
+  data.presence = { agree: stat(1, 2000), false_empty: stat(70 / 1000, 1000), missed_empty: stat(0, 0) };
+  assert.equal(headlines(data)[2].detail, "1,930 of 2,000 products");
 });
 
 test("products with most mistakes come first, as counts while there are few samples", () => {
