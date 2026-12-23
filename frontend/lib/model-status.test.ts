@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runStatus } from "./model-status.ts";
+import { runStatus, storesStamp } from "./model-status.ts";
 
 const NOW = new Date("2026-11-26T13:40:00Z"); // 20:40 on 26/11 in UTC+7
 const HOURS = { open_time: "06:00", close_time: "22:00" };
@@ -47,4 +47,11 @@ test("without usable opening hours a photo of today says only when it was", () =
 
 test("no photo at all", () => {
   assert.deepEqual(runStatus(at(null), NOW), { tone: "none", text: "Camera and worker: no photo in the last 7 days" });
+});
+
+test("an open page reads the stores again every five minutes, so the age of the last photo stays true", () => {
+  const at = (time: string) => storesStamp(0, new Date(`2026-12-18T${time}+07:00`));
+  assert.equal(at("13:35:00"), at("13:39:59"));
+  assert.notEqual(at("13:39:59"), at("13:40:00"));
+  assert.notEqual(storesStamp(1, new Date(0)), storesStamp(0, new Date(0))); // a save in the labeller
 });

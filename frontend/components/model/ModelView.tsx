@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { createApiClient } from "@/lib/api";
 import { menuOptions, summaryQuery } from "@/lib/accuracy";
 import { relabelQueue } from "@/lib/audit-labeling";
-import { runStatus, type RunTone } from "@/lib/model-status";
+import { runStatus, storesStamp, type RunTone } from "@/lib/model-status";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
 import { LabelStudio } from "@/components/label/LabelStudio";
@@ -44,7 +44,7 @@ export function ModelView() {
   const [relabelFailed, setRelabelFailed] = useState(false);
   const stamp = String(round);
 
-  const stores = useRead(allowed ? "stores" : null, stamp, () => api.getStores());
+  const stores = useRead(allowed ? "stores" : null, storesStamp(round, now), () => api.getStores());
   const versions = useRead(allowed ? "versions" : null, stamp, () => api.getModelVersions());
   // one camera counts today; with more, the first one's live version is the one judged
   const live =

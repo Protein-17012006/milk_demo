@@ -17,6 +17,14 @@ export const RUNNING_WITHIN_MIN = 15;
 const OLD_AFTER_MS = 24 * 3_600_000;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+const REREAD_MS = 5 * 60_000; // the worker sends a photo every 5 minutes
+
+/** When an open page reads the stores again: after a save (round) and every five minutes, since the age of the last
+ * photo grows with the clock and would call a working camera stopped. */
+export function storesStamp(round: number, now: Date): string {
+  return `${round}|${Math.floor(now.getTime() / REREAD_MS)}`;
+}
+
 /** What the latest photo of a store says about its camera, hub and worker. timestamp: ISO in UTC+7. */
 export function runStatus(
   store: { last_capture_timestamp: string | null; open_time?: string | null; close_time?: string | null },
