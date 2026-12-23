@@ -205,6 +205,8 @@ Mục đích: bắt một câu sai đang đi theo cả ngày, đo độ nhất q
 
 ### 5.6 Trang mở đầu: việc hôm nay
 
+> Bố cục, ô số và chữ của trang này đã thay ngày 23/12/2026: `2026-12-23-website-tidy-design.md` mục 4.5. Thứ tự việc và luật giữ nguyên.
+
 Một trang riêng `/label` trong thanh bên, cho `team_admin` và `field_team`. Nút "Label frames" ở trang Model dẫn tới đây. (hoang đã xem bản phác và duyệt thứ tự.)
 
 **Danh sách việc, việc có ích nhất đứng trước** (hoang quyết thứ tự 1 → 2 → 3):
@@ -233,6 +235,8 @@ Một trang riêng `/label` trong thanh bên, cho `team_admin` và `field_team`.
 Nguồn dữ liệu: một đường dẫn mới trên Lambda API trả về các việc và các con số trên.
 
 ### 5.7 Bàn làm việc: một khung
+
+> Đã đổi ngày 23/12/2026 (cùng bản thiết kế): hộp đã trả lời một màu xanh thay cho 16 màu; dải ngày ghi `n left`. Phím, thứ tự và cách lưu giữ nguyên.
 
 Bản thử bấm được (mục 9) là mẫu cho phần này; hoang đã thử và nhận xét giao diện dễ dùng, thao tác tốt hơn.
 

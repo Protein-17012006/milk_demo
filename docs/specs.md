@@ -17,10 +17,10 @@ spec and the code differ, the code is right. **Bold** = read this one first for 
 |  | [2026-11-24-reliability](superpowers/specs/2026-11-24-reliability-design.md) | When the shelf is not seen, nothing is counted; photos of events; corrections |
 |  | [2026-11-28-shelf-not-in-view](superpowers/specs/2026-11-28-shelf-not-in-view-design.md) | A product still in the frame keeps counting; one that cannot be seen is "not in view" |
 |  | [2026-11-22-products-grouping-frame-viewer](superpowers/specs/2026-11-22-products-grouping-frame-viewer-design.md) | Products page: variants of one line grouped; the frame viewer |
-|  | [2026-11-23-model-quality-page](superpowers/specs/2026-11-23-model-quality-page-design.md) | Model page: label frames, the 12 measures, live health |
+|  | [2026-11-23-model-quality-page](superpowers/specs/2026-11-23-model-quality-page-design.md) | Model page: label frames, the 12 measures, live health. Its layout is now that of 2026-12-23, section 4.4 |
 |  | [2026-11-26-website-feature-review](superpowers/specs/2026-11-26-website-feature-review-design.md) | Which features viewers need and which the team needs |
-|  | [2026-12-23-website-tidy](superpowers/specs/2026-12-23-website-tidy-design.md) | **Every page stays and is tidied inside**: one job a page, one wording a fact, shared parts, the order of releases. Releases 1 and 2 (all but Model, Label and the login pages) built 23/12/2026, not live |
-| Labels | [2026-12-02-label-studio](superpowers/specs/2026-12-02-label-studio-design.md) | **The label studio**: keeping answers through the day, what an answer changed |
+|  | [2026-12-23-website-tidy](superpowers/specs/2026-12-23-website-tidy-design.md) | **Every page stays and is tidied inside**: one job a page, one wording a fact, shared parts, the order of releases. The backend is live since 23/12/2026; the pages are built, not live |
+| Labels | [2026-12-02-label-studio](superpowers/specs/2026-12-02-label-studio-design.md) | **The label studio**: keeping answers through the day, what an answer changed. The page in front of it (5.6) and its colours (5.7) are now those of 2026-12-23, section 4.5 |
 |  | [2026-11-28-blind-flavour-labels](superpowers/specs/2026-11-28-blind-flavour-labels-design.md) | Look-alike flavours are labelled without the model's name |
 |  | [2026-11-29-missed-flavour-not-visible](superpowers/specs/2026-11-29-missed-flavour-not-visible-design.md) | Missed cans whose flavour cannot be seen; covered cans |
 | The learning loop | [2026-11-27-operations-loop](superpowers/specs/2026-11-27-operations-loop-design.md) | **The whole loop**: releases, parallel run, put live, frames to label |

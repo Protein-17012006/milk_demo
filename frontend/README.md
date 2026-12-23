@@ -26,7 +26,9 @@ npm run build && npx tsc --noEmit    # writes out/; tsc needs one build first
 - The interface is in English. Categories and product pictures come from the SKU Master, not from a list in the code.
 - No sample data: a page without data says so. A part that cannot be read says so by itself; the others stay.
 - Take the shared parts, do not copy their classes. Text has five sizes (`text-note`, `body`, `title`, `page`, `number`), a page at
-  most one orange button. `lib/look.test.ts` counts the copies left in Model, Label and the login pages: the numbers only go down.
+  most one orange button. `lib/look.test.ts` counts the copies left, most of them in the label studio: the numbers only go down.
+- Logging in: `lib/auth.tsx` holds the session, `lib/cognito-retry.ts` limits every call to Cognito, `lib/auth-ui.ts` has the sentence for
+  each refusal. A mistake there locks everybody out: try a change with the two check accounts before a release.
 - Viewers (`datagent`) get fewer fields from the API than the team. Those fields are optional in `lib/api-types.ts`.
 - The rules of every page: [the design of 23/12/2026](../docs/superpowers/specs/2026-12-23-website-tidy-design.md), section 3.
 - This Next.js version differs from older ones; its guides are in `node_modules/next/dist/docs/`.

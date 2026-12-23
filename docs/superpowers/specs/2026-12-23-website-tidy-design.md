@@ -1,7 +1,7 @@
 # Website gọn lại: giữ đủ trang, dọn bên trong — thiết kế
 
 Ngày 23/12/2026. Hướng do hoang chọn: *"Hướng 2, giữ đủ trang, chỉ dọn bên trong"*. Trạng thái: hoang cho làm cùng ngày
-(*"website thoải mái tùy chỉnh"*), câu trả lời ở mục 10. Đợt 1 và đợt 2 đã viết xong 23/12, chưa phát hành; chỗ làm khác bản này ở mục 14.
+(*"website thoải mái tùy chỉnh"*), câu trả lời ở mục 10. Cả ba đợt đã viết xong 23/12: backend live từ 14:35 cùng ngày, website chưa phát hành; chỗ làm khác bản này ở mục 14 (đợt 2) và 15 (đợt 3).
 
 Liên quan:
 - Định nghĩa số và luật của từng trang: `2026-11-24-dashboard-shelf-metrics`, `2026-11-28-shelf-not-in-view`,
@@ -459,3 +459,33 @@ Phải thử trước khi viết, vì mới đọc trong tài liệu AWS: Cognit
 | Trang giới thiệu | 785 (775) | 175 (175) | 1 (1) |
 
 Dashboard nhiều nút hơn ước tính vì năm dòng sản phẩm nay bấm được, mở thẻ ở Category. Điện thoại 390 px: Dashboard 2.749 → 1.959 px.
+
+## 15. Đợt 3 làm khác bản này ở đâu
+
+- **Model:**
+  - `What went wrong` ghi lỗi nhiều đơn vị trước, bỏ phần đầu tên mà hai sản phẩm có chung; hộp đặt lên hàng khác ghi `2 boxes on other goods`.
+  - Câu về hộp ngoài phạm vi nay nói đúng thứ được đếm: `7.3% of the boxes could not be judged ... and are left out of every number.` Câu cũ gọi chúng là hàng không
+    phải của mình và khuyên khoanh vùng.
+  - Luật đủ mẫu áp cho từng con số: ngoài 10 khung trong 2 ngày, chính số đó phải có từ 20 lượt đếm.
+  - Ảnh cuối quá một ngày thì bước xác nhận nói máy đếm bỏ lệnh sau 30 phút (`ops/decide.py`), không nói lệnh sẽ chờ.
+- **Label:** câu giải thích từng loại việc nằm trong khung danh sách; việc của vòng train và việc so sánh có nút `Only these`; trong màn gán nhãn, dấu tích đứng ở nút sản phẩm, không
+  ở trên ảnh. Bản nháp lưu theo tài khoản.
+- **Đăng nhập và phiên:**
+  - Mỗi lượt gọi Cognito có hạn 10 giây, quá thì `No connection. Try again.` Mở trang với token hết hạn thì chờ nhiều nhất 3 giây rồi dùng danh tính đã lưu; số liệu vẫn phải chờ token mới.
+  - Đăng xuất hay đổi tài khoản ở một tab thì các tab khác theo ngay. Trước đây tab cũ có thể ghi câu trả lời dưới tên người mới.
+  - Đăng ký bằng địa chỉ đã có tài khoản: `This email already has an account. Log in instead.`, kèm nút xin mã mới cho người chưa từng nhập mã.
+- **Đã thử trên Cognito thật (23/12, tài khoản kiểm):** địa chỉ chưa xác nhận + đúng mật khẩu thì nhận `UserNotConfirmedException`; mật khẩu yếu thì Cognito chỉ nêu một luật, kí hiệu xét sau
+  cùng; lệnh gửi lại mã được nhận cả với tài khoản đã xác nhận, nên trang không tự gửi.
+- **Còn lại, đã biết, chưa sửa:** hai tab đổi phiên trong cùng 10 giây thì một tab có thể phải đăng nhập lại; lượt làm mới phiên lâu hơn 3 giây thì mỗi lượt đọc tự làm mới một lần.
+
+Đo thật ngày 23/12/2026 (tài khoản quản trị, 1440 px), trong ngoặc là ước tính ở mục 1:
+
+| Trang | Chiều cao (px) | Số chữ | Nút và ô bấm |
+|---|---|---|---|
+| Model, 2 khung đã gán | 1.275 (1.250) | 275 (260) | 11 (11) |
+| Model, dữ liệu live: 132 khung | 1.456 | 395 | 11 |
+| Label, 15 ngày chờ | khoảng 550 (620) | 167 (175) | 4 (4) |
+| Đăng nhập | 338 | 14 | 6 |
+| Đăng ký | 381 | 40 | 5 |
+
+Model dài hơn ước tính khi có nhiều khung vì mỗi sản phẩm có thêm lỗi để kể. Điện thoại 390 px: Model 6.401 → 2.495 px.
