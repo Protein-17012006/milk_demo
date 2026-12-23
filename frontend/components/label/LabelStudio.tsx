@@ -98,7 +98,7 @@ interface LabelStudioProps {
   onChanged(): void;
   /** A team admin may vouch for a frame's answers (answer key) and sees the technical line. */
   isAdmin: boolean;
-  /** The list is of finished frames opened to relabel them (the Model page's "Relabel them"): it is walked as given.
+  /** The list is of finished frames opened to relabel them (the Model page's "Relabel"): it is walked as given.
    * Without it the list is a worklist job, whose walk passes over the frames a day strip reports finished. */
   relabel?: boolean;
 }

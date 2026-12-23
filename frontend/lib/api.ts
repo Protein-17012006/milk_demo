@@ -202,7 +202,7 @@ export function createApiClient(getIdToken: TokenGetter) {
         getIdToken
       ) as Promise<ApiExportLink>,
 
-    // oldRule: only the done scoring frames labelled under an older rule, for "Relabel them"
+    // oldRule: only the done scoring frames labelled under an older rule, for "Relabel"
     listAudits: (status?: AuditStatus, days = 7, options: { oldRule?: boolean } = {}) => {
       const sp = new URLSearchParams({ days: String(days) });
       if (status) sp.set("status", status);

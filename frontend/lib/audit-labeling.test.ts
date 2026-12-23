@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { CURRENT_LABEL_RULE, FLAVOUR_KEYS, relabelQueue } from "./audit-labeling.ts";
 import type { RelabelCandidate } from "./audit-labeling.ts";
 
-test("Relabel them opens the done scoring frames labelled before rule B, oldest first", () => {
+test("Relabel opens the done scoring frames labelled before rule B, oldest first", () => {
   const frame = (audit_id: string, capture_timestamp: string, fields: Partial<RelabelCandidate> = {}) =>
     ({ audit_id, capture_timestamp, purpose: "scoring", status: "done", label_rule: null, ...fields }) as RelabelCandidate;
   assert.deepEqual(

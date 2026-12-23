@@ -306,7 +306,7 @@ export function walkOn(
 
 /** The frames a worklist job's walk passes over (I1): those the frame's day strip reports kept (closed by itself) or
  * done, while keeping is on; nobody is given a frame with nothing to ask. A list opened to relabel finished frames (the
- * Model page's "Relabel them") is walked as given, and with keeping off the walk is as it always was: none. */
+ * Model page's "Relabel") is walked as given, and with keeping off the walk is as it always was: none. */
 export function passedOver(frame: Pick<ApiStudioFrame, "studio">, relabel: boolean): string[] {
   if (relabel || !frame.studio.keeping) return [];
   return frame.studio.day.filter((d) => d.status === "kept" || d.status === "done").map((d) => d.audit_id);

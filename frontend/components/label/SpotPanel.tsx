@@ -264,7 +264,7 @@ function KeptSummary({ frame, fs, catalog }: Pick<SpotPanelProps, "frame" | "fs"
   );
 }
 
-/** The right panel: the three steps, the active spot (or the missed step), and what was kept. */
+/** The right panel: the two steps, the active spot (or the missed step), and what was kept. */
 export function SpotPanel(props: SpotPanelProps) {
   const { frame, fs, size, brightness, catalog } = props;
   const answered = fs.spots.length - spotsLeft(fs);

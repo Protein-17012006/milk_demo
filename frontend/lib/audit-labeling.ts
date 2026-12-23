@@ -1,6 +1,6 @@
 /**
  * What the Model page and the label studio still share about labelling: the keys that pick a flavour, the rule a
- * save is stored under, and which done frames "Relabel them" opens. The labelling itself lives in the studio
+ * save is stored under, and which done frames "Relabel" opens. The labelling itself lives in the studio
  * (components/label/LabelStudio.tsx, lib/label-studio.ts).
  */
 
@@ -19,7 +19,7 @@ export type RelabelCandidate = Pick<
  * B (25/11): every unit of the store's shelf plan whose face, lid or top shows, so the TH packs too. */
 export const CURRENT_LABEL_RULE = "B";
 
-/** The frames "Relabel them" opens in the studio: done scoring frames labelled under an older rule (label_rule is
+/** The frames "Relabel" opens in the studio: done scoring frames labelled under an older rule (label_rule is
  * not CURRENT_LABEL_RULE), oldest first. GET /model/audits?old_rule=1 lists only these; the filter keeps the studio
  * to them anyway. The studio loads each frame's saved answers, and Save stores it under the current rule. */
 export function relabelQueue(items: RelabelCandidate[]): string[] {

@@ -380,13 +380,6 @@ export interface ApiModelVersion {
   labellers?: number;
 }
 
-/** Frames, judged boxes and missed marks of one labeller. */
-export interface ApiLabelTally {
-  frames: number;
-  boxes: number;
-  missed: number;
-}
-
 /** One labeller's agreement with the answer keys in one ISO week (GET /model/labellers, team admins only). */
 export interface ApiLabellerRow {
   labeller: string;
