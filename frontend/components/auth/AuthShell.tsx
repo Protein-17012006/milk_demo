@@ -1,13 +1,18 @@
 "use client";
 
-// The bar and the column the three public pages share.
+// The bar and the column the public pages share, and the card every step of log in and sign up is drawn in.
 
-import React from "react";
+import React, { useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Moon, Sun } from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { AFTER_SIGN_IN } from "@/lib/shell-ui";
 import { useTheme } from "@/lib/theme-provider";
-import { IconButton } from "@/components/ui/Button";
+import { FOCUS, IconButton } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 interface AuthShellProps {
   children: React.ReactNode;
@@ -46,5 +51,52 @@ export function AuthShell({ children, wide = false }: AuthShellProps) {
         <div className={`w-full ${wide ? "max-w-[720px]" : "max-w-[420px]"}`}>{children}</div>
       </main>
     </div>
+  );
+}
+
+/** The link at the foot of a step, to the other page. */
+export const FOOT_LINK = `rounded font-medium text-[var(--text-primary)] underline-offset-4 hover:underline ${FOCUS}`;
+
+/** A text link or button, 40 px to a finger on a phone. Each user takes the height back with a negative margin. */
+export const TAP = "max-md:inline-flex max-md:min-h-10 max-md:items-center";
+
+interface AuthCardProps {
+  title: string;
+  /** One sentence under the title: what to do, or what was just sent. */
+  lead?: string;
+  foot?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+export function AuthCard({ title, lead, foot, children }: AuthCardProps) {
+  return (
+    <Card>
+      <h1 className="text-page font-medium tracking-[-0.02em]">{title}</h1>
+      {lead && <p className="mt-1 break-words text-body text-[var(--text-secondary)]">{lead}</p>}
+      {/* The typing area fills its 44 px box on a phone, so a touch anywhere in the box reaches it. */}
+      <div className="mt-5 space-y-4 [&_input]:self-stretch">{children}</div>
+      {foot && <div className="mt-5 flex justify-center gap-1.5 text-body text-[var(--text-secondary)]">{foot}</div>}
+    </Card>
+  );
+}
+
+/** Log in and sign up are for people who are not logged in: whoever is, or becomes so here, goes to the Dashboard.
+ * Until the saved session is read, no form is drawn that would vanish again. */
+export function SignedOutOnly({ children }: { children: React.ReactNode }) {
+  const { isLoading, isAuthenticated } = useAuth();
+  const router = useRouter();
+  useEffect(() => {
+    if (isAuthenticated) router.replace(`${AFTER_SIGN_IN}/`);
+  }, [isAuthenticated, router]);
+
+  if (!isLoading && !isAuthenticated) return children;
+  return (
+    <Card aria-busy="true" aria-label="Loading">
+      <div className="space-y-4">
+        <Skeleton className="h-7 w-2/3" />
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-11 w-full" />
+      </div>
+    </Card>
   );
 }
