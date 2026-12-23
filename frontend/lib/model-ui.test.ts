@@ -1,22 +1,21 @@
-// Unit tests for how the Model page shows Datagent's KPIs (run: npm test). Expected values are worked out by hand.
+// Unit tests for the Model page's formats and table rows (run: npm test). Expected values are worked out by hand.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { ApiModelSummary, ApiStat } from "./api-types";
 import {
-  cellText,
-  checkLevelText,
   ciText,
-  displayCheckText,
-  kpiCiText,
+  dayRows,
   keptText,
+  kpiCiText,
   kpiDisplay,
+  kpiRows,
   missedNoFlavourLines,
-  myLabelsText,
   noKeyLeftText,
-  notEnoughText,
-  periodCellText,
+  ourRows,
+  periodRows,
+  periodSkuRows,
   signedText,
-  statParts,
-  statText,
+  stoppedText,
 } from "./model-ui.ts";
 
 test("a share is shown as a percentage beside its target", () => {
@@ -42,10 +41,10 @@ test("counts, confidences and times keep their own units", () => {
   );
 });
 
-test("a 95% interval is shown in the unit of its number, and not at all without one", () => {
+test("a 95% interval is shown in the unit of its number, and not at all without one or when its ends read the same", () => {
   assert.equal(ciText([0.75, 0.83]), "(75–83%)");
   assert.equal(ciText([0.5, 0.8333], "number"), "(0.50–0.83)");
-  assert.equal(ciText([-3, 1], "signed"), "(−3.0 to +1.0)");
+  assert.equal(ciText([1, 1]), "");
   assert.equal(ciText(null), "");
   assert.equal(ciText(undefined), "");
 });
@@ -60,149 +59,113 @@ test("a signed mean keeps the site's minus sign and drops the sign at zero", () 
   assert.deepEqual([signedText(-2), signedText(0.6667), signedText(-0.04)], ["−2.0", "+0.7", "0.0"]);
 });
 
-test("a table number with nothing to divide by says its n, never a bare dash or 0%", () => {
-  assert.equal(cellText(null, "percent", 0, "box", "boxes"), "Not enough samples (n = 0 boxes)"); // never named
-  assert.equal(cellText(null, "percent", 0, "can"), "Not enough samples (n = 0 cans)"); // never really there
-  assert.equal(cellText(null, "signed", 0, "frame"), "Not enough samples (n = 0 frames)");
-  assert.equal(cellText(0.775, "percent", 40, "box", "boxes"), "77.5%");
-  assert.equal(cellText(-1.5, "signed", 11, "frame"), "−1.5");
-  assert.equal(cellText(undefined, "percent", 34, "can"), "—"); // an older backend does not send the number at all
+const stat = (value: number | null, n: number, ci: [number, number] | null = null): ApiStat => ({ value, ci, n });
+
+function summary(frames: number, days: number, over: Partial<ApiModelSummary> = {}): ApiModelSummary {
+  const kpi = (value: number | null, target: [string, number], n: number, met: boolean | null = true) => ({ value, target, met, n });
+  return {
+    n_audits: frames,
+    by_day: Array.from({ length: days }, (_, i) => ({
+      day: `2026-12-${10 + i}`,
+      audits: 1,
+      overall_identification_accuracy: 0.5,
+      unit_count_mae: 1,
+      exact_or_minor_rate: null,
+    })),
+    kpis: {
+      sku_identification_accuracy: { ...kpi(0.9, [">=", 0.8], 40), ci: [0.8, 0.95] },
+      unit_count_mae: kpi(0.5, ["<=", 2], 30),
+      minor_error_rate: { ...kpi(0.1, [">=", 0.75], 40), exact_or_minor: 0.9 },
+    },
+    out_of_scope_share: { value: 0.1, n: 30 },
+    ...over,
+  } as ApiModelSummary;
+}
+
+const byKey = (rows: { key: string }[]) => Object.fromEntries(rows.map((r) => [r.key, r])) as Record<string, Record<string, string>>;
+
+test("the KPI rows keep Datagent's order, with the 75% target on exact and minor together", () => {
+  const rows = kpiRows(summary(20, 2));
+  assert.deepEqual(rows.map((r) => r.key), ["sku_identification_accuracy", "unit_count_mae", "minor_error_rate", "exact_or_minor"]);
+  const got = byKey(rows);
+  assert.deepEqual(
+    [got.sku_identification_accuracy.value, got.sku_identification_accuracy.ci, got.sku_identification_accuracy.target, got.sku_identification_accuracy.sample, got.sku_identification_accuracy.verdict],
+    ["90.0%", "(80–95%)", "≥ 80%", "40 boxes", "met"]
+  );
+  assert.deepEqual([got.minor_error_rate.value, got.minor_error_rate.target, got.minor_error_rate.verdict], ["10.0%", "", ""]);
+  assert.deepEqual([got.exact_or_minor.value, got.exact_or_minor.target, got.exact_or_minor.verdict], ["90.0%", "≥ 75%", "met"]);
 });
 
-test("a ratio with its interval and n, or not enough samples instead of 0%", () => {
-  const agree = { value: 0.787, ci: [0.75, 0.83] as [number, number], n: 11 };
-  assert.equal(statText(agree, "percent", "frame"), "78.7% (75–83%, n = 11 frames)");
-  assert.equal(statText({ value: 0.5, ci: null, n: 1 }, "percent", "frame"), "50.0% (n = 1 frame)");
-  assert.equal(statText({ value: null, ci: null, n: 0 }, "percent", "SKU row"), "Not enough samples (n = 0 SKU rows)");
-  assert.equal(statText({ value: 0.625, ci: null, n: 8 }, "percent", "box", "boxes"), "62.5% (n = 8 boxes)");
-  assert.deepEqual(statParts({ value: null, ci: null, n: 0 }), { text: "Not enough samples", detail: "(n = 0)" });
+test("with few samples a KPI is a count, without interval or verdict", () => {
+  const got = byKey(kpiRows(summary(2, 1)));
+  assert.deepEqual(
+    [got.sku_identification_accuracy.value, got.sku_identification_accuracy.ci, got.sku_identification_accuracy.verdict, got.sku_identification_accuracy.tone],
+    ["36 of 40", "", "too few", "none"]
+  );
+  assert.deepEqual([got.unit_count_mae.value, got.unit_count_mae.verdict], ["0.50", "too few"]);
+  assert.equal(got.exact_or_minor.value, "36 of 40");
 });
 
-test("a SKU below the sample rule says which part is short", () => {
-  assert.equal(notEnoughText({ frames: 1, true_units: 3, days: 1 }), "Not enough samples (n = 1 frame · 3 cans · 1 day)");
-  assert.equal(notEnoughText({ frames: 0, true_units: 0, days: 0 }), "Not enough samples (n = 0 frames)");
-  assert.equal(notEnoughText({ true_units: 0 }), "Not enough samples (n = 0 frames)"); // older backends: no frames
+test("our measures: empty shelves, the 5-minute checks over the last 15 days, the display check and other goods", () => {
+  const data = summary(20, 2, {
+    presence: { agree: stat(0.9, 100), false_empty: stat(0.1, 30), missed_empty: stat(0, 40) },
+    check_level: { frames: 4, count_mae: stat(1.3333, 30), count_bias: stat(-0.5, 30), presence_agree: stat(0.875, 40) },
+    display_check: { agree: stat(null, 2), false_not_visible: 1, false_visible: 0 },
+  });
+  const got = byKey(ourRows(data));
+  assert.equal(got.false_empty.value, "10.0%");
+  assert.deepEqual([got.check_presence.value, got.check_presence.sample], ["87.5%", "40 SKU rows, last 15 days"]);
+  assert.deepEqual([got.check_count_mae.value, got.check_count_mae.sample], ["1.33", "30 SKU rows, last 15 days"]);
+  assert.deepEqual([got.display_check.value, got.display_check.sample], ["—", "2 of the 10 frames it needs"]);
+  assert.deepEqual([got.out_of_scope_share.value, got.out_of_scope_share.target, got.out_of_scope_share.verdict], ["10.0%", "≤ 5%", "not met"]);
 });
 
-test("a time-of-day cell gives both ways, or why it cannot", () => {
+test("5-minute checks with nothing in the last 15 days say so", () => {
+  const data = summary(20, 2, {
+    check_level: { frames: 0, count_mae: stat(null, 0), count_bias: stat(null, 0), presence_agree: stat(null, 0) },
+    out_of_scope_share: { value: null, n: 0 },
+  });
+  assert.deepEqual(
+    ourRows(data).map((r) => [r.key, r.value, r.sample]),
+    [
+      ["check_presence", "—", "no labelled frame of the last 15 days"],
+      ["check_count_mae", "—", "no labelled frame of the last 15 days"],
+    ]
+  );
+});
+
+test("a day has its frames and two numbers, a dash for one it cannot give", () => {
+  assert.deepEqual(dayRows(summary(1, 1)), [{ day: "10 Dec", frames: 1, name: "50.0%", count: "—" }]);
+});
+
+test("times of day: counts where there are few, a product only where it has enough somewhere", () => {
+  const period = (frames: number, n: number, per_sku = {}) => ({
+    frames,
+    overall_identification_accuracy: stat(n ? 0.5 : null, n),
+    presence_agree: stat(n ? 1 : null, n),
+    per_sku,
+  });
   const cell = { named_right: 0.9, found_right: 0.8, model_units: 30, true_units: 34, frames: 12, days: 3, enough: true };
-  assert.equal(periodCellText(cell), "found right 80.0% · named right 90.0%");
-  assert.equal(
-    periodCellText({ ...cell, named_right: null, model_units: 0 }), // true cans the model never named
-    "found right 80.0% · named right Not enough samples (n = 0 boxes)"
-  );
-  assert.equal(periodCellText({ ...cell, frames: 4, enough: false }), "Not enough samples (n = 4 frames · 34 cans · 3 days)");
-  assert.equal(periodCellText(undefined), "Not enough samples (n = 0 frames)"); // not seen at that time of day
-});
-
-test("the Dashboard checks line gives the signed count error and present-or-absent agreement", () => {
-  const stat = (value: number | null, n: number, ci: [number, number] | null = null) => ({ value, ci, n });
-  assert.equal(
-    checkLevelText({ frames: 2, count_mae: stat(1.3333, 6), count_bias: stat(-0.6667, 6, [-1, -0.3333]), presence_agree: stat(0.875, 8, [0.75, 1]) }),
-    "Dashboard checks (2 frames): cans per SKU off by −0.7 (−1.0 to −0.3, n = 6 SKU rows) · " +
-      "present or absent agree 87.5% (75–100%, n = 8 SKU rows)"
-  );
-  assert.equal(
-    checkLevelText({ frames: 0, count_mae: stat(null, 0), count_bias: stat(null, 0), presence_agree: stat(null, 0) }),
-    "Dashboard checks: Not enough samples (n = 0 frames)"
-  );
-});
-
-test("the display check line counts both ways it can be wrong", () => {
-  assert.equal(
-    displayCheckText({ agree: { value: 2 / 3, ci: [0.3333, 1], n: 3 }, false_not_visible: 1, false_visible: 0 }),
-    'Display check: matched the labellers on 66.7% (33–100%, n = 3 scoring frames) · wrongly "not in view" 1 · ' +
-      'wrongly "in view" 0'
-  );
-  assert.equal(
-    displayCheckText({ agree: { value: null, ci: null, n: 0 }, false_not_visible: 0, false_visible: 0 }),
-    "Display check: Not enough samples (n = 0 scoring frames)"
-  );
-});
-
-test("under 10 frames judged by the check, the display check gives its n instead of a share", () => {
-  // GET /model/summary sends a null share and the n of judged frames below 10; the wrong counts wait for a share
-  assert.equal(
-    displayCheckText({ agree: { value: null, ci: null, n: 7 }, false_not_visible: 1, false_visible: 0 }),
-    "Display check: Not enough samples (n = 7 scoring frames)"
-  );
-});
-
-// --- "Your labels": what the signed-in labeller did and where it is (operations-loop design 5.4) ---
-
-const NO_LABELS = { frames: 0, boxes: 0, missed: 0 };
-
-test("my labels: nothing yet", () => {
-  assert.deepEqual(myLabelsText({ teaching: NO_LABELS, scoring: NO_LABELS, in_live_version: null }), [
-    "You have not labelled a frame yet.",
-  ]);
-});
-
-test("my labels: no live version was trained with labels, said plainly", () => {
+  const periods = {
+    morning: period(12, 40, { a: cell, b: { ...cell, enough: false } }),
+    afternoon: period(2, 8, { a: { ...cell, enough: false } }),
+    evening: period(0, 0),
+  };
   assert.deepEqual(
-    myLabelsText({
-      teaching: { frames: 43, boxes: 618, missed: 180 },
-      scoring: { frames: 70, boxes: 774, missed: 47 },
-      in_live_version: null,
-    }),
-    [
-      "Your labels on training, review and comparison frames: 618 boxes and 180 missed units on 43 frames. No live version has been trained from people's labels yet, and no date is set for the first training.",
-      "Scoring frames you labelled: 70. They measure the model on this page and are never used to train it.",
-    ]
+    periodRows(periods).map((r) => [r.label, r.frames, r.name, r.shelf]),
+    [["Morning", 12, "50.0%", "100.0%"], ["Afternoon", 2, "4 of 8", "8 of 8"], ["Evening", 0, "—", "—"]]
   );
+  assert.deepEqual(periodSkuRows(periods), [{ sku: "a", found: ["80.0%", "—", "—"] }]);
 });
 
-test("my labels: one of each reads in the singular", () => {
-  const lines = myLabelsText({
-    teaching: { frames: 1, boxes: 1, missed: 1 },
-    scoring: NO_LABELS,
-    in_live_version: null,
-  });
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^Your labels on training, review and comparison frames: 1 box and 1 missed unit on 1 frame\. /);
-});
-
-test("my labels: a live version was trained with labels", () => {
-  const lines = myLabelsText({
-    teaching: { frames: 43, boxes: 618, missed: 180 },
-    scoring: NO_LABELS,
-    in_live_version: { version_id: "slide-v4", live_since: "2026-12-10T09:00:00+07:00", label_frames: 60 },
-  });
-  assert.deepEqual(lines, [
-    "Your labels on training, review and comparison frames: 618 boxes and 180 missed units on 43 frames. Version slide-v4, live since 10/12, was trained with 60 labelled frames.",
-  ]);
-});
-
-test("my labels: only scoring frames so far", () => {
-  assert.deepEqual(
-    myLabelsText({ teaching: NO_LABELS, scoring: { frames: 2, boxes: 20, missed: 0 }, in_live_version: null }),
-    [
-      "You have not labelled a training frame yet.",
-      "Scoring frames you labelled: 2. They measure the model on this page and are never used to train it.",
-    ]
-  );
-});
-
-test("my labels: a live version whose row has no date still reads", () => {
-  const lines = myLabelsText({
-    teaching: { frames: 2, boxes: 9, missed: 0 },
-    scoring: NO_LABELS,
-    in_live_version: { version_id: "slide-v4", live_since: null, label_frames: 60 },
-  });
-  assert.deepEqual(lines, [
-    "Your labels on training, review and comparison frames: 9 boxes and 0 missed units on 2 frames. Version slide-v4, now live, was trained with 60 labelled frames.",
-  ]);
-});
-
-test("the admin block says whose checks have stopped", () => {
+test("the admin block says whose checks have stopped and what a new key takes", () => {
+  assert.equal(stoppedText([]), null);
   assert.equal(noKeyLeftText([]), null);
+  assert.equal(stoppedText(["a@example.com"]), "checks stopped for 1 labeller");
   assert.equal(
-    noKeyLeftText(["ann@team.vn"]),
-    "1 labeller has no answer key left, so their checks have stopped: ann@team.vn. Mark a new answer key to go on."
-  );
-  assert.equal(
-    noKeyLeftText(["ann@team.vn", "binh@client.vn"]),
-    "2 labellers have no answer key left, so their checks have stopped: ann@team.vn, binh@client.vn. Mark a new answer key to go on."
+    noKeyLeftText(["a@example.com", "b@example.com"]),
+    "No answer key is left for a@example.com, b@example.com, so their checks have stopped. " +
+      "A new key helps only on a frame that someone else labelled and someone else marked."
   );
 });
 

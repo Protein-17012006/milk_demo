@@ -1,18 +1,13 @@
 /**
- * Labels and number formats of the Model page. The 12 KPIs and their pilot targets are Datagent's
+ * Labels, number formats and table rows of the Model page. The 12 KPIs and their pilot targets are Datagent's
  * ("Validation - Accuracy Report", part B); values come from GET /model/summary. Intervals are 95%, from resampling
  * whole labelled frames (docs/superpowers/specs/2026-11-24-reliability-design.md, 1.2c).
  */
 
-import type {
-  ApiCheckLevel,
-  ApiDisplayCheck,
-  ApiInterval,
-  ApiMyLabels,
-  ApiPeriodSku,
-  ApiStat,
-  DayPeriod,
-} from "./api-types";
+import type { ApiInterval, ApiModelSummary, ApiStat, DayPeriod } from "./api-types";
+import { enoughSamples } from "./accuracy.ts";
+import { count } from "./format.ts";
+import { dayText } from "./time.ts";
 
 export interface KpiValue {
   value: number | null;
@@ -78,13 +73,7 @@ export function pct(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`;
 }
 
-/** How a number reads: a share, a plain count or score, or a signed mean (model minus truth). */
-export type Unit = "percent" | "number" | "signed";
-
 const MINUS = "−";
-
-/** "1 frame", "3 frames". */
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A signed mean with one decimal and the site's minus sign: "+0.7", "−2.0"; "0.0" has no sign. */
 export function signedText(value: number): string {
@@ -92,62 +81,18 @@ export function signedText(value: number): string {
   return Number(text) === 0 ? text : `${value < 0 ? MINUS : "+"}${text}`;
 }
 
-function valueText(value: number, unit: Unit): string {
-  return unit === "percent" ? pct(value) : unit === "signed" ? signedText(value) : value.toFixed(2);
+/** A 95% interval: "(75–83%)" for shares, "(0.50–0.83)" for counts and scores; "" without one (under 2 frames) and
+ * when both ends read the same, which says nothing. */
+export function ciText(ci: ApiInterval | undefined, unit: "percent" | "number" = "percent"): string {
+  if (!ci) return "";
+  const [lo, hi] = ci.map((end) => (unit === "percent" ? String(Math.round(end * 100)) : end.toFixed(2)));
+  if (lo === hi) return "";
+  return unit === "percent" ? `(${lo}–${hi}%)` : `(${lo}–${hi})`;
 }
 
-/** A number in a table cell, or "Not enough samples (n = 0 boxes)" when there was nothing to divide by: never a bare
- * dash, never 0%. n is the number's denominator, one/many what it counts. "—" only for a number an older backend
- * does not send at all. */
-export function cellText(
-  value: number | null | undefined,
-  unit: Unit,
-  n: number,
-  one: string,
-  many = `${one}s`
-): string {
-  if (value === undefined) return "—";
-  return value === null ? `Not enough samples (n = ${plural(n, one, many)})` : valueText(value, unit);
-}
-
-function rangeText([lo, hi]: [number, number], unit: Unit): string {
-  if (unit === "percent") return `${Math.round(lo * 100)}–${Math.round(hi * 100)}%`;
-  if (unit === "signed") return `${signedText(lo)} to ${signedText(hi)}`;
-  return `${lo.toFixed(2)}–${hi.toFixed(2)}`;
-}
-
-/** A 95% interval: "(75–83%)" for shares, "(0.50–0.83)" for counts and scores, "(−3.0 to +1.0)" for signed means;
- * "" without one (under 2 frames). */
-export function ciText(ci: ApiInterval | undefined, unit: Unit = "percent"): string {
-  return ci ? `(${rangeText(ci, unit)})` : "";
-}
-
-/** The interval under a KPI, in the KPI's unit; "" when it has none (processing time, under 2 frames). */
+/** The interval of a KPI, in the KPI's unit; "" when it has none (processing time, under 2 frames). */
 export function kpiCiText(name: string, ci: ApiInterval | undefined): string {
   return ciText(ci, PERCENT.has(name) ? "percent" : "number");
-}
-
-/** A ratio over frames in two parts, the value and the detail: "78.7%" and "(75–83%, n = 11 frames)". Without a
- * value: "Not enough samples" and "(n = 0)", never 0%. one/many name what n counts. */
-export function statParts(s: ApiStat, unit: Unit = "percent", one = "", many = `${one}s`): { text: string; detail: string } {
-  const n = `n = ${one ? plural(s.n, one, many) : s.n}`;
-  if (s.value === null) return { text: "Not enough samples", detail: `(${n})` };
-  return { text: valueText(s.value, unit), detail: s.ci ? `(${rangeText(s.ci, unit)}, ${n})` : `(${n})` };
-}
-
-/** statParts as one phrase: "78.7% (75–83%, n = 11 frames)", "Not enough samples (n = 0 SKU rows)". */
-export function statText(s: ApiStat, unit: Unit = "percent", one = "", many = `${one}s`): string {
-  const { text, detail } = statParts(s, unit, one, many);
-  return `${text} ${detail}`;
-}
-
-/** Why a SKU's numbers are not shown: "Not enough samples (n = 3 frames · 7 cans · 1 day)", or "(n = 0 frames)"
- * when no frame had one. A SKU needs 10 frames with a true can, 20 true cans, and those frames on 2 days or more. */
-export function notEnoughText(s: { frames?: number; true_units: number; days?: number }): string {
-  const frames = s.frames ?? 0;
-  if (frames === 0) return "Not enough samples (n = 0 frames)";
-  const parts = [plural(frames, "frame"), plural(s.true_units, "can"), plural(s.days ?? 0, "day")];
-  return `Not enough samples (n = ${parts.join(" · ")})`;
 }
 
 export const PERIODS: { key: DayPeriod; label: string; hours: string }[] = [
@@ -156,115 +101,244 @@ export const PERIODS: { key: DayPeriod; label: string; hours: string }[] = [
   { key: "evening", label: "Evening", hours: "from 17:00" },
 ];
 
-/** One SKU at one time of day: "found right 80.0% · named right 90.0%", or why there are not enough samples. A SKU
- * with enough true cans that the model never named has no named right: it says n = 0 boxes. */
-export function periodCellText(cell: ApiPeriodSku | undefined): string {
-  if (!cell) return notEnoughText({ frames: 0, true_units: 0, days: 0 });
-  if (!cell.enough) return notEnoughText(cell);
-  const found = cellText(cell.found_right, "percent", cell.true_units, "can");
-  const named = cellText(cell.named_right, "percent", cell.model_units, "box", "boxes");
-  return `found right ${found} · named right ${named}`;
+export const PRODUCT_NOTE =
+  "Named right: of the boxes given this name. Found right: of its units really there.";
+
+export interface KpiRow {
+  key: string;
+  label: string;
+  hint: string;
+  value: string;
+  ci: string;
+  target: string;
+  sample: string;
+  verdict: "met" | "not met" | "too few" | "";
+  tone: Tone;
 }
 
-export const PER_SKU_NOTE =
-  "Named right: of the boxes the model gave this SKU, the share that were it. Found right: of the cans of it really " +
-  "there, the share the model named right. Bias / frame: cans counted minus cans there, per frame (+ is too many). " +
-  "Under each number, its 95% interval.";
+/** The zone that keeps other goods out of the count is due above this share (design 24/11, 1.2a). */
+export const OUT_OF_SCOPE_LIMIT = 0.05;
 
-export const PERIOD_NOTE =
-  "Hours in UTC+7. Errors change with the light and with how the display is packed, so each time of day is scored " +
-  "on its own.";
-
-export const PRESENCE_INFO = {
-  what:
-    "Each labelled frame gives one row per SKU: the SKUs the store must carry (its shelf plan) and any SKU the " +
-    "model or the labeller counted. A row asks one thing: is the SKU on the shelf?",
-  read:
-    "Agree should be near 100%. A false empty is what becomes an out-of-stock alert that is not real; a missed " +
-    "empty is an out-of-stock the Dashboard does not see. The last line asks the same of the 5-minute checks the " +
-    "Dashboard uses.",
+// what the n of each KPI counts
+const COUNTED: Record<string, [string, string?]> = {
+  sku_identification_accuracy: ["box", "boxes"],
+  overall_identification_accuracy: ["box", "boxes"],
+  unit_count_mae: ["SKU row"],
+  unit_count_accuracy_avg: ["SKU row"],
+  exact_match_rate: ["SKU row"],
+  minor_error_rate: ["SKU row"],
+  missed_sku_rate: ["SKU row"],
+  false_detection_rate: ["box", "boxes"],
+  avg_confidence_correct: ["box", "boxes"],
+  avg_confidence_incorrect: ["box", "boxes"],
+  avg_processing_time_ms: ["photo"],
+  unrecognized_product_rate: ["box", "boxes"],
 };
 
-export const PRESENCE: { key: "agree" | "false_empty" | "missed_empty"; label: string; hint: string }[] = [
-  {
-    key: "agree",
-    label: "Agree",
-    hint: "SKU rows where the model and the labeller both say the SKU is there, or both say it is not.",
-  },
-  {
-    key: "false_empty",
-    label: "False empty",
-    hint: "Of the rows the model called empty, those where cans were there: an out-of-stock that is not real.",
-  },
-  {
-    key: "missed_empty",
-    label: "Missed empty",
-    hint: "Of the rows that were really empty, those where the model still counted cans: an out-of-stock missed.",
-  },
-];
+type Sample = { frames: number; days: number };
+const sampleOf = (s: ApiModelSummary): Sample => ({ frames: s.n_audits, days: s.by_day.length });
 
-/** "Dashboard checks (2 frames): cans per SKU off by −0.7 (−1.0 to −0.3, n = 6 SKU rows) · present or absent agree
- * 87.5% (75–100%, n = 8 SKU rows)": the 5-minute numbers the Dashboard uses against the labelled frames. */
-export function checkLevelText(c: ApiCheckLevel): string {
-  if (c.frames === 0) return "Dashboard checks: Not enough samples (n = 0 frames)";
-  const off = statText(c.count_bias, "signed", "SKU row");
-  const agree = statText(c.presence_agree, "percent", "SKU row");
-  return `Dashboard checks (${plural(c.frames, "frame")}): cans per SKU off by ${off} · present or absent agree ${agree}`;
+const enough = (sample: Sample, n: number) => enoughSamples({ ...sample, true_units: n });
+
+/** A share of n: a percent once the samples are enough, before that the count itself, "7 of 9". */
+function shareText(value: number | null, n: number, isEnough: boolean): string {
+  if (value === null) return "—";
+  return isEnough ? pct(value) : `${Math.round(value * n)} of ${n}`;
 }
 
-/** 'Display check: matched the labellers on 66.7% (33–100%, n = 3 scoring frames) · wrongly "not in view" 1 ·
- * wrongly "in view" 0'. */
-export function displayCheckText(d: ApiDisplayCheck): string {
-  const agree = statText(d.agree, "percent", "scoring frame");
-  if (d.agree.value === null) return `Display check: ${agree}`;
-  return `Display check: matched the labellers on ${agree} · wrongly "not in view" ${d.false_not_visible} · wrongly "in view" ${d.false_visible}`;
+/** Met, missed or too few: a verdict is given only on enough samples. */
+function judge(isEnough: boolean, met: boolean | null | undefined): Pick<KpiRow, "verdict" | "tone"> {
+  if (!isEnough) return { verdict: "too few", tone: "none" };
+  if (met === null || met === undefined) return { verdict: "", tone: "none" };
+  return met ? { verdict: "met", tone: "met" } : { verdict: "not met", tone: "missed" };
 }
 
-const liveSince = (iso: string | null) =>
-  iso && iso.length >= 10 ? `live since ${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "now live";
+/** Datagent's 12 KPIs in their order. "Minor error" has no target of its own: the 75% is for exact and minor
+ * together, which gets the row after it. */
+export function kpiRows(summary: ApiModelSummary): KpiRow[] {
+  const sample = sampleOf(summary);
+  return KPI_ORDER.flatMap(({ name, label, hint }) => {
+    const kpi = summary.kpis[name];
+    if (!kpi) return [];
+    const isEnough = enough(sample, kpi.n);
+    const [one, many] = COUNTED[name];
+    const shown = kpiDisplay(name, kpi);
+    const row: KpiRow = {
+      key: name,
+      label,
+      hint,
+      value: PERCENT.has(name) ? shareText(kpi.value, kpi.n, isEnough) : shown.text,
+      ci: isEnough ? kpiCiText(name, kpi.ci) : "",
+      target: shown.targetText,
+      sample: count(kpi.n, one, many),
+      ...judge(isEnough, kpi.met),
+    };
+    if (name !== "minor_error_rate") return [row];
+    const both = kpi.exact_or_minor ?? null;
+    return [
+      { ...row, target: "", ...judge(isEnough, null) },
+      {
+        ...row,
+        key: "exact_or_minor",
+        label: "Exact + minor",
+        hint: "SKU rows counted exactly or off by 1–2 units",
+        value: shareText(both, kpi.n, isEnough),
+        ci: "",
+      },
+    ];
+  });
+}
 
-/**
- * "Your labels" under the Label frames button: what the signed-in labeller labelled and where it is. The second
- * half of the first line names a live version only when one was trained with people's labels; until then it says
- * plainly that none was, and promises nothing: it does not say the labels will be used, only what is true now.
- * Scoring frames get their own line: they measure the model and never train it.
- */
-export function myLabelsText(res: ApiMyLabels): string[] {
-  const { teaching, scoring, in_live_version: live } = res;
-  if (teaching.frames === 0 && scoring.frames === 0) return ["You have not labelled a frame yet."];
-  const lines: string[] = [];
-  if (teaching.frames === 0) {
-    lines.push("You have not labelled a training frame yet.");
-  } else {
-    const done =
-      `Your labels on training, review and comparison frames: ${plural(teaching.boxes, "box", "boxes")} and ` +
-      `${plural(teaching.missed, "missed unit")} on ${plural(teaching.frames, "frame")}.`;
-    const where = live
-      ? ` Version ${live.version_id}, ${liveSince(live.live_since)}, ` +
-        `was trained with ${plural(live.label_frames, "labelled frame")}.`
-      : " No live version has been trained from people's labels yet, and no date is set for the first training.";
-    lines.push(done + where);
-  }
-  if (scoring.frames > 0) {
-    lines.push(
-      `Scoring frames you labelled: ${scoring.frames}. They measure the model on this page and are never used to train it.`
+/** A row of a share that Datagent does not list and nobody has set a target for. */
+function statRow(key: string, label: string, hint: string, stat: ApiStat, sample: Sample, after = ""): KpiRow {
+  const isEnough = enough(sample, stat.n);
+  return {
+    key,
+    label,
+    hint,
+    value: shareText(stat.value, stat.n, isEnough),
+    ci: isEnough ? ciText(stat.ci) : "",
+    target: "",
+    sample: `${count(stat.n, "SKU row")}${after}`,
+    ...judge(isEnough, null),
+  };
+}
+
+const NO_CHECKS = "no labelled frame of the last 15 days";
+
+/** Our own measures under Datagent's: empty shelves, the 5-minute checks, the display check and the boxes on
+ * goods that are not ours. A measure an older backend does not send has no row. */
+export function ourRows(summary: ApiModelSummary): KpiRow[] {
+  const sample = sampleOf(summary);
+  const rows: KpiRow[] = [];
+  const { presence, check_level: checks, display_check: display, out_of_scope_share: outside } = summary;
+
+  if (presence) {
+    rows.push(
+      statRow("false_empty", "False empty", "Of the rows the model called empty, those where units were there", presence.false_empty, sample),
+      statRow("missed_empty", "Missed empty", "Of the rows really empty, those where the model still counted units", presence.missed_empty, sample)
     );
   }
-  return lines;
+  if (checks) {
+    const agree = checks.presence_agree;
+    const off = checks.count_mae;
+    const last = ", last 15 days";
+    const none = { value: "—", ci: "", sample: NO_CHECKS, verdict: "" as const, tone: "none" as const };
+    const same = statRow("check_presence", "5-minute checks: same answer on the shelf or not", "The numbers Home uses, against the labelled frames", agree, sample, last);
+    rows.push(agree.value === null ? { ...same, ...none } : same);
+    const units: KpiRow = {
+      key: "check_count_mae",
+      label: "5-minute checks: units off per product",
+      hint: "Mean units between the 5-minute check and the labelled frame",
+      value: off.value === null ? "—" : off.value.toFixed(2),
+      ci: enough(sample, off.n) ? ciText(off.ci, "number") : "",
+      target: "",
+      sample: `${count(off.n, "SKU row")}${last}`,
+      ...judge(enough(sample, off.n), null),
+    };
+    rows.push(off.value === null ? { ...units, ...none } : units);
+  }
+  if (display) {
+    const { value, n, ci } = display.agree;
+    const known = value !== null;
+    rows.push({
+      key: "display_check",
+      label: "Display in view, same as the labellers",
+      hint: known
+        ? `Wrongly "not in view" ${display.false_not_visible} · wrongly "in view" ${display.false_visible}`
+        : "Whether the camera still sees the display, as the labellers saw it",
+      value: known ? pct(value) : "—",
+      ci: known ? ciText(ci) : "",
+      target: "",
+      sample: known ? count(n, "frame") : `${n} of the 10 frames it needs`,
+      verdict: known ? "" : "too few",
+      tone: "none",
+    });
+  }
+  if (outside.value !== null) {
+    const isEnough = enough(sample, outside.n);
+    rows.push({
+      key: "out_of_scope_share",
+      label: "Out of scope boxes",
+      hint: "Boxes on goods that are not ours",
+      value: shareText(outside.value, outside.n, isEnough),
+      ci: "",
+      target: `≤ ${Math.round(OUT_OF_SCOPE_LIMIT * 100)}%`,
+      sample: count(outside.n, "box", "boxes"),
+      ...judge(isEnough, outside.value <= OUT_OF_SCOPE_LIMIT),
+    });
+  }
+  return rows;
+}
+
+/** One row per labelled day. A day is a handful of frames, so it never gets a verdict. */
+export function dayRows(summary: ApiModelSummary): { day: string; frames: number; name: string; count: string }[] {
+  return summary.by_day.map((d) => ({
+    day: dayText(d.day),
+    frames: d.audits,
+    name: pct(d.overall_identification_accuracy),
+    count: pct(d.exact_or_minor_rate),
+  }));
+}
+
+export interface PeriodRow {
+  key: DayPeriod;
+  label: string;
+  hours: string;
+  frames: number;
+  name: string;
+  shelf: string;
+}
+
+/** Right name and on-the-shelf-or-not at each time of day; no days are sent per part of day, so the frames and the
+ * denominator alone say whether there are enough. */
+export function periodRows(periods: NonNullable<ApiModelSummary["by_period"]>): PeriodRow[] {
+  return PERIODS.map(({ key, label, hours }) => {
+    const p = periods[key];
+    const text = (s: ApiStat) => shareText(s.value, s.n, enough({ frames: p.frames, days: 2 }, s.n));
+    return {
+      key,
+      label,
+      hours,
+      frames: p.frames,
+      name: text(p.overall_identification_accuracy),
+      shelf: text(p.presence_agree),
+    };
+  });
+}
+
+/** Found right of one product at each time of day: only products with enough samples in some part of the day. */
+export function periodSkuRows(periods: NonNullable<ApiModelSummary["by_period"]>): { sku: string; found: string[] }[] {
+  const skus = new Set(PERIODS.flatMap(({ key }) => Object.entries(periods[key].per_sku)
+    .filter(([, cell]) => cell.enough)
+    .map(([sku]) => sku)));
+  return [...skus].sort().map((sku) => ({
+    sku,
+    found: PERIODS.map(({ key }) => {
+      const cell = periods[key].per_sku[sku];
+      return cell?.enough ? pct(cell.found_right) : "—";
+    }),
+  }));
 }
 
 /** How much of the labelled frames' answers were kept from an earlier answer the same day; null when none was. */
 export function keptText(kept: { answers: number; kept: number } | undefined): string | null {
   if (!kept || kept.kept === 0) return null;
-  return `${kept.kept} of ${plural(kept.answers, "answer was", "answers were")} kept from an earlier answer the same day.`;
+  return `${kept.kept} of ${count(kept.answers, "answer was", "answers were")} kept from an earlier answer the same day.`;
 }
 
-/** For team admins: whose checks have stopped because no answer key is left for them; null when nobody's have. */
+/** For team admins: the closed title of "Labeller agreement" and, inside, whose checks have stopped because no
+ * answer key is left for them; null when nobody's have. */
+export function stoppedText(without: string[]): string | null {
+  if (without.length === 0) return null;
+  return `checks stopped for ${count(without.length, "labeller")}`;
+}
+
 export function noKeyLeftText(without: string[]): string | null {
   if (without.length === 0) return null;
   return (
-    `${without.length === 1 ? "1 labeller has" : `${without.length} labellers have`} no answer key left, ` +
-    `so their checks have stopped: ${without.join(", ")}. Mark a new answer key to go on.`
+    `No answer key is left for ${without.join(", ")}, so their checks have stopped. ` +
+    "A new key helps only on a frame that someone else labelled and someone else marked."
   );
 }
 
