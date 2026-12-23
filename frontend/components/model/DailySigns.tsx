@@ -81,7 +81,7 @@ function Chart({ items, info }: { items: ApiModelHealthItem[]; info: HealthMetri
 function Sign({ row, items }: { row: SignRow; items: ApiModelHealthItem[] }) {
   const [open, setOpen] = useState(false);
   const many = row.values.length > 1;
-  const values = (pick: (v: SignRow["values"][number]) => string) =>
+  const values = (pick: (v: SignRow["values"][number]) => React.ReactNode) =>
     row.values.length === 0 ? "—" : row.values.map((v) => <span key={v.camera} className="block">{many ? `${v.camera}: ` : ""}{pick(v)}</span>);
   return (
     <li data-sign={row.metric}>
@@ -104,7 +104,12 @@ function Sign({ row, items }: { row: SignRow; items: ApiModelHealthItem[] }) {
         </span>
         <span className="tabular-nums max-sm:pl-6">
           <span className="text-[var(--text-muted)] sm:hidden">Last hour </span>
-          {values((v) => v.last)}
+          {values((v) => (
+            <>
+              {v.last}
+              {v.at && <span className="block text-note text-[var(--text-muted)]">at {v.at}</span>}
+            </>
+          ))}
         </span>
         <span className="tabular-nums text-[var(--text-secondary)]">
           <span className="text-[var(--text-muted)] sm:hidden">Last 14 days </span>
@@ -136,7 +141,7 @@ export function DailySigns({ health, now }: { health: Read<{ items: ApiModelHeal
             <span>Last 14 days</span>
           </div>
           <ul className="divide-y divide-[var(--border-subtle)]">
-            {signRows(items).map((row) => (
+            {signRows(items, now).map((row) => (
               <Sign key={row.metric} row={row} items={items} />
             ))}
           </ul>

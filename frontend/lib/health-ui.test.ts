@@ -71,17 +71,25 @@ test("values are shown with their units", () => {
 });
 
 test("each sign gives its last hour and its lowest to highest over the days read", () => {
+  const now = new Date("2026-12-23T09:00:00+07:00");
   const items = [
     hour("CAM-A", "20261210-09", { conf_median: 0.61, jitter: 0, processing_ms_median: 180, captures: 12 }),
     hour("CAM-A", "20261215-10", { conf_median: 0.84, captures: 60 }),
     hour("CAM-A", "20261218-16", { conf_median: 0.72, captures: 48 }),
   ];
-  const rows = signRows(items);
+  const rows = signRows(items, now);
   assert.deepEqual(rows.map((r) => r.label), ["Median confidence", "Flagged readings", "Count jumps", "Time per image", "Captures per hour"]);
-  assert.deepEqual(rows[0].values, [{ camera: "CAM-A", last: "0.72", range: "0.61–0.84" }]);
+  assert.deepEqual(rows[0].values, [{ camera: "CAM-A", last: "0.72", at: null, range: "0.61–0.84" }]);
   assert.deepEqual(rows[1].values, []); // no hour had a share
-  assert.deepEqual(rows[2].values, [{ camera: "CAM-A", last: "0.0 units", range: "0.0 units" }]); // equal ends once
+  // the only number is older than the last counted hour, so it says which hour it is of
+  assert.deepEqual(rows[2].values, [{ camera: "CAM-A", last: "0.0 units", at: "09:00, 10 Dec", range: "0.0 units" }]);
   assert.ok(rows.every((r) => r.good.length > 0));
+});
+
+test("a last hour without boxes never passes off an earlier hour's number as its own", () => {
+  const items = [hour("CAM-A", "20261218-15", { conf_median: 0.97 }), hour("CAM-A", "20261218-16")];
+  const rows = signRows(items, new Date("2026-12-18T17:00:00+07:00"));
+  assert.deepEqual(rows[0].values, [{ camera: "CAM-A", last: "0.97", at: "15:00", range: "0.97" }]);
 });
 
 test("the last counted hour as a time", () => {

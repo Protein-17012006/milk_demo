@@ -5,6 +5,7 @@
 
 import type { ApiModelHealthItem } from "./api-types";
 import { count } from "./format.ts";
+import { timeText } from "./time.ts";
 
 export type HealthMetric = "conf_median" | "flagged_row_pct" | "jitter" | "processing_ms_median" | "captures";
 
@@ -160,28 +161,39 @@ export interface SignRow {
   metric: HealthMetric;
   label: string;
   good: string;
-  /** One per camera with a number: its last counted hour and its lowest to highest; empty without any. */
-  values: { camera: string; last: string; range: string }[];
+  /** One per camera with a number: its latest number and its lowest to highest; empty without any. at: the hour of
+   * that number when it is not the last counted hour, else null. */
+  values: { camera: string; last: string; at: string | null; range: string }[];
 }
 
-/** The five signs, each with what it was in the last counted hour and between which values it stayed. */
-export function signRows(items: ApiModelHealthItem[]): SignRow[] {
+/** The five signs, each with its latest number and between which values it stayed. An hour that gave no number (no
+ * box found: the camera covered, the lights off) must not look like the hour before it. */
+export function signRows(items: ApiModelHealthItem[], now: Date): SignRow[] {
+  const counted = lastHourIso(items);
   return HEALTH_METRICS.map(({ key, label, good }) => ({
     metric: key,
     label,
     good,
-    values: latestHealth(items, key).map(({ camera, value }) => {
+    values: latestHealth(items, key).map(({ camera, hour, value }) => {
       const all = items.flatMap((i) => (i.camera_id === camera ? (chartValue(i, key) ?? []) : []));
       const [low, high] = [Math.min(...all), Math.max(...all)].map((v) => formatHealth(key, v));
-      return { camera, last: formatHealth(key, value), range: low === high ? low : `${low}–${high}` };
+      const iso = hourIso(hour);
+      return {
+        camera,
+        last: formatHealth(key, value),
+        at: iso === counted ? null : timeText(iso, now),
+        range: low === high ? low : `${low}–${high}`,
+      };
     }),
   }));
 }
 
+const hourIso = (hour: string) => hour.replace(HOUR, "$1-$2-$3T$4:00:00+07:00");
+
 /** The latest hour anything was counted, as the ISO time lib/time.ts reads; null when nothing was. */
 export function lastHourIso(items: ApiModelHealthItem[]): string | null {
   const last = items.map((i) => i.hour).filter((h) => HOUR.test(h)).sort().at(-1);
-  return last ? last.replace(HOUR, "$1-$2-$3T$4:00:00+07:00") : null;
+  return last ? hourIso(last) : null;
 }
 
 /** Two boxes on one unit should never happen, so it is said only when it did. */
