@@ -37,7 +37,7 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
 |   món             món                    out. Answer ten, and this page says |
 |                                          how often alerts are right.         |
 | Before            After                  o o o o o o o o o o                 |
-| Slide Original 145g ran low, 15:15       0 of 10 answers  (( Review alerts ))|
+| Slide Original 145g ran low, 15:15, 18 Dec   0 of 10 answers (( Review alerts ))|
 +------------------------------------------------------------------------------+
 | Frames to label                                                              |
 | None waiting. New ones come while the camera runs.                           |
@@ -103,8 +103,8 @@ thẻ kia.
 
 ### Cửa sổ alerts
 Dùng lại cửa sổ ảnh trước và sau, phím C, nút Back. Khác:
-- **Câu hỏi là điều nhìn ảnh trả lời được**, theo đúng luật của `backend/shelf.py`: sắp hết "Were only 1 or 2 left?", hết hàng "Was none left?",
-  tụt nhanh "Did it fall by 3 or more?". Ba nút Yes, No, Unsure, phím Y, N, U; lưu thành right, wrong, unsure như cũ.
+- **Câu hỏi là điều nhìn ảnh trả lời được**, theo đúng luật của `backend/shelf.py`: sắp hết "In the After photo, are only 1 or 2
+  left?", hết hàng "In the After photo, is none left?", tụt nhanh "From Before to After, did it fall by 3 or more?". Ba nút Yes, No, Unsure, phím Y, N, U; lưu thành right, wrong, unsure như cũ.
 - "1 of 76" thành "3 of 10 answers"; sau mỗi câu "Saved. 7 left." đếm tới mười.
 - Dưới mỗi ảnh "Camera found: 2" và dưới cả hai "The camera counted 3, then 2.": nói rõ đó là số của máy, không phải đáp án.
 - Hàng nút đứng yên một chỗ suốt lượt trả lời, ở mọi cỡ màn: người ta bấm mười lần liền.
@@ -149,7 +149,9 @@ Phím, thứ tự, hai bước, nhãn mù, bản nháp và xem lại giữ nguy�
 4. Câu nói loại khung ngắn lại; không thêm dấu hiệu nào cho khung kiểm.
 5. Dải chữ đè lên ảnh dời vào bảng Keys. Bảng này tự mở ở lần gán đầu tiên trên máy đó, thay cho mục "How it works".
 6. Dùng năm cỡ chữ và các linh kiện chung như mọi trang; `lib/look.test.ts` hạ từ 60 và 7 xuống 0 và 1.
-7. Back của trình duyệt đóng màn chứ không rời trang; Esc thoát được cả khi thanh Brightness đang được chọn; đóng thì bàn phím về nút Start.
+7. Back của trình duyệt đóng màn chứ không rời trang; Esc thoát được cả khi thanh Brightness đang được chọn; Tab không ra khỏi màn. Đóng thì
+   bàn phím về nút đã mở nó; nút đó mất thì về Start, không còn Start thì về tiêu đề thẻ đầu; ở trang Model thì về Relabel hoặc "Frames from".
+8. Tên sản phẩm luôn hiện đủ, vì nhiều tên chỉ khác nhau ở cuối. Chú giải chỉ nêu những dấu đang có trên ảnh.
 
 ## 8. Dữ liệu
 Không route mới. Label: `/label/home`, rồi `/products` (bản dùng chung), rồi `/shelf-events?kind=alerts`, rồi một trong hai: ảnh của alert đầu
@@ -170,4 +172,5 @@ Tên tệp, khoảng cách, cách chia linh kiện, thứ tự việc, chữ ph�
 ## 11. Vì sao chữ như vậy
 Một người chưa biết gì về dự án xem sáu ảnh của bản dựng đầu (25/12) rồi nói từng khối để làm gì. Họ không hiểu "Is this alert right?" phải nhìn vào
 đâu, đọc dòng "Right means only 1 or 2 were left." sau cùng, không biết số dưới ảnh là của máy hay là sự thật, tưởng "alerts to check" là việc ra kệ,
-và không thấy "gives the accuracy on Model" dẫn tới đâu. Chữ ở mục 3 và 4 đã đổi theo đó.
+và không thấy "gives the accuracy on Model" dẫn tới đâu. Chữ ở mục 3 và 4 đã đổi theo đó. Một người mới khác đọc lại thì hiểu mọi khối của trang
+Label; họ chỉ còn hỏi đếm ở ảnh nào, nên câu hỏi nói rõ ảnh After.

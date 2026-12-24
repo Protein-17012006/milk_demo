@@ -72,9 +72,9 @@ test("a restock is no alert", () => {
 });
 
 test("what an alert asks, by the rule the backend raises it with", () => {
-  assert.equal(alertQuestion("LOW_STOCK"), "Were only 1 or 2 left?");
-  assert.equal(alertQuestion("OOS"), "Was none left?");
-  assert.equal(alertQuestion("DEPLETED"), "Did it fall by 3 or more?");
+  assert.equal(alertQuestion("LOW_STOCK"), "In the After photo, are only 1 or 2 left?");
+  assert.equal(alertQuestion("OOS"), "In the After photo, is none left?");
+  assert.equal(alertQuestion("DEPLETED"), "From Before to After, did it fall by 3 or more?");
 });
 
 test("the line under the two photos of the card says what happened, to which product and when", () => {

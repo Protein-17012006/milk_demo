@@ -41,7 +41,7 @@ export interface Ask {
   verdict: ShelfVerdict | undefined;
   /** "Saved. 7 left.", after an answer. */
   said: string;
-  /** What is asked about this one: "Were only 1 or 2 left?". */
+  /** What is asked about this one: "In the After photo, are only 1 or 2 left?". */
   question: string;
   /** The alert after this one: its photos are read while this one is looked at. loadPhotos must then do nothing but
    * read, because it is called for an alert that is not open; what a failure means goes into onPhotosFailed. */
@@ -290,7 +290,7 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
 
       {ask && (
         <AnswerBar onBack={ask.onBack} said={ask.said} problem={asks && notSaved ? "Not saved. Try again." : null}>
-          {asks && <Answers question={ask.question} pressed={tried ?? ask.verdict} busy={saving} open={answers} keys onAnswer={(v) => void answer(v)} />}
+          {asks && <Answers question={ask.question} pressed={tried ?? ask.verdict} busy={saving} open={answers} onAnswer={(v) => void answer(v)} />}
         </AnswerBar>
       )}
 

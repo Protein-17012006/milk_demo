@@ -74,12 +74,12 @@ export function alertGoal(items: Pick<ApiShelfEvent, "type" | "verdict">[], more
   return { state, answered, right, left };
 }
 
-/** What the window asks about an alert, something the two photos can tell: the rule that raised it (backend/shelf.py:
- * LOW_MAX, DEPLETED_DROP). Yes is saved as right, No as wrong. */
+/** What the window asks about an alert: the rule that raised it (backend/shelf.py: LOW_MAX, DEPLETED_DROP) as something the
+ * photos can tell, and in which of the two to look. Yes is saved as right, No as wrong. */
 export function alertQuestion(type: ApiShelfEvent["type"]): string {
-  if (type === "OOS") return "Was none left?";
-  if (type === "DEPLETED") return "Did it fall by 3 or more?";
-  return "Were only 1 or 2 left?";
+  if (type === "OOS") return "In the After photo, is none left?";
+  if (type === "DEPLETED") return "From Before to After, did it fall by 3 or more?";
+  return "In the After photo, are only 1 or 2 left?";
 }
 
 /** The line under the two photos of the card: what happened, to which product, and when. */
