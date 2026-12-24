@@ -1,20 +1,23 @@
 "use client";
 
-// "All changes": every change of the Dashboard's period and category, day by day, newest first, a page at a time.
+// "All changes": the changes of the Dashboard's period and category, one day at a time. Two arrows, and the left and right
+// key, go to the day before and after; each product that changed is one row. Older days are read when somebody goes there.
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ApiShelfEvent, ApiShelfEventsResponse } from "@/lib/api";
 import { mergeAlerts } from "@/lib/alert-walk";
-import { changesByDay } from "@/lib/changes";
-import { dayCount, dayHeading } from "@/lib/photo-days";
+import { gapTexts, productDays } from "@/lib/change-words";
+import { isAlert } from "@/lib/changes";
+import { count } from "@/lib/format";
+import { dayFrom, dayHeading, dayOf, dayRange, noChangeOn, wholeDay } from "@/lib/photo-days";
 import type { UnitPicture } from "@/lib/unit-picture";
 import { useRead } from "@/lib/use-read";
-import { NONE_RATED } from "@/lib/reliability-ui";
-import { Button } from "@/components/ui/Button";
+import { Button, FOCUS } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { allUnrated, ChangeRow } from "./ChangeRow";
+import { ChangeRow } from "./ChangeRow";
 
 export type ChangeKind = "all" | "alerts" | "restocked";
 
@@ -45,8 +48,10 @@ interface AllChangesProps {
   first?: ApiShelfEventsResponse;
   /** The picture of a unit, by SKU; a product without one is a plain pack. */
   pictures?: Map<string, UnitPicture>;
-  /** The day the window opens at, "2026-12-17"; without it, the newest. */
+  /** The day the window opens at, "2026-12-17"; without it, the newest with a change. */
   at?: string | null;
+  /** Whether anybody measured the shelf on a day; undefined when that is not known. */
+  measured?: (day: string) => boolean | undefined;
   now: Date;
   /** "Alerts confirmed right: 7 of 10", or null. */
   accuracy: string | null;
@@ -56,110 +61,125 @@ interface AllChangesProps {
   onClose: () => void;
 }
 
-interface Older {
-  kind: ChangeKind;
-  items: ApiShelfEvent[];
-  cursor: string | null;
-}
-
-export function AllChanges({ load, first, pictures, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
+export function AllChanges({ load, first, pictures, at = null, measured, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
   const [kind, setKind] = useState<ChangeKind>("all");
+  const [picked, setPicked] = useState<string | null>(at);
   const [given] = useState(first); // as it was on opening: a newer first page would not fit the older ones read after it
-  const read = useRead(given && kind === "all" ? null : kind, "", () => load(kind));
-  const top = kind === "all" && given ? given : read.data;
-  const [older, setOlder] = useState<Older | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [moreFailed, setMoreFailed] = useState(false);
+  const read = useRead(given ? null : "first", "", () => load("all"));
+  const top = given ?? read.data;
+  const [older, setOlder] = useState<ApiShelfEventsResponse[]>([]);
 
-  const paged = older?.kind === kind ? older : null;
-  const items = top ? mergeAlerts(top.items, [paged?.items ?? []]) : null;
-  const cursor = paged ? paged.cursor : (top?.next_cursor ?? null);
-  const unrated = allUnrated(items ?? []);
+  const items = useMemo(() => (top ? mergeAlerts(top.items, older.map((p) => p.items)) : null), [top, older]);
+  const cursor = (older.at(-1) ?? top)?.next_cursor ?? null;
+  const { first: firstDay, last: lastDay } = dayRange(items ?? [], cursor !== null, at, now);
+  const day = picked ?? (items?.length ? dayOf(items[0]) : lastDay);
+
+  // the day on show is read to its end
+  const whole = items !== null && wholeDay(day, items, cursor !== null);
+  const next = useRead(items && !whole ? cursor : null, "", () => load("all", cursor ?? undefined));
+  if (next.data && !older.includes(next.data)) setOlder([...older, next.data]);
+
+  const ofDay = (items ?? []).filter((e) => dayOf(e) === day);
+  const shown = ofDay.filter((e) => kind === "all" || isAlert(e) === (kind === "alerts"));
   const showStore = new Set(items?.map((e) => e.store_id)).size > 1;
-  const days = changesByDay(items ?? []);
   const one = KINDS.find((k) => k.id === kind)?.one ?? "change";
+  const before = firstDay === null || day > firstDay ? dayFrom(day, -1) : null;
+  const after = day < lastDay ? dayFrom(day, 1) : null;
 
-  const loadMore = async () => {
-    if (!cursor) return;
-    setBusy(true);
-    setMoreFailed(false);
-    try {
-      const page = await load(kind, cursor);
-      setOlder({ kind, items: [...(paged?.items ?? []), ...page.items], cursor: page.next_cursor });
-    } catch {
-      setMoreFailed(true);
-    }
-    setBusy(false);
-  };
+  const arrow = (label: string, to: string | null, Shape: typeof ChevronLeft) => (
+    // kept in reach at the last day: a button that is taken away would lose the focus
+    <button
+      type="button"
+      aria-label={to ? `${label}, ${dayHeading(to, now)}` : label}
+      aria-disabled={!to}
+      onClick={() => to && setPicked(to)}
+      className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--field)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)] aria-disabled:cursor-default aria-disabled:opacity-40 max-md:h-10 max-md:w-10 ${FOCUS}`}
+    >
+      <Shape aria-hidden="true" className="h-4 w-4" />
+    </button>
+  );
 
+  const nothing = items?.length === 0 && cursor === null;
   return (
-    <Dialog name="all-changes" size={680} title="All changes" note={accuracy && <span data-alert-accuracy>{accuracy}</span>} onClose={onClose}>
-      <div className="flex gap-1.5">
-        {KINDS.map((k) => (
-          <Button
-            key={k.id}
-            size={32}
-            kind={kind === k.id ? "neutral" : "quiet"}
-            aria-pressed={kind === k.id}
-            onClick={() => {
-              setKind(k.id);
-              setMoreFailed(false);
-            }}
-          >
-            {k.label}
-          </Button>
-        ))}
-      </div>
-
-      {!items ? (
-        read.failed ? (
-          <LoadFailed what="The changes" onRetry={read.reload} busy={read.busy} className="mt-3" />
-        ) : (
-          <ChangesLoading rows={4} />
-        )
-      ) : items.length === 0 && !cursor ? (
+    <Dialog
+      name="all-changes"
+      size={680}
+      steady
+      title="All changes"
+      note={accuracy && <span data-alert-accuracy>{accuracy}</span>}
+      onKeyDown={(e) => {
+        if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+        const to = e.key === "ArrowLeft" ? before : e.key === "ArrowRight" ? after : null;
+        if (!to || nothing) return;
+        e.preventDefault();
+        setPicked(to);
+      }}
+      onClose={onClose}
+    >
+      {nothing ? (
         <p className="py-6 text-body text-[var(--text-muted)]">{empty}</p>
       ) : (
         <>
-          {unrated && <p className="pt-3 text-note text-[var(--text-muted)]">{NONE_RATED}</p>}
-          {days.map(({ day, folds }, i) => {
-            const cut = i === days.length - 1 && cursor !== null; // where the page ends, the day may go on
-            const n = folds.reduce((sum, f) => sum + 1 + f.earlier.length, 0);
-            return (
-              <section key={day} data-change-day={day} className="pt-3">
-                <h3 className="sticky top-0 z-10 -mx-4 flex flex-wrap items-baseline justify-between gap-x-4 border-b-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-4 pb-1.5 pt-3 sm:-mx-5 sm:px-5">
-                  <span className="text-title font-semibold">{dayHeading(day, now)}</span>
-                  <span data-day-count className="text-note text-[var(--text-secondary)]">
-                    {dayCount(n, one, cut)}
-                  </span>
+          <div className="sticky -top-1.5 z-10 -mx-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-4 pb-3 pt-1.5 sm:-mx-5 sm:px-5">
+            <div className="flex items-center gap-2">
+              {arrow("Day before", before, ChevronLeft)}
+              {arrow("Day after", after, ChevronRight)}
+              <div className="ml-1.5" aria-live="polite">
+                <h3 data-change-day={day} className="text-title font-semibold leading-tight">
+                  {dayHeading(day, now)}
                 </h3>
-                <ul>
-                  {folds.map((fold) => (
-                    <ChangeRow
-                      key={fold.head.event_key + fold.head.store_id}
-                      fold={fold}
-                      cut={cut}
-                      picture={pictures?.get(fold.head.sku_id)}
-                      showStore={showStore}
-                      unrated={unrated}
-                      onPhotos={onPhotos}
-                    />
+                {shown.length > 0 && (
+                  <p data-day-count className="text-note text-[var(--text-secondary)]">
+                    {count(shown.length, one)}
+                    {!whole && " so far"}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div role="group" aria-label="Show" className="flex gap-1.5 sm:ml-auto">
+              {KINDS.map((k) => (
+                <Button key={k.id} size={32} kind={kind === k.id ? "neutral" : "quiet"} aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>
+                  {k.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {!items ? (
+            read.failed ? (
+              <LoadFailed what="The changes" onRetry={read.reload} busy={read.busy} className="mt-3" />
+            ) : (
+              <ChangesLoading rows={4} />
+            )
+          ) : (
+            <>
+              {gapTexts(shown).map((gap) => (
+                <p key={gap} data-shelf-event-gap className="pt-3 text-body text-[var(--text-secondary)]">
+                  {gap}
+                </p>
+              ))}
+              {shown.length > 0 && (
+                <ul key={`${day}|${kind}`}>
+                  {productDays(shown).map((of) => (
+                    <ChangeRow key={of.id} of={of} partly={!whole} picture={pictures?.get(of.items[0].sku_id)} showStore={showStore} onPhotos={onPhotos} />
                   ))}
                 </ul>
-              </section>
-            );
-          })}
-          <div className="pt-4">
-            {moreFailed ? (
-              <LoadFailed what="The changes" onRetry={() => void loadMore()} />
-            ) : (
-              cursor && (
-                <Button block busy={busy} onClick={() => void loadMore()}>
-                  Load more
-                </Button>
-              )
-            )}
-          </div>
+              )}
+              {!whole ? (
+                next.failed ? (
+                  <LoadFailed what="The earlier changes" onRetry={next.reload} busy={next.busy} className="mt-3" />
+                ) : (
+                  <ChangesLoading rows={2} />
+                )
+              ) : (
+                shown.length === 0 && (
+                  <p data-day-quiet className="py-6 text-body text-[var(--text-secondary)]">
+                    {noChangeOn(day, ofDay.length > 0 || measured?.(day), kind, now)}
+                  </p>
+                )
+              )}
+            </>
+          )}
         </>
       )}
     </Dialog>

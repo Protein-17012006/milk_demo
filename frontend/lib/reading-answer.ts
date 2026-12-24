@@ -70,8 +70,27 @@ export function checkedText(v: ApiValidation | undefined, sku: string, now: Date
   return v.reviewed_at ? `${text} ${timeText(v.reviewed_at, now)}` : text;
 }
 
-export function savedText(left: number): string {
-  return left > 0 ? `Saved. ${left} left to check.` : "Saved. All readings are checked.";
+/** After each answer, of a reading or of an alert: "Saved. 153 left.". undefined: the answer was not one of a row. */
+export const savedText = (left?: number): string => (left ? `Saved. ${left.toLocaleString("en-US")} left.` : "Saved.");
+
+/** What the form "What is wrong?" holds: the correction, or what is still missing in it, said beside the button that waits. */
+export function wrongOf(
+  kind: Wrong["kind"] | null,
+  sku: string,
+  units: string,
+  reading: { sku_id: string; unit_count: number }
+): { wrong: Wrong; missing: null } | { wrong: null; missing: string } {
+  const lacks = (missing: string) => ({ wrong: null, missing });
+  if (kind === null) return lacks("Choose what is wrong.");
+  if (kind === "product" && !sku) return lacks("Choose the product.");
+  if (kind === "number") {
+    if (units.trim() === "") return lacks("Type the number of units.");
+    if (Number(units) === 0) return lacks("For none, choose: It is not on the shelf.");
+    if (!/^[1-9]\d?$/.test(units)) return lacks("Type a number from 1 to 99.");
+    if (Number(units) === reading.unit_count) return lacks("That is the number read.");
+  }
+  const wrong: Wrong = kind === "product" ? { kind, sku } : kind === "number" ? { kind, units: Number(units) } : { kind };
+  return wrongPayload(wrong, reading) ? { wrong, missing: null } : lacks("That is what was read.");
 }
 
 type Item = { reading_id: string };

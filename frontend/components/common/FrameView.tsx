@@ -8,7 +8,7 @@ import { Maximize2, ShieldCheck, X, ZoomIn } from "lucide-react";
 import { count } from "@/lib/format";
 import { PHOTO_DIFFERS } from "@/lib/photo-days";
 import { timeText } from "@/lib/time";
-import { FOCUS } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { useModal } from "@/components/ui/Dialog";
 import { BoxedPhoto, type PhotoLayer } from "./BoxedPhoto";
 
@@ -27,8 +27,6 @@ interface FrameViewProps {
   /** Asks for a new link; the photo's own lives 15 minutes. */
   onRetry?: () => void;
 }
-
-const DARK_BUTTON = `inline-flex h-8 items-center gap-1.5 rounded-[3px] border border-[var(--field)] bg-[var(--surface-pill)] px-3 text-body font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer max-md:h-10 ${FOCUS}`;
 
 export function FrameView({ url, title, takenAt, now, facesBlurred, layers, legend = false, onClose, onRetry }: FrameViewProps) {
   const modal = useModal(onClose);
@@ -59,18 +57,10 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={() => setWhole((w) => !w)} className={DARK_BUTTON}>
-              {whole ? <ZoomIn className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <Button size={32} icon={whole ? ZoomIn : Maximize2} onClick={() => setWhole((w) => !w)}>
               {whole ? "Close-up" : "Whole photo"}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close photo"
-              className={`flex h-8 w-8 items-center justify-center rounded-[3px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer max-md:h-10 max-md:w-10 ${FOCUS}`}
-            >
-              <X className="h-4 w-4" />
-            </button>
+            </Button>
+            <IconButton label="Close photo" icon={X} onClick={onClose} />
           </div>
         </div>
 
@@ -105,9 +95,9 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
               <>
                 The photo could not be loaded.
                 {onRetry && (
-                  <button type="button" onClick={onRetry} className={DARK_BUTTON}>
+                  <Button size={32} onClick={onRetry}>
                     Try again
-                  </button>
+                  </Button>
                 )}
               </>
             )}

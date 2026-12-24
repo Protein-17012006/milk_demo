@@ -1,24 +1,54 @@
 // The words of "All changes" and of the window of photos (run: npm test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayCount, dayHeading, photosDiffer, timesText } from "./photo-days.ts";
+import { countedText, dayFrom, dayHeading, dayRange, noChangeOn, photosDiffer, photoTimes, wholeDay } from "./photo-days.ts";
 
 test("the heading of a day, by the store's calendar", () => {
   const now = new Date("2026-12-18T00:30:00+07:00"); // still the 17th in Greenwich
   assert.deepEqual(["2026-12-18", "2026-12-17", "2026-12-16"].map((d) => dayHeading(d, now)), ["Today, 18 Dec", "Yesterday, 17 Dec", "16 Dec"]);
 });
 
-test("how many times a change came that day, and not more than is known", () => {
-  const earlier = [{ at: "20261217-1500" }, { at: "20261217-0750" }];
-  assert.equal(timesText({ earlier }, false), "3 times from 07:50");
-  assert.equal(timesText({ earlier }, true), "at least 3 times");
-  assert.equal(timesText({ earlier: [] }, false), null);
+test("the days one can go to", () => {
+  const now = new Date("2026-12-18T16:42:00+07:00");
+  const items = [{ at: "20261218-1515" }, { at: "20261205-1350" }];
+  assert.deepEqual([dayFrom("2026-12-31", 1), dayFrom("2026-12-01", -1)], ["2027-01-01", "2026-11-30"]);
+  assert.deepEqual(dayRange(items, false, null, now), { first: "2026-12-05", last: "2026-12-18" });
+  assert.deepEqual(dayRange(items, true, null, now), { first: null, last: "2026-12-18" }); // older ones can be read
+  assert.deepEqual(dayRange(items, false, "2026-12-04", now), { first: "2026-12-04", last: "2026-12-18" });
+  assert.deepEqual(dayRange([], false, null, now), { first: "2026-12-18", last: "2026-12-18" });
 });
 
-test("a day that is not wholly loaded says so", () => {
-  assert.equal(dayCount(23, "change", false), "23 changes");
-  assert.equal(dayCount(1, "alert", false), "1 alert");
-  assert.equal(dayCount(5, "change", true), "5 changes so far · Load more for the rest");
+test("the oldest day read so far may lack some of its changes", () => {
+  const items = [{ at: "20261218-1515" }, { at: "20261205-1350" }];
+  assert.deepEqual(["2026-12-06", "2026-12-05", "2026-12-04"].map((d) => wholeDay(d, items, true)), [true, false, false]);
+  assert.equal(wholeDay("2026-12-05", items, false), true);
+  assert.equal(wholeDay("2026-12-18", [], true), false);
+});
+
+test("a day without a change says what is known, and no more", () => {
+  const now = new Date("2026-12-18T16:42:00+07:00");
+  assert.equal(noChangeOn("2026-12-17", false, "all", now), "The shelf was not measured on 17 Dec.");
+  assert.equal(noChangeOn("2026-12-17", true, "all", now), "No change on 17 Dec.");
+  assert.equal(noChangeOn("2026-12-18", true, "alerts", now), "No alert on 18 Dec so far.");
+  assert.equal(noChangeOn("2026-12-17", undefined, "all", now), "No change was read on 17 Dec.");
+  assert.equal(noChangeOn("2026-12-17", undefined, "restocked", now), "No restock was read on 17 Dec.");
+  assert.equal(noChangeOn("2026-12-17", true, "restocked", now), "No restock on 17 Dec.");
+});
+
+test("when the two photos were taken, as far as the API tells", () => {
+  const now = new Date("2026-12-18T16:42:00+07:00");
+  assert.deepEqual(photoTimes({ at: "20261218-1515" }, now), { before: "Before 15:15", after: "After 15:15" });
+  assert.deepEqual(photoTimes({ at: "20261218-0635", after_gap: true, gap_from: "20261217-2050" }, now), { before: "Before 20:55, 17 Dec", after: "After 06:35" });
+});
+
+test("the number the page counted, and why a photo can show another", () => {
+  const box = [0, 0, 1, 1] as [number, number, number, number];
+  const e = { level_before: 3, level_after: 2 };
+  const same = { before_url: "b", after_url: "a", before_boxes: [box, box, box], after_boxes: [box, box] };
+  assert.equal(countedText(e, same), "Counted 3, then 2.");
+  assert.equal(countedText(e, { ...same, before_boxes: [box, box] }), "Counted 3, then 2. A count comes from three photos, so one photo can show more or fewer.");
+  assert.equal(countedText(e, undefined), "Counted 3, then 2.");
+  assert.equal(countedText({}, same), null);
 });
 
 test("a photo can show another number than the change", () => {

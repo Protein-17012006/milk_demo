@@ -57,13 +57,19 @@ interface DialogProps {
   children: React.ReactNode;
   /** The content ends in a bar of its own that stays in sight (`sticky bottom-0`), so no room is left under it. */
   bar?: boolean;
+  /** Keeps one height whatever it holds, so buttons that turn its pages stay under the pointer. */
+  steady?: boolean;
   /** A name for checks: becomes data-dialog. */
   name?: string;
+  /** Said aloud when it changes: "Saved. 153 left." It is not drawn here. */
+  said?: string;
+  /** Keys pressed anywhere in the window. */
+  onKeyDown?: (e: React.KeyboardEvent) => void;
   /** What the window is about. When it changes (the next alert), the title takes the focus and is read aloud. */
   about?: string;
 }
 
-export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, children, name, about }: DialogProps) {
+export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, children, name, said = "", onKeyDown, about }: DialogProps) {
   const modal = useModal(onClose);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -72,10 +78,11 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
     <dialog
       {...modal}
       data-dialog={name}
+      onKeyDown={onKeyDown}
       aria-labelledby={titleId}
       className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/60`}
     >
-      <div className="flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[2px] border-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] text-[var(--text-primary)] md:max-h-[92dvh]">
+      <div className={`flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[2px] border-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] text-[var(--text-primary)] md:max-h-[92dvh] ${steady ? "h-[600px]" : ""}`}>
         <div className="flex items-start gap-3 px-4 pb-1.5 pt-4 sm:px-5">
           {picture}
           <div className="min-w-0 flex-1">
@@ -87,6 +94,9 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
           <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1" />
         </div>
         <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
+        <p role="status" className="sr-only">
+          {said}
+        </p>
         {footer && <div className="border-t border-[var(--border-subtle)] px-4 py-3 sm:px-5">{footer}</div>}
       </div>
     </dialog>

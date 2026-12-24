@@ -1,20 +1,24 @@
 "use client";
 
-// The window of one change: the shelf before and after it on two sheets of paper, and under them, for the team, "is this
-// alert right?". Opened from the number of alerts, it goes on to the next one after each answer.
+// The window of one change: the shelf before and after it on two sheets of paper, the number the page counted, and for the
+// team "is this alert right?". Opened from the number of alerts, it goes on to the next one after each answer, says how
+// many are left, and Back returns to the one just answered.
 
 import React, { useEffect, useRef, useState } from "react";
 import type { ApiEventPhotos, ApiShelfEvent, ShelfVerdict } from "@/lib/api";
 import { changeId } from "@/lib/alert-walk";
-import { changeText, changeTime, confirmText, gapText, isAlert, levels } from "@/lib/changes";
+import { changeTitle, gapTexts } from "@/lib/change-words";
+import { changeTime, confirmText, isAlert, levels } from "@/lib/changes";
 import type { Box } from "@/lib/frame-geometry";
 import { photoAhead } from "@/lib/photo-ahead";
-import { PHOTO_DIFFERS, photosDiffer } from "@/lib/photo-days";
-import { ANSWERS, askedBy, COMPARE_KEY, letterOf } from "@/lib/photo-keys";
+import { countedText, photoTimes } from "@/lib/photo-days";
+import { COMPARE_KEY } from "@/lib/photo-keys";
 import { readPhoto } from "@/lib/photo-store";
+import { savedText } from "@/lib/reading-answer";
 import { bucketIso } from "@/lib/time";
 import { useJustShown } from "@/lib/use-just-shown";
 import { useRead } from "@/lib/use-read";
+import { AnswerBar, Answers, KEY, PRESSED, useAnswerKeys } from "@/components/common/AnswerBar";
 import { oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
 import { Button } from "@/components/ui/Button";
@@ -22,10 +26,6 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { ChangesLoading } from "./AllChanges";
 import { PhotoSheet, type PhotoSide } from "./PhotoSheet";
-
-/** The key's letter on its button. It is drawn, not written: the button is still called "Right". A phone has no keys. */
-const KEY =
-  "after:ml-0.5 after:flex after:h-5 after:min-w-5 after:items-center after:justify-center after:rounded-[2px] after:border after:border-[var(--field)] after:text-note after:leading-none after:text-[var(--text-secondary)] after:content-[attr(data-key)] [@media(hover:none)]:after:hidden";
 
 interface ContentProps {
   event: ApiShelfEvent;
@@ -41,16 +41,18 @@ interface ContentProps {
   next?: ApiShelfEvent | null;
   /** The photos of the alert on show could not be read. */
   onPhotosFailed?: (error: unknown, event: ApiShelfEvent) => void;
-  /** Rejects when the answer was not saved. */
-  onAnswer: (verdict: ShelfVerdict) => Promise<void>;
+  /** Rejects when the answer was not saved; false: there was nothing to save, because the alert is gone. */
+  onAnswer: (verdict: ShelfVerdict) => Promise<void | false>;
+  /** "Saved. 153 left.", after an answer. */
+  said: string;
+  /** Walking through the alerts: back to the one before; null at the first. */
+  onBack?: (() => void) | null;
   ahead: ReturnType<typeof photoAhead<ApiEventPhotos>>;
 }
 
-interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead"> {
+interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead" | "said"> {
   /** null: every alert of the queue has its answer. */
   event: ApiShelfEvent | null;
-  /** Walking through the alerts: back to the one answered before; null at the first. */
-  onBack?: (() => void) | null;
   /** Alerts still waiting, for "Saved. 153 left." */
   left?: number;
   /** "1 of 95" when the window walks through the alerts to confirm. */
@@ -61,11 +63,19 @@ interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead"> {
   onClose: () => void;
 }
 
-export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...content }: ChangePhotosProps) {
+export function ChangePhotos({ event, place, left, older, onRetryOlder, onClose, onBack, onAnswer, ...content }: ChangePhotosProps) {
   const [ahead] = useState(() => photoAhead<ApiEventPhotos>());
+  const [saved, setSaved] = useState(false); // the last thing done here was an answer, and it is kept
+  const said = saved ? savedText(left) : "";
+  const back = onBack
+    ? () => {
+        setSaved(false);
+        onBack();
+      }
+    : null;
   if (!event && older) {
     return (
-      <Dialog name="change-photos" size={680} title="Alerts to confirm" onClose={onClose}>
+      <Dialog name="change-photos" size={680} title="Alerts to confirm" said={said} onClose={onClose}>
         {older === "failed" ? <LoadFailed what="The alerts" onRetry={onRetryOlder} /> : <ChangesLoading rows={3} />}
       </Dialog>
     );
@@ -75,19 +85,25 @@ export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...co
       <Dialog
         name="change-photos"
         title="All alerts are confirmed."
+        about="none left"
+        note={said}
+        said={said}
         onClose={onClose}
         footer={
-          <Button block onClick={onClose}>
-            Close
-          </Button>
+          <div className="flex justify-between gap-2">
+            <div>{back && <Button onClick={back}>Back</Button>}</div>
+            <Button onClick={onClose}>Close</Button>
+          </div>
         }
       >
         {null}
       </Dialog>
     );
   }
-  const gap = gapText(event);
-  const level = levels(event);
+  const answer = async (verdict: ShelfVerdict) => {
+    setSaved(false);
+    setSaved((await onAnswer(verdict)) !== false);
+  };
   return (
     <Dialog
       name="change-photos"
@@ -95,31 +111,27 @@ export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...co
       size={1040}
       bar
       title={event.sku_name}
+      said={said}
       note={
         <>
-          {level && (
-            <span className="font-semibold text-[var(--text-primary)]">
-              {level.before}
-              <span aria-hidden="true"> → </span>
-              <span className="sr-only"> to </span>
-              {level.after}
-            </span>
-          )}
-          {level && " · "}
-          {changeText(event)} · {changeTime(event, content.now)}
+          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event)}</span> · {changeTime(event, content.now)}
           {place && ` · ${place}`}
-          {gap && <span className="block text-note text-[var(--text-muted)]">{gap}</span>}
+          {gapTexts([event]).map((gap) => (
+            <span key={gap} data-shelf-event-gap className="block text-note text-[var(--text-muted)]">
+              {gap}
+            </span>
+          ))}
         </>
       }
       onClose={onClose}
     >
       {/* keyed: the next alert starts clean inside the same window */}
-      <Content key={changeId(event)} event={event} ahead={ahead} {...content} />
+      <Content key={changeId(event)} event={event} ahead={ahead} said={said} onBack={back} onAnswer={answer} {...content} />
     </Dialog>
   );
 }
 
-function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhotosFailed, onAnswer, ahead }: ContentProps) {
+function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhotosFailed, onAnswer, said, onBack, ahead }: ContentProps) {
   const links = useRead(changeId(event), "", () =>
     ahead.take(changeId(event), () => loadPhotos(event.store_id, event.event_key)).catch((error: unknown) => {
       onPhotosFailed?.(error, event);
@@ -145,12 +157,16 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   const boxes = { before: photos?.before_boxes ?? [], after: photos?.after_boxes ?? [] };
   const focus: Box[] = [...boxes.before, ...boxes.after];
   const level = levels(event);
+  const times = photoTimes(event, now);
+  // the API sends no outlines both for a photo without the product and for a change older than the outlines
+  const counted = (own: Box[], units?: number) => photos !== undefined && (own.length > 0 || units === 0);
   const sides: [PhotoSide, PhotoSide] = [
-    { title: "Before", words: "Before", url: photos && photos.before_url, boxes: boxes.before, gone: level?.before === 0 ? boxes.after : [] },
-    { title: "After", words: `After ${changeTime(event, now)}`, url: photos && photos.after_url, boxes: boxes.after, gone: level?.after === 0 ? boxes.before : [] },
+    { title: "Before", words: times.before, url: photos && photos.before_url, boxes: boxes.before, counted: counted(boxes.before, level?.before), gone: level?.before === 0 ? boxes.after : [] },
+    { title: "After", words: times.after, url: photos && photos.after_url, boxes: boxes.after, counted: counted(boxes.after, level?.after), gone: level?.after === 0 ? boxes.before : [] },
   ];
   const opened = sides.find((s) => s.title === large);
   const asks = team && isAlert(event);
+  const numbers = countedText(event, photos);
 
   const sending = useRef(false);
   const answer = async (v: ShelfVerdict) => {
@@ -169,29 +185,14 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
     sending.current = false;
   };
 
-  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
-  useEffect(() => {
-    onKey.current = (e) => {
-      const at = e.target instanceof Element ? e.target : null;
-      const asked = askedBy(e, e.isComposing || Boolean(at?.closest("input, textarea, select, [contenteditable]")));
-      if (!asked || large) return;
+  useAnswerKeys(
+    (asked) => {
+      if (large) return;
       if (asked === "compare") setComparing(both);
       else if (asks && seen) void answer(asked);
-    };
-  });
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => onKey.current(e);
-    const up = (e: KeyboardEvent) => letterOf(e) === COMPARE_KEY && setComparing(false);
-    const off = () => setComparing(false); // the key can be let go in another window
-    document.addEventListener("keydown", down);
-    document.addEventListener("keyup", up);
-    window.addEventListener("blur", off);
-    return () => {
-      document.removeEventListener("keydown", down);
-      document.removeEventListener("keyup", up);
-      window.removeEventListener("blur", off);
-    };
-  }, []);
+    },
+    () => setComparing(false)
+  );
 
   // Once these photos are here, those of the next alert are read, so they are there as soon as this one is answered.
   const nextLoad = useRef(loadPhotos);
@@ -220,7 +221,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   };
 
   return (
-    <div className={both || asks ? "" : "pb-5"}>
+    <div className={both || asks || onBack ? "" : "pb-5"}>
       {links.failed ? (
         <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
       ) : (
@@ -242,60 +243,35 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
           ))}
         </div>
       )}
-      {photosDiffer(event, photos) && (
-        <p data-photo-differs className="mt-2.5 text-body max-sm:text-note text-[var(--text-secondary)]">
-          {PHOTO_DIFFERS}
+      {numbers && (
+        <p data-counted className="mt-2.5 text-body text-[var(--text-secondary)]">
+          {numbers}
         </p>
       )}
 
-      {(both || asks) && (
-        <div className="sticky bottom-0 z-20 -mx-4 mt-3 border-t-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
-            {both && (
+      {(both || asks || onBack) && (
+        <AnswerBar
+          onBack={onBack}
+          tools={
+            both && (
               <Button
                 data-key={COMPARE_KEY}
                 aria-keyshortcuts={COMPARE_KEY}
                 aria-pressed={comparing}
                 title="Hold it, or the key C: the photo after lies over the one before"
-                className={`touch-none select-none aria-pressed:bg-[var(--surface-pill-hover)] ${KEY}`}
+                className={`touch-none select-none ${PRESSED} ${KEY}`}
                 {...hold}
               >
                 Hold to compare
               </Button>
-            )}
-            {asks && (
-              <div role="group" aria-labelledby="alert-question" className="ml-auto flex items-center gap-x-4 max-sm:contents">
-                <p id="alert-question" className="text-body font-semibold max-sm:order-first">
-                  Is this alert right?
-                </p>
-                <div className="grid grid-cols-3 gap-2 max-sm:w-full sm:w-[360px]">
-                  {ANSWERS.map((a) => (
-                    <Button
-                      key={a.id}
-                      block
-                      aria-label={a.label}
-                      aria-keyshortcuts={a.key}
-                      data-key={a.key}
-                      aria-pressed={(tried ?? verdict) === a.id}
-                      busy={saving === a.id}
-                      disabled={!settled || saving !== null}
-                      onClick={() => void answer(a.id)}
-                      className={`aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--surface-pill-hover)] ${KEY}`}
-                    >
-                      {a.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-          {asks && notSaved && (
-            <p role="alert" className="mt-2 text-body text-[var(--danger-text)] sm:text-right">
-              Not saved. Try again.
-            </p>
-          )}
-          {asks && answered !== undefined && <p className="mt-2 text-note text-[var(--text-muted)] sm:text-right">{confirmText(answered)}</p>}
-        </div>
+            )
+          }
+          said={said}
+          problem={asks && notSaved ? "Not saved. Try again." : null}
+          note={asks && answered !== undefined && confirmText(answered)}
+        >
+          {asks && <Answers question="Is this alert right?" pressed={tried ?? verdict} busy={saving} disabled={!settled} keys onAnswer={(v) => void answer(v)} />}
+        </AnswerBar>
       )}
 
       {opened?.url && (
