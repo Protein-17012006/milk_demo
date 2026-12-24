@@ -1,0 +1,128 @@
+"use client";
+
+// The card of the frames that wait: how many, what labelling them is for, what one takes, and Start, beside the photo of the
+// frame that opens first; under them the other days. The photo is drawn bare: some frames are hidden test frames, so it
+// carries no box, no name and no frame id.
+
+import React from "react";
+import type { ApiLabelHome, ApiLabelJob } from "@/lib/api";
+import { eachText, firstText, framesTitle, halfText, jobTitle, kindSentence, mineText, towardsText, trainingOn } from "@/lib/label-home";
+import { BoxedPhoto, usePhoto } from "@/components/common/BoxedPhoto";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { LoadFailed } from "@/components/ui/Notice";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { JobChips, JobList } from "./JobList";
+import { Kbd } from "./ProductPicker";
+
+const WORDS = "max-w-[60ch] text-body text-[var(--text-secondary)]";
+
+/** The next frame's photo: undefined while it is on its way, null where none is shown. */
+export type NextPhoto = { url: string; at: number | undefined } | null | undefined;
+
+interface FramesCardProps {
+  /** null: the list is not read yet. */
+  home: ApiLabelHome | null;
+  failed: boolean;
+  busy: boolean;
+  /** The list is old (read again, or the read failed) or the studio is open: it is grey and starts nothing. */
+  old: boolean;
+  onRetry: () => void;
+  photo: NextPhoto;
+  /** `chain`: the other jobs follow by themselves. */
+  onStart: (job: ApiLabelJob, chain: boolean) => void;
+}
+
+export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }: FramesCardProps) {
+  const image = usePhoto(photo?.url, photo?.at);
+  const problem = failed && <LoadFailed what="The list of frames" busy={busy} onRetry={onRetry} />;
+  if (!home) {
+    return (
+      <Card data-frames-card title={framesTitle(0)} note={failed ? undefined : kindSentence("shelf", false)} aria-busy={!failed || undefined}>
+        {problem || (
+          <div data-jobs-loading className="space-y-2">
+            <Skeleton className="h-4 w-full max-w-[28rem]" />
+            <Skeleton className="h-9 w-32 rounded-full" />
+          </div>
+        )}
+      </Card>
+    );
+  }
+
+  const { jobs, did } = home;
+  const job = jobs[0];
+  const grey = old ? "opacity-50" : "";
+  if (!job) {
+    const mine = mineText(did);
+    return (
+      <div className="space-y-2">
+        {problem}
+        <Card data-frames-card title={framesTitle(0)} note="None waiting. New ones come while the camera runs." className={grey} aria-busy={old || undefined}>
+          <p className={WORDS}>{kindSentence("shelf", trainingOn(did))}</p>
+          {mine && <p className="pt-2 text-note text-[var(--text-muted)]">{mine}</p>}
+        </Card>
+      </div>
+    );
+  }
+
+  const training = trainingOn(did);
+  const half = halfText(jobs, training);
+  const towards = half ? towardsText(did) : null;
+  const mine = mineText(did);
+  // a photo that does not load leaves no empty place
+  const pictured = photo !== null && !(photo && image === "failed");
+  // a day of the shelf is named under its photo; without one it is named above Start
+  const first = firstText(job) ?? (pictured ? null : jobTitle(job));
+  return (
+    <div className="space-y-2">
+      {problem}
+      <Card data-frames-card flush className={`overflow-hidden ${grey}`} aria-busy={old || undefined}>
+        <div className={`p-5 ${pictured ? "grid gap-x-6 gap-y-4 md:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] md:items-center" : ""}`}>
+          {pictured && (
+            <figure className="min-w-0 max-md:hidden">
+              <div data-next-photo className="aspect-video overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]">
+                {photo ? (
+                  <BoxedPhoto
+                    url={photo.url}
+                    linkAt={photo.at}
+                    label="The next shelf photo to label"
+                    layers={[]}
+                    className="h-full w-full"
+                    loading={<Skeleton className="h-full w-full" />}
+                    failed={null}
+                  />
+                ) : (
+                  <Skeleton className="h-full w-full" />
+                )}
+              </div>
+              {!firstText(job) && <figcaption className="pt-1.5 text-body font-medium text-[var(--text-primary)]">{jobTitle(job)}</figcaption>}
+            </figure>
+          )}
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{framesTitle(jobs.reduce((n, j) => n + j.frames, 0))}</h2>
+            <p data-kind-sentence className={WORDS}>
+              {kindSentence(job.kind, training)}
+            </p>
+            {half && <p className={WORDS}>{half}</p>}
+            {towards && <p className={WORDS}>{towards}</p>}
+            <p className={WORDS}>{eachText(job)}</p>
+            <p data-first className="flex flex-wrap items-center gap-2 pt-2 text-body font-medium text-[var(--text-primary)] empty:hidden">
+              {first}
+              <JobChips job={job} />
+            </p>
+            <div className="pt-3 max-md:hidden">
+              <Button kind="main" data-start="all" aria-disabled={old || undefined} onClick={() => onStart(job, true)} className="min-w-40 aria-disabled:cursor-not-allowed">
+                Start <Kbd light>Enter</Kbd>
+              </Button>
+            </div>
+            <p data-needs-computer className="pt-2 text-body font-medium text-[var(--text-primary)] md:hidden">
+              Labelling needs a computer screen.
+            </p>
+            {mine && <p className="pt-2 text-note text-[var(--text-muted)]">{mine}</p>}
+          </div>
+        </div>
+        {jobs.length > 1 && <JobList key={home.camera_id ?? ""} jobs={jobs} old={old} onStart={(j) => onStart(j, false)} />}
+      </Card>
+    </div>
+  );
+}

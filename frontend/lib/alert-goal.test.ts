@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiShelfEvent, ShelfVerdict } from "./api-types.ts";
-import { alertDays, alertGoal, alertsQuery, askOrder, GOAL, rightMeans } from "./alert-goal.ts";
+import { alertDays, alertGoal, alertsQuery, askOrder, countText, endWords, GOAL, rightMeans } from "./alert-goal.ts";
 
 const READ = "2026-12-18T16:40:12+07:00"; // the camera's last reading before it was taken down
 const at = (moment: string) => new Date(moment);
@@ -75,4 +75,23 @@ test("what Right means, by the rules the backend raises an alert with", () => {
   assert.equal(rightMeans("LOW_STOCK"), "Right means only 1 or 2 were left.");
   assert.equal(rightMeans("OOS"), "Right means none was left.");
   assert.equal(rightMeans("DEPLETED"), "Right means it really fell by 3 or more.");
+});
+
+test("how far the answers are, as said on the card and in the window", () => {
+  assert.equal(countText({ answered: 0 }, false), "0 of 10 answers");
+  assert.equal(countText({ answered: 3 }, false), "3 of 10 answers");
+  // asked for more after the ten: no goal to count towards
+  assert.equal(countText({ answered: 12 }, true), "12 answers");
+});
+
+test("what the window says when it has no alert to show", () => {
+  const done = { state: "done", answered: 10, right: 8, left: 0 } as const;
+  assert.deepEqual(endWords(done, 76), { title: "8 of 10 alerts were right.", note: "From the camera's last 14 days." });
+  assert.equal(endWords({ state: "done", answered: 14, right: 12, left: 0 }, 76).title, "12 of 14 alerts were right.");
+  // they ran out before the ten: never "all confirmed", never "0 left"
+  assert.deepEqual(endWords({ state: "few", answered: 6, right: 5, left: 4 }, 76), {
+    title: "No more alerts to check.",
+    note: "6 of 10 answers so far.",
+  });
+  assert.deepEqual(endWords({ state: "few", answered: 0, right: 0, left: 10 }, 0), { title: "No alerts to check.", note: null });
 });

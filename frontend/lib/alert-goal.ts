@@ -64,3 +64,15 @@ export function rightMeans(type: ApiShelfEvent["type"]): string {
   if (type === "DEPLETED") return "Right means it really fell by 3 or more.";
   return "Right means only 1 or 2 were left.";
 }
+
+/** How far the answers are, on the card and in the window. free: asked for more after the ten, no goal to count towards. */
+export const countText = (goal: Pick<AlertGoal, "answered">, free: boolean): string =>
+  free ? `${goal.answered} answers` : `${goal.answered} of ${GOAL} answers`;
+
+/** What the window says when it has no alert to show: the result once the answers are in, else that there are none (left).
+ * total: how many alerts the window of time holds. */
+export function endWords(goal: AlertGoal, total: number): { title: string; note: string | null } {
+  if (goal.state === "done") return { title: `${goal.right} of ${goal.answered} alerts were right.`, note: "From the camera's last 14 days." };
+  if (total === 0) return { title: "No alerts to check.", note: null };
+  return { title: "No more alerts to check.", note: `${goal.answered} of ${GOAL} answers so far.` };
+}

@@ -1,0 +1,153 @@
+"use client";
+
+// The card "Are the alerts right?" of the Label page: what an alert is, how far the ten answers are, the two photos of the
+// alert asked first (when the card stands on top), and the result once the answers are in. Answering happens in the window
+// (useAlerts).
+
+import React from "react";
+import { GOAL, countText, type AlertGoal } from "@/lib/alert-goal";
+import type { ApiShelfEvent } from "@/lib/api";
+import { changeTitle } from "@/lib/change-words";
+import { levels } from "@/lib/changes";
+import { BoxedPhoto, oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { LoadFailed } from "@/components/ui/Notice";
+import { Skeleton } from "@/components/ui/Skeleton";
+import type { Alerts } from "./useAlerts";
+
+const TITLE = "Are the alerts right?";
+const WHAT = "An alert says a product ran low or out. Ten answers show how often that is right.";
+const WORDS = "max-w-[60ch] text-body text-[var(--text-secondary)]";
+/** Both photos, or their places while they are on the way. */
+const PAIR = "grid grid-cols-2 gap-3";
+const FRAME = "aspect-[4/3] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]";
+
+/** onTop: no frames wait, so this is the page's work: the photos and the orange button. */
+export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }) {
+  const { goal, first, photos, more, check } = alerts;
+  const before = usePhoto(photos.data?.before_url, photos.at);
+  const after = usePhoto(photos.data?.after_url, photos.at);
+
+  if (!goal && alerts.failed) {
+    return (
+      <Card data-alerts-card="failed" title={TITLE}>
+        <LoadFailed what="The alerts" onRetry={alerts.retry} busy={alerts.busy} />
+      </Card>
+    );
+  }
+  if (goal?.state === "few") {
+    return <Card data-alerts-card="few" title={TITLE} note={`Too few alerts in the camera's last 14 days to say. It takes ${GOAL}.`} />;
+  }
+  if (goal?.state === "done") {
+    return (
+      <Card data-alerts-card="done" title={TITLE} action={more && <Button onClick={check}>Check more</Button>}>
+        <p className="flex flex-wrap items-baseline gap-x-2.5">
+          <span className="text-number font-semibold tabular-nums tracking-[-0.02em] text-[var(--text-primary)]">
+            {goal.right} of {goal.answered}
+          </span>
+          <span className="text-body text-[var(--text-secondary)]">alerts were right, from the camera&apos;s last 14 days.</span>
+        </p>
+      </Card>
+    );
+  }
+
+  const button = goal ? (
+    <Button kind={onTop ? "main" : "neutral"} data-alerts-waiting onClick={check} className={onTop ? "max-md:w-full" : ""}>
+      Check alerts
+    </Button>
+  ) : (
+    <Skeleton className="h-9 w-28 rounded-full max-md:h-10" />
+  );
+  if (!onTop) {
+    return (
+      <Card data-alerts-card="ask" title={TITLE} action={button}>
+        <p className={WORDS}>{WHAT}</p>
+        <Progress goal={goal} className="mt-2" />
+      </Card>
+    );
+  }
+
+  // a photo that is gone or does not load takes the place of both away: the card says it all without them
+  const url = photos.data;
+  const pictured = !goal || (first !== null && !photos.failed && (!url || (Boolean(url.before_url && url.after_url) && before !== "failed" && after !== "failed")));
+  return (
+    <Card data-alerts-card="ask">
+      <div className={pictured ? "grid gap-x-6 gap-y-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center" : ""}>
+        {pictured && <Pictures event={first} alerts={alerts} />}
+        <div className="min-w-0">
+          <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{TITLE}</h2>
+          <p className={`mt-1 ${WORDS}`}>{WHAT}</p>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 xl:justify-start">
+            <Progress goal={goal} />
+            {button}
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/** Ten places, filled one by one. */
+function Progress({ goal, className = "" }: { goal: AlertGoal | null; className?: string }) {
+  if (!goal) return <Skeleton className={`h-4 w-40 ${className}`} />;
+  return (
+    <p data-answers className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 ${className}`}>
+      <span aria-hidden="true" className="flex gap-1">
+        {Array.from({ length: GOAL }, (_, i) => (
+          <span key={i} className={`h-2 w-2 rounded-full ${i < goal.answered ? "bg-[var(--text-secondary)]" : "border border-[var(--line)]"}`} />
+        ))}
+      </span>
+      <span className="text-body tabular-nums text-[var(--text-secondary)]">{countText(goal, false)}</span>
+    </p>
+  );
+}
+
+/** The shelf before and after, both cut to where the product is in either, as in the window. */
+function Pictures({ event, alerts }: { event: ApiShelfEvent | null; alerts: Alerts }) {
+  const { photos, check } = alerts;
+  const boxes = { Before: photos.data?.before_boxes ?? [], After: photos.data?.after_boxes ?? [] };
+  const focus = [...boxes.Before, ...boxes.After];
+  const level = event ? levels(event) : null;
+  const sides = [
+    { title: "Before" as const, url: photos.data?.before_url, gone: level?.before === 0 ? boxes.After : [] },
+    { title: "After" as const, url: photos.data?.after_url, gone: level?.after === 0 ? boxes.Before : [] },
+  ];
+  return (
+    // the button beside them does the same, for the keyboard
+    <div data-alert-photos onClick={event ? check : undefined} className={`min-w-0 ${event ? "cursor-pointer" : ""}`}>
+      <div className={PAIR}>
+        {sides.map((side) => (
+          <figure key={side.title} className="min-w-0">
+            <div className={FRAME}>
+              {event && side.url ? (
+                <BoxedPhoto
+                  url={side.url}
+                  linkAt={photos.at}
+                  label={`${side.title}: ${event.sku_name} on the shelf, ${boxes[side.title].length} outlined`}
+                  layers={oneLayer(event.sku_name, boxes[side.title])}
+                  focus={focus}
+                  fill
+                  gone={side.gone}
+                  className="h-full w-full"
+                  loading={<Skeleton className="h-full w-full" />}
+                  failed={null}
+                />
+              ) : (
+                <Skeleton className="h-full w-full" />
+              )}
+            </div>
+            <figcaption className="pt-1.5 text-body font-medium text-[var(--text-primary)]">{side.title}</figcaption>
+          </figure>
+        ))}
+      </div>
+      {event ? (
+        <p className="text-note text-[var(--text-secondary)]">
+          {event.sku_name} · {changeTitle(event)}
+        </p>
+      ) : (
+        <Skeleton className="mt-1 h-3 w-48" />
+      )}
+    </div>
+  );
+}

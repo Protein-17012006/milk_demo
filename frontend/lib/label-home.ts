@@ -1,12 +1,11 @@
 /**
- * The Label page's words and numbers, from what GET /label/home returns: the line of what waits, what each kind of job
- * does, the rows and which of them fold, what the person's answers did, and which job the page opens after one is done.
- * Plain functions: no React, no clock (the time is passed in). Spec docs/superpowers/specs/2026-12-23-website-tidy-design.md
- * 4.5. Nothing here ever puts an audit id into a text: some frames are hidden test frames.
+ * The words of the Label page's frames card, from what GET /label/home returns: what waits and what it is for, which job
+ * comes first, the chips of a day, the person's own count, and which job the page opens after one is done. Plain
+ * functions: no React, no clock. Spec docs/superpowers/specs/2026-12-25-label-team-desk-design.md, section 3. Nothing
+ * here ever puts an audit id into a text: some frames are hidden test frames.
  */
 
 import type { ApiLabelDid, ApiLabelJob } from "./api-types";
-import { ageText, ictDay } from "./time.ts";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -38,20 +37,38 @@ export function jobTitle(job: Pick<ApiLabelJob, "kind" | "day">): string {
 /** Whether the training loop is on: only then does the API send the number of labels the next run waits for. */
 export const trainingOn = (did: Pick<ApiLabelDid, "min_clean_labels">): boolean => did.min_clean_labels !== null;
 
-const framesText = (n: number) => plural(n, "frame", "frames");
+export const framesText = (n: number) => plural(n, "frame", "frames");
 
-/** The line under the page's name: how many frames wait and how old the newest day is. */
-export function headText(jobs: Pick<ApiLabelJob, "frames" | "day">[], now: Date): string {
-  if (jobs.length === 0) return "Nothing to label. New frames come while the camera is on, two every opening hour.";
-  const waiting = `${framesText(jobs.reduce((n, j) => n + j.frames, 0))} to label`;
-  const newest = jobs.reduce<string>((last, j) => (j.day && j.day > last ? j.day : last), "");
-  if (!newest) return waiting;
-  // a day has no time of its own: today's is "today", never "10 h ago"
-  const age = newest.slice(0, 10) >= ictDay(now) ? "today" : ageText(newest, now);
-  return `${waiting}, newest from ${dayLabel(newest)} (${age})`;
+/** The frames card's name. */
+export const framesTitle = (frames: number): string => (frames > 0 ? `${framesText(frames)} to label` : "Frames to label");
+
+/** What one frame of a job takes: its minutes over its frames, at least one. */
+export function eachText(job: Pick<ApiLabelJob, "frames" | "minutes">): string {
+  const minutes = Math.max(1, Math.round(job.minutes / Math.max(1, job.frames)));
+  return `About ${num(minutes)} min each. Stop any time: saved frames stay saved.`;
 }
 
-/** What a kind of job does, one sentence or a few, true whether the training loop is on or off. */
+/** Of a day's two frames each hour, one is for training. Said only where day frames wait. */
+export function halfText(jobs: Pick<ApiLabelJob, "kind">[], training: boolean): string | null {
+  if (!jobs.some((j) => j.kind === "shelf")) return null;
+  return training ? "About half teach the next model." : "About half are for training, which is off now; those are only kept.";
+}
+
+/** Work that is no plain day is named before Start; a day is named under the picture. */
+export const firstText = (job: Pick<ApiLabelJob, "kind" | "day">): string | null =>
+  job.kind === "shelf" ? null : `First: ${jobTitle(job)}`;
+
+/** The person's own frames; null with none. */
+export const mineText = (did: Pick<ApiLabelDid, "frames" | "days">): string | null =>
+  did.frames > 0 ? `You labelled ${framesText(did.frames)} in the last ${did.days} days.` : null;
+
+/** How far the next training run is; null while the loop is off. */
+export function towardsText(did: Pick<ApiLabelDid, "clean_new" | "min_clean_labels">): string | null {
+  if (did.clean_new === null || did.min_clean_labels === null) return null;
+  return `${num(did.clean_new)} of ${num(did.min_clean_labels)} flavour answers towards the next training run.`;
+}
+
+/** What a kind of job is for, true whether the training loop is on or off. */
 export function kindSentence(kind: ApiLabelJob["kind"], training: boolean): string {
   if (kind === "run") {
     return training
@@ -60,47 +77,7 @@ export function kindSentence(kind: ApiLabelJob["kind"], training: boolean): stri
   }
   if (kind === "compare") return "Helps decide sooner whether the new model version can go live.";
   if (kind === "test_day") return "This day joins the fixed test that every new model must pass before it can go live.";
-  const last = training
-    ? "The training one teaches the next model your flavour answers."
-    : "The training one changes nothing while training is off; its answers are stored.";
-  return `Each opening hour gives two frames. The scored one counts in the accuracy on Model and in Reliability. ${last}`;
-}
-
-/** A row's facts: the frames; the boxes only where some answers are kept or some frames close by themselves, which is
- * what makes the number of boxes mean something. The job's frames all wait; `closed` is how many of them the server
- * expects to close by themselves. */
-export function jobFacts(job: Pick<ApiLabelJob, "frames" | "boxes" | "kept" | "closed">): string {
-  const parts = [framesText(job.frames)];
-  if (job.kept > 0 || job.closed > 0) parts.push(plural(job.boxes, "box", "boxes"));
-  if (job.kept > 0) parts.push(`${num(job.kept)} kept`);
-  if (job.closed > 0) {
-    parts.push(`${num(job.closed)} with nothing new will close by ${job.closed === 1 ? "itself" : "themselves"}`);
-  }
-  return parts.join(" · ");
-}
-
-/** "about 53 min" up to 89 minutes, then in half hours, "about 1.5 h". */
-const timeText = (minutes: number) => (minutes < 90 ? `about ${num(minutes)} min` : `about ${num(Math.round(minutes / 30) / 2)} h`);
-
-/** What a job costs: its answers ("about" when the number is an estimate) and its time. */
-export function jobCost(job: Pick<ApiLabelJob, "asks" | "about" | "minutes">): string {
-  return `${job.about ? "about " : ""}${plural(job.asks, "answer", "answers")}, ${timeText(job.minutes)}`;
-}
-
-const DAYS_SHOWN = 3;
-
-/** The rows shown and the rows behind the fold, both in the server's order: the newest three shelf days stay out, and
- * every job that is not a shelf day. One older day alone is not worth a fold. */
-export function foldDays(jobs: ApiLabelJob[]): { shown: ApiLabelJob[]; folded: ApiLabelJob[] } {
-  const older = jobs.filter((j) => j.kind === "shelf").slice(DAYS_SHOWN);
-  if (older.length < 2) return { shown: jobs, folded: [] };
-  return { shown: jobs.filter((j) => !older.includes(j)), folded: older };
-}
-
-/** The fold's name: "12 older days, back to Fri 4 Dec". */
-export function foldText(folded: Pick<ApiLabelJob, "day">[]): string {
-  const oldest = folded.reduce<string>((first, j) => (j.day && (!first || j.day < first) ? j.day : first), "");
-  return `${plural(folded.length, "older day", "older days")}${oldest ? `, back to ${dayLabel(oldest)}` : ""}`;
+  return "Naming the products in a shelf photo gives the accuracy on Model.";
 }
 
 /** The due chip, "closes Sat 21:00" in Vietnam time; null without a due time; a time that cannot be read is shown as
@@ -119,39 +96,12 @@ export function farText(far: number | null): string | null {
   return `${num(far)} ${far === 1 ? "can matches" : "cans match"} no known flavour`;
 }
 
-/** What the person's answers did, in one sentence or two. */
-export function didText(did: ApiLabelDid): string[] {
-  if (did.frames === 0) return [`You have labelled no frame in the last ${did.days} days.`];
-  const training = trainingOn(did);
-  const mine = `You labelled ${framesText(did.frames)} in the last ${did.days} days`;
-  const parts: string[] = [];
-  let other = 0; // not scored: training frames and the ones that compare two versions, which the API does not tell apart
-  if (typeof did.scored === "number") {
-    if (did.scored > 0) parts.push(`${num(did.scored)} ${did.scored === 1 ? "counts" : "count"} in the accuracy on Model`);
-    other = did.frames - did.scored;
-    if (other > 0) parts.push(`${num(other)} ${other === 1 ? "is" : "are"} for training or for comparing versions`);
-  }
-  const off = other > 0 && !training ? " Training is switched off." : "";
-  const lines = [(parts.length ? `${mine}: ${parts.join(", ")}.` : `${mine}.`) + off];
-  if (did.clean_new !== null && did.min_clean_labels !== null) {
-    lines.push(`${num(did.clean_new)} of ${num(did.min_clean_labels)} flavour answers towards starting the next training run early.`);
-  } else if (did.checks.asked > 0) {
-    lines.push(`${num(did.checks.same)} of ${num(did.checks.asked)} checks gave the same answer as before.`);
-  }
-  return lines;
-}
-
-/** "How it works", while answers are kept within the day. */
+/** How kept answers work. The Label page no longer shows it; the studio's Keys panel takes its first sentence while
+ * answers are kept. */
 export const HOW_IT_WORKS = [
   "A unit you answered today keeps its answer while it stands at the same place and looks the same.",
   "You are asked only about new or changed spots: one key says what the unit is.",
   "One look for units the model missed, then Enter saves. A frame with nothing new never reaches you.",
-];
-
-/** "How it works" while every box of a frame is asked. */
-export const ASKS_EVERY_BOX = [
-  "Say what each box is: one key per product, 3 for not our product, 4 when you can't tell (behind the blur, for example).",
-  "Then click every unit that has no box, and press Enter to save.",
 ];
 
 const samePath = (a: string, b: string) => (a.replace(/\/+$/, "") || "/") === (b.replace(/\/+$/, "") || "/");
@@ -166,10 +116,10 @@ export function pageEnterStarts(control: { tag: string; path?: string | null } |
 }
 
 /** Whether a row may open the studio, by its button or by Enter: not from a list that is read again or whose new read
- * failed (frames labelled a moment ago are still in it), not under an open studio, and not on a screen too narrow for
- * the studio. */
-export function mayStart(state: { reading: boolean; failed: boolean; open: boolean; narrow: boolean }): boolean {
-  return !state.reading && !state.failed && !state.open && !state.narrow;
+ * failed (frames labelled a moment ago are still in it), not under an open studio or the window of the alerts, and not on
+ * a screen too narrow for the studio. */
+export function mayStart(state: { reading: boolean; failed: boolean; open: boolean; alerts: boolean; narrow: boolean }): boolean {
+  return !state.reading && !state.failed && !state.open && !state.alerts && !state.narrow;
 }
 
 /** After a job is done: the frames of the first job (in the reloaded worklist) that has one not yet opened in this

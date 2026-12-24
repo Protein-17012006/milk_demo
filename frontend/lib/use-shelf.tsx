@@ -3,7 +3,7 @@
 // The product list and the newest changes of the shelf as Home, Dashboard, Category and Settings hold them, and the answers
 // the team gave to alerts here. The frame around the pages keeps one of each for all of them (lib/shelf-keeper.ts has the
 // rules), so another page shows its numbers at once and two pages cannot say different things. A page that calls none of
-// these hooks (Model, Label) does not have anything read.
+// these hooks (Model) does not have anything read; Label asks for the product list only once its own list was read.
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { changeId } from "./alert-walk";
@@ -99,10 +99,10 @@ function useKeepers(): Keepers & { answers: Answers } {
   return keepers;
 }
 
-function useKept<T>(keeper: ShelfKeeper<T>): Kept<T> {
+function useKept<T>(keeper: ShelfKeeper<T>, wanted = true): Kept<T> {
   const held = useSyncExternalStore(keeper.subscribe, keeper.state, keeper.state);
   const [busy, setBusy] = useState(false);
-  useEffect(() => keeper.need(), [keeper]);
+  useEffect(() => (wanted ? keeper.need() : undefined), [keeper, wanted]);
   const reload = useCallback(() => {
     setBusy(true);
     return keeper.reload().finally(() => setBusy(false));
@@ -110,8 +110,8 @@ function useKept<T>(keeper: ShelfKeeper<T>): Kept<T> {
   return { ...held, busy, reload };
 }
 
-/** The product list. */
-export const useShelf = (): Shelf => useKept(useKeepers().products);
+/** The product list. wanted false: not needed yet, so nothing is read; what another page read is still handed over. */
+export const useShelf = (wanted = true): Shelf => useKept(useKeepers().products, wanted);
 
 /** The newest changes of the last 14 days, of every product, newest first. */
 export const useShelfChanges = (): Kept<ApiShelfEventsResponse> => useKept(useKeepers().changes);

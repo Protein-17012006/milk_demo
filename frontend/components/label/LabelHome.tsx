@@ -1,28 +1,35 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiLabelHome } from "@/lib/api";
-import { ASKS_EVERY_BOX, HOW_IT_WORKS, didText, headText, mayStart, nextJob, pageEnterStarts, trainingOn } from "@/lib/label-home";
-import { Card } from "@/components/ui/Card";
+import { mayStart, nextJob, pageEnterStarts } from "@/lib/label-home";
+import { useNow } from "@/lib/use-now";
+import { useRead } from "@/lib/use-read";
 import { Select } from "@/components/ui/Field";
-import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
-import { Skeleton } from "@/components/ui/Skeleton";
-import { JobList } from "./JobList";
+import { AlertsCard } from "./AlertsCard";
+import { FramesCard, type NextPhoto } from "./FramesCard";
 import { LabelStudio } from "./LabelStudio";
+import { useAlerts } from "./useAlerts";
 
-const H2 = "text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]";
-const WORDS = "max-w-[92ch] text-body text-[var(--text-secondary)]";
-/** Narrower than this there is no studio: no button (CSS md:) and no Enter. */
+/** Narrower than this there is no studio: no button (CSS md:), no Enter and no photo of the next frame. */
 const NARROW = "(max-width: 767px)";
+/** The link to a photo lives 15 minutes; an older one is not shown. */
+const PHOTO_FRESH_MS = 10 * 60_000;
+
+function watchNarrow(changed: () => void) {
+  const query = window.matchMedia(NARROW);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+}
 
 /**
- * The Label page (/label): the frames of one camera that wait, most useful job first, what the person's answers did, and
- * how it works; Start opens the label studio on a job's frames (spec 2026-12-23-website-tidy-design, 4.5). The first
- * row's Start (and Enter) runs the jobs one after another: when the studio closes after a job's last frame, the list is
- * read again and the next job with a frame not yet opened starts. Another row's button runs only that job.
+ * The Label page (/label): the team's two pieces of work (spec 2026-12-25-label-team-desk-design, 3). The frames of one
+ * camera that wait, most useful job first, with Start into the label studio; and the question whether the alerts are
+ * right, answered in a window. Work that waits stands on top and has the orange button. Start (and Enter) runs the jobs one
+ * after another: when the studio closes after a job's last frame, the list is read again and the next job with a frame not
+ * yet opened starts. A day chosen by its own button runs only that day.
  */
 export function LabelHome() {
   const { isLoading, isApproved, hasGroup, getIdToken } = useAuth();
@@ -30,7 +37,6 @@ export function LabelHome() {
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const [cameraId, setCameraId] = useState<string | undefined>(undefined);
   const [home, setHome] = useState<ApiLabelHome | null>(null);
-  const [now, setNow] = useState<Date | null>(null); // when the list was read
   const [error, setError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   // the worklist asked for, and the one last read (or failed): between the two the shown list is old and starts nothing
@@ -52,7 +58,6 @@ export function LabelHome() {
         if (cancelled) return;
         setReadKey(key);
         setHome(res);
-        setNow(new Date());
         setError(false);
         if (chainNext.current) {
           chainNext.current = false;
@@ -74,10 +79,23 @@ export function LabelHome() {
     };
   }, [allowed, api, cameraId, reloadKey]);
 
-  /** Opens the studio on a job; nothing while one is open (a key reaching the page behind it), the list is old, or the
-   * screen is narrow (lib mayStart). */
+  const now = useNow();
+  const waits = (home?.jobs.length ?? 0) > 0;
+  // the alerts are read after the list, and the product list they need after that: the account runs few Lambdas at once
+  const alerts = useAlerts({ api, wanted: allowed && (home !== null || error), pictured: !waits, now });
+
+  // The photo of the frame that opens first, read after the alerts; only where the studio can be.
+  const narrow = useSyncExternalStore(watchNarrow, () => window.matchMedia(NARROW).matches, () => true);
+  const nextId = home?.jobs[0]?.audit_ids[0];
+  const turn = alerts.goal !== null || alerts.failed;
+  const next = useRead(allowed && !narrow && turn && nextId ? nextId : null, "", () => api.getStudioFrame(nextId as string).then((f) => f.frame_url));
+  let photo: NextPhoto = next.data && next.at ? { url: next.data, at: next.at } : undefined;
+  if (narrow || next.failed || next.data === null || (next.at && now.getTime() - next.at > PHOTO_FRESH_MS)) photo = null;
+
+  /** Opens the studio on a job; nothing while one is open or the window of the alerts is (a key reaching the page behind
+   * it), the list is old, or the screen is narrow (lib mayStart). */
   const start = (ids: string[], chain: boolean) => {
-    if (ids.length === 0 || !mayStart({ reading, failed: error, open: !!open, narrow: window.matchMedia(NARROW).matches })) return;
+    if (ids.length === 0 || !mayStart({ reading, failed: error, open: !!open, alerts: alerts.open, narrow: window.matchMedia(NARROW).matches })) return;
     opened.current = new Set(ids);
     setOpen((prev) => ({ ids, chain, run: (prev?.run ?? 0) + 1 }));
   };
@@ -123,84 +141,41 @@ export function LabelHome() {
     );
   }
 
-  const jobs = home?.jobs ?? [];
+  const cards = [
+    <FramesCard
+      key="frames"
+      home={home}
+      failed={error}
+      busy={reading}
+      old={reading || error || !!open}
+      onRetry={() => setReloadKey((k) => k + 1)}
+      photo={photo}
+      onStart={(job, chain) => start(job.audit_ids, chain)}
+    />,
+    <AlertsCard key="alerts" alerts={alerts} onTop={!waits} />,
+  ];
   return (
-    // inert while the studio is open: nothing behind it takes the focus or a key (the studio itself is a portal)
-    <div inert={open ? true : undefined} className="min-h-full bg-[var(--canvas-bg)]">
-      <Page
-        title="Label"
-        line={
-          home &&
-          now && (
-            <p data-lead className="text-body text-[var(--text-secondary)]">
-              {headText(jobs, now)}
-            </p>
-          )
-        }
-        action={
-          home && home.cameras.length > 1 ? (
-            <Select
-              label="Camera"
-              value={home.camera_id ?? ""}
-              onChange={setCameraId}
-              options={home.cameras.map((c) => ({ value: c, label: c }))}
-            />
-          ) : undefined
-        }
-      >
-        {error && <LoadFailed what="The list of frames" busy={reading} onRetry={() => setReloadKey((k) => k + 1)} />}
-        {!home && !error && (
-          <Card flush data-jobs-loading aria-busy="true">
-            <div className="divide-y divide-[var(--border-subtle)]">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="px-5 py-4">
-                  <Skeleton className="h-4 w-full max-w-[28rem]" />
-                </div>
-              ))}
-            </div>
-          </Card>
-        )}
-        {home && (
-          <>
-            {jobs.length > 0 && (
-              <div className="space-y-2">
-                <JobList
-                  key={home.camera_id ?? ""}
-                  jobs={jobs}
-                  training={trainingOn(home.did)}
-                  old={reading || error || !!open}
-                  onStart={(job, chain) => start(job.audit_ids, chain)}
-                />
-                <p className="text-note text-[var(--text-muted)] max-md:hidden">
-                  Start goes down these rows by itself. Close it any time: saved frames stay saved.
-                </p>
-                <p data-needs-computer className="text-note text-[var(--text-muted)] md:hidden">
-                  Labelling needs a computer screen.
-                </p>
-              </div>
-            )}
+    <>
+      {/* inert while the studio is open: nothing behind it takes the focus or a key (the studio itself is a portal) */}
+      <div inert={open ? true : undefined} className="min-h-full bg-[var(--canvas-bg)]">
+        <Page
+          title="Label"
+          action={
+            home && home.cameras.length > 1 ? (
+              <Select
+                label="Camera"
+                value={home.camera_id ?? ""}
+                onChange={setCameraId}
+                options={home.cameras.map((c) => ({ value: c, label: c }))}
+              />
+            ) : undefined
+          }
+        >
+          {waits ? cards : [cards[1], cards[0]]}
+        </Page>
+      </div>
 
-            <section className="space-y-1">
-              <h2 className={H2}>What your answers did</h2>
-              {didText(home.did).map((line, i) => (
-                <p key={line} data-tile={i === 0 ? "answers" : home.did.clean_new !== null ? "run" : "checks"} className={WORDS}>
-                  <ModelLink text={line} />
-                </p>
-              ))}
-            </section>
-
-            <section className="space-y-1">
-              <h2 className={H2}>How it works</h2>
-              <div data-how className={WORDS}>
-                {(home.keeping ? HOW_IT_WORKS : ASKS_EVERY_BOX).map((line) => (
-                  <p key={line}>{line}</p>
-                ))}
-              </div>
-            </section>
-          </>
-        )}
-      </Page>
-
+      {alerts.window}
       {open && (
         <LabelStudio
           key={open.run}
@@ -210,21 +185,6 @@ export function LabelHome() {
           isAdmin={hasGroup("team_admin")}
         />
       )}
-    </div>
-  );
-}
-
-/** A sentence in which "Model" is a link to the Model page. */
-function ModelLink({ text }: { text: string }) {
-  const [before, after] = text.split(" on Model");
-  if (after === undefined) return <>{text}</>;
-  return (
-    <>
-      {before} on{" "}
-      <Link href="/model/" className="underline underline-offset-2 hover:text-[var(--text-primary)]">
-        Model
-      </Link>
-      {after}
     </>
   );
 }
