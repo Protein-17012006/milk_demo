@@ -187,7 +187,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             {listed && (
               <span className="text-body text-[var(--text-muted)]">
-                <span data-units={away ? "" : product.unit_count} className="text-number font-semibold tabular-nums text-[var(--text-primary)]">
+                <span data-units={away ? "" : product.unit_count} className="text-number font-semibold text-[var(--text-primary)]">
                   {away ? "–" : product.unit_count}
                 </span>
                 {!away && ` ${product.unit_count === 1 ? "unit" : "units"}`}
