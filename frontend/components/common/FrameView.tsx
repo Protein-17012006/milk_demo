@@ -41,10 +41,10 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
       {...modal}
       data-frame-view
       aria-labelledby={titleId}
-      className="m-0 h-dvh max-h-none w-screen max-w-none bg-black/90 p-0 text-white backdrop:bg-black/60"
+      className="dark m-0 h-dvh max-h-none w-screen max-w-none bg-black/90 p-0 text-white backdrop:bg-black/60"
     >
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#111111] px-5 py-2.5">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[var(--canvas-bg)] px-5 py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-0.5 text-body">
             <h2 id={titleId} className="font-medium">
               {title}
@@ -74,7 +74,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
         </div>
 
         {legend && (
-          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b border-white/10 bg-[#18181A] px-5 py-2 text-note">
+          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b border-white/10 bg-[var(--surface-elevated)] px-5 py-2 text-note">
             {layers.length === 0 && <li className="text-white/75">No product was counted in this photo.</li>}
             {layers.map((l) => (
               <li key={l.name} className="inline-flex items-center gap-1.5">

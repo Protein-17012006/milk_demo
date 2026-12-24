@@ -72,7 +72,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, chil
       aria-labelledby={titleId}
       className={`m-auto max-h-none w-[calc(100%-32px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
     >
-      <div className="flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:max-h-[90dvh]">
+      <div className="flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(23,34,44,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:max-h-[90dvh]">
         <div className="flex items-start gap-3 px-5 pb-3 pt-4">
           {picture}
           <div className="min-w-0 flex-1">

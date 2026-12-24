@@ -35,7 +35,7 @@ function NavLink({
       aria-current={active ? "page" : undefined}
       className={`flex h-8 w-full items-center overflow-hidden rounded-lg border transition-colors duration-150 ${
         active
-          ? "border-[var(--border-subtle)] bg-[var(--surface-elevated)] font-medium text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+          ? "border-[var(--border-subtle)] bg-[var(--surface-elevated)] font-medium text-[var(--text-primary)] shadow-[0_1px_2px_rgba(23,34,44,0.03)]"
           : "border-transparent font-normal text-[var(--text-muted)] hover:bg-[var(--surface-pill)]/50 hover:text-[var(--text-primary)]"
       }`}
     >
@@ -142,7 +142,7 @@ export function Sidebar() {
         </button>
 
         {accountMenuOpen && !collapsed && (
-          <div className="absolute left-2.5 right-2.5 top-[50px] z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+          <div className="absolute left-2.5 right-2.5 top-[50px] z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 shadow-[0_8px_24px_rgba(23,34,44,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
             <AccountPanel />
           </div>
         )}
