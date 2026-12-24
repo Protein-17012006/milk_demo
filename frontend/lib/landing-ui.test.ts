@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { STATES } from "../landing/src/model.js";
+import { passwordRules } from "./auth-ui.ts";
 import { DARK_QUERY, THEME_KEY } from "./theme.ts";
 
 const LANDING = join(import.meta.dirname, "..", "landing");
@@ -37,7 +38,8 @@ test("the front page makes no claim a number or a quote would carry", () => {
     assert.doesNotMatch(text, /[%"“”★]/);
     assert.doesNotMatch(text, /every face|all faces|\bstudy\b|nothing you type/i);
   }
-  for (const text of written) assert.doesNotMatch(text, /\d/, text);
+  const rules = passwordRules("").map((rule) => rule.text); // drawn in the place of the real sign-up form, no claim
+  for (const text of written) if (!rules.includes(text)) assert.doesNotMatch(text, /\d/, text);
 });
 
 test("the four stock states are all told, in the agreed order", () => {
@@ -71,6 +73,16 @@ test("every way in is a plain link to a page of the site", () => {
   for (const page of ["login", "register", "(dashboard)/dashboard"])
     assert.ok([join("(auth)", page), page].some((p) => existsSync(join(LANDING, "..", "app", p, "page.tsx"))), page);
   assert.doesNotMatch(html, /<form|<input/);
+});
+
+test("the drawing of log in and sign up says what the real forms say", () => {
+  const drawn = readFileSync(join(LANDING, "src", "door-way.js"), "utf8");
+  const real = ["LoginView", "RegisterView"].map((name) => readFileSync(join(LANDING, "..", "components", "auth", `${name}.tsx`), "utf8")).join("\n");
+  for (const { text } of passwordRules("")) assert.ok(drawn.includes(`"${text}"`), text);
+  for (const text of ["Log in", "Create an account", "An administrator approves each new account.", "Email", "Password", "Forgot your password?", "No account yet?", "Sign up", "Already have an account?"]) {
+    assert.ok(drawn.includes(text), `drawn: ${text}`);
+    assert.ok(real.includes(text), `real: ${text}`);
+  }
 });
 
 test("nothing is asked of another host", () => {
