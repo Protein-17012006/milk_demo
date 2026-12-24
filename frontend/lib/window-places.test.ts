@@ -36,7 +36,7 @@ function tab() {
     places.leave();
     settle();
   };
-  return { take: (close: () => void) => places.take(close), history, settle, at: () => at, pressBack: () => (history.back(), settle()), pressForward, reload };
+  return { take: (close: () => void) => places.take(close), after: (act: () => void) => places.after(act), history, settle, at: () => at, pressBack: () => (history.back(), settle()), pressForward, reload };
 }
 
 test("Back closes the window on top, then the one under it, and stays on the page", () => {
@@ -110,4 +110,29 @@ test("two windows that close in one moment leave no place behind", () => {
   changes();
   t.settle();
   assert.equal(t.at(), 0);
+});
+
+test("what has to wait for the places runs at once when none is being left", () => {
+  const t = tab();
+  const ran: number[] = [];
+  t.after(() => ran.push(t.at()));
+  assert.deepEqual(ran, [0]);
+  t.take(() => {}); // open, not leaving
+  t.after(() => ran.push(t.at()));
+  assert.deepEqual(ran, [0, 1]);
+});
+
+test("after windows that go with the session, it runs once, when the last place was left", () => {
+  const t = tab();
+  const changes = t.take(() => {});
+  const photos = t.take(() => {});
+  changes(); // the window underneath is taken away first: its place is not on top yet
+  photos();
+  const ran: number[] = [];
+  t.after(() => ran.push(t.at())); // to the login page: a Back that comes later would undo it
+  assert.deepEqual(ran, []);
+  t.settle();
+  assert.deepEqual(ran, [0]);
+  t.pressBack();
+  assert.deepEqual(ran, [0]);
 });

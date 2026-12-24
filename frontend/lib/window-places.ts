@@ -19,6 +19,7 @@ const placeOf = (state: unknown) => (state as { window?: number } | null)?.windo
 export function windowPlaces(history: Tab, last = 0) {
   const open: Place[] = []; // the newest last
   let leaving = 0; // places on their way back: the browser tells of each, and it closes nothing
+  const waiting: (() => void)[] = []; // what has to happen once they are all behind
   const here = () => placeOf(history.state);
   const leave = () => {
     leaving += 1;
@@ -45,6 +46,12 @@ export function windowPlaces(history: Tab, last = 0) {
       if (leaving > 0) leaving -= 1;
       else while (open.length > 0 && open[open.length - 1].id > (at ?? 0)) open.pop()?.close();
       if (at !== undefined && !open.some((p) => p.id === at)) leave();
+      if (leaving === 0) waiting.splice(0).forEach((act) => act());
+    },
+    /** Runs at once, or when the last place being left is behind. A way to another page taken before that would be undone. */
+    after: (act: () => void): void => {
+      if (leaving === 0) act();
+      else waiting.push(act);
     },
     /** The page was loaded at the place of a window that went with the load before. */
     leave,
@@ -63,6 +70,9 @@ function ownPlaces() {
 
 /** The places of this tab. */
 export const takePlace = (close: () => void): (() => void) => ownPlaces().take(close);
+
+/** Runs when the windows that are going have given their places back. */
+export const afterLeaving = (act: () => void): void => ownPlaces().after(act);
 
 /** The browser stands at the place of a window. */
 export const atPlace = (): boolean => placeOf(window.history.state) !== undefined;

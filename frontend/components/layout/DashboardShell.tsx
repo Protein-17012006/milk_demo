@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { shellState } from "@/lib/shell-ui";
 import { ShelfProvider } from "@/lib/use-shelf";
-import { leaveOldPlace } from "@/lib/window-places";
+import { afterLeaving, leaveOldPlace } from "@/lib/window-places";
 import { BottomBar } from "./BottomBar";
 import { Sidebar } from "./Sidebar";
 import { PAGE_ID, SkipLink } from "./SkipLink";
@@ -20,9 +20,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const state = shellState({ isLoading, isAuthenticated, isApproved });
   const toLogin = state === "to-login";
 
-  // Signed out, every page would be empty: go to the login page instead.
+  // Signed out, every page would be empty: go to the login page instead. A window open over the page goes with it and gives
+  // its place in the history back first: going back after the login page was asked for would undo it.
   useEffect(() => {
-    if (toLogin) router.replace("/login");
+    if (toLogin) afterLeaving(() => router.replace("/login"));
   }, [toLogin, router]);
   useEffect(leaveOldPlace, []);
 
