@@ -11,7 +11,7 @@ export const SHELF_ID = "shelf";
 /** The Dashboard's two day columns; older links lead here. */
 export const CHANGES_ID = "what-changed";
 
-/** The Dashboard with the first alert to confirm open (the team). */
-export const ALERTS_HREF = "/dashboard/?alerts=1";
+/** Label with the first alert to check open (the team). */
+export const ALERTS_HREF = "/label/?alerts=1";
 
 export const LABEL_HREF = "/label/";

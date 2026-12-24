@@ -179,6 +179,7 @@ TH true MILK · Fresh Milk
 - **Thẻ sản phẩm:** số trên thẻ là số của danh sách. Ảnh cho thấy số khác thì có một câu nói vì sao (số hiển thị là số giữa của
   ba ảnh gần nhất, chụp cách nhau vài giây trong một lần đọc).
 - Nhãn "Validated" bỏ. `Checked: right` hoặc `Checked: wrong, it is …` chỉ hiện khi chính lần đọc đang xem đã có người trả lời.
+- *(Bỏ ngày 25/12/2026 cùng hai dòng dưới nó: [vì sao, và mất gì](2026-12-25-label-team-desk-design.md).)*
 - **Kiểm lần đọc (đội):** `8 readings to check` mở thẳng cái đầu tiên. Mỗi lần một ảnh, một câu hỏi `Is this reading right?`, ba
   nút như nhau `Right`, `Wrong`, `Unsure`; trả lời xong sang cái sau. `Back` quay lại cái vừa trả lời để sửa. Sau `Wrong` chọn:
   sản phẩm khác (danh sách), số khác (ô số), hoặc không có trên kệ. Lần đọc không khớp sản phẩm nào thì hỏi `What is it?`:
@@ -232,6 +233,8 @@ Daily signs, no labels needed                        Last hour   Last 14 days
 - **Bỏ:** mục "nhãn của bạn đã đi đâu" (Label nói việc đó).
 
 ### 4.5 Label (đội): "Gán nhãn gì tiếp, và câu trả lời của mình đã đổi được gì?"
+
+> 25/12/2026: mục này được thay bằng [thiết kế trang Label của 25/12](2026-12-25-label-team-desk-design.md).
 
 ```
 Label
