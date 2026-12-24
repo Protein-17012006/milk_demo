@@ -12,6 +12,7 @@ import { returnHome } from "@/lib/home-work";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
 import { useRead } from "@/lib/use-read";
 import { useAnswers } from "@/lib/use-shelf";
+import { atPlace } from "@/lib/window-places";
 import { Button } from "@/components/ui/Button";
 import { ChangePhotos } from "./ChangePhotos";
 
@@ -135,7 +136,8 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
             onPhotosFailed={gone}
             next={viewer.walking ? (viewer.queue[viewer.index + 1] ?? null) : null}
             onAnswer={answer}
-            onClose={() => void ((viewer.fromHome && returnHome("alerts")) || setViewer(null))}
+            // this page and the window's own place lie over Home; Back has left the place already
+            onClose={() => void ((viewer.fromHome && returnHome("alerts", atPlace() ? 2 : 1)) || setViewer(null))}
           />
         )}
       </>

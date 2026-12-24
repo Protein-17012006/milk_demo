@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { shellState } from "@/lib/shell-ui";
 import { ShelfProvider } from "@/lib/use-shelf";
+import { leaveOldPlace } from "@/lib/window-places";
 import { BottomBar } from "./BottomBar";
 import { Sidebar } from "./Sidebar";
 import { PAGE_ID, SkipLink } from "./SkipLink";
@@ -23,6 +24,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (toLogin) router.replace("/login");
   }, [toLogin, router]);
+  useEffect(leaveOldPlace, []);
 
   if (toLogin) {
     return <div className="h-dvh w-full bg-[var(--shell-bg)]" aria-busy="true" />;
