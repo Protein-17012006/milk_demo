@@ -2,6 +2,7 @@
 // With the shelf alive a press plays the door first (places/door.js: the picture goes there, door-way.js: the words), and then the real page opens, with the same picture and the words in the same place.
 // The page keeps where one was: whoever comes back stands there again.
 const WAYS = { "/login/": "login", "/register/": "register" };
+const NARROW = matchMedia("(max-width: 760px), (max-width: 1000px) and (orientation: portrait)");
 const PLACE = "landing-at"; // history.state of this page: { [PLACE]: scrollY }, written when somebody leaves through the door
 
 export class Route {
@@ -11,6 +12,7 @@ export class Route {
     this.held = 0;
     this.pressed = null;
     this.cut = false; // the door closes without a way back in the picture (somebody comes back from the real page)
+    this.want = () => {}; // brings the code of the way (main.js)
     this.play = () => null; // { long(link), ghosts(link), enter(step, pressed, ghosts), stop() } while the living shelf can play the way (places/door.js)
     this.hear = new Set(); // hear: whoever wants to know, f(step or null, step before)
     this.asked = {};
@@ -28,8 +30,8 @@ export class Route {
       return e.detail > 1 ? undefined : this.out();
     }
     if (!step || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    this.fetch(link.getAttribute("href"));
-    const play = this.asked[link.getAttribute("href")].there && this.play();
+    this.fetch(link.getAttribute("href"), this.light(link));
+    const play = this.asked[link.getAttribute("href")].there && this.play(link);
     if (!play) return this.hand(link);
     e.preventDefault();
     const r = link.getBoundingClientRect(),
@@ -63,9 +65,12 @@ export class Route {
     this.timer = setTimeout(() => this.back(), 10000); // nobody came to fetch us: the line is dead, or the visitor has stopped it. Not to be left before a drawing of a form
   }
   // The light one stood in goes along: the real page shows its picture by day or by night, whatever the visitor's own theme is (the closing is always night)
-  hand(link = null) {
+  light(link = null) {
+    return this.root.classList.contains("unlit") || link?.closest(".closing") ? "night" : "day";
+  }
+  hand(link) {
     try {
-      sessionStorage.setItem("door", this.root.classList.contains("unlit") || link?.closest(".closing") ? "night" : "day");
+      sessionStorage.setItem("door", this.light(link));
     } catch {
       /* not allowed: then the real page takes the visitor's theme */
     }
@@ -91,16 +96,19 @@ export class Route {
   // ---- The real page is fetched before anybody needs it: its text in a quiet moment, its scripts, letters and pictures as soon as somebody reaches for the link or stands at the end of the page. Then nothing white is ever seen
   ahead() {
     const near = (e) => {
-      const to = e.target.closest?.("a[href]")?.getAttribute("href");
-      if (WAYS[to]) this.fetch(to, true);
+      const link = e.target.closest?.("a[href]"),
+        to = link?.getAttribute("href");
+      if (WAYS[to]) this.fetch(to, this.light(link));
     };
     for (const n of ["pointerover", "touchstart", "focusin"]) addEventListener(n, near, { passive: true });
     if (navigator.connection?.saveData) return;
     const quiet = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
     addEventListener("load", () => setTimeout(() => quiet(() => document.querySelector('a[href="/login/"]') && this.fetch("/login/")), 3000));
-    new IntersectionObserver((all) => all.some((x) => x.isIntersecting) && document.querySelector('a[href="/login/"]') && this.fetch("/login/", true)).observe(document.querySelector(".closing"));
+    new IntersectionObserver((all) => all.some((x) => x.isIntersecting) && document.querySelector('a[href="/login/"]') && this.fetch("/login/", "night")).observe(document.querySelector(".closing"));
   }
-  fetch(to, all = false) {
+  // light: somebody is about to go there and will stand in it. Without it only the page itself is fetched
+  fetch(to, light = null) {
+    this.want();
     const link = (href) =>
       new Promise((ok) => {
         const e = Object.assign(document.createElement("link"), { rel: "prefetch", href, onload: ok, onerror: ok });
@@ -119,7 +127,10 @@ export class Route {
         one.text = null; // not there: the link goes on by itself
         return "";
       });
-    if (!all || one.all) return;
+    if (!light) return;
+    // the picture behind the form (components/auth/door.css), the one for this window
+    link(`/images/door/${NARROW.matches ? "nho" : "rong"}-${light === "night" ? "dem" : "ngay"}.avif`);
+    if (one.all) return;
     one.all = true;
     one.text.then((t) => {
       for (const [, href] of t.matchAll(/<(?:link|script)\b[^>]*?\b(?:href|src)="(\/[^"]+\.(?:css|js|woff2|avif|webp)[^"]*)"/g)) link(href.replaceAll("&amp;", "&"));

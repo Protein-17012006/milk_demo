@@ -265,6 +265,7 @@ async function start(route, kind) {
   route.hear.add((step) => {
     if (!step && atDoor) measure();
   });
+  route.want = () => director.fetch("door").then(() => director.need(director.places.door));
   // the page grows when something is written into the log: the places below move along
   new ResizeObserver(() => {
     director.measure();

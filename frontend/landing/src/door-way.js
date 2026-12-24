@@ -9,9 +9,12 @@ const FAST = CSS.supports("transition-timing-function", "linear(0, 1)") ? `linea
 const OLD = [".intro h1", ".intro .lead", ".hint", ".reading", ".strip", ".tools", ".changed > *", ".how .step", ".people .step", ".last h2", ".way-in"];
 
 const field = (name, more = "") => `<div class="field"><p class="label">${name}</p><div class="box">${more}</div></div>`,
+  FIELDS = field("Email") + field("Password", '<i class="show">Show</i>'),
+  RULES = ["At least 8 characters", "Upper and lower case letters", "A number", "A symbol"], // lib/auth-ui.ts has them for the real form
+  ends = (act, ask, other) => `<div class="acts"><i class="button">${act}</i><p class="foot">${ask} <i class="link">${other}</i></p></div>`,
   FORMS = {
-    login: `<h1>Log in</h1><div class="form">${field("Email")}${field("Password", '<i class="show">Show</i>')}<div class="under"><i class="link">Forgot your password?</i></div><div class="acts"><i class="button">Log in</i><p class="foot">No account yet? <i class="link">Sign up</i></p></div></div>`,
-    register: `<h1>Create an account</h1><p class="say">An administrator approves each new account.</p><div class="form">${field("Email")}${field("Password", '<i class="show">Show</i>')}</div>`,
+    login: `<h1>Log in</h1><div class="form">${FIELDS}<div class="under"><i class="link">Forgot your password?</i></div>${ends("Log in", "No account yet?", "Sign up")}</div>`,
+    register: `<h1>Create an account</h1><p class="say">An administrator approves each new account.</p><div class="form">${FIELDS}<ul class="rules">${RULES.map((r) => `<li><i class="fill"></i>${r}</li>`).join("")}</ul><div class="under"></div>${ends("Sign up", "Already have an account?", "Log in")}</div>`,
   };
 
 let moving = [];
@@ -40,9 +43,8 @@ export function enter(step, { link, box }, gone) {
     move($(".label", f), seen, [at[0], at[0] + (at[1] - at[0]) * 0.62]);
     move($(".show", f), seen, [at[1], at[1] + 0.04]);
   });
-  for (const e of $$(".under, .foot", door)) move(e, seen, DOOR.rest);
+  for (const e of $$(".under, .foot, .rules", door)) move(e, seen, DOOR.rest);
   const button = $(".button", door);
-  if (!button) return;
   if (!link.matches(".button, .big")) return void move(button, seen, DOOR.fields[0]);
   // a plain orange box on a straight way: its corners get rounder as it becomes a button, its word scales with it
   const r = button.getBoundingClientRect(),

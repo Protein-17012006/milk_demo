@@ -32,8 +32,9 @@ export default class Door extends Place {
     // how long one watches it before the real page opens (ms): until the last of it stands. By day it is the boxes that come last, by night the eyes that get used to the dark
     const long = (link) => (link.closest(".closing") ? DOOR.length : this.theme.dark ? EYES : DOOR.rest[1] + 0.05) * 1000;
     // less movement, a machine that cannot keep up, a picture that is not there yet: the link goes on by itself
-    const able = () => this.built && this.stage.ready && !this.stage.weak && !this.stage.lost && !page.director.plain && !document.documentElement.classList.contains("still");
-    this.route.play = () => (able() ? { long, ...way } : null);
+    // (built: the telephone, which stands in the dark only)
+    const able = (link) => (this.built || !(this.theme.dark || link.closest(".closing"))) && this.stage.ready && !this.stage.weak && !this.stage.lost && !page.director.plain && !document.documentElement.classList.contains("still");
+    this.route.play = (link) => (able(link) ? { long, ...way } : null);
   }
   build(kit, world) {
     return this.tele.build(world);
