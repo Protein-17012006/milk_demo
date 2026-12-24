@@ -6,7 +6,7 @@ import { ChevronDown } from "lucide-react";
 import type { Icon } from "./Button";
 
 const BOX =
-  "rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)]";
+  "rounded-xl border border-[var(--field)] bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)]";
 const TEXT = "text-body max-md:text-[16px]";
 
 interface TextFieldProps extends React.ComponentPropsWithRef<"input"> {

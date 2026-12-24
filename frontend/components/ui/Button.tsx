@@ -19,13 +19,13 @@ interface Look {
 const KINDS = {
   main: "bg-[var(--cta-bg)] text-white hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]",
   neutral:
-    "border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]",
+    "border border-[var(--field)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]",
   quiet: "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]",
 };
 const SIZES = { 36: "h-9 px-4 max-md:h-10", 32: "h-8 px-3 max-md:h-10" };
-export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cta-bg)]";
+export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 /** The same, drawn inside: for a row or a photo that touches the edge of its card. */
-export const FOCUS_INSIDE = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--cta-bg)]";
+export const FOCUS_INSIDE = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
 
 function look({ kind = "neutral", size = 36, block = false }: Look, className: string): string {
   return `${block ? "flex w-full" : "inline-flex"} shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full text-body font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS} ${SIZES[size]} ${KINDS[kind]} ${className}`;
