@@ -13,14 +13,14 @@ import { NONE_RATED, reliabilityLine } from "@/lib/reliability-ui";
 import { countsTwoKinds, shelfSize, TWO_KINDS } from "@/lib/shelf-bay";
 import { firstBays, noneRated, notInViewText, shelfNowSummary, summaryParts, type ShelfNowRow } from "@/lib/shelf-now";
 import { unitPicture } from "@/lib/unit-picture";
+import { useFadeOnChange, useReadingNews } from "@/components/common/news";
+import { FRAME, type Pointed, pointing } from "@/components/common/pointing";
+import { Bay, Count, Lamp } from "@/components/common/ShelfParts";
 import { Button } from "@/components/ui/Button";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StockState } from "@/components/ui/StockState";
-import { useFadeOnChange, useReadingNews } from "./news";
-import { FRAME, type Pointed, pointing } from "./pointing";
 import { DaysButton, ProductDays } from "./ProductDays";
-import { Bay, Count, Lamp } from "./ShelfParts";
 
 interface ShelfProps {
   /** The plan's products (shelfNowRows); null until the first answer. */

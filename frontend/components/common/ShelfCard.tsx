@@ -81,6 +81,7 @@ export function ShelfCard({ rows, show, old, now, failed, onRetry, busy, action 
                   key={r.skuId}
                   name={r.name}
                   imageUrl={r.imageUrl}
+                  packType={r.packType}
                   units={r.units}
                   status={r.status}
                   badge={unrated ? null : r.badge}

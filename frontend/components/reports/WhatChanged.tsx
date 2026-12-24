@@ -18,13 +18,13 @@ import type { ShelfNowRow } from "@/lib/shelf-now";
 import { unitPicture, type UnitPicture } from "@/lib/unit-picture";
 import { LIMIT, type Changes } from "@/lib/use-changes";
 import { useRead } from "@/lib/use-read";
+import { FRAME_APART, pointing, type Pointed } from "@/components/common/pointing";
 import { Button, FOCUS } from "@/components/ui/Button";
 import { LoadFailed } from "@/components/ui/Notice";
 import { AllChanges, ChangesLoading } from "./AllChanges";
 import { ChangePhotos } from "./ChangePhotos";
 import { ChangeLine } from "./ChangeLine";
 import { allUnrated } from "./ChangeRow";
-import { FRAME_APART, pointing, type Pointed } from "./pointing";
 
 /** Lines on show before "Show all", and where the day before stands under them; one more than this is shown too. So the
  * day book stays in sight on a day with many changes. */

@@ -10,10 +10,10 @@ import { changeText, changeWord, earlierText, gapStartText, levels, type EventFo
 import { reliabilityLine } from "@/lib/reliability-ui";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 import type { UnitPicture } from "@/lib/unit-picture";
+import { FRAME_APART, pointing, type Pointed } from "@/components/common/pointing";
+import { Unit } from "@/components/common/ShelfParts";
 import { Button, FOCUS } from "@/components/ui/Button";
-import { FRAME_APART, pointing, type Pointed } from "./pointing";
 import { ShelfPeek } from "./Shelf";
-import { Unit } from "./ShelfParts";
 
 interface ChangeLineProps {
   fold: EventFold<ApiShelfEvent>;

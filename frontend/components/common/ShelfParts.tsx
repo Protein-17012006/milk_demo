@@ -1,6 +1,6 @@
-// What a drawn shelf is made of: a unit of a product, the bay its units stand in, and their number.
-// Every unit on the page has one scale, --mm: pixels for one millimetre of the real pack, set by the Dashboard.
-// Drafts for the shared kit (components/common): nothing here knows of the Dashboard.
+// What a drawn shelf is made of: a unit of a product, the lamp behind it, the bay its units stand in, and their number.
+// Whoever draws a list sets its scale, --mm: pixels for one millimetre of the real pack. Bay and Lamp also need --bay, the
+// width of one bay; --tag, --digits and --gap make a long list smaller.
 
 import React from "react";
 import Image from "next/image";

@@ -10,8 +10,8 @@ import { changeText, earlierText, gapText, levels, type EventFold } from "@/lib/
 import { clockOf, timesText } from "@/lib/photo-days";
 import { reliabilityLine } from "@/lib/reliability-ui";
 import { unitPicture, type UnitPicture } from "@/lib/unit-picture";
+import { Unit } from "@/components/common/ShelfParts";
 import { Button } from "@/components/ui/Button";
-import { Unit } from "./ShelfParts";
 
 /** Then the list says it once, and the changes leave their Reliability line out. */
 export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 && items.every((e) => e.badge === "insufficient");

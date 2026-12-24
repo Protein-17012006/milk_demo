@@ -13,9 +13,10 @@ import { cardReading, checkedText, type Answer, type Reading } from "@/lib/readi
 import { reliabilitySentence } from "@/lib/reliability-ui";
 import { readingsToCheck } from "@/lib/team-work";
 import { timeText } from "@/lib/time";
+import { unitPicture } from "@/lib/unit-picture";
 import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
-import { ProductPicture } from "@/components/common/ProductRow";
+import { Unit } from "@/components/common/ShelfParts";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
@@ -180,7 +181,11 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
         size={680}
         title={product.sku_name}
         note={aboutText(product) || undefined}
-        picture={<ProductPicture imageUrl={product.image_url} size={48} />}
+        picture={
+          <span className="flex h-12 w-10 shrink-0 items-end justify-center border-b-[1.5px] border-[var(--steel)] [--mm:0.196px]">
+            <Unit picture={unitPicture(product)} />
+          </span>
+        }
         onClose={onClose}
       >
         <div className="space-y-3">
