@@ -42,7 +42,6 @@ export function ProductTable({ changes, days, figure }: ProductTableProps) {
             <th scope="col" className="py-1.5 text-left font-medium">
               Product
             </th>
-            <td className="max-sm:hidden" />
             <th scope="col" className={`${number} font-medium`}>
               Ran out
             </th>
@@ -57,12 +56,14 @@ export function ProductTable({ changes, days, figure }: ProductTableProps) {
               <th scope="row" className="py-2 pr-3 text-left font-medium leading-[1.3]">
                 {r.name}
               </th>
-              {/* the same number as a length, so the worst is seen before it is read */}
-              <td aria-hidden="true" className="w-[92px] py-2 align-top max-sm:hidden">
-                <span className="ml-auto mt-[7px] block h-1.5 rounded-full bg-[var(--chart)]" style={{ width: `${(r.out / most) * 100}%` }} />
-              </td>
               <td data-times-out={r.out} className={`${number} align-top text-title font-semibold`}>
-                {r.out}
+                <span className="flex items-center justify-end gap-3">
+                  {/* the same number as a length, so the worst is seen before it is read */}
+                  <span aria-hidden="true" className="w-20 max-sm:hidden">
+                    <span className="block h-1 rounded-full bg-[var(--chart)]" style={{ width: `${(r.out / most) * 100}%` }} />
+                  </span>
+                  <span className="min-w-[2ch]">{r.out}</span>
+                </span>
               </td>
               <td className={`${number} align-top`}>{r.low}</td>
             </tr>
@@ -71,9 +72,8 @@ export function ProductTable({ changes, days, figure }: ProductTableProps) {
         <tfoot>
           <tr className="text-[var(--text-secondary)]">
             <th scope="row" className="py-2 text-left font-medium">
-              All products
+              Total
             </th>
-            <td className="max-sm:hidden" />
             <td data-times-out-sum={out} className={number}>
               {out}
             </td>

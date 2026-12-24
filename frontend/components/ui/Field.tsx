@@ -74,7 +74,7 @@ export function Select({ label, showLabel = false, size = 36, options, value, on
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={`${size === 32 ? "h-8" : "h-9"} w-full cursor-pointer appearance-none truncate pl-3 pr-8 font-medium max-md:h-11 ${BOX} ${TEXT} ${FOCUS}`}
+          className={`${size === 32 ? "h-8" : "h-9"} w-full cursor-pointer appearance-none truncate pl-3 pr-8 font-medium max-md:h-11 max-md:pr-7 ${BOX} ${TEXT} ${FOCUS}`}
           {...rest}
         >
           {options.map((o) => (

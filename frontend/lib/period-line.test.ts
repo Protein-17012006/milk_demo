@@ -58,6 +58,6 @@ test("product by product, the one that ran out most first; restocks and drops ar
 test("the table never passes for whole when it is not", () => {
   assert.equal(tableNote({ complete: true, out: 41, oldest: "20261205-0650" }, 41), null);
   assert.equal(tableNote({ complete: false, out: 30, oldest: "20261207-0940" }, 41), "Not all changes are read: this table goes back to 7 Dec.");
-  assert.equal(tableNote({ complete: true, out: 40, oldest: "20261205-0650" }, 41), "The changes add up to 40 times, the figure below says 41.");
+  assert.equal(tableNote({ complete: true, out: 40, oldest: "20261205-0650" }, 41), 'The changes add up to 40 times, but "Times out of stock" says 41.');
   assert.equal(tableNote({ complete: true, out: 40, oldest: null }, null), null);
 });

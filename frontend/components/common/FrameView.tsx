@@ -63,10 +63,10 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button size={32} icon={whole ? ZoomIn : ZoomOut} onClick={() => setWhole((w) => !w)}>
+            <Button size={32} className="border-white/20!" icon={whole ? ZoomIn : ZoomOut} onClick={() => setWhole((w) => !w)}>
               {whole ? "Close-up" : "Whole photo"}
             </Button>
-            <IconButton label="Close photo" icon={X} onClick={onClose} />
+            <IconButton label="Close photo" icon={X} onClick={onClose} className="text-[var(--text-primary)]!" />
           </div>
         </div>
 
@@ -80,7 +80,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
               </li>
             ))}
             {layers.length > 0 && (
-              <li className="basis-full text-[var(--text-muted)]">
+              <li className="basis-full text-[var(--text-secondary)]">
                 {PHOTO_DIFFERS}
               </li>
             )}

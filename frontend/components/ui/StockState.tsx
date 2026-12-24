@@ -17,15 +17,17 @@ interface StockStateProps {
   /** The count is 0, but the camera saw the product again since. */
   check?: boolean;
   old?: boolean;
+  /** It stands alone, not in a list: as wide as its word everywhere. */
+  fit?: boolean;
 }
 
-export function StockState({ status, check = false, old = false }: StockStateProps) {
+export function StockState({ status, check = false, old = false, fit = false }: StockStateProps) {
   return (
     <span
       data-stock-state={status}
       data-check={check || undefined}
-      // as wide as its longest word, so the states of a list stand in one column
-      className={`inline-block w-[106px] shrink-0 whitespace-nowrap rounded-full py-0.5 text-center text-note font-medium ${old ? OLD : COLORS[status]}`}
+      // in a list as wide as the longest word, so the states stand in one column; under a name on a phone they do not
+      className={`inline-block shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 ${fit ? "" : "sm:w-[106px] sm:px-0"} text-center text-note font-medium ${old ? OLD : COLORS[status]}`}
     >
       {stockStatusLabel(status, check)}
     </span>

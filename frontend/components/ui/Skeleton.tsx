@@ -17,34 +17,6 @@ export function Skeleton({ className = "", dark = false }: SkeletonProps) {
   );
 }
 
-/** Chart body skeleton: faint grid lines behind one grey area. */
-export function SkeletonChart({ heightClass = "h-[170px]" }: { heightClass?: string }) {
-  return (
-    <div
-      aria-hidden="true"
-      className={`relative flex w-full flex-col justify-end overflow-hidden rounded-[10px] ${heightClass}`}
-    >
-      {/* Subtle horizontal guide lines */}
-      <div className="pointer-events-none absolute inset-0 flex flex-col justify-between py-2">
-        <div className="h-px w-full bg-[var(--border-subtle)]" />
-        <div className="h-px w-full bg-[var(--border-subtle)]" />
-        <div className="h-px w-full bg-[var(--border-subtle)]" />
-        <div className="h-px w-full bg-[var(--border-subtle)]" />
-      </div>
-
-      <div className="relative z-10 flex h-full flex-col justify-between gap-3 pt-1">
-        <Skeleton className="w-full flex-1 rounded-[10px]" />
-        <div className="flex justify-between px-1">
-          <Skeleton className="h-2.5 w-10" />
-          <Skeleton className="h-2.5 w-10" />
-          <Skeleton className="h-2.5 w-10" />
-          <Skeleton className="h-2.5 w-10" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /** Dark full-screen image canvas skeleton for FrameViewer and the label studio (AuditLabeler's successor). */
 export function SkeletonFrameCanvas() {
   return (

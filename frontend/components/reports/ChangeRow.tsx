@@ -31,7 +31,7 @@ function Levels({ item }: { item: ApiShelfEvent }) {
 }
 
 const PhotosButton = ({ item, onPhotos }: { item: ApiShelfEvent; onPhotos: (e: ApiShelfEvent) => void }) => (
-  <Button kind="words" aria-label={`Photos of ${item.sku_name}, ${clockOf(item)}`} onClick={() => onPhotos(item)}>
+  <Button size={32} aria-label={`Photos of ${item.sku_name}, ${clockOf(item)}`} onClick={() => onPhotos(item)}>
     Photos
   </Button>
 );
@@ -48,7 +48,7 @@ export function ChangeLines({ items, again, onPhotos }: ChangeLinesProps) {
   return (
     <ul>
       {items.map((e) => (
-        <li key={changeId(e)} data-shelf-event={e.type} className="grid min-h-9 grid-cols-[44px_52px_minmax(0,1fr)_auto] items-center gap-x-2 text-body">
+        <li key={changeId(e)} data-shelf-event={e.type} className="grid min-h-9 max-md:py-0.5 grid-cols-[44px_52px_minmax(0,1fr)_auto] items-center gap-x-2 text-body">
           <span className="tabular-nums text-[var(--text-secondary)]">{clockOf(e)}</span>
           <Levels item={e} />
           <span className="col-start-3 py-1">{changeWords(e, again)}</span>
@@ -83,11 +83,12 @@ export function ChangeRow({ of: { items }, partly, imageUrl, again, showStore, o
         <span className="line-clamp-3 font-medium text-[var(--text-primary)]">{item.sku_name}</span>
         <span data-day-kinds className="block text-[var(--text-secondary)]">
           {kindsText(items, partly, again)}
-          {alone && ` ${clockOf(item)}`}
-          {alone && (
-            <span className="ml-3">
+          {alone && ` · ${clockOf(item)}`}
+          {alone && levels(item) && (
+            <>
+              {" · "}
               <Levels item={item} />
-            </span>
+            </>
           )}
           {showStore && ` · ${item.store_name}`}
         </span>

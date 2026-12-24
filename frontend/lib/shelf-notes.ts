@@ -1,4 +1,4 @@
-// The small line under a product's name on the drawn shelf: one sentence, only what was measured, and only where a product
+// The small line under a product's name on the shelf: one sentence, only what was measured, and only where a product
 // is short. Without a fact there is no line.
 
 import type { ApiShelfEvent } from "./api-types";

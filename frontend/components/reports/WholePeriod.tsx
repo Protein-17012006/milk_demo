@@ -141,7 +141,7 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
         <Select
           size={32}
           label="Period"
-          className="w-[150px] max-sm:w-auto max-sm:flex-1 max-[350px]:basis-full"
+          className="w-[150px] max-sm:w-auto max-sm:flex-[143_1_0px] max-[384px]:basis-full"
           value={String(days)}
           onChange={(v) => onDays(Number(v))}
           options={PERIODS.map((p) => ({ value: String(p.days), label: p.label }))}
@@ -149,7 +149,7 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
         <Select
           size={32}
           label="Category"
-          className="w-[160px] max-sm:w-auto max-sm:flex-1 max-[350px]:basis-full"
+          className="w-[160px] max-sm:w-auto max-sm:flex-[153_1_0px] max-[384px]:basis-full"
           value={category}
           onChange={onCategory}
           options={[{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))]}
@@ -166,8 +166,9 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
           )}
         </div>
       ) : (
-        <>
-          <div role="group" aria-label="Figures of the period: press one to see it day by day" className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        // where there is one column, which product ran out most comes first: it is what people open this for
+        <div className="mt-4 grid gap-x-12 gap-y-6 xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
+          <div role="group" aria-label="Figures of the period: press one to see it day by day" className="grid grid-cols-2 gap-2 lg:grid-cols-4 xl:col-span-2">
             {figures.map((f) => {
               const on = tab === f.tab;
               return (
@@ -194,32 +195,30 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
             })}
           </div>
 
-          <div className="mt-6 grid gap-x-12 gap-y-7 xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
-            <div className="min-w-0">
-              <Heading>
-                {chosen.label}, {days === 1 ? "hour by hour" : "day by day"}
-              </Heading>
-              <p data-trend-explainer className="-mt-1.5 mb-3 text-note text-[var(--text-muted)]">
-                {chosen.explain}
-              </p>
-              <div className="min-h-[230px]">
-                {trend.failed && !values ? (
-                  <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
-                ) : !values || loading ? (
-                  <Skeleton className="h-[230px] w-full" />
-                ) : lined ? (
-                  <TrendChart key={tab} slots={slots} values={values} name={chosen.label} unit={unit} onOpen={(key) => onDay(days === 1 ? changeSlot(key, DEFAULT_DAYS) : key)} />
-                ) : (
-                  <p className="text-body text-[var(--text-secondary)]">{emptyPeriodText(kpi.data ?? null, days, lastReading ?? null, now)}</p>
-                )}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <Heading>Which product ran out most</Heading>
-              <ProductTable changes={changes} days={days} figure={kpi.data?.period?.oos_started ?? null} />
+          <div className="min-w-0">
+            <Heading>
+              {chosen.label}, {days === 1 ? "hour by hour" : "day by day"}
+            </Heading>
+            <p data-trend-explainer className="-mt-1.5 mb-3 text-note text-[var(--text-muted)]">
+              {chosen.explain}
+            </p>
+            <div className="min-h-[300px] max-sm:min-h-[264px]">
+              {trend.failed && !values ? (
+                <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
+              ) : !values || loading ? (
+                <Skeleton className="h-[300px] w-full max-sm:h-[264px]" />
+              ) : lined ? (
+                <TrendChart key={tab} slots={slots} values={values} name={chosen.label} unit={unit} onOpen={(key) => onDay(days === 1 ? changeSlot(key, DEFAULT_DAYS) : key)} />
+              ) : (
+                <p className="text-body text-[var(--text-secondary)]">{emptyPeriodText(kpi.data ?? null, days, lastReading ?? null, now)}</p>
+              )}
             </div>
           </div>
-        </>
+          <div className="min-w-0 max-xl:order-first">
+            <Heading>Which product ran out most</Heading>
+            <ProductTable changes={changes} days={days} figure={kpi.data?.period?.oos_started ?? null} />
+          </div>
+        </div>
       )}
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--border-subtle)] pt-4 text-body text-[var(--text-secondary)]">

@@ -1,6 +1,6 @@
 "use client";
 
-// A new reading on the drawn shelf. A light passes once over each row whose product ran out, went low or came back, and
+// A new reading on the shelf. A light passes once over each row whose product ran out, went low or came back, and
 // leaves a mark at its left end for a second; behind the light stands what was read, before it what stood there. Every other
 // new number only comes up in 180 ms. Any touch, key or turn of the wheel ends it at once, and a tab that was out of
 // sight has nothing to catch up on.

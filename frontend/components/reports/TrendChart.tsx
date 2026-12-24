@@ -77,7 +77,7 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
           const i = placeOf(e);
           if (!slots[i].ahead) onOpen(slots[i].key);
         }}
-        className={`@container relative mt-1 cursor-pointer ${FOCUS}`}
+        className={`@container relative ml-10 mt-1 cursor-pointer ${FOCUS}`}
       >
         {at !== null && !slots[at].ahead && (
           // as wide as the day's own column, and never too thin to see
@@ -86,10 +86,18 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
             style={{ left: pct(points[at].x), width: pct(1 / n) }}
           />
         )}
-        <div className="relative h-[178px] pt-6">
-          <span className={`absolute left-0 top-1.5 text-note leading-none text-[var(--text-muted)] ${at !== null && points[at].x < 0.08 ? "invisible" : ""}`}>{`${top.toLocaleString("en-US")}${unit}`}</span>
+        <div className="relative h-[248px] pt-6 max-sm:h-[212px]">
           <div className="relative h-full border-t border-dashed border-[var(--border-strong)]">
             <span className="absolute inset-x-0 top-1/2 border-t border-dashed border-[var(--border-strong)]" />
+            {[1, 0.5, 0].map(
+              (share) =>
+                // half a time out of stock is no number
+                Number.isInteger(top * share) && (
+                  <span key={share} className="absolute right-full -translate-y-1/2 whitespace-nowrap pr-2 text-note leading-none text-[var(--text-muted)]" style={{ top: pct(1 - share) }}>
+                    {`${(top * share).toLocaleString("en-US")}${unit}`}
+                  </span>
+                )
+            )}
             <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
               {/* the line at the foot is whole where somebody measured and broken where nobody did */}
               <path d={points.map((p, i) => (p.value === null ? "" : `M${(i / n) * 100} 100H${((i + 1) / n) * 100}`)).join("")} stroke="var(--line)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
@@ -146,7 +154,7 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
               shown && (
                 <span
                   key={slots[i].key}
-                  className={`absolute -translate-x-1/2 whitespace-nowrap text-note ${narrow ? "hidden @[560px]:block" : ""} ${told ? "font-semibold text-[var(--text-primary)]" : p.value === null ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]"}`}
+                  className={`absolute -translate-x-1/2 whitespace-nowrap text-note ${narrow ? "hidden @[500px]:block" : ""} ${told ? "font-semibold text-[var(--text-primary)]" : p.value === null ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]"}`}
                   style={inside(p.x, 20)}
                 >
                   {/* the month is said once where the days stand close */}
@@ -154,8 +162,8 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
                     p.label
                   ) : (
                     <>
-                      <span className="@[560px]:hidden">{p.label}</span>
-                      <span className="hidden @[560px]:inline">{p.label.split(" ")[0]}</span>
+                      <span className="@[500px]:hidden">{p.label}</span>
+                      <span className="hidden @[500px]:inline">{p.label.split(" ")[0]}</span>
                     </>
                   )}
                 </span>

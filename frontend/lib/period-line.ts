@@ -58,5 +58,5 @@ export function productTally(items: Pick<ApiShelfEvent, "sku_id" | "sku_name" | 
 /** Why the table is not the whole story; null when it is. figure: "Times out of stock" as the backend counts it. */
 export function tableNote({ complete, out, oldest }: { complete: boolean; out: number; oldest: string | null }, figure: number | null): string | null {
   if (!complete) return `Not all changes are read${oldest ? `: this table goes back to ${dayText(bucketIso(oldest))}` : ""}.`;
-  return figure === null || figure === out ? null : `The changes add up to ${times(out)}, the figure below says ${figure.toLocaleString("en-US")}.`;
+  return figure === null || figure === out ? null : `The changes add up to ${times(out)}, but "Times out of stock" says ${figure.toLocaleString("en-US")}.`;
 }

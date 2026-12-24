@@ -4,6 +4,7 @@
 // there is no room for columns, and one product's cell. A heading opens every change of its day.
 
 import React from "react";
+import { ChevronRight } from "lucide-react";
 import { changeSlot } from "@/lib/day-strip";
 import { CHANGES_ID } from "@/lib/links";
 import { DEFAULT_DAYS } from "@/lib/over-time";
@@ -12,7 +13,7 @@ import { dayCell, type ShelfDay } from "@/lib/shelf-days";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 import { useFadeOnChange } from "@/components/common/news";
 import { DAY_COLUMNS } from "@/components/common/ShelfList";
-import { Button } from "@/components/ui/Button";
+import { Button, FOCUS } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 
 interface DaysProps {
@@ -26,12 +27,18 @@ const aside = (day: ShelfDay): string | null => (day.measured === false ? "not m
 /** Over the rows, in their columns. */
 export function DayHeadings({ days, onOpen }: DaysProps) {
   return (
-    <div className={`hidden items-start gap-x-3 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-5 py-1.5 @[860px]:grid ${DAY_COLUMNS}`}>
+    <div className={`hidden items-start gap-x-3 border-b border-[var(--border-subtle)] px-5 py-1 @[860px]:grid ${DAY_COLUMNS}`}>
       {days.map((day, i) => (
         <div key={day.key} id={i === 0 ? CHANGES_ID : undefined} data-day-column={day.key} className={i === 0 ? "col-start-4 pl-4" : ""}>
-          <Button kind="words" size={32} title={`Every change of ${day.heading}`} onClick={() => onOpen(day.key)} className="whitespace-nowrap">
+          <button
+            type="button"
+            title={`Every change of ${day.heading}`}
+            onClick={() => onOpen(day.key)}
+            className={`flex h-6 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-[3px] text-note font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] ${FOCUS}`}
+          >
             {day.heading}
-          </Button>
+            <ChevronRight aria-hidden="true" className="h-3 w-3" />
+          </button>
           {aside(day) && <p className="text-note text-[var(--text-muted)]">{aside(day)}</p>}
         </div>
       ))}
@@ -42,9 +49,9 @@ export function DayHeadings({ days, onOpen }: DaysProps) {
 /** Under the rows, where there is no room for columns. */
 export function DayButtons({ days, onOpen }: DaysProps) {
   return (
-    <div className="border-t border-[var(--border-subtle)] px-5 py-3 @[860px]:hidden">
-      <h3 className="text-body text-[var(--text-secondary)]">What changed</h3>
-      <div className="mt-2 grid grid-cols-2 gap-2.5">
+    <div className="items-start justify-between gap-x-4 border-t border-[var(--border-subtle)] px-5 py-3 sm:flex @[860px]:hidden">
+      <h3 className="text-body text-[var(--text-secondary)] sm:py-1.5">What changed</h3>
+      <div className="grid grid-cols-2 gap-2.5 max-sm:mt-2 sm:flex">
         {days.map((day) => (
           <div key={day.key} data-day-button={day.key} className="min-w-0">
             <Button block size={32} onClick={() => onOpen(day.key)}>

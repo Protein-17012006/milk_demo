@@ -4,6 +4,7 @@
 // from, how far the count can be trusted, what changed, and for the team the answer about the reading.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { ApiError, createApiClient } from "@/lib/api";
 import type { ApiProduct, ApiProductDetail, ApiReviewQueueItem } from "@/lib/api-types";
 import { useAuth } from "@/lib/auth";
@@ -20,6 +21,7 @@ import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
 import { PhotoPaper } from "@/components/common/PhotoPaper";
 import { ProductPicture } from "@/components/common/ProductRow";
+import { FOCUS } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -213,7 +215,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
                   </span>
                 )}
                 {product.stock_status ? (
-                  <StockState status={product.stock_status} check={again?.lately ?? false} old={old} />
+                  <StockState status={product.stock_status} check={again?.lately ?? false} old={old} fit />
                 ) : (
                   <span className="text-note text-[var(--text-muted)]">Not on the shelf plan</span>
                 )}
@@ -260,8 +262,11 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
                   )}
                 </div>
               )}
-              <details className="text-note text-[var(--text-muted)]">
-                <summary className="cursor-pointer py-2">For tracing</summary>
+              <details className="group text-note text-[var(--text-muted)]">
+                <summary className={`flex w-fit cursor-pointer list-none items-center gap-2 py-2 [&::-webkit-details-marker]:hidden hover:text-[var(--text-primary)] ${FOCUS}`}>
+                  <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />
+                  For tracing
+                </summary>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                   {tracing.map(
                     ([label, value]) =>
