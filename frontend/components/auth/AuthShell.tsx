@@ -165,6 +165,13 @@ function Waiting({ drawn }: { drawn: boolean }) {
           </div>
         </div>
       )}
+      {/* Without a script the drawing would stay a drawing: say so in its place. */}
+      {drawn && (
+        <noscript>
+          <style>{".door .drawing .form { display: none; }"}</style>
+          <p className="say">Logging in needs JavaScript, and it is off in this browser.</p>
+        </noscript>
+      )}
       <div className="passing" />
     </section>
   );

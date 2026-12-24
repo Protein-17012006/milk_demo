@@ -104,7 +104,10 @@ export class Route {
     if (navigator.connection?.saveData) return;
     const quiet = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
     addEventListener("load", () => setTimeout(() => quiet(() => document.querySelector('a[href="/login/"]') && this.fetch("/login/")), 3000));
-    new IntersectionObserver((all) => all.some((x) => x.isIntersecting) && document.querySelector('a[href="/login/"]') && this.fetch("/login/", "night")).observe(document.querySelector(".closing"));
+    new IntersectionObserver((all) => {
+      // (both: a finger gives no sign before it touches a link, and by then it is too late to fetch the page)
+      if (all.some((x) => x.isIntersecting) && document.querySelector('a[href="/login/"]')) for (const to of Object.keys(WAYS)) this.fetch(to, "night");
+    }).observe(document.querySelector(".closing"));
   }
   // light: somebody is about to go there and will stand in it. Without it only the page itself is fetched
   fetch(to, light = null) {
