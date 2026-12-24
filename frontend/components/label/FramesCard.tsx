@@ -17,7 +17,10 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { JobChips, JobList } from "./JobList";
 import { Kbd } from "./ProductPicker";
 
-const WORDS = "max-w-[60ch] text-body text-[var(--text-secondary)]";
+// balanced: the last line never holds a word or two alone. A card with nothing beside its words gives them a wider line.
+const WORDS = "text-balance text-body text-[var(--text-secondary)]";
+const WIDE = "max-w-[80ch]";
+const BESIDE = "max-w-[60ch]";
 
 /** The next frame's photo: undefined while it is on its way, null where none is shown. shelf: where the units stand in it,
  * for cutting it only. */
@@ -62,8 +65,8 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
           // both sentences in the note, as close together as the lines of the card with frames
           note={
             <>
-              None waiting. New ones come while the camera runs.
-              <span className="mt-1 block max-w-[60ch]">
+              <span className="block text-balance">None waiting. New ones come while the camera runs.</span>
+              <span className={`mt-1 block text-balance ${WIDE}`}>
                 <Purpose kind="shelf" training={trainingOn(did)} />
               </span>
             </>
@@ -86,6 +89,7 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
   // a day of the shelf is named under its photo; without one it is named above Start
   const first = firstText(job, pictured);
   const day = job.kind === "shelf"; // on a phone nothing is started, and a day alone says nothing there
+  const words = `${WORDS} ${pictured ? BESIDE : WIDE}`;
   return (
     <div className="space-y-2">
       {problem}
@@ -115,12 +119,12 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
           )}
           <div className="min-w-0 space-y-1">
             <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{framesTitle(jobs.reduce((n, j) => n + j.frames, 0))}</h2>
-            <p data-kind-sentence className={WORDS}>
+            <p data-kind-sentence className={words}>
               <Purpose kind={job.kind} training={training} />
             </p>
-            {half && <p className={WORDS}>{half}</p>}
-            {towards && <p className={WORDS}>{towards}</p>}
-            <p className={WORDS}>{eachText(job)}</p>
+            {half && <p className={words}>{half}</p>}
+            {towards && <p className={words}>{towards}</p>}
+            <p className={words}>{eachText(job)}</p>
             <p data-first className={`flex flex-wrap items-center gap-2 pt-2 text-body font-medium text-[var(--text-primary)] empty:hidden ${day ? "max-md:pt-0" : ""}`}>
               {first && <span className={day ? "max-md:hidden" : ""}>{first}</span>}
               <JobChips job={job} />

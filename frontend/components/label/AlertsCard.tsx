@@ -16,7 +16,10 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import type { Alerts } from "./useAlerts";
 
 const WHAT = "An alert says a product ran low or out. Answer ten, and this page says how often alerts are right.";
-const WORDS = "max-w-[60ch] text-pretty text-body text-[var(--text-secondary)]";
+// balanced: the last line never holds a word or two alone. A card with nothing beside its words gives them a wider line.
+const WORDS = "text-balance text-body text-[var(--text-secondary)]";
+const WIDE = "max-w-[80ch]";
+const BESIDE = "max-w-[60ch]";
 /** Both photos, or their places while they are on the way. */
 const PAIR = "grid grid-cols-2 gap-3";
 const FRAME = "aspect-[4/3] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]";
@@ -50,7 +53,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
     );
   }
   if (goal?.state === "few") {
-    return <Card data-alerts-card="few" title={ALERTS_TITLE} note={TOO_FEW} />;
+    return <Card data-alerts-card="few" title={ALERTS_TITLE} note={<p className="text-balance">{TOO_FEW}</p>} />;
   }
   if (goal?.state === "done") {
     // on the narrowest screens the button does not fit beside the heading: it stands under the result, as wide as the card
@@ -70,7 +73,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
           <span className="text-number font-semibold tabular-nums tracking-[-0.02em] text-[var(--text-primary)]">
             {goal.right} of {goal.answered}
           </span>
-          <span className="text-body text-[var(--text-secondary)]">alerts were right, from the camera&apos;s last 14 days.</span>
+          <span className="text-balance text-body text-[var(--text-secondary)]">alerts were right, from the camera&apos;s last 14 days.</span>
         </p>
         {more && (
           <Button block onClick={check} className="mt-3 min-[360px]:hidden">
@@ -92,7 +95,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
   if (!onTop || !goal) {
     return (
       <Card data-alerts-card="ask" title={ALERTS_TITLE} action={button}>
-        <p className={WORDS}>{WHAT}</p>
+        <p className={`${WORDS} ${WIDE}`}>{WHAT}</p>
         <Progress goal={goal} className="mt-2" />
       </Card>
     );
@@ -107,7 +110,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
         {pictured && <Pictures event={first} alerts={alerts} now={now} />}
         <div className="min-w-0">
           <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{ALERTS_TITLE}</h2>
-          <p className={`mt-1 ${WORDS}`}>{WHAT}</p>
+          <p className={`mt-1 ${WORDS} ${pictured ? BESIDE : WIDE}`}>{WHAT}</p>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 xl:justify-start">
             <Progress goal={goal} />
             {button}
