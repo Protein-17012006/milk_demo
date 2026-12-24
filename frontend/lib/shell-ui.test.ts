@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { AFTER_SIGN_IN, roleName, shellState, sessionOver } from "./shell-ui.ts";
 
 test("what the page frame shows", () => {
-  assert.equal(AFTER_SIGN_IN, "/dashboard");
+  assert.equal(AFTER_SIGN_IN, "/home");
   // never redirect while the session is still being read
   assert.equal(shellState({ isLoading: true, isAuthenticated: false, isApproved: false }), "loading");
   assert.equal(shellState({ isLoading: false, isAuthenticated: false, isApproved: false }), "to-login");

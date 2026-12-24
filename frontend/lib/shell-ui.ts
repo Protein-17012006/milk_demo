@@ -1,7 +1,7 @@
 // What the frame around every signed-in page shows, and where sign-in leads.
 
-/** Every account lands on the Dashboard: it answers "what is on the shelf now", the first thing a viewer asks. */
-export const AFTER_SIGN_IN = "/dashboard";
+/** Every account lands on Home: what the shelf is short of, and for the team what waits for them. Nothing else. */
+export const AFTER_SIGN_IN = "/home";
 
 export type ShellState = "loading" | "to-login" | "waiting" | "ready";
 
