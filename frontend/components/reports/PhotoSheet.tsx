@@ -10,8 +10,8 @@ import { BoxedPhoto, oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 
-/** The paper of the landing page's photos, dimmed at night, and its ink. */
-const PAPER = "bg-[#fcfbf7] text-[#17222c] dark:bg-[#cdd6e1]";
+/** The paper of the landing page's photos and its ink. */
+const PAPER = "bg-[var(--paper)] text-[var(--paper-ink)]";
 
 export interface PhotoSide {
   title: "Before" | "After";
@@ -88,7 +88,7 @@ export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, on
         </div>
         <figcaption className="flex h-10 max-sm:h-8 items-center justify-between gap-3 text-body font-semibold">
           <span data-photo-words>{words}</span>
-          {here && <Maximize2 aria-hidden="true" className="h-4 w-4 text-[#46545d]" strokeWidth={1.8} />}
+          {here && <Maximize2 aria-hidden="true" className="h-4 w-4 text-[var(--paper-soft)]" strokeWidth={1.8} />}
         </figcaption>
         {here && (
           <button

@@ -37,7 +37,7 @@ export function Lamp() {
   return (
     <span
       aria-hidden="true"
-      className="pointer-events-none absolute inset-y-0 -left-5 -z-10 w-[calc(var(--bay)*1.9)] bg-[radial-gradient(70%_100%_at_28%_100%,var(--lamp),transparent_100%)] opacity-60 [--lamp:var(--surface-elevated)] [mask-image:linear-gradient(to_right,transparent,black_44px)] max-md:w-[min(100%,calc(var(--bay)*1.9))] dark:opacity-40 dark:[--lamp:var(--field)]"
+      className="pointer-events-none absolute inset-y-0 -left-5 -z-10 w-[calc(var(--bay)*1.9)] bg-[radial-gradient(70%_100%_at_28%_100%,var(--lamp),transparent_100%)] [mask-image:linear-gradient(to_right,transparent,black_44px)] max-md:w-[min(100%,calc(var(--bay)*1.9))]"
     />
   );
 }

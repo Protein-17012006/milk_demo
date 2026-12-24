@@ -112,7 +112,7 @@ function Marks({ boxes, gone, numbered, view, px, wide }: { boxes: Box[]; gone: 
       ))}
       {numbered && (
         <g data-count-tag={boxes.length}>
-          <rect x={tag.x} y={tag.y} width={w} height={h} rx={2 * scale} fill={none ? "var(--none)" : "var(--cta-bg)"} strokeWidth={px} className={HAIRLINE} />
+          <rect x={tag.x} y={tag.y} width={w} height={h} rx={2 * scale} fill={none ? "var(--none)" : "var(--count)"} strokeWidth={px} className={HAIRLINE} />
           <text x={tag.x + w / 2} y={tag.y + h / 2 + 5.7 * scale} fontSize={16 * scale} fontWeight={700} textAnchor="middle" fill="#FFFFFF">
             {digits}
           </text>

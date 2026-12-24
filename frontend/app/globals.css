@@ -3,7 +3,8 @@
 /* Class-based dark mode: `.dark` on <html> (set by lib/theme-provider.tsx). */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Colours of the inside pages, light and dark. The last seven of each block are for the shelf and the keyboard.
+/* Colours of the inside pages, light and dark. The last of each block, from --steel on, are for the shelf, the photos and
+   the keyboard.
    One ground for the whole window (a shop counter), one step up for a sheet that lies on it. Every pair that look.test.ts checks is at 4.5 or more; --field and --focus are at 3 or more.
    Write colours as # or rgba only: look.test.ts cannot read color-mix() and would pass without checking anything. */
 :root {
@@ -38,6 +39,11 @@
   --low: #913c09;
   --out: #a01a24;
   --none: #a01a24;                /* the filled tag of a product that ran out, white 0: the tag of the landing page */
+  --count: #c2511b;               /* the filled tag of a number that was counted, white digits */
+  --lamp: rgba(248, 250, 249, 0.6); /* the light behind the goods while the reading is new; words stand on it */
+  --paper: #fcfbf7;               /* a photo of the camera lies on it */
+  --paper-ink: #17222c;
+  --paper-soft: #46545d;
 }
 
 .dark {
@@ -72,6 +78,11 @@
   --low: #ffa56b;
   --out: #ff9a94;
   --none: #b3242f;
+  --count: #c2511b;
+  --lamp: rgba(107, 124, 148, 0.38);
+  --paper: #cdd6e1;               /* dimmed at night, the ink stays */
+  --paper-ink: #17222c;
+  --paper-soft: #46545d;
 }
 
 @theme inline {

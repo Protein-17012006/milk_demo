@@ -148,7 +148,7 @@ export function TrendChart({ slots, values, name, unit = "", picked, onPick, mar
                     style={{
                       ...inside(p.x, tag ? 22 : 19),
                       ...(p.below && !tag ? { top: pct(1 - p.y) } : { bottom: pct(p.y) }),
-                      ...(tag ? { background: "var(--cta-bg)" } : {}),
+                      ...(tag ? { background: "var(--count)" } : {}),
                     }}
                   >
                     {say(p)}
