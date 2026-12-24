@@ -1,5 +1,6 @@
 // The first screen and "What changed": the shelf close by, for the hands. The reading, the list, the hints, the log with its photos hang together here; the opening is played here, too.
 import { Place } from "./place.js";
+import { WITH_BOX } from "../config.mjs";
 import { Hands } from "../hands.js";
 import { PRODUCTS } from "../products.js";
 import { Arrival, TIMES } from "../arrive.js";
@@ -25,7 +26,7 @@ export class Shelf extends Place {
     this.log = null; // "What changed": slot, photos, wall (../changes.js). Fetched by photos()
     this.list = this.reader.list;
     this.readAt = 0;
-    this.boxed = false;
+    this.boxed = !WITH_BOX; // has the box been touched? Then nobody is invited to it any more
     this.text = W.lastReading();
     this.news = null;
     this.top = 1;
@@ -40,7 +41,7 @@ export class Shelf extends Place {
     this.log?.clear();
     this.missed = null;
     this.openedHere ??= scrollY > innerHeight * 0.3; // the page was opened (again) further down: there everything hangs already, nothing is played
-    this.boxed = false;
+    this.boxed = !WITH_BOX;
     clearTimeout(this.next);
     this.news = null;
     this.readAt = 0;

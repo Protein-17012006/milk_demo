@@ -3,7 +3,7 @@
    Colours, sizes and places are those of components/auth/door.css: whoever changes them there changes them here, or the words jump when the real page opens. */
 .door { display: none; }
 .at-door .door { display: block; min-height: 100svh; padding: clamp(84px, 11.4svh, 122px) var(--edge) 40px; }
-.at-door :is(.intro, .hero, .changed, .how, .people, .closing, .hand, .login-again, .skip) { display: none; }
+.at-door :is(.hint, .intro, .hero, .changed, .how, .people, .closing, .hand, .login-again, .skip) { display: none; }
 .at-door .first { min-height: 0; }
 .door {
   --ticket: color-mix(in srgb, #1a2842 var(--n), #f8faf9); /* the paper one writes on */

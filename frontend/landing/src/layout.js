@@ -5,6 +5,7 @@
 // How far apart two products stand is ruled by the cardboard box: it can be put over any of them and must not cut through the goods of its neighbours.
 // The box is as wide as the widest goods (two lanes of cans, on the phone one tin); half of it is free on both sides of every product's middle.
 import { SIZE } from "./three/shapes.js";
+import { WITH_BOX } from "./config.mjs";
 
 const can = [0.77, 0.78],
   tin = [0, 0.6],
@@ -49,6 +50,12 @@ const NARROW = {
 };
 const WIDEST = { can: 0.3905, tin: 0.488, brick: 0.25 }; // from the middle of a lane to the side of what stands in it (a can is widest at its lid)
 
+// Without the box the milk stands in its place, too: the same units in more lanes, clear of the divider that is part of the shelf
+if (!WITH_BOX) {
+  WIDE.goods.milk = [3.4475, 4, 5, [0.535, 0.415], 6];
+  NARROW.goods.milk = [2.173, 2, 6, [0.654, 0.415], 4];
+}
+
 export function makeLayout(narrow, products) {
   const A = narrow ? NARROW : WIDE,
     { total, deep } = A;
@@ -61,13 +68,13 @@ export function makeLayout(narrow, products) {
     const l = zones[k - 1],
       r = zones[k + 1];
     z.x0 = l ? (l.x + l.reach + z.x - z.reach) / 2 : -A.inner;
-    z.x1 = r ? (z.x + z.reach + r.x - r.reach) / 2 : (z.x + z.reach + A.home - A.box / 2) / 2;
+    z.x1 = r ? (z.x + z.reach + r.x - r.reach) / 2 : WITH_BOX ? (z.x + z.reach + A.home - A.box / 2) / 2 : A.inner;
   });
   for (const z of zones) z.w = 2 * Math.min(z.x - z.x0, z.x1 - z.x);
   // place of one unit: lanes from left to right, rows from the front to the back; all fronts stand on one line
   const spot = (zone, lane, row) => [zone.x + (lane - (zone.lanes - 1) / 2) * zone.pitch[0], 0, deep - zone.half - row * zone.pitch[1]];
   const by = (what) => Object.fromEntries(zones.map((z) => [z.id, z[what]]));
-  const box = { w: A.box, d: 2 * deep + 0.09, h: 2.52 },
+  const box = WITH_BOX ? { w: A.box, d: 2 * deep + 0.09, h: 2.52 } : { w: 0.01, d: 0.01, h: 0.01 }, // (none: a grain far to the right, which the hand, the light and the marks never meet)
     board = { w: total + 0.3, d: 2 * deep + 0.42, z: 0.03 };
   return {
     name: A.name,
@@ -81,7 +88,7 @@ export function makeLayout(narrow, products) {
     board,
     tray: A.tray,
     trayAt: [A.trayAt[0], A.floor, A.trayAt[1]],
-    boxHome: [A.home, 0, 0],
+    boxHome: [WITH_BOX ? A.home : 14, 0, 0],
     floor: A.floor,
     size: SIZE,
     lanes: by("lanes"),

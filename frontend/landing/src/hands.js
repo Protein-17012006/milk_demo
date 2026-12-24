@@ -13,7 +13,7 @@ export class Hands {
     this.say = () => {}; // for those who hear the page (places/shelf.js)
     const $ = (q) => document.querySelector(q);
     this.all = $(".all-back");
-    this.box = $(".box-step");
+    this.box = $(".box-step"); // null without the box (config.mjs)
     this.hint = $(".hint");
     this.tray = $(".tray-list");
     this.rows = [...document.querySelectorAll(".rows [data-row]")];
@@ -37,10 +37,10 @@ export class Hands {
     this.all.addEventListener("click", () => {
       const mine = document.activeElement === this.all;
       shop.allBack();
-      if (mine) this.box.focus();
+      if (mine) (this.box ?? this.rows[0].querySelector(".take")).focus();
       this.tell([]); // (they fly home one after the other)
     });
-    this.box.addEventListener("click", () => shop.stepBox());
+    this.box?.addEventListener("click", () => shop.stepBox());
     this.attach();
   }
   // A newly built shelf has a new hand.
@@ -123,7 +123,7 @@ export class Hands {
   // step 1: take something; step 2: the box. While the second stands beside the box, the button that does the same goes under (css/hero.css, .asked): one invitation at a time. The keyboard still finds it
   invite(second) {
     this.second = second;
-    this.box.classList.toggle("asked", second);
+    this.box?.classList.toggle("asked", second);
     this.hint.textContent = second ? COVER : this.shop.layout.narrow ? TAP : TAKE;
     this.hint.hidden = false;
     if (this.placed) this.place(...this.placed);
@@ -131,7 +131,7 @@ export class Hands {
   // it has been heard: something is touched
   heard() {
     this.hint.hidden = true;
-    this.box.classList.remove("asked");
+    this.box?.classList.remove("asked");
   }
   // What is in the basket now, said aloud after a press on a button
   tell(tray = this.shop.model.inTray()) {
@@ -151,7 +151,7 @@ export class Hands {
     if (key === this.key) return;
     this.key = key;
     this.all.hidden = !tray.length && goal === null;
-    this.box.textContent = goal === null ? BOX.first : goal === 0 ? BOX.off : BOX.next;
+    if (this.box) this.box.textContent = goal === null ? BOX.first : goal === 0 ? BOX.off : BOX.next;
     this.rows.forEach((el, k) => {
       const says = goal === k ? UNCOVER : m.count(k) ? "Take one" : "None left";
       el.querySelector(".do").textContent = says;
@@ -169,6 +169,6 @@ export class Hands {
         }),
       ),
     );
-    if (was) (this.tray.querySelector(`[data-back="${was}"]`) || (this.all.hidden ? this.box : this.all)).focus();
+    if (was) (this.tray.querySelector(`[data-back="${was}"]`) || (this.all.hidden ? (this.box ?? this.rows[0].querySelector(".take")) : this.all)).focus();
   }
 }

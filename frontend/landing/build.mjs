@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, transform } from "esbuild";
+import { WITH_BOX } from "./src/config.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)),
   dev = process.argv.includes("--dev"),
@@ -95,6 +96,7 @@ async function main() {
     { AWS_CONFIG } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
   const html = fs
     .readFileSync(path.join(HERE, "index.html"), "utf8")
+    .replace(/ *<button type="button" class="box-step">.*?<\/button>\n/, (button) => (WITH_BOX ? button : ""))
     .replaceAll("__LAST_USER__", `CognitoIdentityServiceProvider.${AWS_CONFIG.cognitoClientId}.LastAuthUser`)
     .replace("<!--STYLE-->", () => `<link rel="stylesheet" href="${AT}${named(style, "src/style.css")}">`)
     .replace("<!--SCRIPT-->", () => `<script>window.__packs = "${AT}${folder}/"; window.__ahead = ${JSON.stringify(ahead)};</script><script type="module" src="${AT}${enter}"></script>`);

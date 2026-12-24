@@ -511,7 +511,7 @@ export function wordBoxes(stage, first = true) {
       if (q.width >= 2 && q.bottom > under && q.bottom >= st.top && q.top <= Math.min(innerHeight, st.bottom) && q.right >= 0 && q.left <= innerWidth)
         out.push([q.left - st.left, q.top - st.top, q.width, q.height]);
   }
-  const b = !frame && first ? document.querySelector(".box-step").getBoundingClientRect() : null;
+  const b = !frame && first ? (document.querySelector(".box-step") ?? document.querySelector(".all-back")).getBoundingClientRect() : null;
   if (b?.width) out.push([b.left - st.left, b.top - st.top, b.width, b.height, 1]);
   return out;
 }

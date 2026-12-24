@@ -23,7 +23,7 @@ one have the say, and only the director writes view, light, colours and furnitur
 |---|---|
 | `index.html` | The words, one section per part. The head decides before the first paint: theme, logged in or not, back from another page |
 | `src/entry.js` -> `src/main.js` | The small way in, there with the words; then the shelf: start, sizes, quality, the frame loop |
-| `src/config.js` | `BOX`: whether there is a cardboard box to cover a product with |
+| `src/config.mjs` | `WITH_BOX`: whether there is a cardboard box to cover a product with ("Not in view"). Off: the still pictures in `assets/img/` have to be taken again, they show it |
 | `src/places/place.js` | What a place is; every method is explained there. `shelf.js` (first screen, What changed), `how.js`, `people.js`, `closing.js`, `door.js` |
 | `src/route.js`, `src/door-way.js` | The way to `/login/` and `/register/`, and back |
 | `src/furniture.js`, `src/telephone.js`, `src/tall.js` | Counter, lamp, camera, cooler; the telephone beside the shelf; the picture that fills a phone's window |

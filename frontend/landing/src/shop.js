@@ -5,6 +5,7 @@ import { PRODUCTS } from "./products.js";
 import { MATERIALS } from "./data.gen.js";
 import { Goods } from "./three/goods.js";
 import { buildShelf, buildTray, buildBox, Pushers } from "./three/props.js";
+import { WITH_BOX } from "./config.mjs";
 import { makeLayout } from "./layout.js";
 import { Model } from "./model.js";
 import { Hand } from "./hand/hand.js";
@@ -78,6 +79,7 @@ export class Shop {
     this.shelf = buildShelf(kit);
     this.tray = buildTray(L, kit);
     this.box = buildBox(L, kit);
+    this.box.visible = WITH_BOX;
     // the counter: flat, and the page itself where nothing happens; only as large as light and shade can reach
     const plane = new THREE.PlaneGeometry(60, 44);
     plane.rotateX(-PI / 2);
@@ -148,7 +150,7 @@ export class Shop {
     const [shelf, clear] = this.shelf.children;
     s.add(shelf.geometry, { follow: shelf });
     s.add(this.tray.children[0].geometry, { follow: this.tray.children[0] });
-    s.add(this.box.children[0].geometry, { follow: this.box.children[0] });
+    if (WITH_BOX) s.add(this.box.children[0].geometry, { follow: this.box.children[0] });
     // thin sheets have no back side: the panel with holes (part of the clear pieces) and the paper tickets are drawn from both sides, only their own triangles
     for (const [o, name] of [
       [clear, "SET_holes"],
