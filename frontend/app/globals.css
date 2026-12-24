@@ -3,7 +3,7 @@
 /* Class-based dark mode: `.dark` on <html> (set by lib/theme-provider.tsx). */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Colours of the inside pages, light and dark. The last six of each block are for the shelf and the keyboard.
+/* Colours of the inside pages, light and dark. The last seven of each block are for the shelf and the keyboard.
    One ground for the whole window (a shop counter), one step up for a sheet that lies on it. Every pair that look.test.ts checks is at 4.5 or more; --field and --focus are at 3 or more.
    Write colours as # or rgba only: look.test.ts cannot read color-mix() and would pass without checking anything. */
 :root {
@@ -37,6 +37,7 @@
   --focus: #d2520f;               /* the keyboard's outline: 3.5 to 1 */
   --low: #913c09;
   --out: #a01a24;
+  --none: #a01a24;                /* the filled tag of a product that ran out, white 0: the tag of the landing page */
 }
 
 .dark {
@@ -70,6 +71,7 @@
   --focus: #ff7a2b;
   --low: #ffa56b;
   --out: #ff9a94;
+  --none: #b3242f;
 }
 
 @theme inline {

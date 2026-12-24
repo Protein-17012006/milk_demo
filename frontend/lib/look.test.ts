@@ -59,6 +59,7 @@ for (const [theme, t] of Object.entries({ light, dark })) {
       ["text-secondary on surface-pill", rgba(t["text-secondary"]), on("surface-pill")],
       ["text-muted on surface-pill", rgba(t["text-muted"]), on("surface-pill")],
       ...["cta-bg", "cta-hover", "cta-active"].map((b): [string, Rgba, Rgba] => [`white on ${b}`, [255, 255, 255, 1], on(b)]),
+      ["white on none", [255, 255, 255, 1], on("none")],
       ["cta-soft-text on cta-soft-bg", rgba(t["cta-soft-text"]), on("cta-soft-bg")],
       ["danger-text on danger-bg", rgba(t["danger-text"]), on("danger-bg")],
       ["success-text on success-bg", rgba(t["success-text"]), on("success-bg")],
