@@ -1,7 +1,8 @@
 "use client";
 
 // The site's one window, built on the browser's <dialog>: Esc and a click outside close it, the page behind it cannot
-// be reached, and the focus goes back to what opened it. A window opened from a window lies over it.
+// be reached, and the focus goes back to what opened it. A window opened from a window lies over it. It is one flat
+// sheet with a steel edge, no shadow.
 
 import React, { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
@@ -41,7 +42,7 @@ export function useModal(onClose: () => void) {
   };
 }
 
-const SIZES = { 480: "max-w-[480px]", 680: "max-w-[680px]", 820: "max-w-[820px]" };
+const SIZES = { 480: "max-w-[480px]", 680: "max-w-[680px]", 820: "max-w-[820px]", 1040: "max-w-[1040px]" };
 
 interface DialogProps {
   title: React.ReactNode;
@@ -54,13 +55,15 @@ interface DialogProps {
   /** Buttons that stay in sight under the content. */
   footer?: React.ReactNode;
   children: React.ReactNode;
+  /** The content ends in a bar of its own that stays in sight (`sticky bottom-0`), so no room is left under it. */
+  bar?: boolean;
   /** A name for checks: becomes data-dialog. */
   name?: string;
   /** What the window is about. When it changes (the next alert), the title takes the focus and is read aloud. */
   about?: string;
 }
 
-export function Dialog({ title, note, picture, size = 480, onClose, footer, children, name, about }: DialogProps) {
+export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, children, name, about }: DialogProps) {
   const modal = useModal(onClose);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -70,21 +73,21 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, chil
       {...modal}
       data-dialog={name}
       aria-labelledby={titleId}
-      className={`m-auto max-h-none w-[calc(100%-32px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
+      className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/60`}
     >
-      <div className="flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(23,34,44,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:max-h-[90dvh]">
-        <div className="flex items-start gap-3 px-5 pb-3 pt-4">
+      <div className="flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[2px] border-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] text-[var(--text-primary)] md:max-h-[92dvh]">
+        <div className="flex items-start gap-3 px-4 pb-3 pt-4 sm:px-5">
           {picture}
           <div className="min-w-0 flex-1">
-            <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-medium tracking-[-0.01em] outline-none">
+            <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-semibold tracking-[-0.01em] outline-none">
               {title}
             </h2>
             {note && <div className="mt-0.5 text-body text-[var(--text-secondary)]">{note}</div>}
           </div>
           <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1" />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">{children}</div>
-        {footer && <div className="border-t border-[var(--border-subtle)] px-5 py-3">{footer}</div>}
+        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
+        {footer && <div className="border-t border-[var(--border-subtle)] px-4 py-3 sm:px-5">{footer}</div>}
       </div>
     </dialog>
   );
