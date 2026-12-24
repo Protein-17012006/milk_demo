@@ -83,6 +83,11 @@ export function AuthCard({ title, lead, large = false, arrived = false, children
     const title = heading.current;
     if (arrived && title && !title.parentElement?.contains(document.activeElement)) title.focus();
   }, [arrived]);
+  // Whoever comes through the door of the front page has pressed `Log in` already and types next. Not on a touch screen, where the keyboard would cover the page.
+  useEffect(() => {
+    if (arrived || !large || !document.documentElement.dataset.door || document.activeElement !== document.body || !matchMedia("(pointer: fine)").matches) return;
+    heading.current?.parentElement?.querySelector("input")?.focus({ preventScroll: true });
+  }, [arrived, large]);
   return (
     <section className="step" data-large={large || undefined}>
       <h1 ref={heading} tabIndex={-1} aria-describedby={lead ? leadId : undefined}>

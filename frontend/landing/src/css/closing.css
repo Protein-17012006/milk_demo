@@ -63,6 +63,8 @@
 }
 @media (prefers-reduced-motion: reduce) { .evenings i, .still .poster { transition-duration: 0.18s; } }
 :root:not(.js) .closing { height: auto; }
+/* the page ends here and the shelf stands beside these words: they keep to their column, as the ones above them do */
+@media (min-width: 761px) { :root:not(.js) { & .last, & .way-in { max-width: var(--column); text-wrap: wrap; } } }
 /* logged in already (index.html, head): three words in two lines, and no account to create. (Hidden, not gone: closing.js measures where the words stand) */
 .member { & .big { font-size: clamp(56px, min(7.2vw, 13.2svh), 144px); line-height: 0.98; } & .big span { max-width: 5.5em; } & .way-in { visibility: hidden; } }
 @media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) { .member .big { font-size: clamp(44px, 15.4vw, 96px); } }

@@ -8,4 +8,11 @@
 | Human Base Meshes 1.4.1, Blender Studio | https://www.blender.org/download/demo-files/ | CC0 | the body of the shopkeeper, in the packs `person` |
 | Walk of a person: CMU Graphics Lab Motion Capture Database, BVH conversion by Bruce Hahne | http://mocap.cs.cmu.edu, https://github.com/una-dinosauria/cmu-mocap | "This data is free for use in research and commercial projects worldwide." | 4.4 seconds, changed, in the packs `person`. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217 |
 
+| Product on the drawn shelf | Its label |
+|---|---|
+| Slide Hot & Spicy, Slide Cheese | product photo |
+| SPAM Classic | own photo |
+| Vinamilk Sweetened, Vinamilk Chocolate | own photo |
+| TH true MILK | own photo |
+
 Shelf, counter, camera, telephone, basket, box, clothes and light are the project's own. The names and labels on the drawn goods belong to their makers.
