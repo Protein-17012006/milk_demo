@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiProduct } from "./api-types";
 import { aboutText, closeWindow, findProduct, heldDetail, linesOf, matches, openWindow, photoNote, splitList } from "./category-list.ts";
-import { CHECK_HREF, productHref } from "./links.ts";
+import { productHref } from "./links.ts";
 
 /** A product as a viewer gets it: none of the team's fields. */
 const product = (over: Partial<ApiProduct> = {}): ApiProduct => ({
@@ -153,14 +153,14 @@ function fakeHistory(state: unknown = null) {
 
 test("a window opens once, however often it is asked for", () => {
   const history = fakeHistory();
-  openWindow(history, "/category/", CHECK_HREF);
-  openWindow(history, CHECK_HREF, CHECK_HREF);
-  assert.deepEqual(history.asked, [["push", { fromList: true }, CHECK_HREF]]);
+  openWindow(history, "/category/", productHref("A"));
+  openWindow(history, productHref("A"), productHref("A"));
+  assert.deepEqual(history.asked, [["push", { fromList: true }, productHref("A")]]);
 });
 
 test("closing goes back when the list opened the window, so Back does not open it again", () => {
   const history = fakeHistory({ fromList: true });
-  closeWindow(history, CHECK_HREF);
+  closeWindow(history, productHref("A"));
   assert.deepEqual(history.asked, [["back"]]);
 });
 

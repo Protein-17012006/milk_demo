@@ -1,22 +1,17 @@
 "use client";
 
-// Category: find one product and see all the camera knows about it. The team's readings to check open from here.
+// Category: find one product and see all the camera knows about it.
 
 import React, { useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { ChevronDown, Search, X } from "lucide-react";
 import { createApiClient, type ApiProduct } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
-import { findProduct, linesOf, matches, openWindow, splitList } from "@/lib/category-list";
+import { linesOf, matches, splitList } from "@/lib/category-list";
 import { count } from "@/lib/format";
-import { returnHome } from "@/lib/home-work";
-import { CHECK_HREF } from "@/lib/links";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
 import { listReliability } from "@/lib/reliability-ui";
-import { readingsText, readingsToCheck } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
-import { useReviewQueue } from "@/lib/use-review-queue";
 import { useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductRow, ProductRowsLoading } from "@/components/common/ProductRow";
@@ -26,55 +21,29 @@ import { Card } from "@/components/ui/Card";
 import { Select, TextField } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
-import { CheckReadings } from "./CheckReadings";
-import { openProduct, ProductWindow, useCloseWindow, useSendAnswer } from "./ProductWindow";
+import { openProduct, ProductWindow } from "./ProductWindow";
 
 /** A list this long is worth narrowing by category. */
 const FILTER_OVER = 12;
 
 export function CategoryView() {
-  const { isApproved, hasGroup, getIdToken } = useAuth();
+  const { hasGroup, getIdToken } = useAuth();
   const team = hasGroup("field_team", "team_admin");
   const { data, failed, busy, reload } = useShelf();
   const changes = useShelfChanges();
   const now = useNow();
-  const params = useSearchParams();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [restOpen, setRestOpen] = useState(false);
-  const [rereading, setRereading] = useState(false); // someone waits on the queue: Try again, or the button
   const { seenOf } = useShelfRows();
-  const close = useCloseWindow();
-  const send = useSendAnswer();
 
   const items = data?.items ?? [];
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
-
-  const queue = useReviewQueue(isApproved && team, data ? (reading?.at ?? "") : failed ? "" : null);
-  const readForUser = async () => {
-    setRereading(true);
-    await queue.reread();
-    setRereading(false);
-  };
 
   // one press asks for everything that failed, whichever part it stands beside
   const retry = () => {
     if (failed) void reload();
     if (changes.failed) void changes.reload();
-    if (queue.failed) void readForUser();
-  };
-
-  const openCheck = async () => {
-    const page = window.location.pathname;
-    if (queue.isOld()) await readForUser();
-    if (window.location.pathname !== page) return; // gone to another page while the queue was read
-    openWindow(window.history, page + window.location.search, CHECK_HREF);
-  };
-
-  // opened by the button here it closes over this page, by a line of Home it goes back there
-  const closeCheck = () => {
-    const own = (window.history.state as { fromList?: boolean } | null)?.fromList;
-    if (own || !returnHome("readings")) close();
   };
 
   const { list, rest } = splitList(items);
@@ -87,11 +56,7 @@ export function CategoryView() {
   const lines = linesOf(found(searching ? items : list));
   const more = searching ? [] : rest.filter(inCategory);
   const reliability = listReliability(list.map((p) => p.reliability?.badge));
-  const waiting = readingsToCheck(queue.items ?? []).length;
   const unmatched = data?.unrecognized_units ?? 0;
-
-  const asked = params.get("product");
-  const checking = team && !(asked && findProduct(items, asked)) && params.get("check") === "1";
 
   const clear = () => {
     setQuery("");
@@ -154,22 +119,13 @@ export function CategoryView() {
             className="w-full sm:w-52"
           />
         )}
-        {team && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-[var(--text-secondary)] sm:ml-auto">
-            {waiting > 0 && (
-              <Button data-readings-waiting={waiting} busy={rereading} onClick={() => void openCheck()}>
-                {readingsText(waiting)}
-              </Button>
-            )}
-            {unmatched > 0 && <span>{count(unmatched, "unit")} on the shelf matched no SKU</span>}
-          </div>
+        {team && unmatched > 0 && (
+          <p className="text-body text-[var(--text-secondary)] sm:ml-auto">{count(unmatched, "unit")} on the shelf matched no SKU</p>
         )}
       </div>
-      {team && queue.failed ? (
-        <LoadFailed what="The readings" busy={rereading} onRetry={retry} />
-      ) : (
-        // without the changes a product to check cannot be told from one that ran out
-        changes.failed && !changes.data && items.some((p) => p.stock_status === "OOS") && <LoadFailed what="What changed" busy={changes.busy} onRetry={retry} />
+      {/* without the changes a product to check cannot be told from one that ran out */}
+      {changes.failed && !changes.data && items.some((p) => p.stock_status === "OOS") && (
+        <LoadFailed what="What changed" busy={changes.busy} onRetry={retry} />
       )}
 
       <Card title="Products" action={data && <span className="text-note text-[var(--text-muted)]">{shelfHeading(old)}</span>} flush>
@@ -230,10 +186,7 @@ export function CategoryView() {
         )}
       </Card>
 
-      <ProductWindow queue={queue} />
-      {checking && data && queue.items && (
-        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={queue.reread} onClose={closeCheck} />
-      )}
+      <ProductWindow />
     </Page>
   );
 }

@@ -5,7 +5,7 @@ let from: string | null = null; // the line whose window goes back to Home, also
 let line: string | null = null; // the line the keyboard comes back to
 let going = false; // on the way back: a second Esc or press must not go back once more
 
-/** A line was pressed: "readings", "frames" or "alerts". */
+/** A line was pressed: "frames" or "alerts". */
 export const leaveHome = (key: string): void => {
   from = line = key;
   going = false;

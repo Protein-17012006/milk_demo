@@ -1,7 +1,7 @@
 "use client";
 
-// How the team answers, the same over an alert and over a reading: a bar that stays in sight, the question with its three
-// buttons and their keys R, W and U, the way back to the one before, and what became of the last answer.
+// How the team answers about an alert: a bar that stays in sight, the question with its three buttons and their keys R, W
+// and U, the way back to the one before, and what became of the last answer.
 
 import React, { useEffect, useRef } from "react";
 import type { ShelfVerdict } from "@/lib/api-types";
@@ -99,7 +99,7 @@ export function AnswerBar({ onBack, said, problem, note, children }: AnswerBarPr
             Back
           </Button>
         )}
-        {children && <div className="min-w-0 has-[form]:order-first has-[form]:w-full max-sm:w-full sm:ml-auto">{children}</div>}
+        {children && <div className="min-w-0 max-sm:w-full sm:ml-auto">{children}</div>}
       </div>
       {problem && (
         <p role="alert" className="mt-2 text-body text-[var(--danger-text)] sm:text-right">

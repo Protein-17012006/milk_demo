@@ -12,7 +12,7 @@ test("a window opened from Home closes back to it, one opened on its own page do
   const history = tab();
   assert.equal(returnHome("alerts", 1, history), false);
   leaveHome("alerts");
-  assert.equal(returnHome("readings", 1, history), false); // another window
+  assert.equal(returnHome("frames", 1, history), false); // another window
   assert.equal(returnHome("alerts", 2, history), true);
   assert.deepEqual(history.went, [-2]);
   assert.equal(takeLine(), "alerts"); // Home puts the keyboard back on the line
@@ -21,18 +21,18 @@ test("a window opened from Home closes back to it, one opened on its own page do
 
 test("closed twice before Home is there, it goes back once", () => {
   const history = tab();
-  leaveHome("readings");
-  assert.equal(returnHome("readings", 1, history), true);
-  assert.equal(returnHome("readings", 1, history), true);
+  leaveHome("frames");
+  assert.equal(returnHome("frames", 1, history), true);
+  assert.equal(returnHome("frames", 1, history), true);
   assert.deepEqual(history.went, [-1]);
 });
 
 test("Forward opens the window again, and it closes back to Home again", () => {
   const history = tab();
-  leaveHome("readings");
-  returnHome("readings", 1, history);
+  leaveHome("frames");
+  returnHome("frames", 1, history);
   takeLine();
-  assert.equal(returnHome("readings", 1, history), true);
+  assert.equal(returnHome("frames", 1, history), true);
   assert.deepEqual(history.went, [-1, -1]);
-  assert.equal(takeLine(), "readings");
+  assert.equal(takeLine(), "frames");
 });

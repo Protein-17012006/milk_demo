@@ -18,7 +18,6 @@ import type {
   ApiModelVersions,
   ApiProductDetail,
   ApiProductsResponse,
-  ApiReviewQueueResponse,
   ApiShelfEventsResponse,
   ApiShelfPlan,
   ApiSkipped,
@@ -128,12 +127,6 @@ export function createApiClient(getIdToken: TokenGetter) {
 
     getStores: () =>
       requestWithAuth("/stores", getIdToken) as Promise<ApiStoresResponse>,
-
-    getReviewQueue: (status?: string) =>
-      requestWithAuth(
-        `/review-queue${status ? `?status=${encodeURIComponent(status)}` : ""}`,
-        getIdToken
-      ) as Promise<ApiReviewQueueResponse>,
 
     /** confirm: the reading is right. correct: it is another product, another number, or not there. unsure and
      * not_ours only take it off the list. 409 READING_REPLACED: a newer reading of the product waits in its place. */

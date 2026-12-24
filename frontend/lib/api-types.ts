@@ -159,32 +159,6 @@ export interface ApiStoresResponse {
   active_monitored: number;
 }
 
-export interface ApiReviewQueueItem {
-  store_id: string;
-  queue_key: string;
-  reading_id: string;
-  capture_id: string;
-  camera_id: string;
-  capture_timestamp: string;
-  sku_id: string;
-  sku_name: string | null;
-  model_alias?: string;
-  unit_count: number;
-  confidence_score: number;
-  flag_reason: string;
-  bounding_box: [number, number, number, number][];
-  frame_presigned_url: string | null;
-  status: string;
-  updated_at?: string;
-  reviewed_by?: string;
-  reviewed_at?: string;
-}
-
-export interface ApiReviewQueueResponse {
-  items: ApiReviewQueueItem[];
-  total: number;
-}
-
 export interface ApiKpiResponse {
   active_stores_monitored: number;
   total_stores: number;

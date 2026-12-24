@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { alertDays, alertGoal, alertsQuery } from "@/lib/alert-goal";
 import { withAnswers } from "@/lib/alert-walk";
 import { createApiClient, type ApiShelfEvent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -14,7 +15,7 @@ import { SHELF_ID } from "@/lib/links";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
 import { homeShelf } from "@/lib/home-shelf";
 import { shelfNote } from "@/lib/shelf-notes";
-import { ALERTS_QUERY, alertsToConfirm, readingsToCheck, waitingRows, type AlertCount } from "@/lib/team-work";
+import { waitingRows } from "@/lib/team-work";
 import { useJustShown } from "@/lib/use-just-shown";
 import { useNow } from "@/lib/use-now";
 import { useAnswers, useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
@@ -29,17 +30,18 @@ import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 
-type Waiting = { readings: number | null; frames: number | null; alerts: AlertCount | null };
-type Read = Omit<Waiting, "alerts"> & { alerts: { items: ApiShelfEvent[]; more: boolean } | null };
-const NOT_READ: Read = { readings: null, frames: null, alerts: null };
-type Counts = { waiting: Waiting; failed: boolean; again: () => void };
+type Read = { frames: number | null; alerts: { items: ApiShelfEvent[]; more: boolean } | null };
+const NOT_READ: Read = { frames: null, alerts: null };
+type Counts = { waiting: Parameters<typeof waitingRows>[0]; failed: boolean; again: () => void };
 
 /**
- * The team's three counts, one after the other and after the shelf (the account runs few Lambdas at once), and again with
- * every new reading of the shelf. What is answered in a product's card counts at once. A count whose read failed stays as it
- * was, and its row still opens the page that does the work. readAt: null while it is not known, and then nothing is read yet.
+ * The team's two counts, one after the other and after the shelf (the account runs few Lambdas at once), and again with
+ * every new reading of the shelf. What is answered about an alert on this site counts at once. A count whose read failed
+ * stays as it was, and its row still opens the page that does the work. readAt: null while it is not known, and then nothing
+ * is read yet. days: how far back the alerts go (alertDays); null when the camera's last reading is not known, and then the
+ * alerts are not counted: the wrong window could say that none waits.
  */
-function useWaiting(wanted: boolean, readAt: string | null): Counts {
+function useWaiting(wanted: boolean, readAt: string | null, days: number | null): Counts {
   const { getIdToken } = useAuth();
   const { given } = useAnswers();
   const [held, setHeld] = useState<Read>(NOT_READ);
@@ -62,22 +64,23 @@ function useWaiting(wanted: boolean, readAt: string | null): Counts {
       }
     };
     void (async () => {
-      await read("readings", async () => readingsToCheck((await api.getReviewQueue()).items).length);
       await read("frames", async () => (await api.listAudits("pending", 0)).counts.pending);
-      await read("alerts", async () => {
-        const { items, next_cursor } = await api.getShelfEvents(ALERTS_QUERY);
-        return { items, more: next_cursor !== null };
-      });
+      if (days !== null) {
+        await read("alerts", async () => {
+          const { items, next_cursor } = await api.getShelfEvents(alertsQuery(days));
+          return { items, more: next_cursor !== null };
+        });
+      }
       if (here && !bad) setFailed(false);
     })();
     return () => {
       here = false;
     };
-  }, [wanted, readAt, attempt, getIdToken]);
+  }, [wanted, readAt, days, attempt, getIdToken]);
 
   const again = () => setAttempt((n) => n + 1);
-  const alerts = held.alerts && { n: alertsToConfirm(withAnswers(held.alerts.items, given)).length, more: held.alerts.more };
-  return { waiting: { ...held, alerts }, failed, again };
+  const alerts = held.alerts && alertGoal(withAnswers(held.alerts.items, given), held.alerts.more);
+  return { waiting: { frames: held.frames, alerts }, failed, again };
 }
 
 /** Each line opens the work itself, not a page on which it has to be found. */
@@ -104,7 +107,13 @@ function WaitingWork({ waiting, failed, again, onClickCapture }: Counts & Pick<R
                 className={`${ROW} ${i === rows.length - 1 && !failed ? LAST : ""}`}
               >
                 <span className="min-w-9 shrink-0 text-right text-title font-semibold tabular-nums text-[var(--text-primary)]">{row.n}</span>
-                <span className="min-w-0 flex-1">{row.text}</span>
+                <span className="min-w-0 flex-1 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-2">
+                  <span className="block">{row.text}</span>
+                  <span aria-hidden="true" className="text-note text-[var(--text-muted)] max-sm:hidden">
+                    ·
+                  </span>
+                  <span className="block text-note text-[var(--text-muted)]">{row.why}</span>
+                </span>
                 <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               </Link>
             </li>
@@ -137,7 +146,7 @@ export function HomeView() {
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
   const readAt = reading?.at ?? null;
   const old = reading?.old ?? false;
-  const counts = useWaiting(team, data ? (readAt ?? "") : failed ? "" : null);
+  const counts = useWaiting(team, data ? (readAt ?? "") : failed ? "" : null, data ? alertDays(readAt, now) : null);
   const items = changes.data?.items ?? [];
   // the page's clock ticks twice a minute: a reading can be ahead of it
   const moment = readAt && Date.parse(readAt) > now.getTime() ? new Date(readAt) : now;

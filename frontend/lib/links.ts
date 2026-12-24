@@ -3,9 +3,6 @@
 /** The card of one product on Category. */
 export const productHref = (name: string): string => `/category/?product=${encodeURIComponent(name)}`;
 
-/** Category with the first reading to check open (the team). */
-export const CHECK_HREF = "/category/?check=1";
-
 /** The shelf on Home and the Dashboard: where the way past the menu leads. */
 export const SHELF_ID = "shelf";
 /** The Dashboard's two day columns; older links lead here. */

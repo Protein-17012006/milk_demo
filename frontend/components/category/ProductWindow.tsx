@@ -9,10 +9,9 @@ import { useSearchParams } from "next/navigation";
 import { createApiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { closeWindow, findProduct, openWindow, splitList } from "@/lib/category-list";
-import { answerPayload, type Answer, type Reading } from "@/lib/reading-answer";
+import { answerPayload, type Reading, type Wrong } from "@/lib/reading-answer";
 import { readingOf } from "@/lib/reading-line";
 import { useNow } from "@/lib/use-now";
-import { useReviewQueue, type ReviewQueue } from "@/lib/use-review-queue";
 import { useShelf } from "@/lib/use-shelf";
 import { ProductCard } from "./ProductCard";
 
@@ -24,7 +23,7 @@ export const openProduct = (name: string): void =>
 
 /** Closes the window an address opened. Going back takes a moment, and a second press must not go back twice: each address
  * is closed once. */
-export function useCloseWindow(): () => void {
+function useCloseWindow(): () => void {
   const params = useSearchParams();
   const closing = useRef(false);
   useEffect(() => {
@@ -37,12 +36,12 @@ export function useCloseWindow(): () => void {
   }, []);
 }
 
-/** Sends the team's answer about a reading; rejects when it was not saved. */
-export function useSendAnswer() {
+/** Sends what the team says is wrong about a reading; rejects when it was not saved. */
+function useSendAnswer() {
   const { getIdToken } = useAuth();
   return useCallback(
-    (of: Reading, answer: Answer) => {
-      const body = answerPayload(of, answer);
+    (of: Reading, wrong: Wrong) => {
+      const body = answerPayload(of, wrong);
       return body ? createApiClient(getIdToken).submitCorrection(body) : Promise.reject(new Error("Nothing to save."));
     },
     [getIdToken]
@@ -64,8 +63,6 @@ function focusRow(name: string) {
 }
 
 interface ProductWindowProps {
-  /** The page's own queue of readings, where it holds one; else the card reads it. */
-  queue?: ReviewQueue;
   /** The team's answer about a reading was saved. */
   onAnswered?: () => void;
 }
@@ -79,7 +76,7 @@ export function ProductWindow(props: ProductWindowProps) {
   );
 }
 
-function Opened({ queue, onAnswered }: ProductWindowProps) {
+function Opened({ onAnswered }: ProductWindowProps) {
   const asked = useSearchParams().get("product");
   const { hasGroup } = useAuth();
   const team = hasGroup("field_team", "team_admin");
@@ -91,8 +88,6 @@ function Opened({ queue, onAnswered }: ProductWindowProps) {
   const items = data?.items ?? [];
   const product = asked ? findProduct(items, asked) : null;
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
-  const own = useReviewQueue(team && !queue && product !== null, reading ? (reading.at ?? "") : null);
-  const { items: waiting, reread } = queue ?? own;
 
   const name = product?.sku_name;
   useEffect(() => {
@@ -111,9 +106,7 @@ function Opened({ queue, onAnswered }: ProductWindowProps) {
       readAt={reading.at}
       now={now}
       team={team}
-      queue={waiting}
-      onSend={(of, answer) => send(of, answer).then(onAnswered)}
-      onReread={reread}
+      onSend={(of, wrong) => send(of, wrong).then(onAnswered)}
       onClose={close}
     />
   );

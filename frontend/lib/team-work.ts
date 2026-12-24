@@ -1,8 +1,9 @@
-// The team's waiting work under one name each: readings to check, frames to label, alerts to confirm. Home lists the
-// three; Category, Label and the Dashboard say the one that is done there. Viewers have none.
+// The team's waiting work: the frames to label and the answers still missing about alerts. Home lists the two, each with
+// what it is for. Viewers have none.
 
 import { count } from "./format.ts";
-import { ALERTS_HREF, CHECK_HREF, LABEL_HREF } from "./links.ts";
+import { ALERTS_HREF, LABEL_HREF } from "./links.ts";
+import type { AlertGoal } from "./alert-goal";
 
 /** Alerts are counted over the last 14 days, whatever the Dashboard's filters say, and at most this many are read. */
 export const ALERTS_QUERY = { days: 14, kind: "alerts", limit: 200 } as const;
@@ -13,19 +14,7 @@ export interface AlertCount {
   more: boolean;
 }
 
-/** The review queue's statuses once somebody has answered: right, wrong, unsure, not one of ours. */
-const ANSWERED = new Set(["Đã xác nhận", "Đã sửa", "Không chắc", "Không phải hàng mình"]);
-
-export const readingsText = (n: number): string => `${count(n, "reading")} to check`;
-export const framesText = (n: number): string => `${count(n, "frame")} to label`;
 export const alertsText = ({ n, more }: AlertCount): string => (more ? `${n}+ alerts to confirm` : `${count(n, "alert")} to confirm`);
-
-/** Readings a person can still judge, newest first: not answered yet, and their photo is kept. */
-export function readingsToCheck<T extends { status: string; capture_timestamp: string; frame_presigned_url: string | null }>(items: T[]): T[] {
-  return items
-    .filter((i) => !ANSWERED.has(i.status) && i.frame_presigned_url)
-    .sort((a, b) => b.capture_timestamp.localeCompare(a.capture_timestamp));
-}
 
 /** Alerts nobody has answered; a restock is good news, not an alert. */
 export function alertsToConfirm<T extends { type: string; verdict?: string }>(items: T[]): T[] {
@@ -33,23 +22,22 @@ export function alertsToConfirm<T extends { type: string; verdict?: string }>(it
 }
 
 export interface WaitingRow {
-  key: "readings" | "frames" | "alerts";
+  key: "frames" | "alerts";
   n: string;
   text: string;
+  /** What the work is for. */
+  why: string;
   href: string;
 }
 
-/** Home's rows. A count of 0 has no row. A dash where the number is not known (not read yet, the read failed, or only
- * alerts older than the ones counted are left): the row still opens its page. */
-export function waitingRows(c: { readings: number | null; frames: number | null; alerts: AlertCount | null }): WaitingRow[] {
-  const row = (key: WaitingRow["key"], n: number | null, text: (n: number) => string, href: string, more = false): WaitingRow[] => {
-    if (n === 0) return [];
-    const words = text(n ?? 2).replace(/^\S+ /, "");
-    return [{ key, n: n === null ? "—" : `${n.toLocaleString("en-US")}${more ? "+" : ""}`, text: words, href }];
-  };
+/** Home's rows. Nothing to do has no row: no frame waiting, or enough answers, or too few alerts to ask about. A dash where
+ * the number is not known (not read yet, or the read failed): the row still opens its page. */
+export function waitingRows(c: { frames: number | null; alerts: AlertGoal | null }): WaitingRow[] {
+  const row = (key: WaitingRow["key"], n: number | null, one: string, many: string, why: string, href: string): WaitingRow[] =>
+    n === 0 ? [] : [{ key, n: n === null ? "—" : n.toLocaleString("en-US"), text: n === 1 ? one : many, why, href }];
+  const missing = c.alerts && (c.alerts.state === "ask" ? c.alerts.left : 0);
   return [
-    ...row("readings", c.readings, readingsText, CHECK_HREF),
-    ...row("frames", c.frames, framesText, LABEL_HREF),
-    ...row("alerts", c.alerts && (c.alerts.n > 0 || !c.alerts.more) ? c.alerts.n : null, (n) => alertsText({ n, more: false }), ALERTS_HREF, c.alerts?.more),
+    ...row("frames", c.frames, "frame to label", "frames to label", "to measure the model", LABEL_HREF),
+    ...row("alerts", missing, "alert to check", "alerts to check", "to see how often alerts are right", ALERTS_HREF),
   ];
 }

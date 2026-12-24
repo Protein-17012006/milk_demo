@@ -1,19 +1,18 @@
 "use client";
 
 // Everything the camera knows about one product, in a window over the page: its number and state, the shelf photo it comes
-// from, how far the count can be trusted, what changed, and for the team the answer about the reading.
+// from, how far the count can be trusted, what changed, and for the team the way to say that the reading is wrong.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { ApiError, createApiClient } from "@/lib/api";
-import type { ApiProduct, ApiProductDetail, ApiReviewQueueItem } from "@/lib/api-types";
+import type { ApiProduct, ApiProductDetail } from "@/lib/api-types";
 import { useAuth } from "@/lib/auth";
 import { checkText } from "@/lib/check-shelf";
 import { aboutText, heldDetail, photoNote } from "@/lib/category-list";
 import { count } from "@/lib/format";
-import { cardReading, checkedText, type Answer, type Reading } from "@/lib/reading-answer";
+import { cardReading, checkedText, type Reading, type Wrong } from "@/lib/reading-answer";
 import { reliabilitySentence } from "@/lib/reliability-ui";
-import { readingsToCheck } from "@/lib/team-work";
 import { countsTwoKinds, TWO_KINDS } from "@/lib/shelf-list";
 import { timeText } from "@/lib/time";
 import { useShelfRows } from "@/lib/use-shelf";
@@ -44,13 +43,11 @@ interface ProductCardProps {
   readAt: string | null;
   now: Date;
   team: boolean;
-  queue: ApiReviewQueueItem[] | null;
-  onSend: (reading: Reading, answer: Answer) => Promise<unknown>;
-  onReread: () => Promise<unknown>;
+  onSend: (reading: Reading, wrong: Wrong) => Promise<unknown>;
   onClose: () => void;
 }
 
-export function ProductCard({ product, products, listed, old, readAt, now, team, queue, onSend, onReread, onClose }: ProductCardProps) {
+export function ProductCard({ product, products, listed, old, readAt, now, team, onSend, onClose }: ProductCardProps) {
   const { getIdToken } = useAuth();
   const { seenOf } = useShelfRows();
   const again = seenOf(product); // counted 0, and the camera saw it since
@@ -120,15 +117,14 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
       now
     );
 
-  const waiting = cv && readingsToCheck(queue ?? []).find((q) => q.reading_id === cv.reading_id);
-  const reading = waiting ?? (cv ? cardReading(cv, product.sku_id) : null);
+  const reading = cv ? cardReading(cv, product.sku_id) : null;
   const planned = product.in_shelf_plan === true; // only what the plan lists has changes
   const checked = checkedText(detail?.data.validation, product.sku_id, now);
 
-  const send = async (of: Reading, answer: Answer): Promise<boolean> => {
+  const send = async (of: Reading, wrong: Wrong): Promise<boolean> => {
     let refused: string | null = null;
     try {
-      await onSend(of, answer);
+      await onSend(of, wrong);
       setNotice({ readingId: of.reading_id, text: SAVED });
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== "READING_REPLACED") return false;
@@ -136,7 +132,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
     }
     editing.current = false;
     skipped.current = false;
-    const [fresh] = await Promise.all([load(), onReread()]);
+    const fresh = await load();
     // what is said belongs to the reading now on the card: a newer one may have come while the form was open
     const shown = fresh ? fresh.cv_output.reading_id : of.reading_id;
     if (refused) setNotice({ readingId: shown, text: refused });
@@ -253,9 +249,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
                         key={reading.reading_id}
                         reading={reading}
                         products={products}
-                        wrongOnly={!waiting}
-                        read={waiting && cv.capture_timestamp ? `The photo of ${timeText(cv.capture_timestamp, now)} was read as ${count(reading.unit_count, "unit")}.` : undefined}
-                        onSend={(answer) => send(reading, answer)}
+                        onSend={(wrong) => send(reading, wrong)}
                         onEditing={setEditing}
                       />
                     )

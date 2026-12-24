@@ -29,10 +29,10 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
   {
     key: "conf_median",
     label: "Median confidence",
-    good: "higher is better; under 0.70 a person checks",
+    good: "higher is better; under 0.70 is flagged",
     what: "How sure the model is about the boxes it draws: the middle score of every box found that hour, from 0 to 1.",
     read:
-      "Higher is better. A reading under 0.70 is flagged for a person to check (dashed line). A sudden fall usually " +
+      "Higher is better. A reading under 0.70 is flagged (dashed line). A sudden fall usually " +
       "means the view changed: lights off, glare, something in front of the shelf, or goods the model was not trained on.",
     reference: { value: 0.7, label: "Flag threshold 0.70" },
     format: (v) => v.toFixed(2),
@@ -45,7 +45,7 @@ export const HEALTH_METRICS: HealthMetricInfo[] = [
       "Share of readings flagged that hour. A reading is one SKU in one capture; it is flagged when its confidence " +
       "is under 0.70 or its boxes matched no SKU.",
     read:
-      "Lower is better. Flagged readings are listed for a person to check. Near 100% means the model doubts almost " +
+      "Lower is better. Near 100% means the model doubts almost " +
       "everything it sees, as when the light is off or the shelf holds goods it does not know.",
     percent: true,
     format: (v) => `${Math.round(v)}%`,
