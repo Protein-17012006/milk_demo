@@ -1,0 +1,55 @@
+/* Colours follow one number, --night (0 the shop is open, 1 it is closed). The picture is lit by the same number, so page and
+   shelf always change together. Ink turns over quickly in the middle, so the words are never the colour of the page for long. */
+:root {
+  --night: 0;
+  --n: calc(var(--night) * 100%);
+  --i: calc(clamp(0, (var(--night) - 0.42) * 6.25, 1) * 100%);
+  --page: color-mix(in srgb, #101b2f var(--n), #e4e9e7);
+  --ink: color-mix(in srgb, #e9eff5 var(--i), #17222c);
+  --soft: color-mix(in srgb, #a9b8ca var(--i), #46545d);
+  --steel: color-mix(in srgb, #33455f var(--n), #b7c3c0);
+  --low: color-mix(in srgb, #ffa56b var(--i), #913c09);
+  --out: color-mix(in srgb, #ff9a94 var(--i), #a01a24);
+  --mark: color-mix(in srgb, #ff7a2b var(--n), #f0630f);
+  --focus: color-mix(in srgb, #ff7a2b var(--n), #d2520f); /* the outline of the keyboard: 3.4 to 1 on the page by day (the mark itself has 2.6), 6.6 at night */
+  --none: color-mix(in srgb, #b3242f var(--n), #a01a24);
+  --button: #c2511b;
+  --button-down: #a8430f;
+  --logo: color-mix(in srgb, #f5821f var(--n), #ec6f0c);
+  --edge: clamp(20px, 4.45vw, 96px);
+  --column: clamp(318px, 28vw, 452px);
+  color-scheme: light;
+}
+.dark { --night: 1; color-scheme: dark; }
+/* A place can lay a state of its own over the visitor's theme: theme.js then writes --night, --page and --i on the root (the closing's evening) */
+
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--page); color: var(--ink); font: 400 18px/1.56 "Mona Sans", sans-serif; -webkit-text-size-adjust: 100%; scroll-behavior: auto; }
+body { background: var(--page); min-height: 100svh; overflow-x: clip; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-stretch: 112%; font-weight: 600; letter-spacing: -0.022em; text-wrap: balance; }
+h1 { font-size: clamp(33px, min(5vw, 9.2svh), 76px); line-height: 1; }
+h2 { font-size: clamp(30px, 3.2vw, 48px); line-height: 1.04; }
+h3 { font-size: clamp(24px, 2.2vw, 32px); line-height: 1.14; letter-spacing: -0.016em; }
+p { text-wrap: pretty; }
+/* Windows wider than 1600: the letters grow with the picture beside them, or at 2560 the words are a narrow strip at its edge (18 % of the window instead of 28). Up to 1600 nothing changes. Not by zoom: where the words
+   stand is measured, for the light of the window and for the view (views.js, light.js). Letters to read by grow in two steps, where the window is high enough for the whole list (--read; its rows: css/hero.css) */
+@media (min-width: 1601px) {
+  :root { --edge: clamp(20px, 4.45vw, 130px); --column: min(28.25vw, 560px); }
+  h1 { font-size: min(4.75vw, 9.2svh, 104px); }
+  h2 { font-size: min(3vw, 64px); }
+}
+@media (min-width: 1761px) and (min-height: 900px) { :root { --read: 1.083; } body { font-size: 19.5px; } }
+@media (min-width: 2201px) and (min-height: 1150px) { :root { --read: 1.167; } body { font-size: 21px; } }
+a { color: inherit; }
+a, button, .cell { touch-action: manipulation; } /* two quick taps take two, they do not enlarge the page; two fingers do */
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+ul, ol { list-style: none; padding: 0; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+[hidden] { display: none !important; }
+
+/* Numbers that change: every digit in a cell of its own, so nothing shifts when they roll */
+.n i { display: inline-block; width: 0.645em; text-align: center; font-style: normal; }
+
+.skip { position: fixed; left: 12px; top: -80px; z-index: 9; background: var(--ink); color: var(--page); padding: 10px 16px; }
+.skip:focus { top: 12px; }
+.announce, .hush { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

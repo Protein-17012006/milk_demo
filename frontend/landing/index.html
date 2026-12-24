@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project A: what is on the shelf, and what has run out</title>
+<meta name="description" content="Project A reads a shop's shelf through a camera, so you can check the stock from anywhere. It is a pilot.">
+<meta name="color-scheme" content="light dark">
+<script>
+// Before anything is painted. "js": the shelf may come alive. The theme is the one of the whole site (lib/theme.ts: the same key, the same rule). "again": somebody comes back from another page of the same visit; everything
+// stands there from the first picture, no opening. (A reload shows the opening once more.)
+(function (h) {
+  var stored = function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, t = stored("milk-theme");
+  h.classList.add("js");
+  // addresses of the time when the forms were part of this page
+  var old = function () { if (/^#(login|register|forgot)$/.test(location.hash)) location.replace(location.hash === "#register" ? "/register/" : "/login/"); };
+  old(); addEventListener("hashchange", old);
+  if (t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) { h.classList.add("dark", "unlit"); h.style.setProperty("--night", "1"); }
+  try { var n = performance.getEntriesByType("navigation")[0]; if (n && n.type !== "reload" && sessionStorage.getItem("shelf-seen")) h.classList.add("again"); } catch (e) {}
+  // Whoever is logged in here already gets the Dashboard in place of every `Log in`, while the page is still being read. The key is where the Cognito library keeps who logged in last; logging out removes it.
+  var ways = function () {
+    var member = !!stored("__LAST_USER__"), to = member ? ["/dashboard/", "Open the Dashboard"] : ["/login/", "Log in"];
+    h.classList.toggle("member", member);
+    document.querySelectorAll("[data-way]").forEach(function (a) { var w = a.querySelector("span") || a; if (a.getAttribute("href") !== to[0]) a.setAttribute("href", to[0]); if (w.textContent !== to[1]) w.textContent = to[1]; });
+  };
+  if (stored("__LAST_USER__")) { var o = new MutationObserver(ways); o.observe(h, { childList: true, subtree: true }); addEventListener("DOMContentLoaded", function () { o.disconnect(); ways(); }); }
+  addEventListener("pageshow", ways); addEventListener("storage", ways);
+  addEventListener("error", function () { if (!h.classList.contains("awake")) h.classList.add("still"); });
+})(document.documentElement);
+// The height the page is laid out for: with the browser's own bars in the window (svh). They come and go while one scrolls, and the letters must not change with them, as they would by a media query in Safari. "low": a telephone's window of at most
+// 700, "flat": under 500, or under 600 and very narrow (somebody has enlarged everything): there nothing is pinned (css/phone.css). window.__high: for the places, where each of them begins on a telephone
+(function (h) { var look = function () { var p = h.appendChild(document.createElement("i")), narrow = innerWidth <= 760; p.style.cssText = "position:absolute;visibility:hidden;width:0;height:100vh;height:100svh"; var s = window.__high = p.offsetHeight || innerHeight; p.remove(); h.classList.toggle("low", narrow && s <= 700); h.classList.toggle("flat", narrow && s < (innerWidth < 344 ? 600 : 500)); }; look(); addEventListener("resize", look); })(document.documentElement);
+</script>
+<!--STYLE-->
+</head>
+<body>
+<a class="skip" href="#shelf">Go to the shelf</a>
+<header class="top">
+  <a class="brand" href="#top" aria-label="Project A, to the top">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M16 0c7.1 0 12.8 1.9 12.8 4.3S23.100 8.500 16 8.500 3.200 6.600 3.200 4.300 8.900 0 16 0Z"/><path fill="currentColor" d="M3.200 6.300v4.400c0 2.500 5.700 4.600 12.800 4.600s12.800-2.100 12.800-4.600V6.300c-1.700 2.100-6.800 3.500-12.800 3.500S4.900 8.400 3.200 6.300Z"/><path fill="currentColor" d="M3.200 13.200v4.600c0 2.500 5.700 4.600 12.800 4.600s12.800-2.100 12.800-4.600v-4.600c-1.700 2.200-6.800 3.700-12.800 3.700S4.900 15.400 3.200 13.200Z"/><path fill="currentColor" d="M3.200 20.400v6.500C3.200 29.600 8.900 32 16 32s12.800-2.400 12.800-5.100v-6.500c-1.700 2.200-6.800 3.700-12.800 3.700S4.900 22.600 3.200 20.400Z"/></svg>
+    <span>Project A</span>
+  </a>
+  <div class="corner"><a class="login-again" data-way href="/login/">Log in</a>
+  <button class="switch" type="button" role="switch" aria-checked="true" aria-label="Daylight" title="Daylight"><span class="plate"><span class="rocker"></span></span></button></div>
+</header>
+
+<div class="room">
+  <main id="top">
+    <!-- ===== the first screen: css/hero.css, src/places/shelf.js ===== -->
+    <div class="first">
+    <div class="intro">
+      <h1>What is on the shelf, <br>and what has run out</h1>
+      <p class="lead">Project A reads a shop's shelf through a camera, so you can check the stock from anywhere. It is a pilot.</p>
+      <a class="button" data-way href="/login/">Log in</a>
+    </div>
+
+    <div class="stage">
+      <div class="poster" aria-hidden="true"></div><canvas aria-hidden="true"></canvas><svg class="marks" aria-hidden="true"></svg>
+      <div class="strip"><p class="hint">Tap a product to take it.</p><div class="cells" aria-hidden="true"><div class="cell" data-state="none"><b class="n"></b><i class="level"></i></div><div class="cell" data-state="none"><b class="n"></b><i class="level"></i></div><div class="cell" data-state="none"><b class="n"></b><i class="level"></i></div><div class="cell" data-state="none"><b class="n"></b><i class="level"></i></div><div class="cell" data-state="none"><b class="n"></b><i class="level"></i></div><div class="cell" data-state="none"><b class="n"></b><i class="level"></i></div></div></div>
+    </div>
+
+    <section class="hero" id="shelf" tabindex="-1" aria-label="Try it: a shelf you can take things from">
+      <div class="reading">
+        <h2 class="hush">What the last reading found</h2>
+        <p class="when"><svg class="cam" viewBox="0 0 22 22" width="22" height="22" aria-hidden="true"><path class="rod" d="M11 0v4"/><path class="cap" d="M9 3.6h4c.4.8 1.6 1.2 3.6 1.5 2.9.5 4.6 1.3 4.6 2.9v3.4H.8V8c0-1.6 1.7-2.4 4.6-2.9 2-.3 3.2-.7 3.6-1.5Z"/><path class="eye" d="M3.2 11.9h15.6a7.8 7.8 0 0 1-15.6 0Z"/><circle class="lens" cx="11" cy="14.6" r="2.3"/><g class="led"><circle cx="6" cy="9.2" r="4.6" opacity=".3"/><circle cx="6" cy="9.2" r="2.2"/></g></svg><span class="when-text">Last reading: just now</span><a class="see" href="#changed" aria-label="See the photo" hidden><span>See the </span>photo</a></p>
+        <ul class="rows">
+          <li data-row="0" data-state="in"><button type="button" class="take"><i class="pic red"></i><span class="name">Slide Hot &amp; Spicy</span><span class="do">Take one</span></button><b class="n" data-few="3"><span data-v="4"><i>4</i></span></b><span class="state"><i class="level"></i><span class="word">In stock</span></span><p class="says"><span>There are units on the shelf.</span></p></li>
+          <li data-row="1" data-state="low"><button type="button" class="take"><i class="pic yellow"></i><span class="name">Slide Cheese</span><span class="do">Take one</span></button><b class="n"><span data-v="2"><i>2</i></span></b><span class="state"><i class="level"></i><span class="word">Low</span></span><p class="says"><span>Almost gone.</span></p></li>
+          <li data-row="2" data-state="in"><button type="button" class="take"><i class="pic spam"></i><span class="name">SPAM Classic</span><span class="do">Take one</span></button><b class="n"><span data-v="3"><i>3</i></span></b><span class="state"><i class="level"></i><span class="word">In stock</span></span><p class="says"><span>There are units on the shelf.</span></p></li>
+          <li data-row="3" data-state="in"><button type="button" class="take"><i class="pic green"></i><span class="name">Vinamilk Sweetened</span><span class="do">Take one</span></button><b class="n" data-few="4"><span data-v="5"><i>5</i></span></b><span class="state"><i class="level"></i><span class="word">In stock</span></span><p class="says"><span>There are units on the shelf.</span></p></li>
+          <li data-row="4" data-state="in"><button type="button" class="take"><i class="pic cocoa"></i><span class="name">Vinamilk Chocolate</span><span class="do">Take one</span></button><b class="n" data-few="3"><span data-v="4"><i>4</i></span></b><span class="state"><i class="level"></i><span class="word">In stock</span></span><p class="says"><span>There are units on the shelf.</span></p></li>
+          <li data-row="5" data-state="in"><button type="button" class="take"><i class="pic milk"></i><span class="name">TH true MILK</span><span class="do">Take one</span></button><b class="n" data-few="4"><span data-v="6"><i>6</i></span></b><span class="state"><i class="level"></i><span class="word">In stock</span></span><p class="says"><span>There are units on the shelf.</span></p></li>
+        </ul>
+        <p class="drawing">A computer picture with example goods.<span class="alive"> In a shop the camera reads every few minutes; here, when you stop.</span></p>
+      </div>
+      <div class="hand">
+        <div class="tools">
+          <button type="button" class="all-back" hidden>Put everything back</button>
+          <button type="button" class="box-step">Cover a product</button>
+        </div>
+        <div class="tray-list" role="group" aria-label="In your basket"></div>
+      </div>
+    </section>
+    </div>
+
+    <!-- ===== What changed: css/changed.css, src/places/shelf.js, src/changes.js ===== -->
+    <section class="changed" id="changed">
+      <h2>What changed</h2>
+      <p>You also see when a product ran out and when it came back, with a photo of the shelf.</p>
+      <div class="log">
+        <div class="slot"></div>
+        <ol class="photos"></ol>
+        <p class="ask">Take something off the shelf, and a photo comes out here.</p>
+        <i class="rail" style="display: none"></i><button type="button" class="more" aria-expanded="false" style="display: none"></button>
+        <div class="said" aria-hidden="true"></div>
+      </div>
+      <div class="then" hidden><p></p><button type="button">Back to now</button></div>
+    </section>
+
+    <!-- ===== How it works: css/how.css, src/places/how.js ===== -->
+    <section class="how"><div class="pin"><div class="step">
+      <h2>How it works</h2>
+      <ol>
+        <li><h3>A camera looks at the shelf</h3><p>Every few minutes, from morning to late evening.</p></li>
+        <li><h3>Software counts the products</h3><p>It names the products it has learned and counts their units.</p></li>
+        <li><h3>You read the result here</h3><p>With the time of the last reading.</p></li>
+      </ol></div>
+    </div></section>
+
+    <!-- ===== People in the picture: css/people.css, src/places/people.js ===== -->
+    <section class="people"><div class="pin"><div class="step">
+      <h2>People in the picture</h2>
+      <p>Before a picture is stored, software blurs the faces and heads it finds. It can still miss someone, so pictures stay private: only the team and approved accounts can open them. No video is recorded. Blurred pictures are kept to check and improve the counting.</p>
+      <p class="drawn">The shop and the person here are a computer picture. The pilot read a real shelf in one shop in November and December 2026.</p></div></div>
+    </section>
+
+    <!-- ===== the closing: css/closing.css, src/places/closing.js ===== -->
+    <section class="closing" aria-labelledby="anywhere"><div class="pin"><div class="last">
+      <h2 id="anywhere">You can check the stock from anywhere.</h2>
+      <a class="big" data-way href="/login/"><span>Log in</span></a>
+      <p class="way-in"><a href="/register/">Create an account</a> <span>An administrator approves each new account.</span></p></div></div>
+    </section>
+
+    <!-- ===== the way to the log in page: css/door.css, src/route.js, src/door-way.js. An empty column where the form will stand; nobody can press or hear anything in it ===== -->
+    <section class="door" aria-hidden="true" inert><div class="step"></div></section>
+  </main>
+</div>
+<p class="announce" aria-live="polite"></p>
+<script>
+// Back from the log in page: one stands where one was (src/route.js, out)
+(function (s) { if (!s || s["landing-at"] === undefined) return; history.scrollRestoration = "auto"; history.replaceState(null, ""); var n = performance.getEntriesByType("navigation")[0]; if (n && n.type === "back_forward") scrollTo(0, s["landing-at"]); })(history.state);
+</script>
+<!--SCRIPT-->
+</body>
+</html>

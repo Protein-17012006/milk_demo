@@ -1,0 +1,43 @@
+/* The shelf as a still picture, in exactly the place where the live one will stand (the same sums as in views.js, --s is 100 mm on the shelf).
+   Empty, it is there from the first moment, until the goods arrive. Full, it stands in for the live shelf where there is no WebGL or no script. */
+/* The pictures are named right in the rules, not kept in variables: in the one-file build a variable would hold 90 KB of text, and the browser would go through all of them
+   again for every picture of the turn from day to night (three times the work: 20 instead of 7 ms on a slow processor). */
+.stage { overflow: clip; }
+.poster {
+  --x0: calc(var(--edge) + var(--column) + clamp(4px, 0.6cqw, 16px)); --s: min((102.2cqw - var(--x0)) / 10.55, (100cqh - 104px) / 8.35);
+  --cx: calc(var(--x0) + 5.27 * var(--s) + 0.6 * max(0px, 102.2cqw - var(--x0) - 10.55 * var(--s))); --cy: min(57.8cqh, 100cqh - 4 * var(--s));
+  position: absolute; left: calc(var(--cx) - 7.3 * var(--s)); top: calc(var(--cy) - 3.6 * var(--s)); width: calc(14.6 * var(--s)); height: calc(8.9 * var(--s));
+  background: url(../../assets/img/empty-day.webp) 0 0 / 100% 100% no-repeat; pointer-events: none;
+  mask: linear-gradient(to right, transparent, #000 13%), linear-gradient(transparent, #000 9%); mask-composite: intersect; /* the floor in it ends without an edge */
+}
+/* the night picture lies over the day picture and comes with the same number as every other colour, so the still shelf dims like the live one */
+.poster::after { content: ""; position: absolute; inset: 0; background: url(../../assets/img/empty-night.webp) 0 0 / 100% 100% no-repeat; opacity: var(--night); }
+/* While the shelf is on its way only the picture of this half of the day is fetched: the other one (20 to 47 KB) would stand in the way of the words, and most visitors never see it. Whoever switches the light meanwhile gets both (theme.js) */
+:root.js:not(.both, .dark, .still, .lost, .at-door) .poster::after, :root.js.dark:not(.both, .still, .lost, .at-door) .poster { background-image: none; }
+.awake:not(.still, .lost) .poster { visibility: hidden; transition: visibility 0s 0.1s; } /* as soon as the canvas over it is there (hero.css): the picture is clear where the counter is plain, and the ground of the still one would stand there as a grey box */
+.deep:not(.still, .lost) .poster { display: none; }
+.lost .stage :is(canvas, .marks) { visibility: hidden; } /* the graphics are away for a moment */
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+  .poster { --s: min(100cqw / 6.5, (100cqh - 84px) / 6.5); --cx: calc(50cqw + 0.27 * var(--s)); --cy: calc(50cqh - 42px); left: calc(var(--cx) - 3.7 * var(--s)); top: calc(var(--cy) - 3.4 * var(--s)); width: calc(7.4 * var(--s)); height: calc(6.9 * var(--s)); background-image: url(../../assets/img/empty-phone-day.webp); }
+  .poster::after { background-image: url(../../assets/img/empty-phone-night.webp); }
+  @container (max-height: 405.9px) { .poster { --cy: calc(50cqh - 32px); } } /* 10 px lower in a low picture (views.js) */
+}
+:is(.still, .again, .lost, .at-door, :root:not(.js)) { /* at-door: behind the form, as long as no shelf is loaded; again: back from another page, the goods are there at once */
+  .poster { background-image: url(../../assets/img/shelf-day.webp); }
+  .poster::after { background-image: url(../../assets/img/shelf-night.webp); }
+}
+:is(.still, :root:not(.js)) {
+  .stage canvas, .hand, .hint, .strip, .alive, .when, .do { display: none; }
+  .take { pointer-events: none; cursor: default; }
+  .switch { display: none; }
+}
+:root.js.still .switch { display: grid; }
+.still :is(body, .poster::after), .still { transition: background-color 0.42s, opacity 0.42s; } .still .poster::after { transition: opacity 0.42s; } /* day and night without a picture that turns with them */
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+  :is(.still, .again, .lost, .at-door, :root:not(.js)) { .poster::after { background-image: url(../../assets/img/shelf-phone-night.webp); } .poster { background-image: url(../../assets/img/shelf-phone-day.webp); } }
+  :is(.still, :root:not(.js)) { .stage { position: relative; } .poster { mask: linear-gradient(#000 78%, transparent 97%); mask-composite: add; } }
+}
+@media (prefers-color-scheme: dark) {
+  /* no script: the system's choice still counts */
+  :root:not(.js) { --night: 1; color-scheme: dark; }
+}

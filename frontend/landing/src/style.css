@@ -1,0 +1,12 @@
+/* Shared: tokens, hero (first screen and the frame of the page), pin, phone, still. One file per part: changed (5), how (6), people (7), closing and door (8), each with its own rules for the phone and for the still picture. */
+@import "./css/letters.css";
+@import "./css/tokens.css";
+@import "./css/hero.css";
+@import "./css/phone.css";
+@import "./css/still.css";
+@import "./css/pin.css";
+@import "./css/changed.css";
+@import "./css/how.css";
+@import "./css/people.css";
+@import "./css/closing.css";
+@import "./css/door.css";

@@ -12,7 +12,13 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "public/landing/**",
   ]),
+  // The front page is plain JavaScript without React: a method called use() is no hook there, and `a ? b() : c()` stands as a statement.
+  {
+    files: ["landing/**"],
+    rules: { "react-hooks/rules-of-hooks": "off", "@typescript-eslint/no-unused-expressions": "off", "@typescript-eslint/no-this-alias": "off", "import/no-anonymous-default-export": "off" },
+  },
 ]);
 
 export default eslintConfig;

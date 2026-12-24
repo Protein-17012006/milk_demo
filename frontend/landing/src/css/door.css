@@ -1,0 +1,42 @@
+/* The door: the words of the real log in page (components/auth), drawn in their places while the picture goes there (src/route.js, src/door-way.js). One column, where the words of the first screen stood; everything else of the page is
+   away meanwhile (.at-door). All rules stand under .door: the page has names of its own for other things (.lead, .level, .how, .rows). */
+.door { display: none; }
+.at-door .door { display: block; min-height: 100svh; padding: clamp(84px, 11.4svh, 122px) var(--edge) 40px; }
+.at-door :is(.intro, .hero, .changed, .how, .people, .closing, .hand, .login-again, .skip) { display: none; }
+.at-door .first { min-height: 0; }
+.door {
+  --ticket: color-mix(in srgb, #1b2942 var(--n), #f5f8f7); /* the paper one writes on: a little lighter than the counter */
+  --line: color-mix(in srgb, #7d92b0 var(--n), #5f6f76); /* the rail under it: 4.1 to 1 on the page by day, 5.4 by night */
+}
+.door i { font-style: normal; }
+.door h1 { width: max-content; max-width: 88vw; }
+.door .say { margin-top: 14px; text-wrap: pretty; }
+.door .form { margin-top: clamp(18px, 3.4svh, 30px); display: grid; grid-template-columns: minmax(0, 1fr); } .door .field + .field { margin-top: 18px; }
+.door .label { font-weight: 600; font-size: 16px; line-height: 22px; margin-bottom: 6px; }
+/* a paper ticket in a rail: one writes on it as the shop writes a name under its goods */
+.door .box { display: flex; justify-content: flex-end; align-items: center; height: 48px; background: var(--ticket); border-bottom: 2px solid var(--line); border-radius: 2px 2px 0 0; }
+.door .show { padding: 0 13px; min-width: 62px; text-align: center; font-size: 16px; font-weight: 600; color: var(--soft); }
+.door .under { display: flex; justify-content: flex-end; align-items: flex-start; min-height: 54px; padding: 9px 0 0; font-size: 16px; line-height: 22px; }
+.door .link { font-weight: 600; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 5px; text-decoration-color: var(--steel); }
+.door .acts { display: flex; align-items: center; gap: 4px 28px; flex-wrap: wrap; } .door .foot { padding: 10px 0; }
+.door .button { justify-content: center; margin-top: 0; white-space: nowrap; }
+
+/* the pressed button on its way to its place in the form, and the words that fade */
+.carry { position: fixed; z-index: 7; display: grid; place-items: center; overflow: hidden; pointer-events: none; background: var(--button); color: #fff; font: 600 18px/1 "Mona Sans", sans-serif; white-space: nowrap; }
+.ghosts { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+
+/* a low window on a computer */
+@media (min-width: 761px) and (max-height: 640px) { .at-door .door { padding-top: 78px; } .door .form { margin-top: 14px; } .door .field + .field { margin-top: 12px; } }
+/* a phone on its side (844 x 390, less with the browser's bars) */
+@media (min-width: 761px) and (max-height: 430px) { .at-door .door { padding-top: 60px; padding-bottom: 14px; } .door h1 { font-size: 28px; } .door .form { margin-top: 8px; } .door .field + .field { margin-top: 6px; } .door .label { margin-bottom: 2px; } .door .box { height: 44px; } .door .under { min-height: 42px; padding-top: 6px; } }
+/* telephones and tablets held upright: the form is at the top, within reach over the keyboard; the picture stands under it, the canvas as high as the window behind the form (src/tall.js, places/door.js) */
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+  .at-door .door { padding: 64px var(--edge) 24px; min-height: 0; } .door .step { max-width: 440px; }
+  .door h1 { width: auto; font-size: clamp(34px, 10.4vw, 52px); }
+  .door .form { margin-top: 14px; } .door .field + .field { margin-top: 12px; } .door .label { margin-bottom: 4px; } .door .box { height: 50px; } .door .under { min-height: 61px; padding-bottom: 8px; }
+  .door .button { height: 50px; } .door .acts { gap: 6px 22px; } .door .acts .button { flex: 1 1 100%; } .door .foot { padding: 9px 0; }
+  .at-door main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 100svh; } .at-door .door { order: -1; z-index: 4; } .at-door .strip { display: none; }
+  .at-door .stage { margin: 0; background: none; } .at-door .stage::after { content: none; }
+  .at-door.awake .stage { position: absolute; inset: 0 0 auto; height: var(--stage); overflow: clip visible; } .at-door .stage canvas.long { mask: none; }
+}
+:root:not(.js) .door { display: none; }
