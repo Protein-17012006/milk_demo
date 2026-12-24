@@ -1,7 +1,7 @@
 "use client";
 
 // A shelf photo with outlines drawn over it (SVG over the image, so nothing is re-encoded and the signed link stays in
-// the browser). The product's card, the check of readings, the photos of a change and the large view all draw with it.
+// the browser). The product's card, the photos of a change, the alerts and the large view all draw with it.
 // One product alone has the system's own mark: orange outlines and one tag with their number.
 
 import React, { useCallback, useEffect, useState } from "react";
@@ -85,8 +85,9 @@ function useSize(): [{ w: number; h: number } | null, (node: Element | null) => 
   return [size, ref];
 }
 
-/** The hairline on both sides, without which an orange line is lost on an orange can. */
-const HAIRLINE = "stroke-white/90 dark:stroke-black/70";
+/** The hairline on both sides, without which an orange line is lost on an orange can. White in both themes: it lies on
+ * the photo, not on the page. */
+const HAIRLINE = "stroke-white/90";
 
 /** The marks of one product. px: one pixel of the screen, in pixels of the photo. */
 function Marks({ boxes, gone, numbered, view, px, wide }: { boxes: Box[]; gone: Box[]; numbered: boolean; view: Region; px: number; wide: number }) {

@@ -37,6 +37,11 @@ function WrongForm({ reading, products, chosen, busy, onSave, onCancel }: WrongF
   const missingId = useId();
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => form.current?.querySelector<HTMLElement>("input:checked, input")?.focus(), []);
+  // the form opens, and grows with a choice, under the fold of a phone's window: all of it, to Save, comes into view
+  useEffect(() => {
+    // braces: a browser may answer a scroll with a value, which React would take for the way to clean up
+    form.current?.scrollIntoView({ block: "nearest" });
+  }, [kind]);
 
   const choice = (value: Wrong["kind"], label: string) => (
     <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-body">

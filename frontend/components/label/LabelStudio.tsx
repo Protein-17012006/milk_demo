@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { ApiError, createApiClient, type ApiStudioDayFrame, type ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
 import { dayView, freeSide, reveal, type View } from "@/lib/frame-view";
+import { inertOthers } from "@/lib/inert-others";
 import { dayLabel } from "@/lib/label-home";
 import { takePlace } from "@/lib/window-places";
 import { Button, FOCUS, IconButton } from "@/components/ui/Button";
@@ -95,14 +96,15 @@ function firstLabelling(): boolean {
   }
 }
 
-/** The keyboard goes back to the button that opened the studio, or to the first Start button when that one is gone. The
- * page reads its list again as the studio closes, and its buttons wait until then. */
+/** The keyboard goes back to the button that opened the studio. When that one is gone it goes to the first Start button
+ * (the Label page), or to what the page marks with data-focus-back (the Model page, where the last relabelled frame
+ * takes the Relabel button away). The page reads its list again as the studio closes, and its buttons wait until then. */
 function giveFocusBack(opener: Element | null) {
   const until = Date.now() + 10_000;
   const attempt = () => {
     const at = document.activeElement;
     if (document.querySelector(STUDIO) || (at && at !== document.body)) return; // another studio, or the person moved on
-    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start]");
+    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start], [data-focus-back]");
     if (to instanceof HTMLElement && !to.matches(":disabled")) to.focus();
     else if (Date.now() < until) window.setTimeout(attempt, 100);
   };
@@ -198,12 +200,16 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   const keysRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  // the studio takes the focus, so no key reaches a control of the page behind it; the focus goes back on close
+  // the studio takes the focus and everything else of the page goes inert: Tab cannot leave it, and no key reaches a
+  // control behind it. On close the page is as it was and the focus goes back.
   useEffect(() => {
     open.current = true;
-    dialogRef.current?.focus();
+    const studio = dialogRef.current;
+    const wake = inertOthers(document.body.children as HTMLCollectionOf<HTMLElement>, studio);
+    studio?.focus();
     return () => {
       open.current = false;
+      wake();
       giveFocusBack(opener);
     };
   }, [opener]);
@@ -751,7 +757,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             hide={hide}
             brightness={brightness}
             catalog={catalog}
-            legend={legendEntries(fs, kept)}
+            legend={legendEntries(frame.studio.boxes, fs, hide)}
             onView={(v) => setMoved({ key: viewKey, view: v })}
             onAspect={setAspect}
             onKeptClick={(boxId) => apply(reopenBox(fs, boxId, frame))}
