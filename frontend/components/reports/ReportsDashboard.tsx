@@ -27,7 +27,7 @@ import { HowNumbersAreMade } from "./HowNumbersAreMade";
 import { OverTime } from "./OverTime";
 import type { Pointed } from "./pointing";
 import { FIRST_ROWS, Shelf } from "./Shelf";
-import { SQUARE } from "./ShelfParts";
+import { FLAT, SQUARE } from "./ShelfParts";
 import { Thread } from "./Thread";
 import { WhatChanged } from "./WhatChanged";
 
@@ -97,7 +97,7 @@ export function ReportsDashboard() {
         </span>
       }
     >
-      {photoFailed && <LoadFailed what="The photo" onRetry={() => void openPhoto()} className="rounded-none!" />}
+      {photoFailed && <LoadFailed what="The photo" onRetry={() => void openPhoto()} className={FLAT} />}
       <div
         className={`relative grid grid-cols-1 gap-x-12 gap-y-9 xl:grid-cols-[minmax(0,1fr)_404px] ${SCALE[shelfSize(rows?.length ?? 0)]} ${ROOM}`}
         onKeyDown={(e) => e.key === "Escape" && setCalled(null)}

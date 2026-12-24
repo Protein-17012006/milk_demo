@@ -13,7 +13,7 @@ import { firstRows, noneRated, notInViewText, shelfNowSummary, summaryParts, typ
 import { unitPicture } from "@/lib/unit-picture";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { Bay, Count, StateWord, WORDS } from "./ShelfParts";
+import { Bay, Count, FLAT, StateWord, WORDS } from "./ShelfParts";
 import { FRAME, type Pointed, pointing } from "./pointing";
 
 /** The rows before "Show all". */
@@ -77,7 +77,7 @@ export function Shelf({ rows, old, now, failed, busy, onRetry, action, all, onAl
 
       {rows === null ? (
         failed ? (
-          <LoadFailed what="The shelf" onRetry={onRetry} busy={busy} className="mt-3 rounded-none!" />
+          <LoadFailed what="The shelf" onRetry={onRetry} busy={busy} className={`mt-3 ${FLAT}`} />
         ) : (
           <ShelfLoading />
         )

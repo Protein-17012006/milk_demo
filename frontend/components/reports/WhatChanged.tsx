@@ -21,7 +21,7 @@ import { ChangePhotos } from "./ChangePhotos";
 import { ChangeLine } from "./ChangeLine";
 import { allUnrated } from "./ChangeRow";
 import type { Pointed } from "./pointing";
-import { WORDS } from "./ShelfParts";
+import { FLAT, WORDS } from "./ShelfParts";
 
 /** Changes on show; beside a long shelf there is room for more. */
 const SHOWN = 5;
@@ -160,12 +160,12 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
         )}
       </div>
 
-      {alerts.failed && !alerts.data && <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} className="mt-3 rounded-none!" />}
-      {next.failed && <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} className="mt-3 rounded-none!" />}
+      {alerts.failed && !alerts.data && <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} className={`mt-3 ${FLAT}`} />}
+      {next.failed && <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} className={`mt-3 ${FLAT}`} />}
 
       {!items ? (
         changes.failed ? (
-          <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className="mt-3 rounded-none!" />
+          <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className={`mt-3 ${FLAT}`} />
         ) : (
           <ChangesLoading rows={3} />
         )

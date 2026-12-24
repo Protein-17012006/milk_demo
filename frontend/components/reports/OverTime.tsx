@@ -11,6 +11,7 @@ import { FOCUS } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { FLAT } from "./ShelfParts";
 import { TrendChart } from "./TrendChart";
 
 interface OverTimeProps {
@@ -47,7 +48,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
         <h2 className="mr-1 text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Over time</h2>
         {/* a phone: the two boxes take a line of their own, under the title and how much was measured */}
-        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full [&_select]:rounded-[3px]! [&_select:focus-visible]:outline-2! [&_select:focus-visible]:outline-offset-2! [&_select:focus-visible]:outline-[var(--focus)]!">
+        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full [&_select]:rounded-[3px]! [&_select:focus-visible]:outline-2! [&_select:focus-visible]:outline-solid! [&_select:focus-visible]:outline-offset-2! [&_select:focus-visible]:outline-[var(--focus)]!">
           <Select
             label="Period"
             className="w-[150px] max-sm:w-auto max-sm:flex-1"
@@ -70,7 +71,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
         )}
       </div>
 
-      {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} className="mt-3 rounded-none!" />}
+      {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} className={`mt-3 ${FLAT}`} />}
       <div role="group" aria-label="Figures of the period" className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
         {figures.map((f) => (
           <button
@@ -99,7 +100,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
       </p>
       <div className="mt-2 min-h-[218px]">
         {trend.failed && !rows ? (
-          <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} className="rounded-none!" />
+          <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} className={FLAT} />
         ) : !rows || loading ? (
           // the numbers say whether anything was counted: no line of zeros before they are in
           <Skeleton className="h-[190px] w-full rounded-none!" />

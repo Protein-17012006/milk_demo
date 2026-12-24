@@ -14,6 +14,8 @@ export const WORDS = `cursor-pointer text-body font-medium text-[var(--text-prim
 
 /** The shared button and box without their round ends, until the shared kit has them so. */
 export const SQUARE = "rounded-[3px]!";
+/** The same for the sentence of a part that could not be read, and its button. */
+export const FLAT = "rounded-none! [&_button]:rounded-[3px]!";
 
 const sizeOf = (p: UnitPicture): React.CSSProperties => ({
   height: `calc(${p.tall} * var(--mm))`,
