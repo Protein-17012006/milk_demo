@@ -83,7 +83,7 @@ export function ProductRow({ name, imageUrl, units, status, badge, notInView, ol
             </span>
           )}
           {status ? (
-            <StockState status={status} old={old} />
+            <StockState status={status} old={old} className="w-[104px]" />
           ) : (
             <span className="text-note text-[var(--text-muted)]">Not on the shelf plan</span>
           )}
@@ -99,12 +99,12 @@ export function ProductRowsLoading({ rows = 5 }: { rows?: number }) {
     <ul aria-label="Loading products" className="divide-y divide-[var(--border-subtle)]">
       {Array.from({ length: rows }, (_, i) => (
         <li key={i} className="flex h-[58px] items-center gap-3 px-5">
-          <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+          <Skeleton className="h-9 w-9 shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <Skeleton className="h-[13px] w-[45%]" />
             <Skeleton className="h-[11px] w-[90px]" />
           </div>
-          <Skeleton className="h-[20px] w-[94px] rounded-full" />
+          <Skeleton className="h-[18px] w-[104px]" />
         </li>
       ))}
     </ul>

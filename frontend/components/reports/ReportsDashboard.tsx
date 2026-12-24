@@ -32,7 +32,6 @@ import { OverTime } from "./OverTime";
 import { useFadeOnChange, useSteadyPlace } from "./news";
 import type { Pointed } from "./pointing";
 import { Shelf } from "./Shelf";
-import { FLAT, SQUARE } from "./ShelfParts";
 import { Thread } from "./Thread";
 import { WhatChanged } from "./WhatChanged";
 
@@ -144,12 +143,10 @@ export function ReportsDashboard() {
       // a list that could not be read has no time to say; the shelf card says it failed
       line={shelf.failed && !data ? undefined : <div ref={line}><ReadingLine reading={reading} /></div>}
       action={
-        <span className="[&>div>button]:rounded-[3px]!">
-          <ExportCsvButton kind="capture-log" lastReading={data ? (reading?.at ?? null) : undefined} request={api.exportCsvLink} />
-        </span>
+        <ExportCsvButton kind="capture-log" lastReading={data ? (reading?.at ?? null) : undefined} request={api.exportCsvLink} />
       }
     >
-      {photoFailed && <LoadFailed what="The photo" onRetry={() => void openPhoto()} className={FLAT} />}
+      {photoFailed && <LoadFailed what="The photo" onRetry={() => void openPhoto()} />}
       <div
         ref={upper}
         style={floor === null ? undefined : ({ "--floor": `${floor}px` } as React.CSSProperties)}
@@ -166,7 +163,7 @@ export function ReportsDashboard() {
           onRetry={() => void shelf.reload()}
           action={
             frameOf(data) && (
-              <Button size={32} icon={Camera} busy={photoBusy} data-shelf-photo onClick={() => void openPhoto()} className={SQUARE}>
+              <Button size={32} icon={Camera} busy={photoBusy} data-shelf-photo onClick={() => void openPhoto()}>
                 Shelf photo
               </Button>
             )

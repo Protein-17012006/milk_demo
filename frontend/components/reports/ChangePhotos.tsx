@@ -22,7 +22,6 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { ChangesLoading } from "./AllChanges";
 import { PhotoSheet, type PhotoSide } from "./PhotoSheet";
-import { FLAT, SQUARE } from "./ShelfParts";
 
 /** The key's letter on its button. It is drawn, not written: the button is still called "Right". A phone has no keys. */
 const KEY =
@@ -63,7 +62,7 @@ export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...co
   if (!event && older) {
     return (
       <Dialog name="change-photos" size={680} title="Alerts to confirm" onClose={onClose}>
-        {older === "failed" ? <LoadFailed what="The alerts" onRetry={onRetryOlder} className={FLAT} /> : <ChangesLoading rows={3} />}
+        {older === "failed" ? <LoadFailed what="The alerts" onRetry={onRetryOlder} /> : <ChangesLoading rows={3} />}
       </Dialog>
     );
   }
@@ -74,7 +73,7 @@ export function ChangePhotos({ event, place, older, onRetryOlder, onClose, ...co
         title="All alerts are confirmed."
         onClose={onClose}
         footer={
-          <Button block onClick={onClose} className={SQUARE}>
+          <Button block onClick={onClose}>
             Close
           </Button>
         }
@@ -219,7 +218,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   return (
     <div className={both || asks ? "" : "pb-5"}>
       {links.failed ? (
-        <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} className={FLAT} />
+        <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
       ) : (
         <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
           {sides.map((side, i) => (
@@ -254,7 +253,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
                 aria-keyshortcuts={COMPARE_KEY}
                 aria-pressed={comparing}
                 title="Hold it, or the key C: the photo after lies over the one before"
-                className={`touch-none select-none aria-pressed:bg-[var(--surface-pill-hover)] ${KEY} ${SQUARE}`}
+                className={`touch-none select-none aria-pressed:bg-[var(--surface-pill-hover)] ${KEY}`}
                 {...hold}
               >
                 Hold to compare
@@ -277,7 +276,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
                       busy={saving === a.id}
                       disabled={!settled || saving !== null}
                       onClick={() => void answer(a.id)}
-                      className={`aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--surface-pill-hover)] ${KEY} ${SQUARE}`}
+                      className={`aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--surface-pill-hover)] ${KEY}`}
                     >
                       {a.label}
                     </Button>

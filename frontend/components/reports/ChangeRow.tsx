@@ -10,7 +10,8 @@ import { changeText, earlierText, gapText, levels, type EventFold } from "@/lib/
 import { clockOf, timesText } from "@/lib/photo-days";
 import { reliabilityLine } from "@/lib/reliability-ui";
 import { unitPicture, type UnitPicture } from "@/lib/unit-picture";
-import { Unit, WORDS } from "./ShelfParts";
+import { Button } from "@/components/ui/Button";
+import { Unit } from "./ShelfParts";
 
 /** Then the list says it once, and the changes leave their Reliability line out. */
 export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 && items.every((e) => e.badge === "insufficient");
@@ -19,7 +20,7 @@ export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 
 const COLUMNS = "grid grid-cols-[22px_44px_minmax(0,1fr)_auto] gap-x-3 max-sm:gap-x-2 [--mm:0.28px]";
 
 /** A key brings the button out from under the heading of its day, with its whole outline. */
-const REACHED = `scroll-mb-3 scroll-mt-16 ${WORDS}`;
+const REACHED = "scroll-mb-3 scroll-mt-16";
 
 function Levels({ item }: { item: ApiShelfEvent }) {
   const level = levels(item);
@@ -48,9 +49,9 @@ function Gap({ item }: { item: ApiShelfEvent }) {
 }
 
 const PhotosButton = ({ item, onPhotos }: { item: ApiShelfEvent; onPhotos: (e: ApiShelfEvent) => void }) => (
-  <button type="button" aria-label={`Photos of ${item.sku_name}, ${clockOf(item)}`} onClick={() => onPhotos(item)} className={`self-center ${REACHED}`}>
+  <Button kind="words" aria-label={`Photos of ${item.sku_name}, ${clockOf(item)}`} onClick={() => onPhotos(item)} className={`self-center ${REACHED}`}>
     Photos
-  </button>
+  </Button>
 );
 
 interface ChangeRowProps {
@@ -87,9 +88,9 @@ export function ChangeRow({ fold, cut, picture = unitPicture({}), showStore, unr
           {times && (
             <p className="flex flex-wrap items-center gap-x-3 text-body max-md:-my-2 max-sm:gap-x-2 font-semibold text-[var(--text-primary)]">
               <span data-event-times>{times}</span>
-              <button type="button" data-event-earlier aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)} className={REACHED}>
+              <Button kind="words" data-event-earlier aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)} className={REACHED}>
                 {open ? "Hide earlier" : earlierText(fold.earlier.length)}
-              </button>
+              </Button>
             </p>
           )}
           <Gap item={item} />

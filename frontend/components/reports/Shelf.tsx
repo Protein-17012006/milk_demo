@@ -13,12 +13,14 @@ import { NONE_RATED, reliabilityLine } from "@/lib/reliability-ui";
 import { countsTwoKinds, shelfSize, TWO_KINDS } from "@/lib/shelf-bay";
 import { firstBays, noneRated, notInViewText, shelfNowSummary, summaryParts, type ShelfNowRow } from "@/lib/shelf-now";
 import { unitPicture } from "@/lib/unit-picture";
+import { Button } from "@/components/ui/Button";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { StockState } from "@/components/ui/StockState";
 import { useFadeOnChange, useReadingNews } from "./news";
 import { FRAME, type Pointed, pointing } from "./pointing";
 import { DaysButton, ProductDays } from "./ProductDays";
-import { Bay, Count, FLAT, Lamp, StateWord, WORDS } from "./ShelfParts";
+import { Bay, Count, Lamp } from "./ShelfParts";
 
 interface ShelfProps {
   /** The plan's products (shelfNowRows); null until the first answer. */
@@ -88,7 +90,7 @@ export function Shelf({ rows, readAt, old, now, failed, busy, onRetry, action, a
 
       {rows === null ? (
         failed ? (
-          <LoadFailed what="The shelf" onRetry={onRetry} busy={busy} className={`mt-3 ${FLAT}`} />
+          <LoadFailed what="The shelf" onRetry={onRetry} busy={busy} className="mt-3" />
         ) : (
           <ShelfLoading />
         )
@@ -118,9 +120,9 @@ export function Shelf({ rows, readAt, old, now, failed, busy, onRetry, action, a
           </ul>
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 pt-2.5 empty:hidden">
             {first.length < planned.length && (
-              <button type="button" onClick={() => onAll(!all)} className={WORDS}>
+              <Button kind="words" onClick={() => onAll(!all)}>
                 {all ? "Show fewer products" : `Show all ${planned.length} products`}
-              </button>
+              </Button>
             )}
             {unrated && (
               <p data-none-rated className="text-note text-[var(--text-muted)]">
@@ -243,7 +245,7 @@ const unitsOf = (row: ShelfNowRow) => (row.status === "NOT_IN_VIEW" ? null : row
 function State({ row, before, old, className }: StockProps & { className: string }) {
   return (
     <span data-words className={`relative ${className}`}>
-      <Turn className="flex" is={<StateWord status={row.status} old={old} />} was={before && <StateWord status={before.status} old={old} />} />
+      <Turn className="flex" is={<StockState status={row.status} old={old} />} was={before && <StockState status={before.status} old={old} />} />
     </span>
   );
 }
@@ -280,7 +282,7 @@ export function ShelfPeek({ row, old }: { row: ShelfNowRow; old: boolean }) {
         <span className="self-end pb-1.5">
           <Count units={unitsOf(row)} status={row.status} old={old} />
         </span>
-        <StateWord status={row.status} old={old} className="mb-3.5 self-end" />
+        <StockState status={row.status} old={old} className="mb-3.5 self-end" />
       </div>
     </div>
   );
@@ -291,7 +293,7 @@ function ShelfLoading() {
     <ul aria-label="Loading products" className="mt-2">
       {Array.from({ length: 5 }, (_, i) => (
         <li key={i} className="flex h-[calc(var(--row)+1.5px)] items-end gap-3 border-b-[1.5px] border-[var(--steel)]">
-          <Skeleton className="h-[calc(230*var(--mm))] w-[calc(var(--bay)/2)] rounded-none!" />
+          <Skeleton className="h-[calc(230*var(--mm))] w-[calc(var(--bay)/2)]" />
           <span className="flex flex-col gap-2 self-center md:ml-[calc(var(--bay)/2)]">
             <Skeleton className="h-4 w-[180px]" />
             <Skeleton className="h-3 w-[80px]" />

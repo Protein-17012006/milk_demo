@@ -15,7 +15,6 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { allUnrated, ChangeRow } from "./ChangeRow";
-import { FLAT, SQUARE } from "./ShelfParts";
 
 export type ChangeKind = "all" | "alerts" | "restocked";
 
@@ -104,7 +103,6 @@ export function AllChanges({ load, first, pictures, now, accuracy, empty, onPhot
               setKind(k.id);
               setMoreFailed(false);
             }}
-            className={SQUARE}
           >
             {k.label}
           </Button>
@@ -113,7 +111,7 @@ export function AllChanges({ load, first, pictures, now, accuracy, empty, onPhot
 
       {!items ? (
         read.failed ? (
-          <LoadFailed what="The changes" onRetry={read.reload} busy={read.busy} className={`mt-3 ${FLAT}`} />
+          <LoadFailed what="The changes" onRetry={read.reload} busy={read.busy} className="mt-3" />
         ) : (
           <ChangesLoading rows={4} />
         )
@@ -151,10 +149,10 @@ export function AllChanges({ load, first, pictures, now, accuracy, empty, onPhot
           })}
           <div className="pt-4">
             {moreFailed ? (
-              <LoadFailed what="The changes" onRetry={() => void loadMore()} className={FLAT} />
+              <LoadFailed what="The changes" onRetry={() => void loadMore()} />
             ) : (
               cursor && (
-                <Button block busy={busy} onClick={() => void loadMore()} className={SQUARE}>
+                <Button block busy={busy} onClick={() => void loadMore()}>
                   Load more
                 </Button>
               )

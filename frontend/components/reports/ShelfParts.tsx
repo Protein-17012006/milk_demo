@@ -1,4 +1,4 @@
-// What a drawn shelf is made of: a unit of a product, the bay its units stand in, and the word for its stock.
+// What a drawn shelf is made of: a unit of a product, the bay its units stand in, and their number.
 // Every unit on the page has one scale, --mm: pixels for one millimetre of the real pack, set by the Dashboard.
 // Drafts for the shared kit (components/common): nothing here knows of the Dashboard.
 
@@ -6,16 +6,8 @@ import React from "react";
 import Image from "next/image";
 import type { UnitPicture } from "@/lib/unit-picture";
 import { standing } from "@/lib/shelf-bay";
-import { stockStatusLabel, type StockStatus } from "@/lib/shelf-now";
-import { FOCUS } from "@/components/ui/Button";
-
-/** Words that are pressed: underlined, as on the landing page. */
-export const WORDS = `cursor-pointer text-body font-medium text-[var(--text-primary)] underline decoration-[var(--field)] decoration-[1.5px] underline-offset-[5px] transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 max-md:min-h-10 ${FOCUS} focus-visible:outline-offset-4`;
-
-/** The shared button and box without their round ends, until the shared kit has them so. */
-export const SQUARE = "rounded-[3px]!";
-/** The same for the sentence of a part that could not be read, and its button. */
-export const FLAT = "rounded-none! [&_button]:rounded-[3px]!";
+import type { StockStatus } from "@/lib/shelf-now";
+import { stockColor } from "@/components/ui/StockState";
 
 const sizeOf = (p: UnitPicture): React.CSSProperties => ({
   height: `calc(${p.tall} * var(--mm))`,
@@ -77,14 +69,10 @@ export function Bay({ picture, units, status, old }: { picture: UnitPicture; uni
   );
 }
 
-/** Colour of what is short: red and orange mean now, so on an old reading both are grey and keep their shape. */
-const colorOf = (status: StockStatus, old: boolean): string =>
-  old || status === "IN_STOCK" || status === "NOT_IN_VIEW" ? "--text-secondary" : status === "OOS" ? "--out" : "--low";
-
 /** The number of units, read before anything else. As on the landing page a product that has run out has its 0 on a
  * filled tag; a low one has a tag with an outline; the others have the bare number. The digits stay in one column. */
 export function Count({ units, status, old }: { units: number | null; status: StockStatus; old: boolean }) {
-  const color = `var(${colorOf(status, old)})`;
+  const color = `var(${stockColor(status, old)})`;
   const tag: React.CSSProperties =
     status === "OOS"
       ? old
@@ -103,30 +91,6 @@ export function Count({ units, status, old }: { units: number | null; status: St
         {units ?? "–"}
       </span>
       {units !== null && <span className="sr-only">{units === 1 ? " unit" : " units"}</span>}
-    </span>
-  );
-}
-
-/** How full the bay is, as a small gauge: full, nearly empty, empty, or unknown. */
-function Gauge({ status }: { status: StockStatus }) {
-  if (status === "IN_STOCK") return <span aria-hidden="true" className="block h-[15px] w-[9px] shrink-0 rounded-[2px] bg-current opacity-70" />;
-  return (
-    <span aria-hidden="true" className={`flex h-[15px] w-[9px] shrink-0 flex-col justify-end rounded-[2px] border-[1.5px] border-current ${status === "NOT_IN_VIEW" ? "border-dashed" : ""}`}>
-      {status === "LOW" && <span className="block h-1/3 bg-current" />}
-    </span>
-  );
-}
-
-export function StateWord({ status, old, className = "" }: { status: StockStatus; old: boolean; className?: string }) {
-  const short = status === "OOS" || status === "LOW";
-  return (
-    <span
-      data-stock-state={status}
-      className={`inline-flex items-center gap-1.5 whitespace-nowrap text-body ${short ? "font-semibold" : ""} ${className}`}
-      style={{ color: `var(${colorOf(status, old)})` }}
-    >
-      <Gauge status={status} />
-      {stockStatusLabel(status)}
     </span>
   );
 }

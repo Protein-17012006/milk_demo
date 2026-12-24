@@ -3,10 +3,10 @@
 
 import React, { useId } from "react";
 import { ChevronDown } from "lucide-react";
-import type { Icon } from "./Button";
+import { FOCUS, type Icon } from "./Button";
 
 const BOX =
-  "rounded-xl border border-[var(--field)] bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)]";
+  "rounded-[8px] border border-[var(--field)] bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)]";
 const TEXT = "text-body max-md:text-[16px]";
 
 interface TextFieldProps extends React.ComponentPropsWithRef<"input"> {
@@ -27,7 +27,7 @@ export function TextField({ label, hideLabel = false, problem, icon: Shape, end,
       <label htmlFor={input.id ?? id} className={hideLabel ? "sr-only" : "mb-1 block text-note font-medium text-[var(--text-secondary)]"}>
         {label}
       </label>
-      <div className={`flex h-9 items-center gap-2 px-3 focus-within:border-[var(--text-muted)] max-md:h-11 ${BOX}`}>
+      <div className={`flex h-9 items-center gap-2 px-3 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-4 has-[input:focus-visible]:outline-[var(--focus)] max-md:h-11 ${BOX}`}>
         {Shape && <Shape className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.8} />}
         <input
           id={id}
@@ -51,8 +51,10 @@ export interface SelectOption {
   label: string;
 }
 
-interface SelectProps extends Omit<React.ComponentPropsWithRef<"select">, "onChange"> {
+interface SelectProps extends Omit<React.ComponentPropsWithRef<"select">, "onChange" | "size"> {
   label: string;
+  /** Height in pixels on a computer, as of a button beside it; on a phone both are 44. */
+  size?: 36 | 32;
   /** Shown above the box; otherwise it is only read aloud, because the choice says what it is ("Last 14 days"). */
   showLabel?: boolean;
   options: SelectOption[];
@@ -60,7 +62,7 @@ interface SelectProps extends Omit<React.ComponentPropsWithRef<"select">, "onCha
   onChange: (value: string) => void;
 }
 
-export function Select({ label, showLabel = false, options, value, onChange, className = "", ...rest }: SelectProps) {
+export function Select({ label, showLabel = false, size = 36, options, value, onChange, className = "", ...rest }: SelectProps) {
   const id = useId();
   return (
     <div className={`min-w-0 ${className}`}>
@@ -72,7 +74,7 @@ export function Select({ label, showLabel = false, options, value, onChange, cla
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className={`h-9 w-full cursor-pointer appearance-none truncate pl-3 pr-8 font-medium outline-none focus-visible:border-[var(--text-muted)] max-md:h-11 ${BOX} ${TEXT}`}
+          className={`${size === 32 ? "h-8" : "h-9"} w-full cursor-pointer appearance-none truncate pl-3 pr-8 font-medium max-md:h-11 ${BOX} ${TEXT} ${FOCUS}`}
           {...rest}
         >
           {options.map((o) => (

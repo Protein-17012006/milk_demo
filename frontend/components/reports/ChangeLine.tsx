@@ -10,10 +10,10 @@ import { changeText, changeWord, earlierText, gapStartText, levels, type EventFo
 import { reliabilityLine } from "@/lib/reliability-ui";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 import type { UnitPicture } from "@/lib/unit-picture";
-import { FOCUS } from "@/components/ui/Button";
+import { Button, FOCUS } from "@/components/ui/Button";
 import { FRAME_APART, pointing, type Pointed } from "./pointing";
 import { ShelfPeek } from "./Shelf";
-import { Unit, WORDS } from "./ShelfParts";
+import { Unit } from "./ShelfParts";
 
 interface ChangeLineProps {
   fold: EventFold<ApiShelfEvent>;
@@ -108,9 +108,9 @@ export function ChangeLine({ fold, open, since, showStore, rated, picture, bay, 
             </p>
           )}
         </div>
-        <button type="button" aria-label={`Photos of ${item.sku_name}`} onClick={() => onPhotos(item)} className={`relative self-center ${WORDS}`}>
+        <Button kind="words" aria-label={`Photos of ${item.sku_name}`} onClick={() => onPhotos(item)} className="relative self-center">
           Photos
-        </button>
+        </Button>
       </article>
       {called && bay && <ShelfPeek row={bay} old={old} />}
     </li>

@@ -9,7 +9,6 @@ import type { Box } from "@/lib/frame-geometry";
 import { BoxedPhoto, oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { FLAT } from "./ShelfParts";
 
 /** The paper of the landing page's photos, dimmed at night, and its ink. */
 const PAPER = "bg-[#fcfbf7] text-[#17222c] dark:bg-[#cdd6e1]";
@@ -59,10 +58,10 @@ export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, on
         numbered
         gone={of.gone}
         className="h-full w-full"
-        loading={<Skeleton className="h-full w-full rounded-none!" />}
+        loading={<Skeleton className="h-full w-full" />}
         failed={
           <div className="relative z-10 flex h-full items-center bg-[var(--surface-elevated)] p-3 text-[var(--text-primary)]">
-            <LoadFailed what="The photo" onRetry={onRetry} busy={busy} className={`w-full ${FLAT}`} />
+            <LoadFailed what="The photo" onRetry={onRetry} busy={busy} className="w-full" />
           </div>
         }
       />
@@ -84,7 +83,7 @@ export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, on
         className={`relative -m-[1.5px] border-[1.5px] border-[var(--steel)] p-2.5 pb-0 max-sm:p-2 max-sm:pb-0 has-[[data-photo-open]:focus-visible]:outline-2 has-[[data-photo-open]:focus-visible]:outline-offset-2 has-[[data-photo-open]:focus-visible]:outline-[var(--focus)] ${PAPER} ${away ? "invisible" : ""}`}
       >
         <div className={`relative overflow-hidden ${shape}`}>
-          {side.url === undefined ? <Skeleton className="h-full w-full rounded-none!" /> : picture(side)}
+          {side.url === undefined ? <Skeleton className="h-full w-full" /> : picture(side)}
           {over && <div className="absolute inset-0">{picture(over)}</div>}
         </div>
         <figcaption className="flex h-10 max-sm:h-8 items-center justify-between gap-3 text-body font-semibold">

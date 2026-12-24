@@ -25,7 +25,6 @@ import { ChangePhotos } from "./ChangePhotos";
 import { ChangeLine } from "./ChangeLine";
 import { allUnrated } from "./ChangeRow";
 import { FRAME_APART, pointing, type Pointed } from "./pointing";
-import { FLAT, SQUARE, WORDS } from "./ShelfParts";
 
 /** Lines on show before "Show all", and where the day before stands under them; one more than this is shown too. So the
  * day book stays in sight on a day with many changes. */
@@ -183,14 +182,14 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
   const none = (lastDay < dayOf(slots[0]) ? emptyPeriodText : noChangeText)(kpi, days, lastReading, now);
 
   const alertsLink = waiting.length > 0 && (
-    <button type="button" data-alerts-waiting onClick={() => setViewer({ queue: waiting, index: 0, walking: true })} className={`whitespace-nowrap ${WORDS}`}>
+    <Button kind="words" data-alerts-waiting onClick={() => setViewer({ queue: waiting, index: 0, walking: true })} className="whitespace-nowrap">
       {alertsText({ n: waiting.length, more })}
-    </button>
+    </Button>
   );
   const allLink = (
-    <button type="button" disabled={!approved} onClick={() => setAllOpen(true)} className={`whitespace-nowrap ${WORDS}`}>
+    <Button kind="words" disabled={!approved} onClick={() => setAllOpen(true)} className="whitespace-nowrap">
       All changes
-    </button>
+    </Button>
   );
   const title = (
     <h2 aria-live="polite" className="whitespace-nowrap text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
@@ -226,9 +225,9 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
               <span className="flex items-center">
                 {arrow(`${unit} before`, step(at - 1), ChevronLeft)}
                 <span className="-ml-px">{arrow(`${unit} after`, step(at + 1), ChevronRight)}</span>
-                <button type="button" data-day-back onClick={() => onPick(null)} className={`ml-4 whitespace-nowrap ${WORDS}`}>
+                <Button kind="words" data-day-back onClick={() => onPick(null)} className="ml-4 whitespace-nowrap">
                   {days === 1 ? "Back to the whole day" : "Back to the latest"}
-                </button>
+                </Button>
               </span>
             ) : (
               <h3 data-changes-of className="text-body text-[var(--text-secondary)]">
@@ -240,12 +239,12 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
         </>
       )}
 
-      {alerts.failed && !alerts.data && <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} className={`mt-3 ${FLAT}`} />}
-      {next.failed && <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} className={`mt-3 ${FLAT}`} />}
+      {alerts.failed && !alerts.data && <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} className="mt-3" />}
+      {next.failed && <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} className="mt-3" />}
 
       {brief ? null : !items ? (
         changes.failed ? (
-          <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className={`mt-3 ${FLAT}`} />
+          <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className="mt-3" />
         ) : (
           <ChangesLoading rows={6} />
         )
@@ -286,9 +285,9 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
             )
           )}
           {shown.length < folds.length && (
-            <button type="button" onClick={() => setWhole(here?.key ?? "")} className={`mt-2 ${WORDS}`}>
+            <Button kind="words" onClick={() => setWhole(here?.key ?? "")} className="mt-2">
               Show all {folds.length} lines
-            </button>
+            </Button>
           )}
           {waitingFor(here) && <ChangesLoading rows={2} />}
 
@@ -306,17 +305,17 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
             />
           )}
           {before && (
-            <button type="button" data-last-change onClick={() => onPick(before.key)} className={`mt-2 ${WORDS}`}>
+            <Button kind="words" data-last-change onClick={() => onPick(before.key)} className="mt-2">
               See what changed {before.span}
-            </button>
+            </Button>
           )}
 
           {olderFailed ? (
-            <LoadFailed what="The earlier changes" onRetry={changes.older.load} busy={changes.older.busy} className={`mt-3 ${FLAT}`} />
+            <LoadFailed what="The earlier changes" onRetry={changes.older.load} busy={changes.older.busy} className="mt-3" />
           ) : (
             (partly(here) || (dayBefore !== null && partly(dayBefore))) &&
             !waitingFor(here) && (
-              <Button size={32} busy={changes.older.busy} data-changes-more onClick={changes.older.load} className={`mt-3 ${SQUARE}`}>
+              <Button size={32} busy={changes.older.busy} data-changes-more onClick={changes.older.load} className="mt-3">
                 Read earlier changes
               </Button>
             )
@@ -378,9 +377,9 @@ function DayBefore({ slot, now, items, quiet, unmeasured, partly, pointed, onPoi
   return (
     <div data-day-before={slot.key} className="pt-2">
       <h3 className="flex items-baseline gap-x-3 text-body text-[var(--text-secondary)]">
-        <button type="button" onClick={onOpen} title={`See every change ${slot.span}`} className={WORDS}>
+        <Button kind="words" onClick={onOpen} title={`See every change ${slot.span}`}>
           {dayHeading(slot.key, now)}
-        </button>
+        </Button>
         {lines.length === 0 && <span data-day-quiet>{partly ? "not read yet" : unmeasured ? "not measured" : quiet}</span>}
       </h3>
       {shown.length > 0 && (
@@ -404,9 +403,9 @@ function DayBefore({ slot, now, items, quiet, unmeasured, partly, pointed, onPoi
         </ul>
       )}
       {shown.length < lines.length && (
-        <button type="button" onClick={onOpen} className={`mt-1.5 ${WORDS}`}>
+        <Button kind="words" onClick={onOpen} className="mt-1.5">
           and {lines.length - shown.length} more products
-        </button>
+        </Button>
       )}
       {partly && lines.length > 0 && <p className="pt-1 text-note text-[var(--text-muted)]">More changed {slot.span} than is read so far.</p>}
     </div>

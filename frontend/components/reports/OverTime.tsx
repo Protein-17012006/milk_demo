@@ -12,7 +12,6 @@ import { Button, FOCUS } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { FLAT, SQUARE } from "./ShelfParts";
 import { TrendChart } from "./TrendChart";
 
 interface OverTimeProps {
@@ -63,8 +62,9 @@ export function OverTime(props: OverTimeProps) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
         <h2 className="mr-1 text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Over time</h2>
         {/* a phone: the two boxes take a line of their own, under the title and how much was measured */}
-        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full [&_select]:rounded-[3px]! [&_select:focus-visible]:outline-2! [&_select:focus-visible]:outline-solid! [&_select:focus-visible]:outline-offset-2! [&_select:focus-visible]:outline-[var(--focus)]! md:[&_select]:h-8!">
+        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full">
           <Select
+            size={32}
             label="Period"
             className="w-[150px] max-sm:w-auto max-sm:flex-1"
             value={String(days)}
@@ -72,6 +72,7 @@ export function OverTime(props: OverTimeProps) {
             options={PERIODS.map((p) => ({ value: String(p.days), label: p.label }))}
           />
           <Select
+            size={32}
             label="Category"
             className="w-[160px] max-sm:w-auto max-sm:flex-1"
             value={category}
@@ -86,13 +87,13 @@ export function OverTime(props: OverTimeProps) {
         )}
       </div>
 
-      {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} className={`mt-3 ${FLAT}`} />}
+      {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} className="mt-3" />}
       {empty ? (
         <div data-period-empty className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-body text-[var(--text-secondary)]">
           {/* the sentence of What changed is right above this one when the period is out of reach of the last reading */}
           <p>{brief ? "There is nothing to draw for these days." : emptyPeriodText(kpi.data ?? null, days, lastReading, now)}</p>
           {brief && days < LONGEST.days && (
-            <Button size={32} onClick={() => onDays(LONGEST.days)} className={SQUARE}>
+            <Button size={32} onClick={() => onDays(LONGEST.days)}>
               {`Show the ${LONGEST.label.toLowerCase()}`}
             </Button>
           )}
@@ -135,16 +136,16 @@ export function OverTime(props: OverTimeProps) {
 
           <div className="min-h-[190px] min-w-0">
             {trend.failed && !values ? (
-              <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} className={FLAT} />
+              <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
             ) : !values || loading ? (
               // the numbers say whether anything was counted: no line of zeros before they are in
-              <Skeleton className="h-[190px] w-full rounded-none!" />
+              <Skeleton className="h-[190px] w-full" />
             ) : lined ? (
               <>
                 <TrendChart slots={slots} values={values} name={open.label} unit={unit} picked={picked?.key ?? null} onPick={onPick} marked={marked} />
                 {picked && (
                   // under each other, the list of the chosen day is out of sight
-                  <Button size={32} data-show-changes onClick={onShow} className={`mt-3 xl:hidden ${SQUARE}`}>
+                  <Button size={32} data-show-changes onClick={onShow} className="mt-3 xl:hidden">
                     See what changed {picked.span}
                   </Button>
                 )}
