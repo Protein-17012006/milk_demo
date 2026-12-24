@@ -112,7 +112,7 @@ function WaitingWork({ waiting, failed, again, onClickCapture }: Counts & Pick<R
                   <span aria-hidden="true" className="text-note text-[var(--text-muted)] max-sm:hidden">
                     ·
                   </span>
-                  <span className="block text-note text-[var(--text-muted)]">{row.why}</span>
+                  <span className="block text-balance text-note text-[var(--text-muted)]">{row.why}</span>
                 </span>
                 <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               </Link>
