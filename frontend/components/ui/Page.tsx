@@ -12,7 +12,7 @@ interface PageProps {
 
 export function Page({ title, line, action, children }: PageProps) {
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-5 px-5 py-7 md:px-8">
+    <div className="mx-auto w-full max-w-[1200px] space-y-5 px-5 py-7 md:px-8 md:pt-9">
       {/* the line has the whole width: beside the button it would break on a phone */}
       <header className="flex flex-wrap items-center justify-between gap-x-4">
         {/* as high as the button, so the title stands at the same place on a page without one */}

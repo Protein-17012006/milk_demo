@@ -1,6 +1,7 @@
 "use client";
 
-// The frame of every signed-in page: the sidebar on a computer, a bar at the bottom on a phone. Signed out it leads to
+// The frame of every signed-in page: one ground for the whole window, the menu beside the page on a computer and under it
+// on a phone, and the one read of the product list the pages share. Signed out it leads to
 // the login page; an account not approved yet gets one panel in place of every page.
 
 import React, { useEffect } from "react";
@@ -30,9 +31,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--shell-bg)] text-[var(--text-primary)] md:flex-row">
       <Sidebar />
-      {/* Polar's inset canvas: a rounded, hairline-bordered panel on the shell; full-bleed on a phone. */}
       {/* relative: a label hidden for readers stands inside this box, or it would make the whole page longer than the screen */}
-      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--canvas-bg)] md:my-2 md:mr-2 md:rounded-2xl md:border md:border-[var(--border-subtle)] md:shadow-[0_1px_2px_rgba(23,34,44,0.02)]">
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
         {state === "waiting" ? <WaitingPanel /> : <ShelfProvider>{children}</ShelfProvider>}
       </main>
       <BottomBar />
