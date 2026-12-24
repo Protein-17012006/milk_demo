@@ -76,7 +76,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
       className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/60`}
     >
       <div className="flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[2px] border-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] text-[var(--text-primary)] md:max-h-[92dvh]">
-        <div className="flex items-start gap-3 px-4 pb-3 pt-4 sm:px-5">
+        <div className="flex items-start gap-3 px-4 pb-1.5 pt-4 sm:px-5">
           {picture}
           <div className="min-w-0 flex-1">
             <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-semibold tracking-[-0.01em] outline-none">
@@ -86,7 +86,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
           </div>
           <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1" />
         </div>
-        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
+        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
         {footer && <div className="border-t border-[var(--border-subtle)] px-4 py-3 sm:px-5">{footer}</div>}
       </div>
     </dialog>

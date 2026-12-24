@@ -18,7 +18,7 @@ test("how many times a change came that day, and not more than is known", () => 
 test("a day that is not wholly loaded says so", () => {
   assert.equal(dayCount(23, "change", false), "23 changes");
   assert.equal(dayCount(1, "alert", false), "1 alert");
-  assert.equal(dayCount(5, "change", true), "5 changes so far, Load more for the rest");
+  assert.equal(dayCount(5, "change", true), "5 changes so far · Load more for the rest");
 });
 
 test("a photo can show another number than the change", () => {

@@ -26,7 +26,7 @@ export function timesText(fold: { earlier: Pick<ApiShelfEvent, "at">[] }, cut: b
 }
 
 /** Beside the day: "23 changes", or that this is not all of the day. one: "change", "alert". */
-export const dayCount = (n: number, one: string, cut: boolean): string => (cut ? `${count(n, one)} so far, Load more for the rest` : count(n, one));
+export const dayCount = (n: number, one: string, cut: boolean): string => (cut ? `${count(n, one)} so far · Load more for the rest` : count(n, one));
 
 /** Said where the outlines in a photo and the number of the page can differ. */
 export const PHOTO_DIFFERS = "The page shows the middle of the last three photos, so a number there can differ from this photo.";

@@ -18,6 +18,9 @@ export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 
 /** The picture, the two numbers, the words, Photos. A repeat has the same columns without the picture. */
 const COLUMNS = "grid grid-cols-[22px_44px_minmax(0,1fr)_auto] gap-x-3 max-sm:gap-x-2 [--mm:0.28px]";
 
+/** A key brings the button out from under the heading of its day, with its whole outline. */
+const REACHED = `scroll-mb-3 scroll-mt-16 ${WORDS}`;
+
 function Levels({ item }: { item: ApiShelfEvent }) {
   const level = levels(item);
   return (
@@ -45,7 +48,7 @@ function Gap({ item }: { item: ApiShelfEvent }) {
 }
 
 const PhotosButton = ({ item, onPhotos }: { item: ApiShelfEvent; onPhotos: (e: ApiShelfEvent) => void }) => (
-  <button type="button" aria-label={`Photos of ${item.sku_name}, ${clockOf(item)}`} onClick={() => onPhotos(item)} className={`self-center ${WORDS}`}>
+  <button type="button" aria-label={`Photos of ${item.sku_name}, ${clockOf(item)}`} onClick={() => onPhotos(item)} className={`self-center ${REACHED}`}>
     Photos
   </button>
 );
@@ -82,9 +85,9 @@ export function ChangeRow({ fold, cut, picture = unitPicture({}), showStore, unr
             {showStore && ` · ${item.store_name}`}
           </p>
           {times && (
-            <p className="flex flex-wrap items-center gap-x-3 text-body max-sm:gap-x-2 font-semibold text-[var(--text-primary)]">
+            <p className="flex flex-wrap items-center gap-x-3 text-body max-md:-my-2 max-sm:gap-x-2 font-semibold text-[var(--text-primary)]">
               <span data-event-times>{times}</span>
-              <button type="button" data-event-earlier aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)} className={WORDS}>
+              <button type="button" data-event-earlier aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)} className={REACHED}>
                 {open ? "Hide earlier" : earlierText(fold.earlier.length)}
               </button>
             </p>

@@ -93,7 +93,7 @@ export function AllChanges({ load, first, pictures, now, accuracy, empty, onPhot
 
   return (
     <Dialog name="all-changes" size={680} title="All changes" note={accuracy && <span data-alert-accuracy>{accuracy}</span>} onClose={onClose}>
-      <div className="flex gap-1.5 pt-1">
+      <div className="flex gap-1.5">
         {KINDS.map((k) => (
           <Button
             key={k.id}
