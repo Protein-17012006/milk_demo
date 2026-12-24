@@ -5,14 +5,14 @@ import { shelfKeeper, shelfOwner } from "./shelf-keeper.ts";
 const MINUTE = 60_000;
 
 /** A keeper with a clock, a tab and a server that answers when told to. */
-function stage() {
+function stage(every = MINUTE) {
   let at = 1_000_000;
   let shown = true;
   const timers = new Set<{ at: number; act: () => void }>();
   const calls: { answer: (v: string) => Promise<void>; fail: () => Promise<void> }[] = [];
   const settle = () => new Promise<void>((done) => setImmediate(done));
   const keeper = shelfKeeper<string>({
-    every: MINUTE,
+    every,
     now: () => at,
     visible: () => shown,
     later: (act, ms) => {
@@ -218,5 +218,18 @@ test("after a failed read the parts of a page ask for it once, not each for itse
   assert.equal(s.calls.length, 2);
   await s.calls[1].fail();
   s.keeper.need(); // the next page asks again
+  assert.equal(s.calls.length, 3);
+});
+
+test("what is good for half an hour is asked for again after a minute when it could not be read", async () => {
+  const s = stage(30 * MINUTE);
+  s.keeper.need();
+  await s.calls[0].fail();
+  s.pass(MINUTE);
+  assert.equal(s.calls.length, 2);
+  await s.calls[1].answer("a");
+  s.pass(29 * MINUTE);
+  assert.equal(s.calls.length, 2);
+  s.pass(MINUTE);
   assert.equal(s.calls.length, 3);
 });

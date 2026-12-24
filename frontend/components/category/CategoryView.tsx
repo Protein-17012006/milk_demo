@@ -17,7 +17,7 @@ import { listReliability } from "@/lib/reliability-ui";
 import { readingsText, readingsToCheck } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
 import { useReviewQueue } from "@/lib/use-review-queue";
-import { useShelf, useShelfRows } from "@/lib/use-shelf";
+import { useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductRow, ProductRowsLoading } from "@/components/common/ProductRow";
 import { ReadingLine } from "@/components/common/ReadingLine";
@@ -36,6 +36,7 @@ export function CategoryView() {
   const { isApproved, hasGroup, getIdToken } = useAuth();
   const team = hasGroup("field_team", "team_admin");
   const { data, failed, busy, reload } = useShelf();
+  const changes = useShelfChanges();
   const now = useNow();
   const params = useSearchParams();
   const [query, setQuery] = useState("");
@@ -54,6 +55,13 @@ export function CategoryView() {
     setRereading(true);
     await queue.reread();
     setRereading(false);
+  };
+
+  // one press asks for everything that failed, whichever part it stands beside
+  const retry = () => {
+    if (failed) void reload();
+    if (changes.failed) void changes.reload();
+    if (queue.failed) void readForUser();
   };
 
   const openCheck = async () => {
@@ -157,13 +165,18 @@ export function CategoryView() {
           </div>
         )}
       </div>
-      {team && queue.failed && <LoadFailed what="The readings" busy={rereading} onRetry={() => void readForUser()} />}
+      {team && queue.failed ? (
+        <LoadFailed what="The readings" busy={rereading} onRetry={retry} />
+      ) : (
+        // without the changes a product to check cannot be told from one that ran out
+        changes.failed && !changes.data && items.some((p) => p.stock_status === "OOS") && <LoadFailed what="What changed" busy={changes.busy} onRetry={retry} />
+      )}
 
       <Card title="Products" action={data && <span className="text-note text-[var(--text-muted)]">{shelfHeading(old)}</span>} flush>
         {!data ? (
           failed ? (
             <div className="p-5">
-              <LoadFailed what="The products" busy={busy} onRetry={() => void reload()} />
+              <LoadFailed what="The products" busy={busy} onRetry={retry} />
             </div>
           ) : (
             <ProductRowsLoading />

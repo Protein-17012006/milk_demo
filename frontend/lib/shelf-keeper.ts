@@ -26,6 +26,8 @@ export interface KeeperOptions<T> {
 
 /** A timer may be a little early. */
 const SLACK = 1000;
+/** What could not be read is asked for again this soon, however long an answer is good for. */
+const RETRY_MS = 60_000;
 
 export type ShelfKeeper<T> = ReturnType<typeof shelfKeeper<T>>;
 
@@ -44,9 +46,18 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
     for (const heard of [...listeners]) heard();
   };
 
+  const span = () => (held.failed ? Math.min(every, RETRY_MS) : every);
+
   const wait = () => {
     callOff?.();
-    callOff = pages > 0 && asked !== null && !stopped ? later(look, Math.max(0, asked + every - now())) : null;
+    callOff = pages > 0 && asked !== null && !stopped ? later(look, Math.max(0, asked + span() - now())) : null;
+  };
+
+  /** The newest read has its answer; how long that is good for sets when the next one comes. */
+  const settle = (next: Held<T>) => {
+    running = false;
+    show(next);
+    wait();
   };
 
   const ask = (): Promise<T | null> => {
@@ -59,20 +70,18 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
     wait();
     return read().then(
       (data) => {
-        if (mine()) running = false;
-        if (mine()) show({ data, failed: false, loadedAt: now() });
+        if (mine()) settle({ data, failed: false, loadedAt: now() });
         return stopped ? null : data;
       },
       () => {
-        if (mine()) running = false;
-        if (mine()) show({ ...held, failed: true });
+        if (mine()) settle({ ...held, failed: true });
         return null;
       }
     );
   };
 
   let outdated = false; // something happened that the held answer does not know of
-  const due = () => asked === null || outdated || now() - asked >= every - SLACK;
+  const due = () => asked === null || outdated || now() - asked >= span() - SLACK;
 
   /** The minute is over, or the tab is back in sight: reads if a page needs it and it is time. */
   function look() {
