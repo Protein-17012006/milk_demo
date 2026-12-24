@@ -78,18 +78,18 @@
 
 /* The five text sizes, each with its line height: text-note, text-body, text-title, text-page, text-number. */
 @theme {
-  --text-note: 12px;
+  --text-note: 13px;
   --text-note--line-height: 1.4;
-  --text-body: 13px;
+  --text-body: 14px;
   --text-body--line-height: 1.45;
-  --text-title: 15px;
-  --text-title--line-height: 1.35;
-  --text-page: 24px;
-  --text-page--line-height: 1.25;
+  --text-title: 16px;
+  --text-title--line-height: 1.4;
+  --text-page: 32px;
+  --text-page--line-height: 1.15;
   --text-page--letter-spacing: -0.022em;
   --text-page--font-weight: 600;
-  --text-number: 28px;
-  --text-number--line-height: 1.1;
+  --text-number: 20px;
+  --text-number--line-height: 1.2;
 }
 
 body {

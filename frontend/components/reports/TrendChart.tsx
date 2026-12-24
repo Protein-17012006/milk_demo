@@ -13,7 +13,7 @@ interface TrendChartProps {
   unit?: string;
 }
 
-const TICK = { fontSize: 12, fill: "var(--text-muted)" };
+const TICK = { fontSize: 13, fill: "var(--text-muted)" };
 
 export function TrendChart({ rows, name, unit }: TrendChartProps) {
   return (
@@ -30,7 +30,7 @@ export function TrendChart({ rows, name, unit }: TrendChartProps) {
               border: "1px solid var(--border-subtle)",
               borderRadius: "10px",
               color: "var(--text-primary)",
-              fontSize: "12px",
+              fontSize: "13px",
             }}
             labelStyle={{ color: "var(--text-secondary)", marginBottom: "2px" }}
             itemStyle={{ color: "var(--text-primary)" }}

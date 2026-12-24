@@ -92,7 +92,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
               >
                 <span className="text-note text-[var(--text-secondary)]">{f.label}</span>
                 {loading ? (
-                  <Skeleton className="mt-1.5 h-[28px] w-16" />
+                  <Skeleton className="my-0.5 h-5 w-16" />
                 ) : (
                   <span className="text-number font-medium text-[var(--text-primary)]">{f.value}</span>
                 )}
