@@ -18,12 +18,10 @@ const mona = Mona_Sans({ variable: "--font-mona", subsets: ["latin"], axes: ["wd
 
 interface AuthShellProps {
   children: React.ReactNode;
-  /** A page of words, not a form: a wider column and no picture. */
-  wide?: boolean;
 }
 
 /** The frame: the name of the site, the light switch, the column, and behind it the shelf as a still picture. */
-export function AuthShell({ children, wide = false }: AuthShellProps) {
+export function AuthShell({ children }: AuthShellProps) {
   const { isAuthenticated } = useAuth();
   const { dark, turn } = useDoorLight();
   // The picture with the light on is only fetched once somebody types, and shown while the Dashboard is on its way.
@@ -31,7 +29,7 @@ export function AuthShell({ children, wide = false }: AuthShellProps) {
   const themeLabel = dark ? "Switch to light mode" : "Switch to dark mode";
 
   return (
-    <div className={`door ${mona.variable}`} data-wide={wide || undefined} data-typing={typing || undefined} data-in={(typing && isAuthenticated) || undefined} onInput={() => setTyping(true)}>
+    <div className={`door ${mona.variable}`} data-typing={typing || undefined} data-in={(typing && isAuthenticated) || undefined} onInput={() => setTyping(true)}>
       <script dangerouslySetInnerHTML={{ __html: DOOR_INIT_SCRIPT }} />
       <header className="top">
         {/* The landing page is a page of its own, outside this app: a plain link. */}
@@ -47,11 +45,9 @@ export function AuthShell({ children, wide = false }: AuthShellProps) {
         </button>
       </header>
       <main>{children}</main>
-      {!wide && (
-        <div className="picture" aria-hidden="true">
-          <div className="poster" />
-        </div>
-      )}
+      <div className="picture" aria-hidden="true">
+        <div className="poster" />
+      </div>
     </div>
   );
 }

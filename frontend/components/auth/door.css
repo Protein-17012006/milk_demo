@@ -113,7 +113,6 @@
 
 /* ---- the column ---- */
 .door main { position: relative; z-index: 1; padding: clamp(84px, 11.4svh, 122px) var(--edge) 40px; }
-.door[data-wide] main { max-width: 900px; }
 .door .step { width: var(--column); }
 .door :is(h1, .title) { width: max-content; max-width: min(760px, 88vw); font-size: clamp(30px, 3.2vw, 48px); font-stretch: 112%; font-weight: 600; line-height: 1.04; letter-spacing: -0.022em; text-wrap: balance; outline: none; }
 .door [data-large] :is(h1, .title) { max-width: 88vw; font-size: clamp(33px, min(5vw, 9.2svh), 76px); line-height: 1; }

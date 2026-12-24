@@ -29,6 +29,8 @@ npm run build && npx tsc --noEmit    # writes out/: Next.js, then landing/build.
 - No sample data: a page without data says so. A part that cannot be read says so by itself; the others stay.
 - Take the shared parts, do not copy their classes. Text has five sizes (`text-note`, `body`, `title`, `page`, `number`), a page at
   most one orange button. `lib/look.test.ts` counts the copies left, most of them in the label studio: the numbers only go down.
+- Log in and sign up look like the end of the front page: `components/auth/door.css` (everything under `.door`, no other page is touched), and
+  `lib/door.ts` with the light a visitor brings along from `/`. Their words, sizes and places are drawn once more in `landing/src/door-way.js`.
 - Logging in: `lib/auth.tsx` holds the session, `lib/cognito-retry.ts` limits every call to Cognito, `lib/auth-ui.ts` has the sentence for
   each refusal. A mistake there locks everybody out: try a change with the two check accounts before a release.
 - Viewers (`datagent`) get fewer fields from the API than the team. Those fields are optional in `lib/api-types.ts`.
