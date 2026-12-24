@@ -20,7 +20,7 @@ export function Page({ title, line, action, children }: PageProps) {
           {title}
         </h1>
         {action && <div className="ml-auto shrink-0">{action}</div>}
-        {line && <div className="basis-full">{line}</div>}
+        {line && <div className="mt-1 basis-full">{line}</div>}
       </header>
       {children}
     </div>
