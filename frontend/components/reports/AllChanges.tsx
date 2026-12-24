@@ -11,6 +11,7 @@ import { gapTexts, productDays } from "@/lib/change-words";
 import { isAlert } from "@/lib/changes";
 import { count } from "@/lib/format";
 import { dayFrom, dayHeading, dayOf, dayRange, noChangeOn, wholeDay } from "@/lib/photo-days";
+import type { ShelfNowRow } from "@/lib/shelf-now";
 import { useRead } from "@/lib/use-read";
 import { Button, FOCUS } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -45,8 +46,10 @@ interface AllChangesProps {
   load: (kind: ChangeKind, cursor?: string) => Promise<ApiShelfEventsResponse>;
   /** The first page of "All", when the Dashboard has read it already: the window opens with it and does not read it again. */
   first?: ApiShelfEventsResponse;
-  /** The picture of each product, by SKU: image_url. */
-  pictures?: Map<string, string | null | undefined>;
+  /** The shelf's rows: each product's picture, and what the camera saw of it after it had been counted out. */
+  rows?: ShelfNowRow[] | null;
+  /** Only the changes of this category; "" for all. */
+  category?: string;
   /** The day the window opens at, "2026-12-17"; without it, the newest with a change. */
   at?: string | null;
   /** Whether anybody measured the shelf on a day; undefined when that is not known. */
@@ -60,7 +63,7 @@ interface AllChangesProps {
   onClose: () => void;
 }
 
-export function AllChanges({ load, first, pictures, at = null, measured, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
+export function AllChanges({ load, first, rows, category = "", at = null, measured, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
   const [kind, setKind] = useState<ChangeKind>("all");
   const [picked, setPicked] = useState<string | null>(at);
   const [given] = useState(first); // as it was on opening: a newer first page would not fit the older ones read after it
@@ -80,6 +83,7 @@ export function AllChanges({ load, first, pictures, at = null, measured, now, ac
 
   const ofDay = (items ?? []).filter((e) => dayOf(e) === day);
   const shown = ofDay.filter((e) => kind === "all" || isAlert(e) === (kind === "alerts"));
+  const rowOf = useMemo(() => new Map(rows?.map((r) => [r.skuId, r])), [rows]);
   const showStore = new Set(items?.map((e) => e.store_id)).size > 1;
   const one = KINDS.find((k) => k.id === kind)?.one ?? "change";
   const before = firstDay === null || day > firstDay ? dayFrom(day, -1) : null;
@@ -104,7 +108,7 @@ export function AllChanges({ load, first, pictures, at = null, measured, now, ac
       name="all-changes"
       size={680}
       steady
-      title="All changes"
+      title={category ? `Changes in ${category}` : "All changes"}
       note={accuracy && <span data-alert-accuracy>{accuracy}</span>}
       onKeyDown={(e) => {
         if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
@@ -160,7 +164,7 @@ export function AllChanges({ load, first, pictures, at = null, measured, now, ac
               {shown.length > 0 && (
                 <ul key={`${day}|${kind}`}>
                   {productDays(shown).map((of) => (
-                    <ChangeRow key={of.id} of={of} partly={!whole} imageUrl={pictures?.get(of.items[0].sku_id)} showStore={showStore} onPhotos={onPhotos} />
+                    <ChangeRow key={of.id} of={of} partly={!whole} imageUrl={rowOf.get(of.items[0].sku_id)?.imageUrl} again={rowOf.get(of.items[0].sku_id)?.seen} showStore={showStore} onPhotos={onPhotos} />
                   ))}
                 </ul>
               )}

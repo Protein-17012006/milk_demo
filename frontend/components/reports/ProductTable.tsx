@@ -25,7 +25,7 @@ export function ProductTable({ changes, days, figure }: ProductTableProps) {
   const [all, setAll] = useState(false);
   const { data } = changes;
   if (!data) return changes.failed ? <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} /> : <TableLoading />;
-  if (!data.complete && days > DEFAULT_DAYS) {
+  if (data.tooMany && days > DEFAULT_DAYS) {
     return <p className="text-body text-[var(--text-secondary)]">{`This table goes up to ${DEFAULT_DAYS} days: ${days} days hold too many changes to count here.`}</p>;
   }
   const { rows, out, low } = productTally(data.items);

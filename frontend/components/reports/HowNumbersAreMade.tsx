@@ -21,7 +21,8 @@ export function HowNumbersAreMade() {
   return (
     <details
       data-how-numbers
-      className="group px-5 text-body text-[var(--text-muted)]"
+      className="group scroll-my-4 px-5 text-body text-[var(--text-muted)]"
+      onToggle={(e) => e.currentTarget.open && e.currentTarget.scrollIntoView({ block: "nearest" })}
       onKeyDown={(e) => {
         if (e.key === "Escape") e.currentTarget.open = false;
       }}

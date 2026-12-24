@@ -5,7 +5,7 @@ import type { ShelfNowRow, StockStatus } from "./shelf-now.ts";
 import { homeShelf } from "./home-shelf.ts";
 
 const NOW = new Date("2026-12-18T16:52:00+07:00");
-const row = (skuId: string, status: StockStatus, units = 4): ShelfNowRow => ({ skuId, name: skuId, imageUrl: null, packType: null, units, status, badge: null, notInView: null, check: null, seen: null });
+const row = (skuId: string, status: StockStatus, units = 4): ShelfNowRow => ({ skuId, name: skuId, imageUrl: null, units, status, badge: null, notInView: null, check: null, seen: null });
 const back = { sku_id: "Milk", store_id: "S1", type: "RESTOCKED" as const, at: "20261218-1645", level_before: 0, level_after: 4 };
 const say = (plan: ShelfNowRow[], items = [] as (typeof back)[], old = false) => {
   const { rows, quiet, rest } = homeShelf(plan, items, NOW, old);
@@ -32,8 +32,9 @@ test("a product that has just come back stays in its place under the others for 
 });
 
 test("a long list is cut and says what it leaves out", () => {
-  const plan = [...Array.from({ length: 14 }, (_, i) => row(`L${i}`, "LOW", 1)), ...Array.from({ length: 33 }, (_, i) => row(`S${i}`, "IN_STOCK"))];
-  const { rows, rest } = say(plan);
-  assert.equal(rows.length, 12);
-  assert.equal(rest, "2 more need a look, 33 more in stock");
+  const plan = (low: number) => [...Array.from({ length: low }, (_, i) => row(`L${i}`, "LOW", 1)), ...Array.from({ length: 33 }, (_, i) => row(`S${i}`, "IN_STOCK"))];
+  assert.equal(say(plan(15)).rows.length, 12);
+  assert.equal(say(plan(15)).rest, "3 more need a look, 33 more in stock");
+  assert.equal(say(plan(14)).rows.length, 14); // one or two are not worth hiding
+  assert.equal(say(plan(14)).rest, "33 more in stock");
 });

@@ -22,7 +22,6 @@ export interface ShelfNowInput {
   sku_id: string;
   sku_name: string;
   image_url?: string | null;
-  pack_type?: string | null;
   unit_count: number;
   in_shelf_plan?: boolean;
   stock_status?: StockStatus | null;
@@ -34,8 +33,6 @@ export interface ShelfNowRow {
   skuId: string;
   name: string;
   imageUrl: string | null;
-  /** "Can" or "Box": the shape of the plain pack of a product without a picture. */
-  packType: string | null;
   units: number;
   status: StockStatus;
   badge: ReliabilityBadge | null;
@@ -65,7 +62,6 @@ export function shelfNowRows<T extends ShelfNowInput>(products: T[], seenOf: (pr
       skuId: p.sku_id,
       name: p.sku_name,
       imageUrl: p.image_url ?? null,
-      packType: p.pack_type ?? null,
       units: p.unit_count,
       status: p.stock_status as StockStatus,
       badge: p.reliability?.badge ?? null,
@@ -131,21 +127,6 @@ export function summaryParts(s: ShelfNowSummary): SummaryPart[] {
 /** The products Home names: out of stock, low, or not in view. */
 export const needsLook = (rows: ShelfNowRow[]): ShelfNowRow[] => rows.filter((r) => r.status !== "IN_STOCK");
 
-/** The rows shown before "Show all": every product that needs a look (they come first), filled up to `most`. */
-export const firstRows = (rows: ShelfNowRow[], most: number): ShelfNowRow[] =>
-  rows.slice(0, Math.max(most, needsLook(rows).length));
-
-/** The rows of the drawn shelf before "Show all": a short plan whole; of a long one every product that needs a look, or the
- * first five when none does. */
-export function firstBays(rows: ShelfNowRow[], long: boolean): ShelfNowRow[] {
-  if (!long) return rows;
-  const look = needsLook(rows);
-  return look.length > 0 ? look : rows.slice(0, 5);
-}
-
-/** No product of the list has a rating yet, so the list says it once above its rows. */
-export const noneRated = (rows: ShelfNowRow[]): boolean => rows.length > 0 && rows.every((r) => r.badge === "insufficient");
-
 const STATUS_LABELS = { OOS: "Out of stock", LOW: "Low", IN_STOCK: "In stock", NOT_IN_VIEW: "Not in view" } as const;
 
 /** check: the count is 0, but the camera saw the product again since. */
@@ -162,8 +143,9 @@ export function notInViewText(view: NotInView, now: Date): string {
   return view.lastUnits === 0 ? `${since} · was out of stock at ${at}` : `${since} · last seen ${view.lastUnits} at ${at}`;
 }
 
-/** Outline colours that stay readable on a shelf photo; a ninth product starts over at the first. */
-export const FRAME_COLORS = ["#FF4000", "#00C2FF", "#FFD400", "#7CFF00", "#FF4FD8", "#FFFFFF", "#9B6BFF", "#00FFB3"];
+/** Outline colours that stay readable on a shelf photo; a ninth product starts over at the first. The first are colours no
+ * pack on the shelf has: an orange outline on a yellow can was looked for on the orange one. */
+export const FRAME_COLORS = ["#00E5FF", "#FF4FD8", "#FFFFFF", "#9B6BFF", "#7CFF00", "#FFD400", "#FF4000", "#00FFB3"];
 
 export interface FrameLegendItem {
   name: string;

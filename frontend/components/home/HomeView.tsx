@@ -3,11 +3,12 @@
 // Home, the first page after signing in: for the team what waits for them, then what the shelf is short of. Nothing else:
 // the whole shelf is on the Dashboard.
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { createApiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { leaveHome, takeLine } from "@/lib/home-work";
 import { SHELF_ID } from "@/lib/links";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
 import { homeShelf } from "@/lib/home-shelf";
@@ -20,6 +21,7 @@ import { ProductRowsLoading } from "@/components/common/ProductRow";
 import { ReadingLine } from "@/components/common/ReadingLine";
 import { ShelfList } from "@/components/common/ShelfList";
 import { useShelfPhoto } from "@/components/common/ShelfPhoto";
+import { ShelfSummary } from "@/components/common/ShelfSummary";
 import { FOCUS_INSIDE } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
@@ -29,22 +31,23 @@ type Waiting = { readings: number | null; frames: number | null; alerts: AlertCo
 const NOT_READ: Waiting = { readings: null, frames: null, alerts: null };
 
 /**
- * The team's three counts, read once, one after the other and after the shelf (the account runs few Lambdas at once).
- * A count whose read failed stays null, and its row still opens the page that does the work.
+ * The team's three counts, one after the other and after the shelf (the account runs few Lambdas at once), and again with
+ * every new reading of the shelf. A count whose read failed stays as it was, and its row still opens the page that does
+ * the work. readAt: null while it is not known, and then nothing is read yet.
  */
-function useWaiting(wanted: boolean): Waiting {
+function useWaiting(wanted: boolean, readAt: string | null): Waiting {
   const { getIdToken } = useAuth();
   const [waiting, setWaiting] = useState<Waiting>(NOT_READ);
-  const asked = useRef(false);
 
   useEffect(() => {
-    if (!wanted || asked.current) return;
-    asked.current = true;
+    if (!wanted || readAt === null) return;
+    let here = true;
     const api = createApiClient(getIdToken);
     const read = async <K extends keyof Waiting>(key: K, count: () => Promise<Waiting[K]>) => {
+      if (!here) return; // on another page: nobody waits for the rest
       try {
         const value = await count();
-        setWaiting((w) => ({ ...w, [key]: value }));
+        if (here) setWaiting((w) => ({ ...w, [key]: value }));
       } catch {
         // Stays a dash: 0 would say there is nothing to do.
       }
@@ -57,7 +60,10 @@ function useWaiting(wanted: boolean): Waiting {
         return { n: alertsToConfirm(items).length, more: next_cursor !== null };
       });
     })();
-  }, [wanted, getIdToken]);
+    return () => {
+      here = false;
+    };
+  }, [wanted, readAt, getIdToken]);
 
   return waiting;
 }
@@ -65,6 +71,11 @@ function useWaiting(wanted: boolean): Waiting {
 /** Each line opens the work itself, not a page on which it has to be found. */
 function WaitingWork({ waiting }: { waiting: Waiting }) {
   const rows = waitingRows(waiting);
+  // back from the work of a line: the keyboard goes on from there
+  useEffect(() => {
+    const line = takeLine();
+    if (line) document.querySelector<HTMLElement>(`[data-waiting="${line}"]`)?.focus({ preventScroll: true });
+  }, []);
   return (
     <Card data-waiting-work title="Waiting for the team" flush className="overflow-hidden">
       {rows.length === 0 ? (
@@ -73,7 +84,13 @@ function WaitingWork({ waiting }: { waiting: Waiting }) {
         <ul className="divide-y divide-[var(--border-subtle)]">
           {rows.map((row) => (
             <li key={row.key}>
-              <Link href={row.href} prefetch={false} data-waiting={row.key} className={ROW}>
+              <Link
+                href={row.href}
+                prefetch={false}
+                data-waiting={row.key}
+                onClick={(e) => !e.ctrlKey && !e.metaKey && !e.shiftKey && leaveHome(row.key)}
+                className={ROW}
+              >
                 <span className="min-w-9 shrink-0 text-right text-title font-semibold tabular-nums text-[var(--text-primary)]">{row.n}</span>
                 <span className="min-w-0 flex-1">{row.text}</span>
                 <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
@@ -96,11 +113,11 @@ export function HomeView() {
   const { rows: plan } = useShelfRows();
   const now = useNow();
   const photo = useShelfPhoto(now);
-  const waiting = useWaiting(team && (data !== null || failed));
 
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
   const readAt = reading?.at ?? null;
   const old = reading?.old ?? false;
+  const waiting = useWaiting(team, data ? (readAt ?? "") : failed ? "" : null);
   const items = changes.data?.items ?? [];
   // the page's clock ticks twice a minute: a reading can be ahead of it
   const moment = readAt && Date.parse(readAt) > now.getTime() ? new Date(readAt) : now;
@@ -117,6 +134,8 @@ export function HomeView() {
         tabIndex={-1}
         data-shelf-card="look"
         title={plan === null ? "The shelf" : shelfHeading(old)}
+        // a long list says first how long it is
+        note={plan !== null && shelf.rows.length > 5 ? <ShelfSummary plan={plan} readAt={readAt} /> : null}
         action={photo.button}
         flush
         className="overflow-hidden outline-none"

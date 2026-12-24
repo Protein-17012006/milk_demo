@@ -14,9 +14,9 @@ npm run build && npx tsc --noEmit    # writes out/; tsc needs one build first
 |---|---|
 | `app/` | Routes only: each page shows one component |
 | `components/<page>/` | The screens: `home`, `reports` (Dashboard), `category`, `label`, `model`, `settings`, `auth`, `landing` |
-| `components/ui` | What every screen is made of: `Page`, `Card`, `Button` (also underlined words), `Notice`, `Dialog`, `Field`, `StockState`, `Skeleton`, `WallSwitch` (light and dark) |
-| `components/common` | What several pages show of a shelf: the reading line, the shelf card, a product row, a photo with outlines, Export; and the drawn shelf (`ShelfParts`: a unit, its bay, its number, the lamp; `news`: a new reading; `pointing`) |
-| `components/layout` | The frame: the menu as a price rail with a lit tag (`Sidebar`, on a phone `BottomBar`), the panel of an account that waits for approval |
+| `components/ui` | What every screen is made of: `Page`, `Card`, `Button` (also underlined words), `Notice`, `Dialog`, `Field`, `StockState`, `Skeleton` |
+| `components/common` | What several pages show of a shelf: the reading line, the shelf's list, a product row, a photo with outlines, Export; `news`: how a new reading comes into the list |
+| `components/layout` | The frame: sidebar, the phone's bottom bar, the way past the menu, the panel of an account that waits for approval |
 | `lib/api.ts`, `lib/api-types.ts` | The API client and the shapes it returns |
 | `lib/*.ts` | What the screens compute and say, without React, each with a test beside it |
 | `lib/time.ts`, `format.ts`, `reading-line.ts`, `team-work.ts` | The one way to write a time, a count, how old a reading is, and what waits for the team |

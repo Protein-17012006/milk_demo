@@ -14,13 +14,13 @@ import { SHELF_ID } from "@/lib/links";
 import { DEFAULT_DAYS, noChangeText, openingDays } from "@/lib/over-time";
 import { readStamp } from "@/lib/read-turn";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
-import { NONE_RATED } from "@/lib/reliability-ui";
+import { listReliability } from "@/lib/reliability-ui";
 import { shelfDays } from "@/lib/shelf-days";
-import { shelfGroups } from "@/lib/shelf-bay";
+import { shownRows } from "@/lib/shelf-list";
 import { shelfNote } from "@/lib/shelf-notes";
-import { noneRated } from "@/lib/shelf-now";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
+import { LIVE_REFRESH_MS } from "@/lib/config";
 import { CHANGES_LIMIT, useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ProductWindow } from "@/components/category/ProductWindow";
 import { useFadeOnChange } from "@/components/common/news";
@@ -67,17 +67,19 @@ export function ReportsDashboard() {
   const old = reading?.old ?? false;
   const heading = plan === null ? "The shelf" : shelfHeading(old);
   const days = chosenDays ?? openingDays(readAt, now);
-  const pictures = useMemo(() => new Map(data?.items.map((p) => [p.sku_id, p.image_url])), [data]);
   const categories = useMemo(() => categoryOptionsFrom(data?.items.map((p) => p.category) ?? []).slice(1), [data]);
 
-  // Everything but the shelf is read again when the shelf has a reading newer than the one the page opened with; the
-  // shelf's first answer does not move the stamp, so opening the page reads each thing once.
+  // Everything but the shelf is read again when the shelf has a reading newer than the one the page opened with. A list
+  // that another page read over a minute ago is being read again now: the page opens with that answer, so that opening it
+  // reads each thing once.
+  const [openedAt] = useState(() => Date.now());
+  const answered = shelf.failed || (data !== null && shelf.loadedAt > openedAt - LIVE_REFRESH_MS);
   const [firstReading, setFirstReading] = useState<string | null>(null);
-  if (reading && firstReading === null) setFirstReading(reading.at ?? "");
+  if (reading && answered && firstReading === null) setFirstReading(reading.at ?? "");
   const stamp = readStamp(readAt && firstReading !== null && readAt !== firstReading ? readAt : "", now);
 
   // which period to open with is known once the time of the last reading is
-  const kpi = useRead(isApproved && (data || shelf.failed) ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
+  const kpi = useRead(isApproved && answered ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
   // of every category, whatever the period below is set to: it also says on which days the shelf was measured
   const shares = useRead(isApproved ? "shares" : null, stamp, () => api.getTrends("osa", { days: DEFAULT_DAYS }));
   const alerts = useAlertWalk({ api, approved: isApproved, team, now, stamp, onAnswered: kpi.reload });
@@ -86,10 +88,11 @@ export function ReportsDashboard() {
   /** Whether anybody measured the shelf on one of the last 14 days; undefined when that is not known. */
   const measuredOn = useCallback(
     (day: string) => {
+      if (day === readAt?.slice(0, 10)) return true; // the book of a day follows its last reading by a few minutes
       const point = shares.data?.points.find((p) => p.t === day);
       return point && point.value !== null;
     },
-    [shares.data]
+    [shares.data, readAt]
   );
   const columns = useMemo(
     () => shelfDays(readAt, now, measuredOn, readBackTo(newest?.items ?? [], Boolean(newest?.next_cursor), DEFAULT_DAYS)),
@@ -99,8 +102,10 @@ export function ReportsDashboard() {
   const known = newest && (shares.data || shares.failed) ? newest.items : changes.failed && !newest ? null : undefined;
   const openDay = (day: string) => setListed({ day, days: DEFAULT_DAYS, category: "" });
 
-  const { groups, hidden, long } = shelfGroups(plan ?? [], allRows);
-  const unrated = noneRated(plan ?? []);
+  const { rows, hidden, long } = shownRows(plan ?? [], allRows);
+  const reliability = listReliability((plan ?? []).map((r) => r.badge));
+  // what the numbers of the period say belongs to a window only when it shows the same changes
+  const same = listed?.days === days && listed.category === category;
   const line = useFadeOnChange<HTMLDivElement>(readAt);
   const empty = plan !== null && plan.length === 0;
 
@@ -146,24 +151,23 @@ export function ReportsDashboard() {
             )}
             <ShelfList
               plan={plan}
-              rows={groups.flatMap((g) => g.rows)}
+              rows={rows}
               readAt={readAt}
               old={old}
               note={(row) => shelfNote(row, newest?.items ?? [], readAt, now)}
-              rated={!unrated}
               days={columns.length > 0 ? (row) => <DayCells row={row} days={columns} changes={known} /> : undefined}
             />
             {long && (
               <div className="border-t border-[var(--border-subtle)] px-5 py-1.5">
                 <Button kind="quiet" size={32} onClick={() => setAllRows(!allRows)} className="-ml-3">
-                  {allRows ? "Show fewer products" : `Show ${hidden} ${groups.some((g) => g.heading) ? "more " : ""}in stock`}
+                  {allRows ? "Show fewer products" : `Show ${hidden} more in stock`}
                 </Button>
               </div>
             )}
             {columns.length > 0 && <DayButtons days={columns} onOpen={openDay} />}
-            {unrated && (
-              <p data-none-rated className="border-t border-[var(--border-subtle)] px-5 py-2 text-note text-[var(--text-muted)]">
-                {NONE_RATED}
+            {reliability && (
+              <p data-list-reliability className="border-t border-[var(--border-subtle)] px-5 py-2 text-note text-[var(--text-muted)]">
+                {reliability}
               </p>
             )}
           </>
@@ -194,11 +198,12 @@ export function ReportsDashboard() {
           at={listed.day}
           measured={measuredOn}
           first={listed.days === DEFAULT_DAYS && !listed.category ? (newest ?? undefined) : undefined}
-          pictures={pictures}
+          rows={plan}
+          category={listed.category}
           load={(kind, cursor) => api.getShelfEvents({ days: listed.days, category: listed.category || undefined, kind, limit: CHANGES_LIMIT, cursor })}
           now={now}
-          accuracy={accuracyText(kpi.data?.alert_accuracy)}
-          empty={noChangeText(kpi.data ?? null, listed.days, readAt, now)}
+          accuracy={same ? accuracyText(kpi.data?.alert_accuracy) : null}
+          empty={noChangeText(same ? (kpi.data ?? null) : null, listed.days, readAt, now)}
           onPhotos={alerts.openOne}
           onClose={() => setListed(null)}
         />

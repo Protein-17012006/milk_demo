@@ -13,7 +13,7 @@ import { count } from "@/lib/format";
 import { cameraText, readingOf } from "@/lib/reading-line";
 import { planGroups, planLines } from "@/lib/shelf-plan-ui";
 import { timeText } from "@/lib/time";
-import type { Shelf } from "@/lib/use-shelf";
+import { useShelfRenewal, type Shelf } from "@/lib/use-shelf";
 import { StorePlanEditor } from "./StorePlanEditor";
 
 interface StoreCardProps {
@@ -38,6 +38,7 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
   const [saved, setSaved] = useState(false);
   const [opening, setOpening] = useState(false);
   const savedNote = useRef<HTMLDivElement>(null);
+  const renewShelf = useShelfRenewal();
 
   // the button that saved is at the foot of the editor, which may be far below the top of the card
   useEffect(() => {
@@ -129,6 +130,7 @@ export function StoreCard({ store, shelf, api, now, isAdmin, isTeam, version, ed
             onSaved={(p) => {
               setState({ plan: p, failed: false });
               setSaved(true);
+              renewShelf(); // the other pages show the plan as it is now
               onClose();
             }}
             onCancel={onClose}

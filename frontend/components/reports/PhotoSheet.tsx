@@ -31,8 +31,6 @@ interface PhotoSheetProps {
   focus: Box[];
   /** Laid over the picture: the other photo, while the two are compared. */
   over: PhotoSide | null;
-  /** This sheet lies over the other one, so its own place is empty. */
-  away: boolean;
   /** Neither photo is kept: the two sheets need no more room than their words. */
   empty: boolean;
   onOpen: () => void;
@@ -40,7 +38,7 @@ interface PhotoSheetProps {
   busy: boolean;
 }
 
-export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, onOpen, onRetry, busy }: PhotoSheetProps) {
+export function PhotoSheet({ side, linkAt, product, focus, over, empty, onOpen, onRetry, busy }: PhotoSheetProps) {
   // around the units there is room for a picture that stands higher; a whole frame keeps its own shape
   const wide = focus.length === 0;
   const shape = wide ? "aspect-video" : "aspect-[4/3] max-sm:aspect-video";
@@ -74,19 +72,15 @@ export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, on
       </figure>
     );
   return (
-    <div className={`relative rounded-xl border ${away ? "border-[var(--border-subtle)]" : "border-transparent"}`}>
-      {away && <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-body text-[var(--text-secondary)]">It lies over the photo before.</p>}
-      <PhotoPaper
-        name={side.title}
-        words={top.words}
-        units={here && top.counted ? top.boxes.length : null}
-        shape={shape}
-        open={here ? { label: `${side.title}: open the photo large`, act: onOpen } : undefined}
-        className={`-m-px ${away ? "invisible" : ""}`}
-      >
-        {side.url === undefined ? <Skeleton className="h-full w-full" /> : picture(side)}
-        {over && <div className="absolute inset-0">{picture(over)}</div>}
-      </PhotoPaper>
-    </div>
+    <PhotoPaper
+      name={side.title}
+      words={top.words}
+      units={here && top.counted ? top.boxes.length : null}
+      shape={shape}
+      open={here ? { label: `${side.title}: open the photo large`, act: onOpen } : undefined}
+    >
+      {side.url === undefined ? <Skeleton className="h-full w-full" /> : picture(side)}
+      {over && <div className="absolute inset-0">{picture(over)}</div>}
+    </PhotoPaper>
   );
 }

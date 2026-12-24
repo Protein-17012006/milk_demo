@@ -1,9 +1,8 @@
 // The small line under a product's name on the drawn shelf: one sentence, only what was measured, and only where a product
-// is short. Without a fact there is no line. And the sentence above a shelf whose numbers are old.
+// is short. Without a fact there is no line.
 
 import type { ApiShelfEvent } from "./api-types";
 import { checkText } from "./check-shelf.ts";
-import { count } from "./format.ts";
 import { notInViewText, type ShelfNowRow } from "./shelf-now.ts";
 import { bucketIso, dayText, ictDay } from "./time.ts";
 
@@ -58,13 +57,4 @@ export function restockedText(row: Pick<Row, "skuId" | "status" | "units">, chan
   if (row.status !== "IN_STOCK" || last?.type !== "RESTOCKED" || (last.level_before ?? Infinity) > LOW_UNITS) return null;
   const at = bucketIso(last.at);
   return now.getTime() - Date.parse(at) <= BACK_MS ? `Restocked ${clock(at)}, now ${row.units}` : null;
-}
-
-/** Above a shelf whose reading is old. at: the last reading, ISO in UTC+7. */
-export function oldNumbersText(at: string | null, now: Date): string | null {
-  if (!at) return null;
-  const days = Math.round((Date.parse(ictDay(now)) - Date.parse(at.slice(0, 10))) / DAY_MS);
-  const minutes = Math.max(1, Math.floor((now.getTime() - Date.parse(at)) / 60_000));
-  const long = days > 1 ? `for ${days} days` : days === 1 ? "since yesterday" : `for ${minutes < 60 ? count(minutes, "minute") : count(Math.floor(minutes / 60), "hour")}`;
-  return `No new reading ${long}. These are the last numbers.`;
 }

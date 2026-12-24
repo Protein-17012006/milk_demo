@@ -7,9 +7,11 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from "react
 import { useSearchParams } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { ApiError, type ApiShelfEvent, type ApiShelfEventsResponse, type ShelfVerdict, type createApiClient } from "@/lib/api";
-import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
+import { answeredCount, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
+import { returnHome } from "@/lib/home-work";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
 import { useRead } from "@/lib/use-read";
+import { useAnswers } from "@/lib/use-shelf";
 import { Button } from "@/components/ui/Button";
 import { LoadFailed } from "@/components/ui/Notice";
 import { ChangePhotos } from "./ChangePhotos";
@@ -35,7 +37,7 @@ interface Viewer {
 export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: Asked) {
   // The alerts do not follow the period: an alert waits whatever the page is set to show.
   const alerts = useRead(approved && team ? "alerts" : null, stamp, () => api.getShelfEvents(ALERTS_QUERY));
-  const [given, setGiven] = useState<Record<string, ShelfVerdict>>({});
+  const { given, keep } = useAnswers();
   const [viewer, setViewer] = useState<Viewer | null>(null);
 
   // Once none of the alerts read so far waits, the next page is read: older ones may still wait.
@@ -83,7 +85,7 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
       throw error;
     }
     unread.current = true;
-    setGiven((g) => ({ ...g, [changeId(current)]: verdict }));
+    keep(current, verdict);
     alerts.reload();
     goOn(current);
   };
@@ -128,7 +130,7 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
             onPhotosFailed={gone}
             next={viewer.walking ? (viewer.queue[viewer.index + 1] ?? null) : null}
             onAnswer={answer}
-            onClose={() => setViewer(null)}
+            onClose={() => void ((viewer.walking && returnHome("alerts")) || setViewer(null))}
           />
         )}
       </>

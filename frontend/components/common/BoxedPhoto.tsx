@@ -130,13 +130,14 @@ export function BoxedPhoto({ url, linkAt, label, layers, focus = [], close = fal
   const view = fill && size ? photoRegion(focus, photo.w, photo.h, size.w / size.h) : focusRegion(focus, photo.w, photo.h, close);
   const scale = size ? Math.min(size.w / view.w, size.h / view.h) : null;
   // a place of another shape shows more of the photo than the part asked for: the tag may use that room
-  const shown = size && scale ? overlap(view, size.w / scale, size.h / scale, photo) : view;
+  const shown = size && scale ? overlap(view, size.w / scale, size.h / scale, photo, !fill) : view;
   return (
     <svg
       ref={measured}
       data-photo
       viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-      preserveAspectRatio="xMidYMid meet"
+      // over the whole screen the part to show stands at the top and the photo goes on under it: on a phone it had black over it
+      preserveAspectRatio={fill ? "xMidYMid meet" : "xMidYMin meet"}
       className={`block ${className}`}
       role="img"
       aria-label={label}

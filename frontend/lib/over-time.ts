@@ -89,7 +89,7 @@ export function periodFigures(kpi: ApiKpiResponse | null, days: number, now: Dat
       "Units put back on the shelf, for each day that was measured.",
       rate === null ? null : num(rate),
       "units a day",
-      before == null ? "" : `${num(before)} ${days === 1 ? "" : "from "}${previousText(days, now)}`
+      before == null ? "" : `was ${num(before)} ${days === 1 ? "" : "from "}${previousText(days, now)}`
     ),
     figure(
       "total_stock",

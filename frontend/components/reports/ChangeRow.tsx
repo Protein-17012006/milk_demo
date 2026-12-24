@@ -9,13 +9,11 @@ import { ChevronDown } from "lucide-react";
 import type { ApiShelfEvent } from "@/lib/api";
 import { changeId } from "@/lib/alert-walk";
 import { changeWords, kindsText, type ProductDay } from "@/lib/change-words";
+import type { SeenAgain } from "@/lib/check-shelf";
 import { levels } from "@/lib/changes";
 import { clockOf } from "@/lib/photo-days";
 import { ProductPicture } from "@/components/common/ProductRow";
 import { Button, FOCUS_INSIDE } from "@/components/ui/Button";
-
-/** Then the list says it once, and the changes leave their Reliability line out. */
-export const allUnrated = (items: ApiShelfEvent[]): boolean => items.length > 0 && items.every((e) => e.badge === "insufficient");
 
 /** "3 → 2": the number before and after a change. */
 function Levels({ item }: { item: ApiShelfEvent }) {
@@ -38,15 +36,22 @@ const PhotosButton = ({ item, onPhotos }: { item: ApiShelfEvent; onPhotos: (e: A
   </Button>
 );
 
+interface ChangeLinesProps {
+  items: ApiShelfEvent[];
+  /** What the camera saw of the product after it had been counted out. */
+  again: SeenAgain | null | undefined;
+  onPhotos: (e: ApiShelfEvent) => void;
+}
+
 /** Every change of one product and day, newest first: the hour, the two numbers, what it was, its photos. */
-export function ChangeLines({ items, onPhotos }: { items: ApiShelfEvent[]; onPhotos: (e: ApiShelfEvent) => void }) {
+export function ChangeLines({ items, again, onPhotos }: ChangeLinesProps) {
   return (
     <ul>
       {items.map((e) => (
         <li key={changeId(e)} data-shelf-event={e.type} className="grid min-h-9 grid-cols-[44px_52px_minmax(0,1fr)_auto] items-center gap-x-2 text-body">
           <span className="tabular-nums text-[var(--text-secondary)]">{clockOf(e)}</span>
           <Levels item={e} />
-          <span className="col-start-3 py-1">{changeWords(e)}</span>
+          <span className="col-start-3 py-1">{changeWords(e, again)}</span>
           <PhotosButton item={e} onPhotos={onPhotos} />
         </li>
       ))}
@@ -59,12 +64,13 @@ interface ChangeRowProps {
   /** Older changes of this day are not read yet. */
   partly: boolean;
   imageUrl: string | null | undefined;
+  again: SeenAgain | null | undefined;
   /** Said only where the list holds more than one store. */
   showStore: boolean;
   onPhotos: (e: ApiShelfEvent) => void;
 }
 
-export function ChangeRow({ of: { items }, partly, imageUrl, showStore, onPhotos }: ChangeRowProps) {
+export function ChangeRow({ of: { items }, partly, imageUrl, again, showStore, onPhotos }: ChangeRowProps) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const item = items[0];
@@ -76,7 +82,7 @@ export function ChangeRow({ of: { items }, partly, imageUrl, showStore, onPhotos
       <span className="min-w-0 py-1.5">
         <span className="line-clamp-3 font-medium text-[var(--text-primary)]">{item.sku_name}</span>
         <span data-day-kinds className="block text-[var(--text-secondary)]">
-          {kindsText(items, partly)}
+          {kindsText(items, partly, again)}
           {alone && ` ${clockOf(item)}`}
           {alone && (
             <span className="ml-3">
@@ -102,7 +108,7 @@ export function ChangeRow({ of: { items }, partly, imageUrl, showStore, onPhotos
             <ChevronDown aria-hidden="true" className={`mr-1 h-4 w-4 text-[var(--text-secondary)] transition-transform ${open ? "rotate-180" : ""}`} />
           </button>
           <div id={listId} hidden={!open} className="pb-2 pl-12">
-            {open && <ChangeLines items={items} onPhotos={onPhotos} />}
+            {open && <ChangeLines items={items} again={again} onPhotos={onPhotos} />}
           </div>
         </>
       )}

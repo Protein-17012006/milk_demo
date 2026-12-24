@@ -1,7 +1,7 @@
 // The places of the Dashboard's day book and the changes in them (run: npm test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changeSlot, dayHeading, readBackTo, stripSlots } from "./day-strip.ts";
+import { changeSlot, readBackTo, stripSlots } from "./day-strip.ts";
 
 const NOW = new Date("2026-12-24T21:55:00+07:00");
 const change = (at: string) => ({ at });
@@ -35,12 +35,4 @@ test("how far back the changes were read is said only while there are more", () 
   assert.equal(readBackTo(items, true, 14), "2026-12-05");
   assert.equal(readBackTo(items, false, 14), null);
   assert.equal(readBackTo([], true, 14), null);
-});
-
-test("a day is called today or yesterday only when it is", () => {
-  const running = new Date("2026-12-18T16:43:00+07:00");
-  assert.equal(dayHeading("2026-12-18", running), "Today, 18 Dec");
-  assert.equal(dayHeading("2026-12-17", running), "Yesterday, 17 Dec");
-  assert.equal(dayHeading("2026-12-18", NOW), "18 Dec");
-  assert.equal(dayHeading("2026-12-31", new Date("2027-01-01T08:00:00+07:00")), "Yesterday, 31 Dec");
 });

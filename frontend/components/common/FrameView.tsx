@@ -4,10 +4,10 @@
 // shows the whole photo. The Dashboard shows every product in its colour with a legend; a product's card its own units.
 
 import React, { useId, useState } from "react";
-import { Maximize2, ShieldCheck, X, ZoomIn } from "lucide-react";
+import { ShieldCheck, X, ZoomIn, ZoomOut } from "lucide-react";
 import { count } from "@/lib/format";
 import { PHOTO_DIFFERS } from "@/lib/photo-days";
-import { timeText } from "@/lib/time";
+import { ageText, ictDay, timeText } from "@/lib/time";
 import { Button, IconButton } from "@/components/ui/Button";
 import { useModal } from "@/components/ui/Dialog";
 import { BoxedPhoto, type PhotoLayer } from "./BoxedPhoto";
@@ -48,7 +48,13 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
             <h2 id={titleId} className="font-medium">
               {title}
             </h2>
-            {takenAt && <span className="text-[var(--text-secondary)]">{timeText(takenAt, now)}</span>}
+            {/* a photo of another day is not how the shelf stands now */}
+            {takenAt && (
+              <span className={takenAt.slice(0, 10) === ictDay(now) ? "text-[var(--text-secondary)]" : "font-medium text-[var(--cta-soft-text)]"}>
+                {timeText(takenAt, now)}
+                {takenAt.slice(0, 10) !== ictDay(now) && ` (${ageText(takenAt, now)})`}
+              </span>
+            )}
             {facesBlurred > 0 && (
               <span className="inline-flex items-center gap-1 text-note text-[var(--text-secondary)]">
                 <ShieldCheck className="h-3.5 w-3.5" />
@@ -57,7 +63,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button size={32} icon={whole ? ZoomIn : Maximize2} onClick={() => setWhole((w) => !w)}>
+            <Button size={32} icon={whole ? ZoomIn : ZoomOut} onClick={() => setWhole((w) => !w)}>
               {whole ? "Close-up" : "Whole photo"}
             </Button>
             <IconButton label="Close photo" icon={X} onClick={onClose} />

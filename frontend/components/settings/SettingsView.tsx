@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { createApiClient, type ApiStore } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useNow } from "@/lib/use-now";
-import { useShelf } from "@/lib/use-shelf";
+import { useShelf, useShelfRenewal } from "@/lib/use-shelf";
 import { ImportFiles } from "./ImportFiles";
 import { StoreCard } from "./StoreCard";
 
@@ -20,6 +20,7 @@ export function SettingsView() {
   const { isApproved, hasGroup, getIdToken } = useAuth();
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const shelf = useShelf();
+  const renewShelf = useShelfRenewal();
   const now = useNow();
   const [{ stores, failed }, setState] = useState<{ stores: ApiStore[] | null; failed: boolean }>({
     stores: null,
@@ -43,7 +44,7 @@ export function SettingsView() {
 
   const imported = () => {
     void loadStores();
-    void shelf.reload();
+    renewShelf();
     setVersion((n) => n + 1);
   };
 

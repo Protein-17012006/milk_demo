@@ -13,7 +13,7 @@ import { count } from "@/lib/format";
 import { cardReading, checkedText, type Answer, type Reading } from "@/lib/reading-answer";
 import { reliabilitySentence } from "@/lib/reliability-ui";
 import { readingsToCheck } from "@/lib/team-work";
-import { countsTwoKinds, TWO_KINDS } from "@/lib/shelf-bay";
+import { countsTwoKinds, TWO_KINDS } from "@/lib/shelf-list";
 import { timeText } from "@/lib/time";
 import { useShelfRows } from "@/lib/use-shelf";
 import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
@@ -231,7 +231,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
           </div>
           {planned && (
             <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-              <CardChanges sku={product.sku_id} team={team} now={now} />
+              <CardChanges sku={product.sku_id} again={again} team={team} now={now} />
             </div>
           )}
           {team && (

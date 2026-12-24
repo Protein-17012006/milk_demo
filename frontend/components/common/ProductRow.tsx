@@ -1,14 +1,11 @@
-// One product as Category lists it: photo, name, units and stock state, and for what needs a look how far its count can be
-// trusted. A click anywhere opens the product's card. The shelf of Home and the Dashboard uses the same picture and rows.
+// One product as Category lists it: photo, name, units and stock state. A click anywhere opens the product's card. The shelf of Home and the Dashboard uses the same picture and rows.
 
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
-import type { ReliabilityBadge } from "@/lib/api-types";
 import { checkText, type SeenAgain } from "@/lib/check-shelf";
 import { productHref } from "@/lib/links";
 import { productThumbnail } from "@/lib/product-thumbnail";
-import { reliabilityLine } from "@/lib/reliability-ui";
 import { notInViewText, type NotInView, type StockStatus } from "@/lib/shelf-now";
 import { FOCUS_INSIDE } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -23,8 +20,6 @@ export interface ProductRowProps {
   status: StockStatus | null;
   /** The count is 0, but the camera saw the product again since: somebody has to look. */
   seen?: SeenAgain | null;
-  /** How reliable the count is: for a product that needs a look, and not where the list says once that none is rated. */
-  badge?: ReliabilityBadge | null;
   notInView?: NotInView | null;
   /** The reading is old: the state keeps its word and loses its colour. */
   old: boolean;
@@ -45,7 +40,7 @@ export function ProductPicture({ imageUrl, size = 36 }: { imageUrl: string | nul
   );
 }
 
-export function ProductRow({ name, imageUrl, units, status, seen, badge, notInView, old, now, onOpen }: ProductRowProps) {
+export function ProductRow({ name, imageUrl, units, status, seen, notInView, old, now, onOpen }: ProductRowProps) {
   const away = status === "NOT_IN_VIEW";
   return (
     <li data-sku-row={name} data-status={status ?? "OFF_PLAN"}>
@@ -73,11 +68,6 @@ export function ProductRow({ name, imageUrl, units, status, seen, badge, notInVi
           {seen && (
             <span data-check-text className="block text-note text-[var(--text-muted)]">
               {checkText(seen, now)}
-            </span>
-          )}
-          {badge && (
-            <span data-reliability={badge} className="block text-note text-[var(--text-muted)]">
-              {reliabilityLine(badge)}
             </span>
           )}
         </span>

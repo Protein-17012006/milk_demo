@@ -28,7 +28,7 @@ test("four figures, in order, with what each measures", () => {
   assert.deepEqual(short(kpi()), [
     ["osa", "On-shelf availability", "81%", "", "4.2 points higher than 21 Nov to 4 Dec"],
     ["oos", "Times out of stock", "3", "", ""],
-    ["restock_volume", "Restocked", "9.9", "units a day", "13.6 from 21 Nov to 4 Dec"],
+    ["restock_volume", "Restocked", "9.9", "units a day", "was 13.6 from 21 Nov to 4 Dec"],
     ["total_stock", "Units on the shelf", "11.4", "on average", ""],
   ]);
   assert.deepEqual(

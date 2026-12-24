@@ -7,7 +7,6 @@
 import React, { useRef } from "react";
 import Link from "next/link";
 import { productHref } from "@/lib/links";
-import { reliabilityLine } from "@/lib/reliability-ui";
 import { stockStatusLabel, type ShelfNowRow } from "@/lib/shelf-now";
 import { openProduct } from "@/components/category/ProductWindow";
 import { StockState } from "@/components/ui/StockState";
@@ -27,13 +26,11 @@ interface ShelfListProps {
   old: boolean;
   /** The small line under a name: one sentence, or null. */
   note: (row: ShelfNowRow) => string | null;
-  /** Says how far the count of a product that is short can be trusted. */
-  rated?: boolean;
   /** The two cells at the right end, where there is room for them. */
   days?: (row: ShelfNowRow) => React.ReactNode;
 }
 
-export function ShelfList({ plan, rows, readAt, old, note, rated = false, days }: ShelfListProps) {
+export function ShelfList({ plan, rows, readAt, old, note, days }: ShelfListProps) {
   const list = useRef<HTMLUListElement>(null);
   const before = useReadingNews(plan, readAt, list);
 
@@ -50,7 +47,7 @@ export function ShelfList({ plan, rows, readAt, old, note, rated = false, days }
   return (
     <ul ref={list} onKeyDown={step} className="divide-y divide-[var(--border-subtle)]">
       {rows.map((r) => (
-        <ShelfRow key={r.skuId} row={r} before={before?.get(r.skuId) ?? null} old={old} note={note(r)} rated={rated} days={days?.(r)} />
+        <ShelfRow key={r.skuId} row={r} before={before?.get(r.skuId) ?? null} old={old} note={note(r)} days={days?.(r)} />
       ))}
     </ul>
   );
@@ -62,13 +59,11 @@ interface ShelfRowProps {
   before: ShelfNowRow | null;
   old: boolean;
   note: string | null;
-  rated: boolean;
   days?: React.ReactNode;
 }
 
-function ShelfRow({ row, before, old, note, rated, days }: ShelfRowProps) {
+function ShelfRow({ row, before, old, note, days }: ShelfRowProps) {
   const units = unitsOf(row);
-  const badge = rated && row.status !== "IN_STOCK" ? row.badge : null;
   return (
     <li
       data-sku-row={row.name}
@@ -93,15 +88,13 @@ function ShelfRow({ row, before, old, note, rated, days }: ShelfRowProps) {
               openProduct(row.name);
             }}
             // the whole row can be pressed; its outline is that of the row
-            className="block text-body font-medium text-[var(--text-primary)] outline-none before:absolute before:inset-0 before:z-[1]"
+            className="block scroll-my-10 text-body font-medium text-[var(--text-primary)] outline-none before:absolute before:inset-0 before:z-[1]"
           >
             {row.name}
           </Link>
-          {(note || badge) && (
-            <p className="text-note text-[var(--text-muted)]">
-              {note && <span data-note>{note}</span>}
-              {note && badge && " · "}
-              {badge && <span data-reliability={badge}>{reliabilityLine(badge)}</span>}
+          {note && (
+            <p data-note className="text-note text-[var(--text-muted)]">
+              {note}
             </p>
           )}
         </div>

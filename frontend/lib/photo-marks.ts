@@ -23,11 +23,12 @@ export function photoRegion(boxes: Box[], frameW: number, frameH: number, aspect
   };
 }
 
-/** What a place of w by h shows round the middle of a part of the photo, as far as the photo goes. */
-export function overlap(part: Region, w: number, h: number, photo: { w: number; h: number }): Region {
+/** What a place of w by h shows round the middle of a part of the photo, or from its top on, as far as the photo goes. */
+export function overlap(part: Region, w: number, h: number, photo: { w: number; h: number }, fromTop = false): Region {
   const x0 = Math.max(part.x + part.w / 2 - w / 2, 0);
-  const y0 = Math.max(part.y + part.h / 2 - h / 2, 0);
-  return { x: x0, y: y0, w: Math.min(part.x + part.w / 2 + w / 2, photo.w) - x0, h: Math.min(part.y + part.h / 2 + h / 2, photo.h) - y0 };
+  const top = fromTop ? part.y : part.y + part.h / 2 - h / 2;
+  const y0 = Math.max(top, 0);
+  return { x: x0, y: y0, w: Math.min(part.x + part.w / 2 + w / 2, photo.w) - x0, h: Math.min(top + h, photo.h) - y0 };
 }
 
 function around(boxes: Box[]): Box {

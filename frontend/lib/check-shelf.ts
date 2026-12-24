@@ -2,7 +2,7 @@
 // lies on its side does that: the model finds it in one photo and not in the next, so the count, the middle of three
 // photos, stays at 0. The page then must not say as a fact that it ran out. Both facts are the API's: the change that
 // counted it out, and capture_timestamp of GET /products, the last photo in which the product was found. The label stands
-// for half an hour after that photo; the sentence with both times stays for the rest of the day.
+// for half an hour after that photo; the sentence about the photo stays for the rest of the day.
 
 import type { ApiDisplayStatus, ApiProduct, ApiShelfEvent } from "./api-types";
 import { newestDisplay, openMinutes } from "./reading-line.ts";
@@ -24,8 +24,8 @@ export interface SeenAgain {
   lately: boolean;
 }
 
-/** What the camera saw of a product after it had been counted out, on the day of the last reading. changes: newest first, as the API sends them. null without the facts: it is
- * then out of stock, as the backend says. */
+/** What the camera saw of a product after it had been counted out, on the day of the last reading. changes: newest first,
+ * as the API sends them. null without the facts: it is then out of stock, as the backend says. */
 export function seenAgain(
   product: Pick<ApiProduct, "sku_id" | "stock_status" | "capture_timestamp">,
   changes: Pick<ApiShelfEvent, "sku_id" | "store_id" | "type" | "at">[],
@@ -45,8 +45,15 @@ export function seenAgain(
   return lately || sameDay ? { outAt, seenAt: product.capture_timestamp, lately } : null;
 }
 
-/** "Counted 0 since 06:35, but the camera saw it at 16:35", on another day "18 Dec: counted 0 since ...". */
-export function checkText({ outAt, seenAt }: SeenAgain, now: Date): string {
-  const words = `ounted 0 since ${outAt.slice(11, 16)}, but the camera saw it at ${seenAt.slice(11, 16)}`;
-  return seenAt.slice(0, 10) === ictDay(now) ? `C${words}` : `${dayText(seenAt)}: c${words}`;
+/** Under the product's name: "May still be there: the camera saw it at 16:35". Hours after that photo, or on another day,
+ * only what the camera saw. */
+export function checkText({ seenAt, lately }: SeenAgain, now: Date): string {
+  const time = seenAt.slice(11, 16);
+  if (seenAt.slice(0, 10) !== ictDay(now)) return `The camera still saw it at ${time} on ${dayText(seenAt)}`;
+  return lately ? `May still be there: the camera saw it at ${time}` : `The camera saw it again at ${time}`;
 }
+
+/** The change that counted out a product the camera saw again. Its history says "Counted 0" there: "Out of stock" beside
+ * "Check the shelf" would be two answers to one question. */
+export const isDoubted = (e: Pick<ApiShelfEvent, "type" | "at">, again: SeenAgain | null | undefined): boolean =>
+  Boolean(again) && e.type === "OOS" && bucketIso(e.at) === again?.outAt;

@@ -71,7 +71,7 @@ export function DayCells({ row, days, changes }: DayCellsProps) {
       {changes === undefined ? (
         <Skeleton className="h-3.5 w-24" />
       ) : (
-        changes && <Cell cell={dayCell(changes.filter((e) => e.sku_id === row.skuId && dayOf(e) === day.key), day, row.notInView?.since)} />
+        changes && <Cell cell={dayCell(changes.filter((e) => e.sku_id === row.skuId && dayOf(e) === day.key), day, row.notInView?.since, row.seen)} />
       )}
     </div>
   ));

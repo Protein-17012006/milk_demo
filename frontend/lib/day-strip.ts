@@ -50,9 +50,3 @@ export function readBackTo(items: { at: string }[], more: boolean, days: number)
   if (!more || items.length === 0) return null;
   return items.map((e) => changeSlot(e.at, days)).reduce((a, b) => (a < b ? a : b));
 }
-
-/** "Today, 18 Dec", "Yesterday, 17 Dec", or "18 Dec". key: "2026-12-18". */
-export function dayHeading(key: string, now: Date): string {
-  const back = (Date.parse(ictDay(now)) - Date.parse(key)) / DAY_MS;
-  return `${back === 0 ? "Today, " : back === 1 ? "Yesterday, " : ""}${dayText(key)}`;
-}

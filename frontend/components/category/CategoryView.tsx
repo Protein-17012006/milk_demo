@@ -10,9 +10,10 @@ import { useAuth } from "@/lib/auth";
 import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
 import { findProduct, linesOf, matches, openWindow, splitList } from "@/lib/category-list";
 import { count } from "@/lib/format";
+import { returnHome } from "@/lib/home-work";
 import { CHECK_HREF } from "@/lib/links";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
-import { NONE_RATED } from "@/lib/reliability-ui";
+import { listReliability } from "@/lib/reliability-ui";
 import { readingsText, readingsToCheck } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
 import { useReviewQueue } from "@/lib/use-review-queue";
@@ -71,7 +72,7 @@ export function CategoryView() {
   // a search looks through the whole catalogue, so nothing hides behind the closed row
   const lines = linesOf(found(searching ? items : list));
   const more = searching ? [] : rest.filter(inCategory);
-  const unrated = list.length > 0 && list.every((p) => p.reliability?.badge === "insufficient");
+  const reliability = listReliability(list.map((p) => p.reliability?.badge));
   const waiting = readingsToCheck(queue.items ?? []).length;
   const unmatched = data?.unrecognized_units ?? 0;
 
@@ -90,7 +91,6 @@ export function CategoryView() {
       imageUrl={p.image_url}
       units={numbered ? p.unit_count : null}
       status={p.stock_status ?? null}
-      badge={unrated || (p.stock_status !== "OOS" && p.stock_status !== "LOW") ? null : (p.reliability?.badge ?? null)}
       seen={seenOf(p)}
       notInView={
         p.not_in_view && p.stock_status === "NOT_IN_VIEW"
@@ -166,11 +166,6 @@ export function CategoryView() {
           <p className="px-5 py-6 text-body text-[var(--text-muted)]">No products yet.</p>
         ) : (
           <>
-            {unrated && (
-              <p data-none-rated className="border-b border-[var(--border-subtle)] px-5 py-2 text-note text-[var(--text-muted)]">
-                {NONE_RATED}
-              </p>
-            )}
             {lines.map((line) => (
               <section key={line.label} className="border-b border-[var(--border-subtle)] last:border-b-0">
                 <h3 className="flex items-baseline justify-between gap-3 bg-[var(--surface-subtle)] px-5 py-1.5 text-note font-medium text-[var(--text-secondary)]">
@@ -207,13 +202,18 @@ export function CategoryView() {
                 )}
               </>
             )}
+            {reliability && (
+              <p data-list-reliability className="border-t border-[var(--border-subtle)] px-5 py-2 text-note text-[var(--text-muted)]">
+                {reliability}
+              </p>
+            )}
           </>
         )}
       </Card>
 
       <ProductWindow queue={queue} />
       {checking && data && queue.items && (
-        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={queue.reread} onClose={close} />
+        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={queue.reread} onClose={() => void (returnHome("readings") || close())} />
       )}
     </Page>
   );

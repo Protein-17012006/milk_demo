@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  firstBays,
-  firstRows,
   frameLegend,
   needsLook,
-  noneRated,
   notInViewText,
   shelfNowRows,
   shelfNowSummary,
@@ -154,20 +151,6 @@ test("Home lists what needs a look; the Dashboard folds only products in stock",
   ];
   const rows = shelfNowRows(many);
   assert.deepEqual(needsLook(rows).map((r) => r.name), ["Out 0", "Out 1", "Out 2", "Away"]);
-  assert.equal(firstRows(rows, 12).length, 12);
-  assert.equal(firstRows(rows, 2).length, 4); // a product that needs a look is never folded away
-  assert.equal(firstRows(rows.slice(0, 5), 12).length, 5);
-  assert.deepEqual(firstBays(rows, true), needsLook(rows));
-  assert.equal(firstBays(rows, false), rows);
-  assert.equal(firstBays(rows.filter((r) => r.status === "IN_STOCK"), true).length, 5);
-});
-
-test("Reliability is said once when no product is rated", () => {
-  const rated = (badge: "low" | "insufficient") => shelfNowRows([{ ...p("A", 3, "IN_STOCK"), reliability: { badge } }]);
-  assert.equal(noneRated(rated("insufficient")), true);
-  assert.equal(noneRated([...rated("insufficient"), ...rated("low")]), false);
-  assert.equal(noneRated(shelfNowRows([p("A", 3, "IN_STOCK")])), false); // an older backend rates nothing and is not quoted
-  assert.equal(noneRated([]), false);
 });
 
 test("a product counted 0 that the camera saw again is one to check, not one out of stock", () => {

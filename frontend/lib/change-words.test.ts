@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changeTitle, changeWords, gapTexts, kindsText, minutesText, productDays } from "./change-words.ts";
 
-const low = { type: "LOW_STOCK", delta: -1, level_before: 3, level_after: 2 } as const;
-const fell = { type: "DEPLETED", delta: -3, level_before: 9, level_after: 6 } as const;
-const back = { type: "RESTOCKED", delta: 4, level_before: 0, level_after: 4, duration_min: 455 } as const;
-const out = { type: "OOS", delta: -4, level_before: 4, level_after: 0 } as const;
+const at = "20261218-0635";
+const low = { at, type: "LOW_STOCK", delta: -1, level_before: 3, level_after: 2 } as const;
+const fell = { at, type: "DEPLETED", delta: -3, level_before: 9, level_after: 6 } as const;
+const back = { at, type: "RESTOCKED", delta: 4, level_before: 0, level_after: 4, duration_min: 455 } as const;
+const out = { at, type: "OOS", delta: -4, level_before: 4, level_after: 0 } as const;
 
 test("minutes nobody has to work out", () => {
   assert.deepEqual([455, 35, 120, 0, 60].map(minutesText), ["7 h 35 min", "35 min", "2 h", "0 min", "1 h"]);
 });
 
 test("one change beside its numbers", () => {
-  assert.deepEqual([low, out, fell].map(changeWords), ["Low", "Out of stock", "Fell by 3"]);
+  assert.deepEqual([low, out, fell].map((e) => changeWords(e)), ["Low", "Out of stock", "Fell by 3"]);
   assert.equal(changeWords(back), "Restocked after 7 h 35 min out of stock");
   assert.equal(changeWords({ ...back, duration_min: undefined }), "Restocked");
   assert.equal(changeWords({ ...back, duration_min: null }), "Restocked");
@@ -31,6 +32,13 @@ test("a day of one product: each kind once, the worst first", () => {
   assert.equal(kindsText([low, back, low, back, low]), "Low 3 times, restocked twice"); // Slide Cheese, 17 Dec
   assert.equal(kindsText([back, fell, back, back]), "Count fell, restocked 3 times");
   assert.equal(kindsText([back, out]), "Out of stock, restocked");
+});
+
+test("a product the camera saw again is not called out of stock in its own history", () => {
+  const again = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00", lately: true };
+  assert.equal(changeWords(out, again), "Counted 0");
+  assert.equal(kindsText([out], false, again), "Counted 0");
+  assert.equal(kindsText([out, back, { ...out, at: "20261218-0100" }], false, again), "Out of stock, counted 0, restocked");
 });
 
 test("a day that is not read to its end claims only what is known", () => {

@@ -3,7 +3,7 @@
 // The team's answer about one reading: the three buttons, and what was right when it is wrong. The check of readings
 // and a product's card ask it the same way; only the check of readings hears the keys R, W and U.
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import type { ApiProduct, ApiReviewQueueItem, ShelfVerdict } from "@/lib/api-types";
 import { wrongOf, type Answer, type Wrong } from "@/lib/reading-answer";
 import { useJustShown } from "@/lib/use-just-shown";
@@ -36,6 +36,8 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
 
   const { wrong, missing } = wrongOf(kind, sku, units, reading);
   const missingId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => form.current?.querySelector<HTMLElement>("input:checked, input")?.focus(), []);
 
   const choice = (value: Wrong["kind"], label: string) => (
     <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-body">
@@ -46,7 +48,13 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
 
   return (
     <form
+      ref={form}
       data-wrong-form
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault(); // the window stays open
+        if (!busy) onCancel();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (wrong) onSave(wrong);

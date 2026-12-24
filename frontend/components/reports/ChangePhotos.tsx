@@ -217,6 +217,9 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
     onPointerUp: () => setComparing(false),
     onPointerCancel: () => setComparing(false),
     onLostPointerCapture: () => setComparing(false),
+    onBlur: () => setComparing(false),
+    // the keyboard cannot hold a button: Enter lays the photo over and takes it away again
+    onClick: (e: React.MouseEvent) => e.detail === 0 && setComparing((c) => !c),
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(), // a finger that stays asks for a menu
   };
 
@@ -234,7 +237,6 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
               product={event.sku_name}
               focus={focus}
               over={comparing && i === 0 ? sides[1] : null}
-              away={comparing && i === 1}
               empty={sides.every((s) => s.url === null)}
               onOpen={() => setLarge(side.title)}
               onRetry={links.reload}

@@ -1,7 +1,7 @@
 // Unit tests for the reliability badge text (run: npm test). The badge itself is worked out by the backend.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reliabilityLine, reliabilitySentence } from "./reliability-ui.ts";
+import { listReliability, NONE_RATED, reliabilityLine, reliabilitySentence } from "./reliability-ui.ts";
 import type { ApiReliability } from "./api-types";
 
 function rel(over: Partial<ApiReliability>): ApiReliability {
@@ -20,6 +20,15 @@ test("under a product's name: small words, lower case", () => {
   assert.equal(reliabilityLine("high"), "Count reliability: high");
   assert.equal(reliabilityLine("low"), "Count reliability: low");
   assert.equal(reliabilityLine("insufficient"), "Count reliability: not rated");
+});
+
+test("under a list: once for all of its products", () => {
+  assert.equal(listReliability(["low", "insufficient", "low", "high", "low"]), "Count reliability: low for 3 products, high for 1, not rated for 1. A product's card says why.");
+  assert.equal(listReliability(["medium", "low"]), "Count reliability: low for 1 product, medium for 1. A product's card says why.");
+  assert.equal(listReliability(["low", "low"]), "Count reliability: low for all 2 products. A product's card says why.");
+  assert.equal(listReliability(["high"]), "Count reliability: high for 1 product. A product's card says why.");
+  assert.equal(listReliability(["insufficient", "insufficient"]), NONE_RATED);
+  assert.equal(listReliability([null, undefined]), null); // an older backend
 });
 
 test("on the product's card: one sentence with its numbers", () => {

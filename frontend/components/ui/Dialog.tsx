@@ -72,12 +72,23 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
   const modal = useModal(onClose);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  // the title has the focus when the window opens, and it stands outside of what scrolls
+  const turn = (e: React.KeyboardEvent) => {
+    const by = { PageDown: 0.9, PageUp: -0.9, ArrowDown: 0.12, ArrowUp: -0.12 }[e.key];
+    if (!by || e.target !== heading.current) return;
+    e.preventDefault();
+    content.current?.scrollBy({ top: by * content.current.clientHeight });
+  };
   useEffect(() => heading.current?.focus({ preventScroll: true }), [about]);
   return (
     <dialog
       {...modal}
       data-dialog={name}
-      onKeyDown={onKeyDown}
+      onKeyDown={(e) => {
+        turn(e);
+        onKeyDown?.(e);
+      }}
       aria-labelledby={titleId}
       className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
     >
@@ -92,7 +103,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
           </div>
           <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1" />
         </div>
-        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
+        <div ref={content} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
         <p role="status" className="sr-only">
           {said}
         </p>

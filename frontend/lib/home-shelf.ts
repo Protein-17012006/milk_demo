@@ -3,7 +3,7 @@
 import { restockedText } from "./shelf-notes.ts";
 import { needsLook, type ShelfNowRow } from "./shelf-now.ts";
 
-/** So many of a long list. */
+/** So many of a long list; two more than this are shown too. */
 const MOST = 12;
 
 export interface HomeShelf {
@@ -23,9 +23,10 @@ export function homeShelf(plan: ShelfNowRow[], changes: Parameters<typeof restoc
     const text = restockedText(row, changes, now);
     if (text) back.set(row.skuId, text);
   }
-  const shown = look.slice(0, MOST);
+  const shown = look.length <= MOST + 2 ? look : look.slice(0, MOST);
+  const hidden = look.length - shown.length;
   const stocked = plan.length - look.length - back.size;
-  const rest = [look.length > MOST && `${look.length - MOST} more need a look`, stocked > 0 && `${stocked} more in stock`].filter(Boolean).join(", ");
+  const rest = [hidden > 0 && `${hidden} more need a look`, stocked > 0 && `${stocked} more in stock`].filter(Boolean).join(", ");
   const quiet =
     look.length > 0 || plan.length === 0
       ? null

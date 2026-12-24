@@ -208,3 +208,15 @@ test("a tab out of sight reads what is out of date when it is looked at again", 
   s.tab(true);
   assert.equal(s.calls.length, 2);
 });
+
+test("after a failed read the parts of a page ask for it once, not each for itself", async () => {
+  const s = stage();
+  const leave = s.keeper.need();
+  await s.calls[0].fail();
+  leave();
+  for (let i = 0; i < 5; i++) s.keeper.need();
+  assert.equal(s.calls.length, 2);
+  await s.calls[1].fail();
+  s.keeper.need(); // the next page asks again
+  assert.equal(s.calls.length, 3);
+});

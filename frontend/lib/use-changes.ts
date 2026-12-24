@@ -13,6 +13,8 @@ export interface PeriodChanges {
   items: ApiShelfEvent[];
   /** There is no older one in the period. */
   complete: boolean;
+  /** The period holds more than is read on purpose; without it, what is missing could not be read. */
+  tooMany: boolean;
 }
 
 /** 14 days are two pages or so and are always read whole; of 90 days the first three, and what is longer is not shown. */
@@ -37,10 +39,10 @@ export function usePeriodChanges(api: ReturnType<typeof createApiClient>, { open
       try {
         page = await read(page.next_cursor);
       } catch {
-        return { items, complete: false }; // what was read stays, and the table says that it is not all
+        return { items, complete: false, tooMany: false }; // what was read stays, and the table says that it is not all
       }
       items.push(...page.items);
     }
-    return { items, complete: page.next_cursor === null };
+    return { items, complete: page.next_cursor === null, tooMany: page.next_cursor !== null };
   });
 }

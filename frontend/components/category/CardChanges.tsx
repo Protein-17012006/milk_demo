@@ -10,10 +10,11 @@ import { createApiClient, type ApiShelfEvent, type ShelfVerdict } from "@/lib/ap
 import { changeId } from "@/lib/alert-walk";
 import { useAuth } from "@/lib/auth";
 import { gapTexts, kindsText } from "@/lib/change-words";
+import type { SeenAgain } from "@/lib/check-shelf";
 import { DEFAULT_DAYS } from "@/lib/over-time";
 import { dayHeading, dayOf, wholeDay } from "@/lib/photo-days";
 import { bucketIso, timeText } from "@/lib/time";
-import { useShelfChanges } from "@/lib/use-shelf";
+import { useAnswers, useShelfChanges } from "@/lib/use-shelf";
 import { ChangesLoading } from "@/components/reports/AllChanges";
 import { ChangePhotos } from "@/components/reports/ChangePhotos";
 import { ChangeLines } from "@/components/reports/ChangeRow";
@@ -23,13 +24,21 @@ import { LoadFailed } from "@/components/ui/Notice";
 /** Days on show before the button; two more than this are shown too. */
 const DAYS_SHOWN = 6;
 
-export function CardChanges({ sku, team, now }: { sku: string; team: boolean; now: Date }) {
+interface CardChangesProps {
+  sku: string;
+  /** What the camera saw of it after it had been counted out. */
+  again: SeenAgain | null;
+  team: boolean;
+  now: Date;
+}
+
+export function CardChanges({ sku, again, team, now }: CardChangesProps) {
   const { getIdToken } = useAuth();
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const { data, failed, busy, reload } = useShelfChanges();
   const [open, setOpen] = useState<ApiShelfEvent | null>(null);
   const [every, setEvery] = useState(false);
-  const [given, setGiven] = useState<Record<string, ShelfVerdict>>({});
+  const { given, keep } = useAnswers();
 
   const all = data?.items ?? [];
   const more = Boolean(data?.next_cursor); // the shared read stops at 200 changes
@@ -41,8 +50,7 @@ export function CardChanges({ sku, team, now }: { sku: string; team: boolean; no
   const answer = async (verdict: ShelfVerdict) => {
     if (!open) return;
     await api.saveShelfEventVerdict(open.store_id, open.event_key, verdict);
-    setGiven((g) => ({ ...g, [changeId(open)]: verdict }));
-    void reload();
+    keep(open, verdict);
   };
 
   return (
@@ -60,7 +68,7 @@ export function CardChanges({ sku, team, now }: { sku: string; team: boolean; no
             <details key={day} open={i === 0} data-card-day={day} className="group border-b border-[var(--border-subtle)]">
               <summary className={`flex min-h-10 cursor-pointer list-none items-center gap-x-3 py-1.5 text-body hover:bg-[var(--surface-subtle)] [&::-webkit-details-marker]:hidden ${FOCUS_INSIDE}`}>
                 <span className="shrink-0 font-medium">{dayHeading(day, now)}</span>
-                <span className="ml-auto text-right text-[var(--text-secondary)]">{kindsText(items, !wholeDay(day, all, more))}</span>
+                <span className="ml-auto text-right text-[var(--text-secondary)]">{kindsText(items, !wholeDay(day, all, more), again)}</span>
                 <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform group-open:rotate-180" />
               </summary>
               <div className="pb-2">
@@ -69,7 +77,7 @@ export function CardChanges({ sku, team, now }: { sku: string; team: boolean; no
                     {gap}
                   </p>
                 ))}
-                <ChangeLines items={items} onPhotos={setOpen} />
+                <ChangeLines items={items} again={again} onPhotos={setOpen} />
               </div>
             </details>
           ))}

@@ -32,6 +32,7 @@ export type ShelfKeeper<T> = ReturnType<typeof shelfKeeper<T>>;
 export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = timer, visible = inSight }: KeeperOptions<T>) {
   let held: Held<T> = { data: null, failed: false, loadedAt: 0 };
   let asked: number | null = null; // when the newest read began
+  let running = false; // the newest read has no answer yet
   let newest = 0;
   let pages = 0; // how many need the list now
   let callOff: (() => void) | null = null;
@@ -53,14 +54,17 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
     const call = ++newest;
     const mine = () => call === newest && !stopped;
     asked = now();
+    running = true;
     outdated = false;
     wait();
     return read().then(
       (data) => {
+        if (mine()) running = false;
         if (mine()) show({ data, failed: false, loadedAt: now() });
         return stopped ? null : data;
       },
       () => {
+        if (mine()) running = false;
         if (mine()) show({ ...held, failed: true });
         return null;
       }
@@ -84,8 +88,8 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
     /** A page that shows stock is open; returns how to say that it closed. */
     need: () => {
       pages += 1;
-      // what failed is asked for again: opening a page is asking
-      if (due() || held.failed) void ask();
+      // what failed is asked for again: opening a page is asking, and its parts ask once together
+      if (due() || (held.failed && !running)) void ask();
       else wait();
       let open = true;
       return () => {

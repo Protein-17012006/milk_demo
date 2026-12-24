@@ -27,7 +27,13 @@ export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonP
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const open = openedAt !== null;
+
+  // the button may stand at the foot of the page: what opens under it, and what it then says, come into sight
+  useEffect(() => {
+    if (open) panel.current?.scrollIntoView({ block: "nearest" });
+  }, [open, result]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,10 +101,11 @@ export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonP
 
       {openedAt && start && (
         <div
+          ref={panel}
           data-export-panel
           role="dialog"
           aria-label={EXPORT_FILES[kind]}
-          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[300px] max-md:w-[330px] max-w-[calc(100vw-40px)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 text-left shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
+          className="absolute right-0 top-[calc(100%+6px)] z-40 scroll-my-4 w-[300px] max-md:w-[330px] max-w-[calc(100vw-40px)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 text-left shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
         >
           <p className="text-body font-medium text-[var(--text-primary)]">{EXPORT_FILES[kind]}</p>
           {start.nothing || !range ? (
