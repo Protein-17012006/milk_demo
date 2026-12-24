@@ -4,11 +4,13 @@
 // and a product's card ask it the same way; only the check of readings hears the keys R, W and U.
 
 import React, { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { ApiProduct, ApiReviewQueueItem, ShelfVerdict } from "@/lib/api-types";
 import { wrongOf, type Answer, type Wrong } from "@/lib/reading-answer";
 import { useJustShown } from "@/lib/use-just-shown";
 import { Answers, KEY, PRESSED, useAnswerKeys } from "@/components/common/AnswerBar";
 import { Button } from "@/components/ui/Button";
+import { focusTitle } from "@/components/ui/Dialog";
 import { Select, TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 
@@ -123,6 +125,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
   );
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const place = useRef<HTMLDivElement>(null);
   const justShown = useJustShown(); // a double click on Right must not answer the next reading too
 
   // told from here, so that a form taken off the page is closed too
@@ -132,8 +135,15 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
     return () => onEditing?.(false);
   }, [wrongOpen, onEditing]);
 
+  /** Esc or Cancel: the keyboard goes back to the button that opened the form. */
+  const leaveForm = () => {
+    flushSync(() => setWrongOpen(false));
+    place.current?.querySelector<HTMLElement>("[data-key=W], button")?.focus();
+  };
+
   const send = async (answer: Answer) => {
     if (justShown()) return;
+    const dialog = place.current?.closest("dialog");
     setTried(answer);
     setBusy(true);
     setFailed(false);
@@ -141,6 +151,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
     setBusy(false);
     setFailed(!saved);
     if (saved) setWrongOpen(false);
+    focusTitle(dialog);
   };
 
   const answer = (verdict: ShelfVerdict) => {
@@ -191,7 +202,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
         chosen={tried?.action === "correct" ? tried.wrong : null}
         busy={busy}
         onSave={(wrong) => void send({ action: "correct", wrong })}
-        onCancel={() => setWrongOpen(false)}
+        onCancel={leaveForm}
       />
     );
   } else if (wrongOnly) {
@@ -209,7 +220,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
   }
 
   return (
-    <div>
+    <div ref={place}>
       {read && <p className="mb-2 text-body text-[var(--text-secondary)]">{read}</p>}
       {body}
       {failed && (

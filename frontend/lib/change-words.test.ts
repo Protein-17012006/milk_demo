@@ -37,6 +37,7 @@ test("a day of one product: each kind once, the worst first", () => {
 test("a product the camera saw again is not called out of stock in its own history", () => {
   const again = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00", lately: true };
   assert.equal(changeWords(out, again), "Counted 0");
+  assert.equal(changeTitle(out, again), "Counted 0"); // over its photos too
   assert.equal(kindsText([out], false, again), "Counted 0");
   assert.equal(kindsText([out, back, { ...out, at: "20261218-0100" }], false, again), "Out of stock, counted 0, restocked");
 });

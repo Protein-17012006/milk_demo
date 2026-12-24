@@ -18,14 +18,18 @@ import { savedText } from "@/lib/reading-answer";
 import { bucketIso } from "@/lib/time";
 import { useJustShown } from "@/lib/use-just-shown";
 import { useRead } from "@/lib/use-read";
+import { useShelfRows } from "@/lib/use-shelf";
 import { AnswerBar, Answers, KEY, PRESSED, useAnswerKeys } from "@/components/common/AnswerBar";
 import { oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
 import { Button } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
+import { Dialog, focusTitle } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { ChangesLoading } from "./AllChanges";
 import { PhotoSheet, type PhotoSide } from "./PhotoSheet";
+
+/** What presses a button from the keyboard. */
+const PRESS_KEYS = new Set(["Enter", " "]);
 
 interface ContentProps {
   event: ApiShelfEvent;
@@ -65,6 +69,7 @@ interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead" | "said
 
 export function ChangePhotos({ event, place, left, older, onRetryOlder, onClose, onBack, onAnswer, ...content }: ChangePhotosProps) {
   const [ahead] = useState(() => photoAhead<ApiEventPhotos>());
+  const { rows } = useShelfRows();
   const [saved, setSaved] = useState(false); // the last thing done here was an answer, and it is kept
   const said = saved ? savedText(left) : "";
   const back = onBack
@@ -114,7 +119,7 @@ export function ChangePhotos({ event, place, left, older, onRetryOlder, onClose,
       said={said}
       note={
         <>
-          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event)}</span> · {changeTime(event, content.now)}
+          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event, rows?.find((r) => r.skuId === event.sku_id)?.seen)}</span> · {changeTime(event, content.now)}
           {place && ` · ${place}`}
           {gapTexts([event]).map((gap) => (
             <span key={gap} data-shelf-event-gap className="block text-note text-[var(--text-muted)]">
@@ -168,6 +173,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   const asks = team && isAlert(event);
   const numbers = countedText(event, photos);
 
+  const place = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const answer = async (v: ShelfVerdict) => {
     if (sending.current || justShown()) return; // the second half of a double click on the alert before
@@ -183,6 +189,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
     }
     setSaving(null);
     sending.current = false;
+    focusTitle(place.current?.closest("dialog"));
   };
 
   useAnswerKeys(
@@ -218,13 +225,23 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
     onPointerCancel: () => setComparing(false),
     onLostPointerCapture: () => setComparing(false),
     onBlur: () => setComparing(false),
-    // the keyboard cannot hold a button: Enter lays the photo over and takes it away again
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (!PRESS_KEYS.has(e.key)) return;
+      e.preventDefault(); // else a key that is held presses the button again and again
+      setComparing(true);
+    },
+    onKeyUp: (e: React.KeyboardEvent) => {
+      if (!PRESS_KEYS.has(e.key)) return;
+      e.preventDefault();
+      setComparing(false);
+    },
+    // a screen reader cannot hold a button: its press lays the photo over and takes it away again
     onClick: (e: React.MouseEvent) => e.detail === 0 && setComparing((c) => !c),
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(), // a finger that stays asks for a menu
   };
 
   return (
-    <div className={both || asks || onBack ? "" : "pb-5"}>
+    <div ref={place} className={asks || onBack ? "" : "pb-5"}>
       {links.failed ? (
         <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
       ) : (
@@ -245,29 +262,32 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
           ))}
         </div>
       )}
-      {numbers && (
-        <p data-counted className="mt-2.5 text-body text-[var(--text-secondary)]">
-          {numbers}
-        </p>
+      {(numbers || both) && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          {numbers && (
+            <p data-counted className="text-body text-[var(--text-secondary)]">
+              {numbers}
+            </p>
+          )}
+          {both && (
+            <Button
+              size={32}
+              data-key={COMPARE_KEY}
+              aria-keyshortcuts={COMPARE_KEY}
+              aria-pressed={comparing}
+              title="Hold it, or the key C: the photo after lies over the one before"
+              className={`touch-none select-none max-sm:order-first ${PRESSED} ${KEY}`}
+              {...hold}
+            >
+              Hold to compare
+            </Button>
+          )}
+        </div>
       )}
 
-      {(both || asks || onBack) && (
+      {(asks || onBack) && (
         <AnswerBar
           onBack={onBack}
-          tools={
-            both && (
-              <Button
-                data-key={COMPARE_KEY}
-                aria-keyshortcuts={COMPARE_KEY}
-                aria-pressed={comparing}
-                title="Hold it, or the key C: the photo after lies over the one before"
-                className={`touch-none select-none ${PRESSED} ${KEY}`}
-                {...hold}
-              >
-                Hold to compare
-              </Button>
-            )
-          }
           said={said}
           problem={asks && notSaved ? "Not saved. Try again." : null}
           note={asks && answered !== undefined && confirmText(answered)}

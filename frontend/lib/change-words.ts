@@ -29,8 +29,8 @@ export function changeWords(e: Pick<ApiShelfEvent, "type" | "at" | "delta" | "du
 }
 
 /** The same alone, over the photos: "Fell from 9 to 6". The numbers of the other kinds stand under the photos. */
-export const changeTitle = (e: Pick<ApiShelfEvent, "type" | "at" | "delta" | "duration_min" | "level_after"> & { level_before?: number }): string =>
-  e.type === "DEPLETED" && e.level_before !== undefined ? `Fell from ${e.level_before} to ${e.level_after}` : changeWords(e);
+export const changeTitle = (e: Pick<ApiShelfEvent, "type" | "at" | "delta" | "duration_min" | "level_after"> & { level_before?: number }, again?: SeenAgain | null): string =>
+  e.type === "DEPLETED" && e.level_before !== undefined ? `Fell from ${e.level_before} to ${e.level_after}` : changeWords(e, again);
 
 const often = (n: number, atLeast: boolean): string => (atLeast ? ` at least ${n === 1 ? "once" : `${n} times`}` : n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`);
 

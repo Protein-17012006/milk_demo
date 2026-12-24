@@ -81,8 +81,6 @@ export function Answers({ question, pressed, busy = null, disabled = false, keys
 interface AnswerBarProps {
   /** Goes back to the one answered before; without it there is none. */
   onBack?: (() => void) | null;
-  /** More buttons beside Back. */
-  tools?: React.ReactNode;
   /** "Saved. 153 left." The window itself says it aloud. */
   said?: string;
   problem?: string | null;
@@ -92,15 +90,14 @@ interface AnswerBarProps {
 }
 
 /** For a <Dialog bar>: it sticks to the foot of the window. */
-export function AnswerBar({ onBack, tools, said, problem, note, children }: AnswerBarProps) {
+export function AnswerBar({ onBack, said, problem, note, children }: AnswerBarProps) {
   return (
     <div data-answer-bar className="sticky bottom-0 z-20 -mx-4 mt-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5">
-        {(onBack || tools) && (
-          <div className="flex gap-2 max-sm:order-last">
-            {onBack && <Button onClick={onBack}>Back</Button>}
-            {tools}
-          </div>
+        {onBack && (
+          <Button onClick={onBack} className="max-sm:order-last">
+            Back
+          </Button>
         )}
         {children && <div className="min-w-0 has-[form]:order-first has-[form]:w-full max-sm:w-full sm:ml-auto">{children}</div>}
       </div>

@@ -48,6 +48,11 @@ export function useModal(onClose: () => void, addressed = false) {
   };
 }
 
+/** The button that was pressed is gone, or waits: the keyboard goes on from the window's title, not from the page's top. */
+export function focusTitle(dialog: Element | null | undefined) {
+  if (document.activeElement === document.body) dialog?.querySelector<HTMLElement>("h2[tabindex]")?.focus({ preventScroll: true });
+}
+
 const SIZES = { 480: "max-w-[480px]", 680: "max-w-[680px]", 820: "max-w-[820px]", 1040: "max-w-[1040px]" };
 
 interface DialogProps {
@@ -63,7 +68,7 @@ interface DialogProps {
   children: React.ReactNode;
   /** The content ends in a bar of its own that stays in sight (`sticky bottom-0`), so no room is left under it. */
   bar?: boolean;
-  /** Keeps one height whatever it holds, so buttons that turn its pages stay under the pointer. */
+  /** Keeps its upper edge whatever it holds, so buttons that turn its pages stay under the pointer. */
   steady?: boolean;
   /** An address opened it (?product=), so the browser's Back closes it already. */
   addressed?: boolean;
@@ -99,9 +104,9 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
         onKeyDown?.(e);
       }}
       aria-labelledby={titleId}
-      className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
+      className={`mx-auto max-h-none ${steady ? "mb-auto mt-[max(8px,calc(50dvh-300px))]" : "my-auto"} w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
     >
-      <div className={`flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:max-h-[92dvh] ${steady ? "h-[600px]" : ""}`}>
+      <div className={`flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] ${steady ? "max-h-[min(600px,calc(100dvh-16px))]" : "max-h-[calc(100dvh-16px)] md:max-h-[92dvh]"}`}>
         <div className="flex items-start gap-3 px-4 pb-1.5 pt-4 sm:px-5">
           {picture}
           <div className="min-w-0 flex-1">
@@ -110,7 +115,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
             </h2>
             {note && <div className="mt-0.5 text-body text-[var(--text-secondary)]">{note}</div>}
           </div>
-          <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1" />
+          <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1.5 max-md:-my-2.5" />
         </div>
         <div ref={content} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
         <p role="status" className="sr-only">

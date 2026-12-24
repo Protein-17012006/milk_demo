@@ -3,7 +3,7 @@
 // The window in which the team checks the doubtful readings, one photo and one question at a time. It answers as the alerts
 // do: the keys R, W and U, Back to the one just answered, and how many are left.
 
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import { ApiError } from "@/lib/api";
 import type { ApiProduct, ApiReviewQueueItem } from "@/lib/api-types";
 import { count } from "@/lib/format";
@@ -53,6 +53,8 @@ export function CheckReadings({ queue, products, now, onSend, onReread, onClose 
   const before = place === -1 ? done[done.length - 1] : done[place - 1];
 
   const photo = usePhoto(item?.frame_presigned_url);
+  // "Saved." is about the reading before, and must not stand under a form that is not saved yet
+  const onEditing = useCallback((editing: boolean) => editing && setSaved(false), []);
   const said = saved ? savedText(left) : "";
 
   const save = async (reading: ApiReviewQueueItem, answer: Answer): Promise<boolean> => {
@@ -170,6 +172,7 @@ export function CheckReadings({ queue, products, now, onSend, onReread, onClose 
             chosen={answers.get(item.reading_id)}
             keys={typeof photo === "object" && !large}
             onSend={(answer) => send(item, answer)}
+            onEditing={onEditing}
           />
         </AnswerBar>
       </Dialog>

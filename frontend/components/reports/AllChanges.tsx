@@ -123,7 +123,7 @@ export function AllChanges({ load, first, rows, category = "", at = null, measur
         <p className="py-6 text-body text-[var(--text-muted)]">{empty}</p>
       ) : (
         <>
-          <div className="sticky -top-1.5 z-10 -mx-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 pb-3 pt-1.5 sm:-mx-5 sm:px-5">
+          <div className="sticky -top-1.5 z-10 -mx-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 pb-3 pt-1.5 sm:-mx-5 sm:px-5">
             <div className="flex items-center gap-2">
               {arrow("Day before", before, ChevronLeft)}
               {arrow("Day after", after, ChevronRight)}
@@ -141,7 +141,7 @@ export function AllChanges({ load, first, rows, category = "", at = null, measur
             </div>
             <div role="group" aria-label="Show" className="flex gap-1.5 sm:ml-auto">
               {KINDS.map((k) => (
-                <Button key={k.id} size={32} kind={kind === k.id ? "neutral" : "quiet"} aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>
+                <Button key={k.id} size={32} kind={kind === k.id ? "neutral" : "quiet"} aria-pressed={kind === k.id} className="min-w-14" onClick={() => setKind(k.id)}>
                   {k.label}
                 </Button>
               ))}
