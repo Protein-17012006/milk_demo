@@ -194,9 +194,10 @@ function ShelfRow({ row, before, old, now, moment, badge, long, on, onPoint, cha
           >
             {row.name}
           </Link>
-          <div className="flex items-center md:min-h-5">
+          {/* a tablet has no room for all three beside each other: what is known goes under the state */}
+          <div className="flex items-center md:min-h-5 md:max-lg:flex-wrap">
             <State row={row} before={before} old={old} className="w-[112px] shrink-0 max-md:hidden" />
-            <p className="min-w-0 text-note text-[var(--text-muted)]">
+            <p className="min-w-0 text-note text-[var(--text-muted)] md:max-lg:order-last md:max-lg:basis-full">
               {notes.map((note, i) => (
                 <span key={i} className={long && note === reliability ? "max-md:hidden" : ""}>
                   {i > 0 && " · "}
