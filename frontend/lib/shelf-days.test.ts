@@ -38,7 +38,7 @@ test("a day that is not read to its end says so in its counts", () => {
 test("a product the camera saw again was counted 0, not out of stock", () => {
   const again = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00", lately: true };
   const out = ev("OOS", "20261218-0635");
-  assert.equal(dayWords([out], false, again), "Counted 0 06:35");
+  assert.equal(dayWords([out], false, again), "Counted 0 at 06:35");
   assert.equal(dayWords([ev("LOW_STOCK"), out], false, again), "Counted 0, low");
 });
 

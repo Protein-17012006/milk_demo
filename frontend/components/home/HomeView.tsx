@@ -29,15 +29,18 @@ import { Page } from "@/components/ui/Page";
 
 type Waiting = { readings: number | null; frames: number | null; alerts: AlertCount | null };
 const NOT_READ: Waiting = { readings: null, frames: null, alerts: null };
+type Counts = { waiting: Waiting; failed: boolean; again: () => void };
 
 /**
  * The team's three counts, one after the other and after the shelf (the account runs few Lambdas at once), and again with
  * every new reading of the shelf. A count whose read failed stays as it was, and its row still opens the page that does
  * the work. readAt: null while it is not known, and then nothing is read yet.
  */
-function useWaiting(wanted: boolean, readAt: string | null): Waiting {
+function useWaiting(wanted: boolean, readAt: string | null): Counts {
   const { getIdToken } = useAuth();
   const [waiting, setWaiting] = useState<Waiting>(NOT_READ);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!wanted || readAt === null) return;
@@ -49,7 +52,7 @@ function useWaiting(wanted: boolean, readAt: string | null): Waiting {
         const value = await count();
         if (here) setWaiting((w) => ({ ...w, [key]: value }));
       } catch {
-        // Stays a dash: 0 would say there is nothing to do.
+        if (here) setFailed(true); // it stays a dash: 0 would say there is nothing to do
       }
     };
     void (async () => {
@@ -63,13 +66,17 @@ function useWaiting(wanted: boolean, readAt: string | null): Waiting {
     return () => {
       here = false;
     };
-  }, [wanted, readAt, getIdToken]);
+  }, [wanted, readAt, attempt, getIdToken]);
 
-  return waiting;
+  const again = () => {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
+  return { waiting, failed, again };
 }
 
 /** Each line opens the work itself, not a page on which it has to be found. */
-function WaitingWork({ waiting }: { waiting: Waiting }) {
+function WaitingWork({ waiting, failed, again }: Counts) {
   const rows = waitingRows(waiting);
   // back from the work of a line: the keyboard goes on from there
   useEffect(() => {
@@ -99,6 +106,11 @@ function WaitingWork({ waiting }: { waiting: Waiting }) {
           ))}
         </ul>
       )}
+      {failed && (
+        <div className="border-t border-[var(--border-subtle)] p-3">
+          <LoadFailed what="A count" onRetry={again} />
+        </div>
+      )}
     </Card>
   );
 }
@@ -117,18 +129,24 @@ export function HomeView() {
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
   const readAt = reading?.at ?? null;
   const old = reading?.old ?? false;
-  const waiting = useWaiting(team, data ? (readAt ?? "") : failed ? "" : null);
+  const counts = useWaiting(team, data ? (readAt ?? "") : failed ? "" : null);
   const items = changes.data?.items ?? [];
   // the page's clock ticks twice a minute: a reading can be ahead of it
   const moment = readAt && Date.parse(readAt) > now.getTime() ? new Date(readAt) : now;
   const shelf = homeShelf(plan ?? [], items, moment, old);
 
+  // one press asks for everything that failed, whichever part it stands beside
+  const retry = () => {
+    if (failed) void reload();
+    if (changes.failed) void changes.reload();
+    if (counts.failed) counts.again();
+  };
   const listed = plan !== null && shelf.rows.length > 0;
 
   return (
     <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />}>
       {photo.rest}
-      {team && <WaitingWork waiting={waiting} />}
+      {team && <WaitingWork {...counts} again={retry} />}
       <Card
         id={SHELF_ID}
         tabIndex={-1}
@@ -143,7 +161,7 @@ export function HomeView() {
         {plan === null ? (
           failed ? (
             <div className="p-5">
-              <LoadFailed what="The shelf" onRetry={() => void reload()} busy={busy} />
+              <LoadFailed what="The shelf" onRetry={retry} busy={busy} />
             </div>
           ) : (
             <ProductRowsLoading rows={2} />
@@ -154,6 +172,12 @@ export function HomeView() {
           </p>
         ) : (
           <>
+            {/* without the changes a product to check cannot be told from one that ran out */}
+            {changes.failed && !changes.data && (
+              <div className="border-b border-[var(--border-subtle)] p-3">
+                <LoadFailed what="What changed" onRetry={retry} busy={changes.busy} />
+              </div>
+            )}
             {shelf.quiet && (
               <p data-all-in-stock className="px-5 py-4 text-body text-[var(--text-primary)]">
                 {shelf.quiet}

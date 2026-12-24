@@ -1,15 +1,17 @@
 "use client";
 
-// The site's one window, built on the browser's <dialog>: Esc and a click outside close it, the page behind it cannot
-// be reached, and the focus goes back to what opened it. A window opened from a window lies over it.
+// The site's one window, built on the browser's <dialog>: Esc, a click outside and the browser's Back close it, the page
+// behind it cannot be reached, and the focus goes back to what opened it. A window opened from a window lies over it.
 
 import React, { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useJustShown } from "@/lib/use-just-shown";
+import { takePlace } from "@/lib/window-places";
 import { IconButton } from "./Button";
 
-/** What turns a <dialog> into a window that is open as long as it is on the page. */
-export function useModal(onClose: () => void) {
+/** What turns a <dialog> into a window that is open as long as it is on the page. addressed: an address opened it
+ * (?product=), so Back closes it already. */
+export function useModal(onClose: () => void, addressed = false) {
   const ref = useRef<HTMLDialogElement>(null);
   const justOpened = useJustShown();
   const pressedOutside = useRef(false); // a press that began inside, such as marking text, does not close the window
@@ -19,6 +21,11 @@ export function useModal(onClose: () => void) {
     if (!dialog.open) dialog.showModal();
     return () => dialog.close(); // gives the focus back
   }, []);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => (addressed ? undefined : takePlace(() => close.current())), [addressed]);
   return {
     ref,
     // Esc asks first; the page decides by taking the window away
@@ -58,6 +65,8 @@ interface DialogProps {
   bar?: boolean;
   /** Keeps one height whatever it holds, so buttons that turn its pages stay under the pointer. */
   steady?: boolean;
+  /** An address opened it (?product=), so the browser's Back closes it already. */
+  addressed?: boolean;
   /** A name for checks: becomes data-dialog. */
   name?: string;
   /** Said aloud when it changes: "Saved. 153 left." It is not drawn here. */
@@ -68,8 +77,8 @@ interface DialogProps {
   about?: string;
 }
 
-export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, children, name, said = "", onKeyDown, about }: DialogProps) {
-  const modal = useModal(onClose);
+export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, addressed, children, name, said = "", onKeyDown, about }: DialogProps) {
+  const modal = useModal(onClose, addressed);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);

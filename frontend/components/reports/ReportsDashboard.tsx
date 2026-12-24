@@ -100,6 +100,13 @@ export function ReportsDashboard() {
   );
   // a day without a change is not called quiet before it is known that it was measured
   const known = newest && (shares.data || shares.failed) ? newest.items : changes.failed && !newest ? null : undefined;
+  // one press asks for everything that failed, whichever part it stands beside
+  const retry = () => {
+    if (shelf.failed) void shelf.reload();
+    if (changes.failed) void changes.reload();
+    for (const read of [kpi, shares]) if (read.failed) read.reload();
+    alerts.retry();
+  };
   const openDay = (day: string) => setListed({ day, days: DEFAULT_DAYS, category: "" });
 
   const { rows, hidden, long } = shownRows(plan ?? [], allRows);
@@ -117,7 +124,7 @@ export function ReportsDashboard() {
       action={alerts.link}
     >
       {photo.rest}
-      {alerts.problem}
+      {alerts.failed && !failed && <LoadFailed what="The alerts" onRetry={retry} busy={alerts.busy} />}
       <Card
         id={SHELF_ID}
         tabIndex={-1}
@@ -132,7 +139,7 @@ export function ReportsDashboard() {
         {plan === null ? (
           failed ? (
             <div className="p-5">
-              <LoadFailed what="The shelf" onRetry={() => void shelf.reload()} busy={shelf.busy} />
+              <LoadFailed what="The shelf" onRetry={retry} busy={shelf.busy} />
             </div>
           ) : (
             <ProductRowsLoading />
@@ -146,7 +153,7 @@ export function ReportsDashboard() {
             {columns.length > 0 && <DayHeadings days={columns} onOpen={openDay} />}
             {changes.failed && !newest && (
               <div className="border-b border-[var(--border-subtle)] px-5 py-3">
-                <LoadFailed what="The changes" onRetry={() => void changes.reload()} busy={changes.busy} />
+                <LoadFailed what="The changes" onRetry={retry} busy={changes.busy} />
               </div>
             )}
             <ShelfList
@@ -182,6 +189,7 @@ export function ReportsDashboard() {
         onCategory={setCategory}
         categories={categories}
         kpi={kpi}
+        onRetry={retry}
         shares={shares}
         newest={newest}
         newestStamp={String(changes.loadedAt)}

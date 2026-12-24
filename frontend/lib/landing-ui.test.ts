@@ -70,7 +70,7 @@ test("the theme is the one of the whole site", () => {
 test("every way in is a plain link to a page of the site", () => {
   const links = [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(new Set(links.filter((l) => !l.startsWith("#"))), new Set(["/login/", "/register/"]));
-  for (const page of ["login", "register", "(dashboard)/dashboard"])
+  for (const page of ["login", "register", "(dashboard)/home"])
     assert.ok([join("(auth)", page), page].some((p) => existsSync(join(LANDING, "..", "app", p, "page.tsx"))), page);
   assert.doesNotMatch(html, /<form|<input/);
 });

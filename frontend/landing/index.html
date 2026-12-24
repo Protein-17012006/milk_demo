@@ -18,9 +18,9 @@
   old(); addEventListener("hashchange", old);
   if (t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) { h.classList.add("dark", "unlit"); h.style.setProperty("--night", "1"); }
   try { var n = performance.getEntriesByType("navigation")[0]; if (n && n.type !== "reload" && sessionStorage.getItem("shelf-seen")) h.classList.add("again"); } catch (e) {}
-  // Whoever is logged in here already gets the Dashboard in place of every `Log in`, while the page is still being read. The key is where the Cognito library keeps who logged in last; logging out removes it.
+  // Whoever is logged in here already gets Home in place of every `Log in`, while the page is still being read. The key is where the Cognito library keeps who logged in last; logging out removes it.
   var ways = function () {
-    var member = !!stored("__LAST_USER__"), to = member ? ["/dashboard/", "Open the Dashboard"] : ["/login/", "Log in"];
+    var member = !!stored("__LAST_USER__"), to = member ? ["/home/", "Go to Home"] : ["/login/", "Log in"];
     h.classList.toggle("member", member);
     document.querySelectorAll("[data-way]").forEach(function (a) { var w = a.querySelector("span") || a; if (a.getAttribute("href") !== to[0]) a.setAttribute("href", to[0]); if (w.textContent !== to[1]) w.textContent = to[1]; });
   };

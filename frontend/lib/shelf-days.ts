@@ -59,7 +59,7 @@ export function dayWords(items: Change[], partly = false, again?: SeenAgain | nu
     const n = items.filter((e) => kindOf(e) === type).length;
     return n > 0 ? [{ type, word, n }] : [];
   });
-  if (items.length === 1 && kinds.length === 1) return `${kinds[0].word} ${items[0].at.slice(9, 11)}:${items[0].at.slice(11, 13)}`;
+  if (items.length === 1 && kinds.length === 1) return `${kinds[0].word} ${kinds[0].type === "DOUBTED" ? "at " : ""}${items[0].at.slice(9, 11)}:${items[0].at.slice(11, 13)}`; // "Counted 0 06:35" reads as one number
   const newest = kinds.findIndex((k) => items.length > 0 && k.type === kindOf(items[0]));
   const named = kinds.filter((_, i) => i === 0 || i === Math.max(1, newest));
   const said = named.map(({ word, n }, i) => (i === 0 ? word : word.toLowerCase()) + often(n, partly));

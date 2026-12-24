@@ -63,6 +63,12 @@ export function CategoryView() {
     openWindow(window.history, page + window.location.search, CHECK_HREF);
   };
 
+  // opened by the button here it closes over this page, by a line of Home it goes back there
+  const closeCheck = () => {
+    const own = (window.history.state as { fromList?: boolean } | null)?.fromList;
+    if (own || !returnHome("readings")) close();
+  };
+
   const { list, rest } = splitList(items);
   const old = reading?.old ?? false;
   const searching = query.trim() !== "";
@@ -213,7 +219,7 @@ export function CategoryView() {
 
       <ProductWindow queue={queue} />
       {checking && data && queue.items && (
-        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={queue.reread} onClose={() => void (returnHome("readings") || close())} />
+        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={queue.reread} onClose={closeCheck} />
       )}
     </Page>
   );

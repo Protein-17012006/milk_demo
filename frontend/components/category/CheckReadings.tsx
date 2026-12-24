@@ -96,6 +96,7 @@ export function CheckReadings({ queue, products, now, onSend, onReread, onClose 
       <>
         <Dialog
           name="check-readings"
+          addressed
           about="none left"
           size={680}
           title="Readings to check"
@@ -120,6 +121,7 @@ export function CheckReadings({ queue, products, now, onSend, onReread, onClose 
     <>
       <Dialog
         name="check-readings"
+        addressed
         about={item.reading_id}
         size={680}
         bar

@@ -125,7 +125,8 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
                   />
                   {shown && (
                     <span
-                      className={`absolute -translate-x-1/2 whitespace-nowrap text-note font-medium text-[var(--text-primary)] ${p.below ? "mt-1.5" : "mb-2"}`}
+                      // its own ground: the line of the days before runs through its place
+                      className={`absolute z-10 -translate-x-1/2 whitespace-nowrap rounded bg-[var(--canvas-bg)] px-1 text-note font-medium text-[var(--text-primary)] ${p.below ? "mt-1.5" : "mb-2"}`}
                       style={{ ...inside(p.x, 19), ...(p.below ? { top: pct(1 - p.y) } : { bottom: pct(p.y) }) }}
                     >
                       {say(p)}

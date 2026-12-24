@@ -32,6 +32,8 @@ interface WholePeriodProps {
   onCategory: (category: string) => void;
   categories: string[];
   kpi: Read<ApiKpiResponse>;
+  /** Reads again what could not be read. */
+  onRetry: () => void;
   /** How often products were in stock on each of the last 14 days, of every category: the page has read it already. */
   shares: Read<ApiTrendsResponse>;
   /** The newest changes of the same 14 days, and a stamp that moves when they are read anew. */
@@ -101,7 +103,7 @@ export function WholePeriod(props: WholePeriodProps) {
       </button>
       {kpi.failed && !kpi.data && (
         <div className="px-5 pb-4">
-          <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} />
+          <LoadFailed what="The numbers" onRetry={props.onRetry} busy={kpi.busy} />
         </div>
       )}
       <div id={PANEL_ID}>{open && <Panel {...props} />}</div>
@@ -139,7 +141,7 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
         <Select
           size={32}
           label="Period"
-          className="w-[150px] max-sm:w-auto max-sm:flex-1"
+          className="w-[150px] max-sm:w-auto max-sm:flex-1 max-[350px]:basis-full"
           value={String(days)}
           onChange={(v) => onDays(Number(v))}
           options={PERIODS.map((p) => ({ value: String(p.days), label: p.label }))}
@@ -147,7 +149,7 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
         <Select
           size={32}
           label="Category"
-          className="w-[160px] max-sm:w-auto max-sm:flex-1"
+          className="w-[160px] max-sm:w-auto max-sm:flex-1 max-[350px]:basis-full"
           value={category}
           onChange={onCategory}
           options={[{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))]}
@@ -192,7 +194,7 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
             })}
           </div>
 
-          <div className="mt-6 grid gap-x-12 gap-y-7 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
+          <div className="mt-6 grid gap-x-12 gap-y-7 xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
             <div className="min-w-0">
               <Heading>
                 {chosen.label}, {days === 1 ? "hour by hour" : "day by day"}

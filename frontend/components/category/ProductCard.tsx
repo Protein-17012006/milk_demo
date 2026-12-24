@@ -193,6 +193,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
     <>
       <Dialog
         name="product-card"
+        addressed
         size={planned ? 1040 : 680}
         title={product.sku_name}
         note={aboutText(product) || undefined}

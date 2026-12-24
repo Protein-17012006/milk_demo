@@ -13,7 +13,6 @@ import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
 import { useRead } from "@/lib/use-read";
 import { useAnswers } from "@/lib/use-shelf";
 import { Button } from "@/components/ui/Button";
-import { LoadFailed } from "@/components/ui/Notice";
 import { ChangePhotos } from "./ChangePhotos";
 
 interface Asked {
@@ -32,6 +31,8 @@ interface Viewer {
   queue: ApiShelfEvent[];
   index: number;
   walking: boolean;
+  /** A line of Home opened it: closed, it goes back there. */
+  fromHome?: boolean;
 }
 
 export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: Asked) {
@@ -61,6 +62,7 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
   }, [viewer, given, onAnswered]); // given: an answer can arrive after its window was closed
 
   const walk = useCallback(() => setViewer({ queue: [], index: 0, walking: true }), []);
+  const walkFromHome = useCallback(() => setViewer({ queue: [], index: 0, walking: true, fromHome: true }), []);
   const openOne = useCallback((e: ApiShelfEvent) => setViewer({ queue: [e], index: 0, walking: false }), []);
   const current = viewer?.queue[viewer.index] ?? null;
 
@@ -93,25 +95,28 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
   // what the walk waits for while it has no alert to show: the first page, or an older one
   const unreadPage = alerts.data ? (cursor ? next : null) : alerts;
 
+  const retry = () => {
+    if (alerts.failed) alerts.reload();
+    if (next.failed) next.reload();
+  };
+
   return {
     openOne,
+    /** Reads again what could not be read. */
+    retry,
     link: waiting.length > 0 && (
       <Button data-alerts-waiting onClick={walk}>
         {alertsText({ n: waiting.length, more: cursor !== null })}
         <ChevronRight aria-hidden="true" className="-mr-1 h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.9} />
       </Button>
     ),
-    problem: (
-      <>
-        {alerts.failed && !alerts.data && <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} />}
-        {next.failed && <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} />}
-      </>
-    ),
+    failed: (alerts.failed && !alerts.data) || next.failed,
+    busy: alerts.busy || next.busy,
     rest: (
       <>
         {team && (
           <Suspense>
-            <OpenedByAddress open={walk} />
+            <OpenedByAddress open={walkFromHome} />
           </Suspense>
         )}
         {viewer && (
@@ -130,7 +135,7 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
             onPhotosFailed={gone}
             next={viewer.walking ? (viewer.queue[viewer.index + 1] ?? null) : null}
             onAnswer={answer}
-            onClose={() => void ((viewer.walking && returnHome("alerts")) || setViewer(null))}
+            onClose={() => void ((viewer.fromHome && returnHome("alerts")) || setViewer(null))}
           />
         )}
       </>
