@@ -41,6 +41,8 @@ export function TrendChart({ slots, values, name, unit = "", picked, onPick, mar
   const last = points.findLastIndex((p) => p.value !== null);
   const at = hovered ?? (chosen >= 0 ? chosen : null);
   const told1 = at ?? last;
+  // the frame of a chosen day has room for the day alone; among 90 days it ends above the dates
+  const short = (i: number) => i === chosen && i !== hovered && n <= 31;
   // hours that have not begun cannot be chosen
   const end = slots.findLastIndex((s) => !s.ahead);
 
@@ -83,13 +85,13 @@ export function TrendChart({ slots, values, name, unit = "", picked, onPick, mar
           const i = placeOf(e);
           if (!slots[i].ahead) onPick(i === chosen ? null : slots[i].key);
         }}
-        className={`@container relative cursor-pointer ${FOCUS} focus-visible:outline-offset-4`}
+        className={`@container relative mt-1 cursor-pointer ${FOCUS}`}
       >
         {chosen >= 0 && (
           // as wide as the day's own column, and never too thin to see
           <span
             data-picked={slots[chosen].key}
-            className="absolute -bottom-0.5 top-1 min-w-4 -translate-x-1/2 border-2 border-[var(--mark)]"
+            className={`absolute top-1 min-w-4 -translate-x-1/2 border-2 border-[var(--mark)] ${n > 31 ? "bottom-[22px]" : "-bottom-0.5"}`}
             style={{ left: pct(points[chosen].x), width: pct(1 / n) }}
           />
         )}
@@ -160,16 +162,16 @@ export function TrendChart({ slots, values, name, unit = "", picked, onPick, mar
           {points.map((p, i) => {
             const told = i === at || i === chosen;
             const shown = told || ((n - 1 - i) % step === 0 && (at === null || Math.abs(i - at) * (1 / n) > 0.09 || roomy));
-            const narrow = !told && ((n - 1 - i) % (step * (n <= 7 ? 1 : 4)) !== 0 || (at !== null && Math.abs(i - at) / n < 0.14)); // a phone has room for a few dates only
+            const narrow = !told && ((n - 1 - i) % (step * (n <= 7 ? 1 : n <= 14 ? 4 : 2)) !== 0 || (at !== null && Math.abs(i - at) / n < 0.14)); // a phone has room for a few dates only
             return (
               shown && (
                 <span
                   key={slots[i].key}
                   className={`absolute -translate-x-1/2 whitespace-nowrap text-note ${narrow ? "hidden @[560px]:block" : ""} ${told ? "font-semibold text-[var(--text-primary)]" : p.value === null ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]"}`}
-                  style={inside(p.x, 20)}
+                  style={inside(p.x, short(i) ? 8 : 20)}
                 >
-                  {/* the month is said once where the days stand close, and the frame of the chosen day has room for the day alone */}
-                  {i === chosen && i !== hovered ? (
+                  {/* the month is said once where the days stand close */}
+                  {short(i) ? (
                     p.label.split(/[ :]/)[0]
                   ) : told || !roomy || i === 0 || p.label.startsWith("1 ") ? (
                     p.label

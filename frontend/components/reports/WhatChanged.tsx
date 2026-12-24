@@ -202,7 +202,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
     </button>
   );
   const title = (
-    <h2 aria-live="polite" className="text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+    <h2 aria-live="polite" className="whitespace-nowrap text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
       What changed{picked && <span data-chosen-day={picked.key}> {picked.span}</span>}
     </h2>
   );
@@ -226,7 +226,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
         </div>
       ) : (
         <>
-          <div className="flex min-h-7 items-start justify-between gap-x-4 max-md:items-center">
+          <div className="flex min-h-7 flex-wrap items-start justify-between gap-x-3 max-md:items-center">
             {title}
             {alertsLink}
           </div>
@@ -236,7 +236,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
                 {arrow(`${unit} before`, step(at - 1), ChevronLeft)}
                 <span className="-ml-px">{arrow(`${unit} after`, step(at + 1), ChevronRight)}</span>
                 <button type="button" data-day-back onClick={() => onPick(null)} className={`ml-4 whitespace-nowrap ${WORDS}`}>
-                  {newest ? `Back to ${newest.name}` : "Back to the whole day"}
+                  {days === 1 ? "Back to the whole day" : "Back to the latest"}
                 </button>
               </span>
             ) : (

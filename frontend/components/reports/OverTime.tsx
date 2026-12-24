@@ -56,6 +56,8 @@ export function OverTime(props: OverTimeProps) {
   // nobody measured in this period: four dashes and an empty frame say less than one sentence
   const empty = brief || (kpi.data !== undefined && values !== undefined && !lined && figures.every((f) => f.unit === "" && !/\d/.test(f.value)));
 
+  const nothingRead = kpi.failed && !kpi.data && trend.failed && !values;
+
   return (
     <section>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
@@ -96,8 +98,9 @@ export function OverTime(props: OverTimeProps) {
           )}
         </div>
       ) : (
-        <div className="mt-3 grid gap-x-10 gap-y-5 xl:mt-2 xl:grid-cols-[512px_minmax(0,1fr)]">
-          <div role="group" aria-label="Figures of the period" className="self-start">
+        <div className={`mt-3 grid gap-x-10 gap-y-5 xl:mt-2 ${nothingRead ? "" : "xl:grid-cols-[512px_minmax(0,1fr)]"}`}>
+          {/* with neither the numbers nor the line, four dashes to choose from lead nowhere */}
+          <div role="group" aria-label="Figures of the period" hidden={nothingRead} className="self-start">
             {figures.map((f) => {
               const on = tab === f.tab;
               return (

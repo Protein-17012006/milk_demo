@@ -5,7 +5,7 @@
 // new number only comes up in 180 ms. Any touch, key or turn of the wheel ends it at once, and a tab that was out of
 // sight has nothing to catch up on.
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readingNews } from "@/lib/reading-news";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 
@@ -40,10 +40,18 @@ export type Before = Map<string, ShelfNowRow>;
 export function useReadingNews(rows: ShelfNowRow[] | null, readAt: string | null, list: React.RefObject<HTMLElement | null>): Before | null {
   const [seen, setSeen] = useState({ rows, readAt });
   const [before, setBefore] = useState<Before | null>(null);
+  // Since the last reading the tab was out of sight: the next one is not played, it is only there.
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const look = () => document.visibilityState === "hidden" && setAway(true);
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
   if (rows !== seen.rows || readAt !== seen.readAt) {
     setSeen({ rows, readAt });
     if (rows && seen.rows && readAt && seen.readAt && readAt > seen.readAt) {
-      const news = document.visibilityState === "visible" && !lessMovement() ? readingNews(seen.rows, rows) : [];
+      setAway(document.visibilityState === "hidden");
+      const news = !away && document.visibilityState === "visible" && !lessMovement() ? readingNews(seen.rows, rows) : [];
       const was = new Map(seen.rows.map((r) => [r.skuId, r]));
       setBefore(news.length > 0 ? new Map(news.map((sku) => [sku, was.get(sku) as ShelfNowRow])) : null);
     }

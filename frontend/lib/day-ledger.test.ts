@@ -51,10 +51,10 @@ test("nothing at all is an empty book, not an error", () => {
   assert.deepEqual(dayLedger([]), { points: [], top: 1, lines: [], gaps: [], told: [] });
 });
 
-test("two weeks write every day, 90 days one a week", () => {
+test("two weeks write every day, today every third hour, 90 days one in two weeks", () => {
   assert.equal(dayStep(14), 1);
-  assert.equal(dayStep(24), 2);
-  assert.equal(dayStep(90), 7);
+  assert.equal(dayStep(24), 3);
+  assert.equal(dayStep(90), 14);
 });
 
 test("a point the line comes down to has its number under it, unless it stands near the foot", () => {

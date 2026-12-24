@@ -108,6 +108,7 @@ export function Shelf({ rows, readAt, old, now, failed, busy, onRetry, action, a
                 now={now}
                 moment={momentText(r, changes, readAt, now)}
                 badge={!unrated}
+                long={long}
                 on={pointed?.sku === r.skuId}
                 onPoint={onPoint}
                 changes={changes}
@@ -142,15 +143,22 @@ interface ShelfRowProps {
   /** "ran out 06:35" */
   moment: string | null;
   badge: boolean;
+  /** One of a long list: on a phone it leaves its Reliability to the product's card, so more of the shelf is in sight. */
+  long: boolean;
   on: boolean;
   onPoint: (to: Pointed | null) => void;
   changes: ApiShelfEvent[];
   onDay: (day: string) => void;
 }
 
-function ShelfRow({ row, before, old, now, moment, badge, on, onPoint, changes, onDay }: ShelfRowProps) {
+function ShelfRow({ row, before, old, now, moment, badge, long, on, onPoint, changes, onDay }: ShelfRowProps) {
   const [open, setOpen] = useState(false);
   const own = changes.filter((c) => c.sku_id === row.skuId);
+  const reliability = badge && row.badge && (
+    <span data-reliability={row.badge} className="whitespace-nowrap">
+      {reliabilityLine(row.badge)}
+    </span>
+  );
   const notes = [
     row.notInView && <span data-not-in-view>{notInViewText(row.notInView, now)}</span>,
     moment && (
@@ -158,11 +166,7 @@ function ShelfRow({ row, before, old, now, moment, badge, on, onPoint, changes, 
         {moment}
       </span>
     ),
-    badge && row.badge && (
-      <span data-reliability={row.badge} className="whitespace-nowrap">
-        {reliabilityLine(row.badge)}
-      </span>
-    ),
+    reliability,
   ].filter(Boolean);
   return (
     <li
@@ -192,12 +196,12 @@ function ShelfRow({ row, before, old, now, moment, badge, on, onPoint, changes, 
             <State row={row} before={before} old={old} className="w-[112px] shrink-0 max-md:hidden" />
             <p className="min-w-0 text-note text-[var(--text-muted)]">
               {notes.map((note, i) => (
-                <React.Fragment key={i}>
+                <span key={i} className={long && note === reliability ? "max-md:hidden" : ""}>
                   {i > 0 && " · "}
                   {note}
-                </React.Fragment>
+                </span>
               ))}
-              {countsTwoKinds(row.name) && <span className="md:hidden">{notes.length > 0 ? " · " : ""}{TWO_KINDS}</span>}
+              {countsTwoKinds(row.name) && <span className="md:hidden">{notes.some((note) => !long || note !== reliability) && " · "}{TWO_KINDS}</span>}
             </p>
             {own.length > 0 && <DaysButton name={row.name} open={open} onOpen={setOpen} />}
           </div>

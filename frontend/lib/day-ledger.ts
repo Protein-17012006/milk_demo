@@ -81,5 +81,6 @@ function tell(points: LedgerPoint[]): number[] {
   return told.sort((a, b) => a - b);
 }
 
-/** Every how many columns the day is written under the line: 1 for two weeks, 7 for 90 days. */
-export const dayStep = (n: number): number => (n <= 14 ? 1 : n <= 31 ? 2 : 7);
+/** Every how many columns the day is written under the line, which has half the page: 1 for two weeks, 3 for the hours of
+ * today, 14 for 90 days. */
+export const dayStep = (n: number): number => (n <= 14 ? 1 : n <= 31 ? 3 : 14);
