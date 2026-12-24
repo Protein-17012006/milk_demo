@@ -6,7 +6,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { createApiClient } from "@/lib/api";
+import { withAnswers } from "@/lib/alert-walk";
+import { createApiClient, type ApiShelfEvent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { leaveHome, takeLine } from "@/lib/home-work";
 import { SHELF_ID } from "@/lib/links";
@@ -14,8 +15,9 @@ import { readingOf, shelfHeading } from "@/lib/reading-line";
 import { homeShelf } from "@/lib/home-shelf";
 import { shelfNote } from "@/lib/shelf-notes";
 import { ALERTS_QUERY, alertsToConfirm, readingsToCheck, waitingRows, type AlertCount } from "@/lib/team-work";
+import { useJustShown } from "@/lib/use-just-shown";
 import { useNow } from "@/lib/use-now";
-import { useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
+import { useAnswers, useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ProductWindow } from "@/components/category/ProductWindow";
 import { ProductRowsLoading } from "@/components/common/ProductRow";
 import { ReadingLine } from "@/components/common/ReadingLine";
@@ -28,17 +30,19 @@ import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 
 type Waiting = { readings: number | null; frames: number | null; alerts: AlertCount | null };
-const NOT_READ: Waiting = { readings: null, frames: null, alerts: null };
+type Read = Omit<Waiting, "alerts"> & { alerts: { items: ApiShelfEvent[]; more: boolean } | null };
+const NOT_READ: Read = { readings: null, frames: null, alerts: null };
 type Counts = { waiting: Waiting; failed: boolean; again: () => void };
 
 /**
  * The team's three counts, one after the other and after the shelf (the account runs few Lambdas at once), and again with
- * every new reading of the shelf. A count whose read failed stays as it was, and its row still opens the page that does
- * the work. readAt: null while it is not known, and then nothing is read yet.
+ * every new reading of the shelf. What is answered in a product's card counts at once. A count whose read failed stays as it
+ * was, and its row still opens the page that does the work. readAt: null while it is not known, and then nothing is read yet.
  */
 function useWaiting(wanted: boolean, readAt: string | null): Counts {
   const { getIdToken } = useAuth();
-  const [waiting, setWaiting] = useState<Waiting>(NOT_READ);
+  const { given } = useAnswers();
+  const [held, setHeld] = useState<Read>(NOT_READ);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -46,12 +50,14 @@ function useWaiting(wanted: boolean, readAt: string | null): Counts {
     if (!wanted || readAt === null) return;
     let here = true;
     const api = createApiClient(getIdToken);
-    const read = async <K extends keyof Waiting>(key: K, count: () => Promise<Waiting[K]>) => {
+    let bad = false;
+    const read = async <K extends keyof Read>(key: K, count: () => Promise<Read[K]>) => {
       if (!here) return; // on another page: nobody waits for the rest
       try {
         const value = await count();
-        if (here) setWaiting((w) => ({ ...w, [key]: value }));
+        if (here) setHeld((w) => ({ ...w, [key]: value }));
       } catch {
+        bad = true;
         if (here) setFailed(true); // it stays a dash: 0 would say there is nothing to do
       }
     };
@@ -60,23 +66,22 @@ function useWaiting(wanted: boolean, readAt: string | null): Counts {
       await read("frames", async () => (await api.listAudits("pending", 0)).counts.pending);
       await read("alerts", async () => {
         const { items, next_cursor } = await api.getShelfEvents(ALERTS_QUERY);
-        return { n: alertsToConfirm(items).length, more: next_cursor !== null };
+        return { items, more: next_cursor !== null };
       });
+      if (here && !bad) setFailed(false);
     })();
     return () => {
       here = false;
     };
   }, [wanted, readAt, attempt, getIdToken]);
 
-  const again = () => {
-    setFailed(false);
-    setAttempt((n) => n + 1);
-  };
-  return { waiting, failed, again };
+  const again = () => setAttempt((n) => n + 1);
+  const alerts = held.alerts && { n: alertsToConfirm(withAnswers(held.alerts.items, given)).length, more: held.alerts.more };
+  return { waiting: { ...held, alerts }, failed, again };
 }
 
 /** Each line opens the work itself, not a page on which it has to be found. */
-function WaitingWork({ waiting, failed, again }: Counts) {
+function WaitingWork({ waiting, failed, again, onClickCapture }: Counts & Pick<React.ComponentProps<"section">, "onClickCapture">) {
   const rows = waitingRows(waiting);
   // back from the work of a line: the keyboard goes on from there
   useEffect(() => {
@@ -84,19 +89,19 @@ function WaitingWork({ waiting, failed, again }: Counts) {
     if (line) document.querySelector<HTMLElement>(`[data-waiting="${line}"]`)?.focus({ preventScroll: true });
   }, []);
   return (
-    <Card data-waiting-work title="Waiting for the team" flush className="overflow-hidden">
+    <Card data-waiting-work title="Waiting for the team" flush className="overflow-hidden" onClickCapture={onClickCapture}>
       {rows.length === 0 ? (
         <p className="px-5 py-4 text-body text-[var(--text-muted)]">Nothing is waiting for the team.</p>
       ) : (
         <ul className="divide-y divide-[var(--border-subtle)]">
-          {rows.map((row) => (
+          {rows.map((row, i) => (
             <li key={row.key}>
               <Link
                 href={row.href}
                 prefetch={false}
                 data-waiting={row.key}
                 onClick={(e) => !e.ctrlKey && !e.metaKey && !e.shiftKey && leaveHome(row.key)}
-                className={ROW}
+                className={`${ROW} ${i === rows.length - 1 && !failed ? LAST : ""}`}
               >
                 <span className="min-w-9 shrink-0 text-right text-title font-semibold tabular-nums text-[var(--text-primary)]">{row.n}</span>
                 <span className="min-w-0 flex-1">{row.text}</span>
@@ -116,6 +121,9 @@ function WaitingWork({ waiting, failed, again }: Counts) {
 }
 
 const ROW = `flex min-h-11 items-center gap-3 px-5 py-2 text-body text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${FOCUS_INSIDE}`;
+
+/** The outline of a row at the foot of its card follows the card's round corners. */
+const LAST = "rounded-b-[15px]";
 
 export function HomeView() {
   const { hasGroup } = useAuth();
@@ -141,12 +149,19 @@ export function HomeView() {
     if (changes.failed) void changes.reload();
     if (counts.failed) counts.again();
   };
+  const justShown = useJustShown();
+  // the second half of a double click on the cross of a window: it was not meant for the line under it
+  const stray = (e: React.MouseEvent) => {
+    if (e.detail === 0 || !justShown()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const listed = plan !== null && shelf.rows.length > 0;
 
   return (
     <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />}>
       {photo.rest}
-      {team && <WaitingWork {...counts} again={retry} />}
+      {team && <WaitingWork {...counts} again={retry} onClickCapture={stray} />}
       <Card
         id={SHELF_ID}
         tabIndex={-1}
@@ -157,6 +172,7 @@ export function HomeView() {
         action={photo.button}
         flush
         className="overflow-hidden outline-none"
+        onClickCapture={stray}
       >
         {plan === null ? (
           failed ? (
@@ -184,14 +200,14 @@ export function HomeView() {
               </p>
             )}
             {listed && <ShelfList plan={plan} rows={shelf.rows} readAt={readAt} old={old} note={(row) => shelf.back.get(row.skuId) ?? shelfNote(row, items, readAt, now)} />}
-            <Link href="/dashboard/" data-rest className={`border-t border-[var(--border-subtle)] ${ROW}`}>
+            <Link href="/dashboard/" data-rest className={`border-t border-[var(--border-subtle)] ${ROW} ${LAST}`}>
               <span className="min-w-0 flex-1">{shelf.rest ?? "Open the Dashboard"}</span>
               <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
             </Link>
           </>
         )}
       </Card>
-      <ProductWindow />
+      <ProductWindow onAnswered={counts.again} />
     </Page>
   );
 }

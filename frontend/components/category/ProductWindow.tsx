@@ -63,17 +63,23 @@ function focusRow(name: string) {
   main.focus({ preventScroll: true });
 }
 
-/** queue: the page's own queue of readings, where it holds one; else the card reads it. */
-export function ProductWindow({ queue }: { queue?: ReviewQueue }) {
+interface ProductWindowProps {
+  /** The page's own queue of readings, where it holds one; else the card reads it. */
+  queue?: ReviewQueue;
+  /** The team's answer about a reading was saved. */
+  onAnswered?: () => void;
+}
+
+export function ProductWindow(props: ProductWindowProps) {
   // the address is read in the browser: only this part of the page waits for it
   return (
     <Suspense>
-      <Opened queue={queue} />
+      <Opened {...props} />
     </Suspense>
   );
 }
 
-function Opened({ queue }: { queue?: ReviewQueue }) {
+function Opened({ queue, onAnswered }: ProductWindowProps) {
   const asked = useSearchParams().get("product");
   const { hasGroup } = useAuth();
   const team = hasGroup("field_team", "team_admin");
@@ -106,7 +112,7 @@ function Opened({ queue }: { queue?: ReviewQueue }) {
       now={now}
       team={team}
       queue={waiting}
-      onSend={send}
+      onSend={(of, answer) => send(of, answer).then(onAnswered)}
       onReread={reread}
       onClose={close}
     />
