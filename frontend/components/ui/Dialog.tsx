@@ -71,6 +71,8 @@ interface DialogProps {
   bar?: boolean;
   /** Keeps its upper edge whatever it holds, so buttons that turn its pages stay under the pointer. */
   steady?: boolean;
+  /** Classes for a height of its own, whatever it holds: the window and its foot then stay where they are. */
+  height?: string;
   /** An address opened it (?product=), so the browser's Back closes it already. */
   addressed?: boolean;
   /** A name for checks: becomes data-dialog. */
@@ -83,7 +85,7 @@ interface DialogProps {
   about?: string;
 }
 
-export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, addressed, children, name, said = "", onKeyDown, about }: DialogProps) {
+export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, height = "", addressed, children, name, said = "", onKeyDown, about }: DialogProps) {
   const modal = useModal(onClose, addressed, about);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -107,7 +109,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
       aria-labelledby={titleId}
       className={`mx-auto max-h-none ${steady ? "mb-auto mt-[max(8px,calc(50dvh-300px))]" : "my-auto"} w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
     >
-      <div className={`flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] ${steady ? "max-h-[min(600px,calc(100dvh-16px))]" : "max-h-[calc(100dvh-16px)] md:max-h-[92dvh]"}`}>
+      <div className={`flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] ${steady ? "max-h-[min(600px,calc(100dvh-16px))]" : "max-h-[calc(100dvh-16px)] md:max-h-[92dvh]"} ${height}`}>
         <div className="flex items-start gap-3 px-4 pb-1.5 pt-4 sm:px-5">
           {picture}
           <div className="min-w-0 flex-1">

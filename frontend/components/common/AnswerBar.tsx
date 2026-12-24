@@ -88,28 +88,32 @@ interface AnswerBarProps {
   children?: React.ReactNode;
 }
 
-/** For a <Dialog bar>: it sticks to the foot of the window. */
+/** For a <Dialog bar>: it sticks to the foot of the window. Nothing under the answers comes or goes, so they stay where
+ * they are: the line of "Saved." is held while it is empty, and on a phone it shares its row with Back. */
 export function AnswerBar({ onBack, said, problem, children }: AnswerBarProps) {
   return (
-    <div data-answer-bar className="sticky bottom-0 z-20 -mx-4 mt-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5">
+    <div data-answer-bar className="sticky bottom-0 z-20 -mx-4 mt-auto border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
         {onBack && (
-          <Button onClick={onBack} className="max-sm:order-last">
+          <Button onClick={onBack} className="max-sm:order-1">
             Back
           </Button>
         )}
         {children && <div className="min-w-0 max-sm:w-full sm:ml-auto">{children}</div>}
+        <div className={`flex min-h-5 min-w-0 basis-full items-center max-sm:order-2 max-sm:min-h-10 max-sm:grow max-sm:basis-0 max-sm:justify-end ${problem ? "sm:justify-end" : ""}`}>
+          {problem ? (
+            <p role="alert" className="text-body text-[var(--danger-text)]">
+              {problem}
+            </p>
+          ) : (
+            said && (
+              <p data-saved className="text-body font-semibold">
+                {said}
+              </p>
+            )
+          )}
+        </div>
       </div>
-      {problem && (
-        <p role="alert" className="mt-2 text-body text-[var(--danger-text)] sm:text-right">
-          {problem}
-        </p>
-      )}
-      {said && (
-        <p data-saved className="mt-2 text-body font-semibold">
-          {said}
-        </p>
-      )}
     </div>
   );
 }

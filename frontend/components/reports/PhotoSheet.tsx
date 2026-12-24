@@ -33,14 +33,16 @@ interface PhotoSheetProps {
   over: PhotoSide | null;
   /** Neither photo is kept: the two sheets need no more room than their words. */
   empty: boolean;
+  /** Every sheet has one shape, whatever it holds: for a walk through many changes, where nothing may move. */
+  oneShape?: boolean;
   onOpen: () => void;
   onRetry: () => void;
   busy: boolean;
 }
 
-export function PhotoSheet({ side, linkAt, product, focus, over, empty, onOpen, onRetry, busy }: PhotoSheetProps) {
+export function PhotoSheet({ side, linkAt, product, focus, over, empty, oneShape = false, onOpen, onRetry, busy }: PhotoSheetProps) {
   // around the units there is room for a picture that stands higher; a whole frame keeps its own shape
-  const wide = focus.length === 0;
+  const wide = focus.length === 0 && !oneShape;
   const shape = wide ? "aspect-video" : "aspect-[4/3] max-sm:aspect-video";
   const here = typeof usePhoto(side.url, linkAt) === "object";
   const picture = (of: PhotoSide) =>
@@ -67,7 +69,7 @@ export function PhotoSheet({ side, linkAt, product, focus, over, empty, onOpen, 
   if (side.url === null)
     return (
       <figure data-photo-sheet={side.title} className="flex flex-col rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-        <div className={`flex items-center justify-center px-3 text-center text-body ${empty ? "min-h-32 max-sm:min-h-20" : shape}`}>Photo no longer kept</div>
+        <div className={`flex items-center justify-center px-3 text-center text-body ${empty && !oneShape ? "min-h-32 max-sm:min-h-20" : shape}`}>Photo no longer kept</div>
         <figcaption className="flex h-10 items-center px-3 text-body font-medium">{side.words}</figcaption>
       </figure>
     );

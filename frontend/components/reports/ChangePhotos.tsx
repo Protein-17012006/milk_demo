@@ -25,6 +25,11 @@ import { Dialog, focusTitle } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { PhotoSheet, type PhotoSide } from "./PhotoSheet";
 
+/** The window while the team is asked: one height through the whole walk, so the answer buttons at its foot do not move
+ * under somebody who presses them ten times. Room for the two photos (never wider than the max-w under them) and 280px
+ * around them; a phone's window fills the screen. What does not fit scrolls above the buttons. */
+const ASKING = "h-[min(92dvh,calc(min(1000px,100vw-72px,max(520px,(100dvh-340px)*8/3))*3/8+280px))] max-sm:h-[calc(100dvh-16px)]";
+
 /** What presses a button from the keyboard. */
 const PRESS_KEYS = new Set(["Enter", " "]);
 
@@ -105,6 +110,7 @@ export function ChangePhotos({ event, seen, over, now, loadPhotos, ask, onClose 
       about={changeId(event)}
       size={1040}
       bar
+      height={ask ? ASKING : undefined}
       title={event.sku_name}
       said={ask?.said}
       note={
@@ -232,52 +238,55 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
   };
 
   return (
-    <div ref={place} className={ask ? "" : "pb-5"}>
-      {links.failed ? (
-        <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
-      ) : (
-        // asked about it, on a low screen the photos give way (340px: all that stands around them), so that the time, the counts
-        // and the sentence under them are read before answering; never narrower than 520px
-        <div className={`grid gap-x-4 gap-y-2.5 sm:grid-cols-2 ${ask ? "sm:mx-auto sm:max-w-[max(520px,calc((100dvh-340px)*8/3))]" : ""}`}>
-          {sides.map((side, i) => (
-            <PhotoSheet
-              key={side.title}
-              side={side}
-              linkAt={links.at}
-              product={event.sku_name}
-              focus={focus}
-              over={comparing && i === 0 ? sides[1] : null}
-              empty={sides.every((s) => s.url === null)}
-              // justShown: the second half of the double click that opened the window must not land on a photo
-              onOpen={() => !justShown() && setLarge(side.title)}
-              onRetry={links.reload}
-              busy={links.busy}
-            />
-          ))}
-        </div>
-      )}
-      {(numbers || both) && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          {numbers && (
-            <p data-counted className="text-body text-[var(--text-secondary)]">
-              {numbers}
-            </p>
-          )}
-          {both && (
-            <Button
-              size={32}
-              data-key={COMPARE_KEY}
-              aria-keyshortcuts={COMPARE_KEY}
-              aria-pressed={comparing}
-              title="Hold it, or the key C: the photo after lies over the one before"
-              className={`touch-none select-none max-sm:order-first ${PRESSED} ${KEY}`}
-              {...hold}
-            >
-              Hold to compare
-            </Button>
-          )}
-        </div>
-      )}
+    <div ref={place} className={ask ? "flex min-h-full flex-col" : "pb-5"}>
+      <div className={ask ? "pb-3" : ""}>
+        {links.failed ? (
+          <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
+        ) : (
+          // asked about it, on a low screen the photos give way (340px: all that stands around them), so that the time, the counts
+          // and the sentence under them are read before answering; never narrower than 520px
+          <div className={`grid gap-x-4 gap-y-2.5 sm:grid-cols-2 ${ask ? "sm:mx-auto sm:max-w-[max(520px,calc((100dvh-340px)*8/3))]" : ""}`}>
+            {sides.map((side, i) => (
+              <PhotoSheet
+                key={side.title}
+                side={side}
+                linkAt={links.at}
+                product={event.sku_name}
+                focus={focus}
+                over={comparing && i === 0 ? sides[1] : null}
+                oneShape={ask !== undefined}
+                empty={sides.every((s) => s.url === null)}
+                // justShown: the second half of the double click that opened the window must not land on a photo
+                onOpen={() => !justShown() && setLarge(side.title)}
+                onRetry={links.reload}
+                busy={links.busy}
+              />
+            ))}
+          </div>
+        )}
+        {(numbers || both) && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            {numbers && (
+              <p data-counted className="text-body text-[var(--text-secondary)]">
+                {numbers}
+              </p>
+            )}
+            {both && (
+              <Button
+                size={32}
+                data-key={COMPARE_KEY}
+                aria-keyshortcuts={COMPARE_KEY}
+                aria-pressed={comparing}
+                title="Hold it, or the key C: the photo after lies over the one before"
+                className={`touch-none select-none max-sm:order-first ${PRESSED} ${KEY}`}
+                {...hold}
+              >
+                Hold to compare
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
 
       {ask && (
         <AnswerBar onBack={ask.onBack} said={ask.said} problem={asks && notSaved ? "Not saved. Try again." : null}>
