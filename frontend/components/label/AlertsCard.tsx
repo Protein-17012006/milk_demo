@@ -91,7 +91,8 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
   ) : (
     <Skeleton className="h-9 w-28 rounded-full max-md:h-10" />
   );
-  if (!onTop) {
+  // what the alerts hold is not known yet (below the frames, or asked for again): no place for photos until it is
+  if (!onTop || !goal) {
     return (
       <Card data-alerts-card="ask" title={ALERTS_TITLE} action={button}>
         <p className={WORDS}>{WHAT}</p>
@@ -102,7 +103,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
 
   // a photo that is gone or does not load takes the place of both away: the card says it all without them
   const url = photos.data;
-  const pictured = !goal || (first !== null && !photos.failed && (!url || (Boolean(url.before_url && url.after_url) && before !== "failed" && after !== "failed")));
+  const pictured = first !== null && !photos.failed && (!url || (Boolean(url.before_url && url.after_url) && before !== "failed" && after !== "failed"));
   return (
     <Card data-alerts-card="ask">
       <div className={pictured ? "grid gap-x-6 gap-y-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center" : ""}>
@@ -122,7 +123,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
 
 /** Ten places, filled one by one. */
 function Progress({ goal, className = "" }: { goal: AlertGoal | null; className?: string }) {
-  if (!goal) return <Skeleton className={`h-4 w-40 ${className}`} />;
+  if (!goal) return <Skeleton className={`h-[19px] w-40 ${className}`} />; // as high as the line it stands for
   return (
     <p data-answers className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 ${className}`}>
       <span aria-hidden="true" className="flex gap-1">
@@ -136,23 +137,23 @@ function Progress({ goal, className = "" }: { goal: AlertGoal | null; className?
 }
 
 /** The shelf before and after, both cut to where the product is in either, as in the window. */
-function Pictures({ event, alerts, now }: { event: ApiShelfEvent | null; alerts: Alerts; now: Date }) {
+function Pictures({ event, alerts, now }: { event: ApiShelfEvent; alerts: Alerts; now: Date }) {
   const { photos, check } = alerts;
   const boxes = { Before: photos.data?.before_boxes ?? [], After: photos.data?.after_boxes ?? [] };
   const focus = [...boxes.Before, ...boxes.After];
-  const level = event ? levels(event) : null;
+  const level = levels(event);
   const sides = [
     { title: "Before" as const, url: photos.data?.before_url, gone: level?.before === 0 ? boxes.After : [] },
     { title: "After" as const, url: photos.data?.after_url, gone: level?.after === 0 ? boxes.Before : [] },
   ];
   return (
     // the button beside them does the same, for the keyboard
-    <div data-alert-photos onClick={event ? check : undefined} className={`min-w-0 ${event ? "cursor-pointer" : ""}`}>
+    <div data-alert-photos onClick={check} className="min-w-0 cursor-pointer">
       <div className={PAIR}>
         {sides.map((side) => (
           <figure key={side.title} className="min-w-0">
             <div className={FRAME}>
-              {event && side.url ? (
+              {side.url ? (
                 <BoxedPhoto
                   url={side.url}
                   linkAt={photos.at}
@@ -173,13 +174,9 @@ function Pictures({ event, alerts, now }: { event: ApiShelfEvent | null; alerts:
           </figure>
         ))}
       </div>
-      {event ? (
-        <p data-alert-line className="text-note text-[var(--text-secondary)]">
-          {alertLine(event, now)}
-        </p>
-      ) : (
-        <Skeleton className="mt-1 h-3 w-48" />
-      )}
+      <p data-alert-line className="text-note text-[var(--text-secondary)]">
+        {alertLine(event, now)}
+      </p>
     </div>
   );
 }

@@ -3,11 +3,13 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiLabelHome } from "@/lib/api";
-import { jobRun, mayStart, pageEnterStarts } from "@/lib/label-home";
+import { jobRun, mayStart, pageEnterStarts, topCard } from "@/lib/label-home";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
+import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Field";
 import { Page } from "@/components/ui/Page";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { AlertsCard } from "./AlertsCard";
 import { FramesCard, type NextPhoto } from "./FramesCard";
 import { LabelStudio } from "./LabelStudio";
@@ -76,7 +78,10 @@ export function LabelHome() {
   const now = useNow();
   const waits = (home?.jobs.length ?? 0) > 0;
   // the alerts are read after the list, and the product list they need after that: the account runs few Lambdas at once
-  const alerts = useAlerts({ api, wanted: allowed && (home !== null || error), pictured: !waits, now });
+  const alerts = useAlerts({ api, wanted: allowed && (home !== null || error), pictured: home !== null && !waits, now });
+  const [shown, setShown] = useState(false);
+  const top = topCard({ frames: home?.jobs.length ?? null, listFailed: error, alertsKnown: alerts.goal !== null || alerts.failed, shown });
+  if (top !== null && !shown) setShown(true);
 
   // At once when the window of the alerts opens (a layout effect: before a list on its way can arrive): the run ends
   useLayoutEffect(() => {
@@ -155,7 +160,7 @@ export function LabelHome() {
       photo={photo}
       onStart={(job, chain) => start(job.audit_ids, chain)}
     />,
-    <AlertsCard key="alerts" alerts={alerts} onTop={!waits} now={now} />,
+    <AlertsCard key="alerts" alerts={alerts} onTop={top === "alerts"} now={now} />,
   ];
   return (
     <>
@@ -174,7 +179,20 @@ export function LabelHome() {
             ) : undefined
           }
         >
-          {waits ? cards : [cards[1], cards[0]]}
+          {top === null ? (
+            <Card data-label-loading aria-busy="true">
+              <span className="sr-only">Loading</span>
+              <div className="space-y-2">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-4 w-full max-w-[28rem]" />
+                <Skeleton className="h-9 w-32 rounded-full" />
+              </div>
+            </Card>
+          ) : top === "frames" ? (
+            cards
+          ) : (
+            [cards[1], cards[0]]
+          )}
         </Page>
       </div>
 

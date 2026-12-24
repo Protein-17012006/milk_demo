@@ -24,7 +24,7 @@ const WORDS = "max-w-[60ch] text-body text-[var(--text-secondary)]";
 export type NextPhoto = { url: string; shelf: Box[]; at: number | undefined } | null | undefined;
 
 interface FramesCardProps {
-  /** null: the list is not read yet. */
+  /** null: the list was not read. */
   home: ApiLabelHome | null;
   failed: boolean;
   busy: boolean;
@@ -39,15 +39,11 @@ interface FramesCardProps {
 export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }: FramesCardProps) {
   const image = usePhoto(photo?.url, photo?.at);
   const problem = failed && <LoadFailed what="The list of frames" busy={busy} onRetry={onRetry} />;
+  // the page shows this card without a list only to say that the list did not come
   if (!home) {
     return (
-      <Card data-frames-card title={framesTitle(0)} note={failed ? undefined : <Purpose kind="shelf" training={false} />} aria-busy={!failed || undefined}>
-        {problem || (
-          <div data-jobs-loading className="space-y-2">
-            <Skeleton className="h-4 w-full max-w-[28rem]" />
-            <Skeleton className="h-9 w-32 rounded-full" />
-          </div>
-        )}
+      <Card data-frames-card title={framesTitle(0)}>
+        {problem}
       </Card>
     );
   }

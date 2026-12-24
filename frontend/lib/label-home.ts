@@ -115,6 +115,16 @@ export function mayStart(state: { reading: boolean; failed: boolean; open: boole
   return !state.reading && !state.failed && !state.open && !state.alerts && !state.narrow;
 }
 
+/** Which of the page's two cards stands on top; null while that, or what it looks like, is not known: the page then shows one
+ * grey card, so that no card changes places and no place for a picture comes and goes. frames: how many jobs the list
+ * holds, null while it was not read. alertsKnown: the answers are counted, or the alerts could not be read. shown: the
+ * cards are on the page already. */
+export function topCard(read: { frames: number | null; listFailed: boolean; alertsKnown: boolean; shown: boolean }): "frames" | "alerts" | null {
+  if (read.frames === null) return read.listFailed ? "frames" : null; // the failure is said on top
+  if (read.frames > 0) return "frames";
+  return read.alertsKnown || read.shown ? "alerts" : null;
+}
+
 /** After a job is done: the frames of the first job (in the reloaded worklist) that has one not yet opened in this
  * run, else null. A frame opened and left pending (its picture failed, say) is not opened again in the same run. */
 export function nextJob(jobs: Pick<ApiLabelJob, "audit_ids">[], opened: ReadonlySet<string>): string[] | null {

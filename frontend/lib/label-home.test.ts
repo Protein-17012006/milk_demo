@@ -17,6 +17,7 @@ import {
   mineText,
   nextJob,
   pageEnterStarts,
+  topCard,
   towardsText,
   trainingOn,
 } from "./label-home.ts";
@@ -206,4 +207,23 @@ test("a job starts only from the list just read, on a computer screen, with no w
   assert.equal(mayStart({ ...ready, open: true }), false);
   assert.equal(mayStart({ ...ready, alerts: true }), false); // the window of the alerts: Enter is not for the page
   assert.equal(mayStart({ ...ready, narrow: true }), false); // a phone: labelling needs a computer screen
+});
+
+test("which card stands on top is said once, when the page knows it and what it looks like", () => {
+  const read = { frames: null, listFailed: false, alertsKnown: false, shown: false };
+  assert.equal(topCard(read), null); // the list is on its way: one grey card
+  // frames wait: they are on top whatever the alerts turn out to be, which load in their place below
+  assert.equal(topCard({ ...read, frames: 411 }), "frames");
+  // none wait: the alerts go on top, and their card can look three ways, so it is waited for
+  assert.equal(topCard({ ...read, frames: 0 }), null);
+  assert.equal(topCard({ ...read, frames: 0, alertsKnown: true }), "alerts");
+  // the list did not come: the frames card says so on top
+  assert.equal(topCard({ ...read, listFailed: true }), "frames");
+  // a list read before stays in charge when it could not be read again
+  assert.equal(topCard({ ...read, frames: 0, listFailed: true, alertsKnown: true }), "alerts");
+});
+
+test("cards that were shown do not give way to the grey one again", () => {
+  // the alerts are asked for again after a failure: they load in their card
+  assert.equal(topCard({ frames: 0, listFailed: false, alertsKnown: false, shown: true }), "alerts");
 });
