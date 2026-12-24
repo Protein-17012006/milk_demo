@@ -5,7 +5,7 @@ import type { ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
 import { pan, zoomAt, type View } from "@/lib/frame-view";
 import type { FrameState, LegendEntry, Spot } from "@/lib/label-studio";
-import { Kbd, type Catalog } from "./ProductPicker";
+import type { Catalog } from "./ProductPicker";
 
 const ORANGE = "#EE730A";
 /** A press that moves less than this many screen pixels is a click, not a drag. */
@@ -67,8 +67,9 @@ const answered = (spot: Spot) =>
   spot.kind === "box" ? spot.answer !== null : spot.result === "still" || spot.result === "gone" || spot.answer !== null;
 
 /**
- * The frame as SVG: kept boxes thin and faint, spots orange and numbered, marks as dots. The wheel zooms at the
- * cursor, dragging pans, a click without movement acts on what is under it.
+ * The frame as SVG: kept boxes thin and faint, the spot being asked heavy, orange and numbered, a spot still to ask thin
+ * and pale, an answered one thin with a tick, marks as dots. The wheel zooms at the cursor, dragging pans, a click without
+ * movement acts on what is under it.
  */
 export function FrameCanvas(props: FrameCanvasProps) {
   const { frame, fs, size, view, base, hide, brightness, catalog, onView, onAspect } = props;
@@ -193,21 +194,26 @@ export function FrameCanvas(props: FrameCanvasProps) {
             const [x, y, w, h] = box;
             const on = fs.phase === "spots" && i === fs.active;
             const done = answered(spot);
+            const waiting = !done && !on; // still to be asked: it does not ask for the eye yet
             const color = spotColor(spot, catalog);
-            const dashed = spot.kind === "lost" ? "8 5" : !done && !on ? "6 4" : undefined;
+            const title = waiting ? `Spot ${i + 1}` : done && spot.answer !== null ? catalog.name(spot.answer) : null;
             return (
               <g key={`spot-${i}`} data-spot={i} className="cursor-pointer">
-                {done && spot.answer !== null && <title>{catalog.name(spot.answer)}</title>}
-                <rect x={x} y={y} width={w} height={h} fill={color} fillOpacity={on ? 0.06 : 0.14} stroke={color}
-                  strokeWidth={on ? 4 : 2.6} strokeDasharray={dashed} vectorEffect="non-scaling-stroke" />
+                {title !== null && <title>{title}</title>}
+                {/* a clear fill still takes the click */}
+                <rect x={x} y={y} width={w} height={h} fill={on ? color : "transparent"} fillOpacity={on ? 0.06 : undefined}
+                  stroke={color} strokeOpacity={waiting ? 0.6 : undefined} strokeWidth={on ? 4 : waiting ? 1.5 : 2}
+                  strokeDasharray={spot.kind === "lost" ? "8 5" : undefined} vectorEffect="non-scaling-stroke" />
                 {on && (
                   <rect x={x - font * 0.35} y={y - font * 0.35} width={w + font * 0.7} height={h + font * 0.7} fill="none"
                     stroke="#FFFFFF" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
                 )}
-                <text x={x} y={Math.max(y - font * 0.45, view.y + font)} fontSize={font} fontWeight={700} fill={color}
-                  stroke="#FFFFFF" strokeWidth={font / 5} paintOrder="stroke" pointerEvents="none">
-                  {`${i + 1}${done ? " ✓" : ""}`}
-                </text>
+                {!waiting && (
+                  <text x={x} y={Math.max(y - font * 0.45, view.y + font)} fontSize={font} fontWeight={700} fill={color}
+                    stroke="#FFFFFF" strokeWidth={font / 5} paintOrder="stroke" pointerEvents="none">
+                    {on ? `${i + 1}${done ? " ✓" : ""}` : "✓"}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -231,19 +237,13 @@ export function FrameCanvas(props: FrameCanvasProps) {
             strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
         )}
       </svg>
-      {/* one row that wraps: on a narrow picture the hint goes above the legend instead of over it */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex flex-wrap-reverse items-end justify-between gap-2">
-        <div data-legend className="flex flex-wrap gap-x-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-300 backdrop-blur-sm">
-          {props.legend.map((entry) => (
-            <span key={entry} className="inline-flex items-center gap-1.5">
-              <em className={LEGEND[entry].mark} />
-              {LEGEND[entry].text}
-            </span>
-          ))}
-        </div>
-        <div className="ml-auto rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-[12px] text-zinc-400 backdrop-blur-sm">
-          scroll = zoom · drag = move · <Kbd light>F</Kbd> fit · <Kbd light>H</Kbd> hide boxes · <Kbd light>Z</Kbd> undo
-        </div>
+      <div data-legend className="pointer-events-none absolute bottom-2.5 left-3 flex max-w-[calc(100%-24px)] flex-wrap gap-x-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-note text-zinc-300 backdrop-blur-sm">
+        {props.legend.map((entry) => (
+          <span key={entry} className="inline-flex items-center gap-1.5">
+            <em className={LEGEND[entry].mark} />
+            {LEGEND[entry].text}
+          </span>
+        ))}
       </div>
     </div>
   );
