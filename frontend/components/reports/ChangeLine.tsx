@@ -6,21 +6,25 @@
 import React from "react";
 import type { ApiShelfEvent } from "@/lib/api";
 import { changeId } from "@/lib/alert-walk";
-import { changeText, changeTime, earlierText, gapText, levels, type EventFold } from "@/lib/changes";
+import { changeText, changeWord, earlierText, gapStartText, levels, type EventFold } from "@/lib/changes";
 import { reliabilityLine } from "@/lib/reliability-ui";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 import type { UnitPicture } from "@/lib/unit-picture";
 import { FOCUS } from "@/components/ui/Button";
-import { FRAME, pointing, type Pointed } from "./pointing";
+import { FRAME_APART, pointing, type Pointed } from "./pointing";
 import { ShelfPeek } from "./Shelf";
 import { Unit, WORDS } from "./ShelfParts";
 
 interface ChangeLineProps {
   fold: EventFold<ApiShelfEvent>;
-  now: Date;
+  /** The day was not read to its end: there may be earlier ones than are counted. */
+  open: boolean;
+  /** The number on the shelf, where it has moved on since this change. */
+  since: number | null;
   /** Said only where the list holds more than one store. */
   showStore: boolean;
-  unrated: boolean;
+  /** Reliability is said here, because no bay on the shelf says it. */
+  rated: boolean;
   picture: UnitPicture;
   /** The product's bay; null when it is not on the shelf plan. */
   bay: ShelfNowRow | null;
@@ -33,35 +37,39 @@ interface ChangeLineProps {
   onPhotos: (e: ApiShelfEvent) => void;
 }
 
-export function ChangeLine({ fold, now, showStore, unrated, picture, bay, old, on, called, onPoint, onCall, onPhotos }: ChangeLineProps) {
+/** The scale of every unit in this column: a can is 44 px tall. */
+const SCALE = "[--mm:0.191px]";
+
+export function ChangeLine({ fold, open, since, showStore, rated, picture, bay, old, on, called, onPoint, onCall, onPhotos }: ChangeLineProps) {
   const item = fold.head;
-  const gap = gapText(item);
-  const more = earlierText(fold.earlier.length);
+  const gap = gapStartText(item);
+  const more = earlierText(fold.earlier.length, open);
   const level = levels(item);
   return (
     <li
       data-event-fold
+      data-change
       data-on={on || undefined}
-      className={`relative border-b-[1.5px] border-[var(--steel)] ${FRAME}`}
+      className={`relative border-b-[1.5px] border-[var(--steel)] ${FRAME_APART}`}
       {...pointing({ sku: item.sku_id, change: changeId(item) }, onPoint)}
     >
-      <article data-shelf-event={item.type} className="grid min-h-[var(--row)] grid-cols-[calc(75*var(--mm))_52px_minmax(0,1fr)_auto] gap-x-3">
-        <span className="flex items-end pt-2">
+      <article data-shelf-event={item.type} className="grid min-h-[46px] grid-cols-[16px_46px_minmax(0,1fr)_auto] gap-x-2.5">
+        <span className={`flex items-end pt-0.5 ${SCALE}`}>
           <Unit picture={picture} />
         </span>
-        <p className="self-center whitespace-nowrap text-right text-title text-[var(--text-secondary)]">
+        <p className="self-center whitespace-nowrap text-right text-body text-[var(--text-secondary)]">
           {level && (
             <>
               <span className="sr-only">from </span>
               {level.before}
               <span aria-hidden="true"> → </span>
               <span className="sr-only"> to </span>
-              <span className="text-number font-semibold text-[var(--text-primary)]">{level.after}</span>
+              <span className="text-title font-semibold text-[var(--text-primary)]">{level.after}</span>
             </>
           )}
         </p>
-        <div className="min-w-0 self-center py-2">
-          <h3 className="text-body font-semibold text-[var(--text-primary)]">
+        <div className="min-w-0 self-center py-[3px]">
+          <h4 className="text-body font-semibold leading-[1.3] text-[var(--text-primary)]">
             {bay ? (
               <button type="button" aria-pressed={called} onClick={onCall} title="Show it on the shelf"
                 // the whole change can be pressed, not only the name
@@ -71,9 +79,10 @@ export function ChangeLine({ fold, now, showStore, unrated, picture, bay, old, o
             ) : (
               item.sku_name
             )}
-          </h3>
-          <p className="text-note text-[var(--text-secondary)]">
-            {changeText(item)} · <span className="whitespace-nowrap">{changeTime(item, now)}</span>
+          </h4>
+          <p className="text-note leading-[1.3] text-[var(--text-secondary)]">
+            {level ? changeWord(item) : changeText(item)} · {item.at.slice(9, 11)}:{item.at.slice(11, 13)}
+            {level && item.type === "RESTOCKED" && typeof item.duration_min === "number" && ` · after ${item.duration_min} min out of stock`}
             {showStore && ` · ${item.store_name}`}
             {more && (
               <span data-event-earlier>
@@ -81,14 +90,20 @@ export function ChangeLine({ fold, now, showStore, unrated, picture, bay, old, o
                 <span className="whitespace-nowrap">{more}</span>
               </span>
             )}
+            {since !== null && (
+              <span data-units-since className="text-[var(--text-primary)]">
+                {" · "}
+                <span className="whitespace-nowrap">{old ? `last seen ${since}` : `now ${since}`}</span>
+              </span>
+            )}
           </p>
           {gap && (
-            <p data-shelf-event-gap className="text-note text-[var(--text-muted)]">
+            <p data-shelf-event-gap className="text-note leading-[1.3] text-[var(--text-muted)]">
               {gap}
             </p>
           )}
-          {!unrated && item.badge && (
-            <p data-reliability={item.badge} className="text-note text-[var(--text-muted)]">
+          {rated && item.badge && (
+            <p data-reliability={item.badge} className="text-note leading-[1.3] text-[var(--text-muted)]">
               {reliabilityLine(item.badge)}
             </p>
           )}

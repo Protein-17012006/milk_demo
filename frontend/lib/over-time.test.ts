@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiKpiResponse } from "./api-types";
-import { DEFAULT_DAYS, PERIODS, choiceText, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures } from "./over-time.ts";
+import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures } from "./over-time.ts";
 
 const kpi = (over: Partial<ApiKpiResponse> = {}): ApiKpiResponse =>
   ({
@@ -112,10 +112,4 @@ test("no change is said only of a period that was measured", () => {
   assert.equal(noChangeText(kpi(), 14, last, now), "No change in this period.");
   assert.equal(noChangeText(null, 14, last, now), "No change in this period."); // the numbers could not be read: the list still was
   assert.equal(noChangeText(none, 14, last, now), "No reading in the last 14 days. The last was at 16:40, 18 Dec.");
-});
-
-test("the choice of period and category in words", () => {
-  assert.equal(choiceText(14, ""), "Last 14 days");
-  assert.equal(choiceText(1, "Milk"), "Today, Milk");
-  assert.equal(choiceText(30, ""), "Last 30 days");
 });

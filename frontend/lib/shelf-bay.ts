@@ -10,6 +10,10 @@ export function standing(units: number): { drawn: number; more: number } {
   return n > BAY_UNITS ? { drawn: BAY_UNITS - 1, more: n - (BAY_UNITS - 1) } : { drawn: n, more: 0 };
 }
 
+/** Up to this many units the bays are narrow; one product with more makes all of them wide. */
+const NARROW_UNITS = 5;
+export const bayWidth = (units: number[]): "narrow" | "wide" => (units.every((n) => n <= NARROW_UNITS) ? "narrow" : "wide");
+
 /** A name such as "Milk 180ml (Sweetened + Low sugar)": the camera counts the kinds in the brackets as one product. */
 export const countsTwoKinds = (name: string): boolean => /\([^()]*\S\s*\+\s*\S[^()]*\)/.test(name);
 

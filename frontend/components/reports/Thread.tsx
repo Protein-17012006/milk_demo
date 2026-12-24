@@ -15,7 +15,7 @@ export function Thread() {
     if (!line || !box) return;
     const at = box.getBoundingClientRect();
     const bay = box.querySelector("[data-sku-row][data-on]")?.getBoundingClientRect();
-    const changes = [...box.querySelectorAll("[data-event-fold][data-on]")].map((c) => c.getBoundingClientRect());
+    const changes = [...box.querySelectorAll("[data-change][data-on]")].map((c) => c.getBoundingClientRect());
     line.setAttribute(
       "d",
       bay

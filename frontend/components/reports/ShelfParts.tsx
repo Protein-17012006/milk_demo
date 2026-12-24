@@ -39,18 +39,28 @@ export function Unit({ picture }: { picture: UnitPicture }) {
   );
 }
 
+/** The lamp behind the goods: brightest where they stand, gone towards the top and the right. It is out when the reading is
+ * old. By day the shop is lit already, so it is hardly there. */
+export function Lamp() {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 -left-5 -z-10 w-[calc(var(--bay)*1.9)] bg-[radial-gradient(70%_100%_at_28%_100%,var(--lamp),transparent_100%)] opacity-60 [--lamp:var(--surface-elevated)] [mask-image:linear-gradient(to_right,transparent,black_44px)] max-md:w-[min(100%,calc(var(--bay)*1.9))] dark:opacity-40 dark:[--lamp:var(--field)]"
+    />
+  );
+}
+
 const CORNERS = ["left-0 top-0 border-l-2 border-t-2", "right-0 top-0 border-r-2 border-t-2", "bottom-1 left-0 border-b-2 border-l-2", "bottom-1 right-0 border-b-2 border-r-2"];
 
 /** The units of one product side by side, their feet on the line under them. An empty bay is open from end to end between
- * four corners; a bay the
- * camera cannot see has a dashed outline, because nobody knows what stands there. */
+ * four corners; a bay the camera cannot see has a dashed outline, because nobody knows what stands there. */
 export function Bay({ picture, units, status, old }: { picture: UnitPicture; units: number; status: StockStatus; old: boolean }) {
   if (status === "NOT_IN_VIEW") return <span aria-hidden="true" className="block border-[1.5px] border-b-0 border-dashed border-[var(--field)]" style={sizeOf(picture)} />;
   const { drawn, more } = standing(units);
   if (drawn === 0) {
     const color = old ? "border-[var(--text-secondary)]" : "border-[var(--out)]";
     return (
-      <span aria-hidden="true" className="relative block w-full max-w-[var(--bay)]" style={{ height: `calc(${picture.tall} * var(--mm) + 4px)` }}>
+      <span aria-hidden="true" className="relative block w-full max-w-[var(--bay)]" style={{ height: `min(calc(${picture.tall} * var(--mm)), var(--gap, 999px))` }}>
         {CORNERS.map((c) => (
           <span key={c} className={`absolute h-[min(14px,32%)] w-5 ${c} ${color}`} />
         ))}
@@ -77,15 +87,17 @@ export function Count({ units, status, old }: { units: number | null; status: St
   const color = `var(${colorOf(status, old)})`;
   const tag: React.CSSProperties =
     status === "OOS"
-      ? { background: color, borderColor: color, color: "var(--canvas-bg)" }
+      ? old
+        ? { background: color, borderColor: color, color: "var(--canvas-bg)" }
+        : { background: "var(--none)", borderColor: "var(--none)", color: "#fff" }
       : status === "LOW"
         ? { borderColor: color, color: old ? "var(--text-primary)" : color }
         : { borderColor: "transparent", color: "var(--text-primary)" };
   return (
-    <span className="block text-right">
+    <span className="block text-center">
       <span
         data-units={units ?? ""}
-        className="inline-flex h-9 min-w-9 items-center justify-center rounded-[4px] border-2 px-1.5 text-2xl font-semibold leading-none"
+        className="inline-flex h-[var(--tag,36px)] min-w-[var(--tag,36px)] items-center justify-center rounded-[4px] border-2 px-1 text-[length:var(--digits,24px)] font-semibold leading-none"
         style={tag}
       >
         {units ?? "–"}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  firstBays,
   firstRows,
   frameLegend,
   needsLook,
@@ -156,6 +157,9 @@ test("Home lists what needs a look; the Dashboard folds only products in stock",
   assert.equal(firstRows(rows, 12).length, 12);
   assert.equal(firstRows(rows, 2).length, 4); // a product that needs a look is never folded away
   assert.equal(firstRows(rows.slice(0, 5), 12).length, 5);
+  assert.deepEqual(firstBays(rows, true), needsLook(rows));
+  assert.equal(firstBays(rows, false), rows);
+  assert.equal(firstBays(rows.filter((r) => r.status === "IN_STOCK"), true).length, 5);
 });
 
 test("Reliability is said once when no product is rated", () => {

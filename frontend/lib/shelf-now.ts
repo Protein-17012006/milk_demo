@@ -120,6 +120,14 @@ export const needsLook = (rows: ShelfNowRow[]): ShelfNowRow[] => rows.filter((r)
 export const firstRows = (rows: ShelfNowRow[], most: number): ShelfNowRow[] =>
   rows.slice(0, Math.max(most, needsLook(rows).length));
 
+/** The rows of the drawn shelf before "Show all": a short plan whole; of a long one every product that needs a look, or the
+ * first five when none does. */
+export function firstBays(rows: ShelfNowRow[], long: boolean): ShelfNowRow[] {
+  if (!long) return rows;
+  const look = needsLook(rows);
+  return look.length > 0 ? look : rows.slice(0, 5);
+}
+
 /** No product of the list has a rating yet, so the list says it once above its rows. */
 export const noneRated = (rows: ShelfNowRow[]): boolean => rows.length > 0 && rows.every((r) => r.badge === "insufficient");
 
