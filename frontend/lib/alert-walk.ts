@@ -30,3 +30,11 @@ export function latestVerdict(open: Alert, given: Given, latest: Alert[]): Shelf
   const id = changeId(open);
   return given[id] ?? latest.find((i) => changeId(i) === id)?.verdict ?? open.verdict;
 }
+
+/** The walk one step on from an alert that was answered (or is gone), if that one is still on show: the window may have been
+ * closed meanwhile, or another alert come on. By id: a window opened again holds its alerts anew. */
+export function stepOn<W extends { queue: Alert[]; index: number; back: boolean; saved: boolean }>(walk: W | null, from: Alert, saved: boolean): W | null {
+  const shown = walk?.queue[walk.index];
+  if (!walk || !shown || changeId(shown) !== changeId(from)) return walk;
+  return { ...walk, index: walk.index + 1, back: false, saved };
+}

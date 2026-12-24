@@ -11,6 +11,13 @@ export const ANSWERS: { id: ShelfVerdict; label: string; key: string }[] = [
 
 export const COMPARE_KEY = "C";
 
+/** The answers that can be given: none while the photos are on their way; all once they are there, or one is gone or does not
+ * load; only Unsure when they cannot be read at all, so that this alert does not hold up the ones after it. */
+export function openAnswers(shown: boolean, unread: boolean): ShelfVerdict[] {
+  if (unread) return ["unsure"];
+  return shown ? ANSWERS.map((a) => a.id) : [];
+}
+
 export interface KeyPress {
   key: string;
   code: string;

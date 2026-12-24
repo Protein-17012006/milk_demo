@@ -211,7 +211,15 @@ export function ReportsDashboard() {
           onClose={() => setListed(null)}
         />
       )}
-      {looked && <ChangePhotos event={looked} now={now} loadPhotos={api.getShelfEventPhotos} onClose={() => setLooked(null)} />}
+      {looked && (
+        <ChangePhotos
+          event={looked}
+          seen={plan?.find((r) => r.skuId === looked.sku_id)?.seen}
+          now={now}
+          loadPhotos={api.getShelfEventPhotos}
+          onClose={() => setLooked(null)}
+        />
+      )}
       <ProductWindow />
     </Page>
   );

@@ -70,7 +70,8 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
 - "About half..." chỉ khi có việc loại `shelf`; vòng train bật thì "About half teach the next model.", kèm "57 of 200 flavour answers
   towards the next training run."
 - "About n min each" = `minutes / frames` của việc đầu, làm tròn, thấp nhất 1. Bỏ mọi tổng số câu và tổng số giờ.
-- Việc đầu không phải ngày thường thì có dòng "First: Questions from the training run" và nhãn "closes Sat 21:00" nếu có hạn.
+- Việc đầu không phải ngày thường thì có dòng "First: Questions from the training run" và nhãn "closes Sat 21:00" nếu có hạn. Ngày thường
+  mà không có ảnh khung thì cũng ghi "First: Fri 18 Dec" (điện thoại thì bỏ dòng này).
 - "Choose a day" gập sẵn, chỉ có khi còn từ hai việc: mỗi việc một dòng, số khung, nút "Only this day" hoặc "Only these", nhãn "can matches
   no known flavour" ở dòng của nó. Mở ra thì cuộn cho thấy.
 - "You labelled 31 frames in the last 7 days." chỉ khi khác 0.
@@ -82,7 +83,8 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
 ### Thẻ alerts
 - **Kỳ:** 14 ngày tính lùi từ lần đọc cuối của camera, không phải từ hôm nay: `days = 14 + số ngày từ lần đọc cuối`, nhiều nhất 90. Camera
   tắt thì danh sách đứng yên, không tự vơi mỗi ngày rồi rỗng.
-- **Đích:** 10 câu Right hoặc Wrong; Unsure không tính. Không hiện số tồn.
+- **Đích:** 10 câu Right hoặc Wrong; Unsure không tính. Không hiện số tồn. Chưa đủ mười mà còn trang cũ hơn (quá 200 alert) thì đọc tiếp
+  từng trang, Label và Home như nhau.
 - **Thứ tự hỏi:** mỗi vòng một alert của mỗi món, trong từng món thì mới trước; xếp trên cả alert đã trả lời rồi mới lọc. Hỏi "mới trước"
   thì mười câu đầu chỉ rơi vào hai món của cùng một ngày.
 - **Đủ mười:** "8 of 10" cỡ lớn, "alerts were right, from the camera's last 14 days.", nút xám "Check more". Không ghi phần trăm.
@@ -98,6 +100,9 @@ Dùng lại cửa sổ ảnh trước và sau, phím R, W, U, C, nút Back. Khá
   means none was left.", tụt nhanh "Right means it really fell by 3 or more."
 - Đủ mười: "8 of 10 alerts were right.", nút Check more và Close. Hết alert trước khi đủ: "No more alerts to check. 6 of 10 answers so far."
   Không có gì để mở: "No alerts to check." Không bao giờ nói "All alerts are confirmed." khi chưa ai trả lời.
+- Mở từ địa chỉ khi không đủ để hỏi: cửa sổ nói đúng câu của thẻ. Không đọc được đường ảnh thì chỉ bấm được Unsure, bằng chuột, để không
+  kẹt ở alert đó.
+- Mở cửa sổ này giữa hai việc gán nhãn thì việc kế không tự mở: hai màn không được cùng nghe phím.
 - Đang mở thì Enter của trang nằm im. Đóng (X, Esc, Back) thì về đúng nơi đã mở: dòng của Home, hoặc trang Label.
 
 ## 4. Home

@@ -54,9 +54,10 @@ export function halfText(jobs: Pick<ApiLabelJob, "kind">[], training: boolean): 
   return training ? "About half teach the next model." : "About half are for training, which is off now; those are only kept.";
 }
 
-/** Work that is no plain day is named before Start; a day is named under the picture. */
-export const firstText = (job: Pick<ApiLabelJob, "kind" | "day">): string | null =>
-  job.kind === "shelf" ? null : `First: ${jobTitle(job)}`;
+/** Work that is no plain day is named before Start. A day is named under the picture; without one (pictured false) it is
+ * named before Start too, so that it does not stand there alone. */
+export const firstText = (job: Pick<ApiLabelJob, "kind" | "day">, pictured = true): string | null =>
+  job.kind === "shelf" && pictured ? null : `First: ${jobTitle(job)}`;
 
 /** The person's own frames; null with none. */
 export const mineText = (did: Pick<ApiLabelDid, "frames" | "days">): string | null =>
@@ -130,4 +131,32 @@ export function nextJob(jobs: Pick<ApiLabelJob, "audit_ids">[], opened: Readonly
     if (ids.length > 0) return ids;
   }
   return null;
+}
+
+/** A run of jobs, begun by Start or Enter: closed after its last frame, the studio goes on with the next job from the list
+ * read again. Anything else asked for meanwhile ends the run (stop): the studio must not open by itself behind the window
+ * of the alerts, where both would hear the same keys and an answer about an alert would label a frame nobody looks at. */
+export function jobRun() {
+  let opened = new Set<string>();
+  let waits = false; // the next read of the list opens the next job
+  return {
+    start(ids: string[]) {
+      opened = new Set(ids);
+      waits = false;
+    },
+    closed(goesOn: boolean) {
+      waits = goesOn;
+    },
+    stop() {
+      waits = false;
+    },
+    /** The frames to open now that the list was read, else null. */
+    next(jobs: Pick<ApiLabelJob, "audit_ids">[]): string[] | null {
+      if (!waits) return null;
+      waits = false;
+      const ids = nextJob(jobs, opened);
+      ids?.forEach((id) => opened.add(id));
+      return ids;
+    },
+  };
 }

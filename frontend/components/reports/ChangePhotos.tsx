@@ -7,16 +7,16 @@ import React, { useEffect, useRef, useState } from "react";
 import type { ApiEventPhotos, ApiShelfEvent, ShelfVerdict } from "@/lib/api";
 import { changeId } from "@/lib/alert-walk";
 import { changeTitle, gapTexts } from "@/lib/change-words";
+import type { SeenAgain } from "@/lib/check-shelf";
 import { changeTime, isAlert, levels } from "@/lib/changes";
 import type { Box } from "@/lib/frame-geometry";
 import { photoAhead } from "@/lib/photo-ahead";
 import { countedText, photoTimes } from "@/lib/photo-days";
-import { COMPARE_KEY } from "@/lib/photo-keys";
+import { COMPARE_KEY, openAnswers } from "@/lib/photo-keys";
 import { readPhoto } from "@/lib/photo-store";
 import { bucketIso } from "@/lib/time";
 import { useJustShown } from "@/lib/use-just-shown";
 import { useRead } from "@/lib/use-read";
-import { useShelfRows } from "@/lib/use-shelf";
 import { AnswerBar, Answers, KEY, PRESSED, useAnswerKeys } from "@/components/common/AnswerBar";
 import { oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
@@ -73,13 +73,15 @@ interface ContentProps {
 interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead"> {
   /** null only with `over`. */
   event: ApiShelfEvent | null;
+  /** The product was counted again after this change said it ran out: for the pages that already know; the window reads
+   * nothing to find out. */
+  seen?: SeenAgain | null;
   over?: Over | null;
   onClose: () => void;
 }
 
-export function ChangePhotos({ event, over, now, loadPhotos, ask, onClose }: ChangePhotosProps) {
+export function ChangePhotos({ event, seen, over, now, loadPhotos, ask, onClose }: ChangePhotosProps) {
   const [ahead] = useState(() => photoAhead<ApiEventPhotos>());
-  const { rows } = useShelfRows();
   // One Dialog element for both, so the window stays the same window (and one step of the browser's Back).
   if (over || !event) {
     return (
@@ -107,7 +109,7 @@ export function ChangePhotos({ event, over, now, loadPhotos, ask, onClose }: Cha
       said={ask?.said}
       note={
         <>
-          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event, rows?.find((r) => r.skuId === event.sku_id)?.seen)}</span> · {changeTime(event, now)}
+          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event, seen)}</span> · {changeTime(event, now)}
           {ask && ` · ${ask.place}`}
           {gapTexts([event]).map((gap) => (
             <span key={gap} data-shelf-event-gap className="block text-note text-[var(--text-muted)]">
@@ -144,7 +146,8 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
   // A photo that is no longer kept is said so; one that did not load is neither, and only the mouse may answer then.
   const seen = Boolean(photos) && (photos?.before_url == null || typeof before === "object") && (photos?.after_url == null || typeof after === "object");
   const settled = seen || (Boolean(photos) && (photos?.before_url == null || before !== "loading") && (photos?.after_url == null || after !== "loading"));
-  const justShown = useJustShown(settled); // the answers open with the photos
+  const answers = openAnswers(settled, links.failed);
+  const justShown = useJustShown(answers.length > 0); // the answers open with the photos, or when they cannot be read
 
   // Both photos are cut to where the product is in either, so they show the same part of the shelf.
   const boxes = { before: photos?.before_boxes ?? [], after: photos?.after_boxes ?? [] };
@@ -233,7 +236,9 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
       {links.failed ? (
         <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
       ) : (
-        <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
+        // asked about it, on a low screen the photos give way (340px: all that stands around them), so that the time, the counts
+        // and the sentence under them are read before answering; never narrower than 520px
+        <div className={`grid gap-x-4 gap-y-2.5 sm:grid-cols-2 ${ask ? "sm:mx-auto sm:max-w-[max(520px,calc((100dvh-340px)*8/3))]" : ""}`}>
           {sides.map((side, i) => (
             <PhotoSheet
               key={side.title}
@@ -243,7 +248,8 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
               focus={focus}
               over={comparing && i === 0 ? sides[1] : null}
               empty={sides.every((s) => s.url === null)}
-              onOpen={() => setLarge(side.title)}
+              // justShown: the second half of the double click that opened the window must not land on a photo
+              onOpen={() => !justShown() && setLarge(side.title)}
               onRetry={links.reload}
               busy={links.busy}
             />
@@ -275,7 +281,7 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
 
       {ask && (
         <AnswerBar onBack={ask.onBack} said={ask.said} problem={asks && notSaved ? "Not saved. Try again." : null} note={asks && ask.note}>
-          {asks && <Answers question="Is this alert right?" pressed={tried ?? ask.verdict} busy={saving} disabled={!settled} keys onAnswer={(v) => void answer(v)} />}
+          {asks && <Answers question="Is this alert right?" pressed={tried ?? ask.verdict} busy={saving} open={answers} keys onAnswer={(v) => void answer(v)} />}
         </AnswerBar>
       )}
 

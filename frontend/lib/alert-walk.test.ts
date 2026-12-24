@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiShelfEvent } from "./api-types";
-import { joinQueue, latestVerdict, mergeAlerts, withAnswers } from "./alert-walk.ts";
+import { joinQueue, latestVerdict, mergeAlerts, stepOn, withAnswers } from "./alert-walk.ts";
 
 const alert = (event_key: string, verdict?: ApiShelfEvent["verdict"]) => ({ store_id: "S1", event_key, verdict });
 const keys = (items: { event_key: string }[]) => items.map((i) => i.event_key);
@@ -29,4 +29,15 @@ test("the open alert shows what a teammate has answered since the walk began", (
   assert.equal(latestVerdict(open, {}, [alert("1", "wrong")]), "wrong");
   assert.equal(latestVerdict(open, { "S1|1": "right" }, [alert("1", "wrong")]), "right");
   assert.equal(latestVerdict(alert("9", "unsure"), {}, []), "unsure"); // opened from the changes, not an alert waiting
+});
+
+test("an answer steps the walk on from its alert, also in a window that was closed and opened again", () => {
+  const first = { store_id: "S1", event_key: "2" };
+  const second = { store_id: "S1", event_key: "1" };
+  const walk = { queue: [first, second], index: 0, back: true, saved: false };
+  // a window opened again holds the same alert as a new object
+  assert.deepEqual(stepOn(walk, { ...first }, true), { queue: [first, second], index: 1, back: false, saved: true });
+  assert.equal(stepOn(walk, second, true), walk); // another alert is on show
+  assert.equal(stepOn({ ...walk, index: 2 }, second, true)?.index, 2);
+  assert.equal(stepOn(null, first, true), null); // the window is closed
 });

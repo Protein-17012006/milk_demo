@@ -57,9 +57,20 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
     return (
       <div className="space-y-2">
         {problem}
-        <Card data-frames-card title={framesTitle(0)} note="None waiting. New ones come while the camera runs." className={grey} aria-busy={old || undefined}>
-          <p className={WORDS}>{kindSentence("shelf", trainingOn(did))}</p>
-          {mine && <p className="pt-2 text-note text-[var(--text-muted)]">{mine}</p>}
+        <Card
+          data-frames-card
+          title={framesTitle(0)}
+          // both sentences in the note, as close together as the lines of the card with frames
+          note={
+            <>
+              None waiting. New ones come while the camera runs.
+              <span className="mt-1 block max-w-[60ch]">{kindSentence("shelf", trainingOn(did))}</span>
+            </>
+          }
+          className={grey}
+          aria-busy={old || undefined}
+        >
+          {mine && <p className="text-note text-[var(--text-muted)]">{mine}</p>}
         </Card>
       </div>
     );
@@ -72,7 +83,8 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
   // a photo that does not load leaves no empty place
   const pictured = photo !== null && !(photo && image === "failed");
   // a day of the shelf is named under its photo; without one it is named above Start
-  const first = firstText(job) ?? (pictured ? null : jobTitle(job));
+  const first = firstText(job, pictured);
+  const day = job.kind === "shelf"; // on a phone nothing is started, and a day alone says nothing there
   return (
     <div className="space-y-2">
       {problem}
@@ -106,8 +118,8 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
             {half && <p className={WORDS}>{half}</p>}
             {towards && <p className={WORDS}>{towards}</p>}
             <p className={WORDS}>{eachText(job)}</p>
-            <p data-first className="flex flex-wrap items-center gap-2 pt-2 text-body font-medium text-[var(--text-primary)] empty:hidden">
-              {first}
+            <p data-first className={`flex flex-wrap items-center gap-2 pt-2 text-body font-medium text-[var(--text-primary)] empty:hidden ${day ? "max-md:pt-0" : ""}`}>
+              {first && <span className={day ? "max-md:hidden" : ""}>{first}</span>}
               <JobChips job={job} />
             </p>
             <div className="pt-3 max-md:hidden">

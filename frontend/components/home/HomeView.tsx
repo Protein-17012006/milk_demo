@@ -6,7 +6,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { alertDays, alertGoal, alertsQuery } from "@/lib/alert-goal";
+import { alertDays, alertGoal, readAlerts } from "@/lib/alert-goal";
 import { withAnswers } from "@/lib/alert-walk";
 import { createApiClient, type ApiShelfEvent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -67,7 +67,7 @@ function useWaiting(wanted: boolean, readAt: string | null, days: number | null)
       await read("frames", async () => (await api.listAudits("pending", 0)).counts.pending);
       if (days !== null) {
         await read("alerts", async () => {
-          const { items, next_cursor } = await api.getShelfEvents(alertsQuery(days));
+          const { items, next_cursor } = await readAlerts(api.getShelfEvents, days);
           return { items, more: next_cursor !== null };
         });
       }
@@ -216,7 +216,7 @@ export function HomeView() {
           </>
         )}
       </Card>
-      <ProductWindow onAnswered={counts.again} />
+      <ProductWindow />
     </Page>
   );
 }

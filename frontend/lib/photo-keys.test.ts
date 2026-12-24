@@ -1,7 +1,7 @@
 // The keys of the window of photos (run: npm test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { askedBy, letterOf, type KeyPress } from "./photo-keys.ts";
+import { askedBy, letterOf, openAnswers, type KeyPress } from "./photo-keys.ts";
 
 const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, code: `Key${key.toUpperCase()}`, repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...more });
 
@@ -22,4 +22,10 @@ test("the space bar and Enter answer nothing", () => {
 test("a keyboard program for Vietnamese does not take W away", () => {
   assert.equal(letterOf({ key: "ư", code: "" }), "W");
   assert.equal(letterOf({ key: "Process", code: "KeyR" }), "R");
+});
+
+test("the answers open with the photos; with photos that cannot be read only Unsure is left", () => {
+  assert.deepEqual(openAnswers(false, false), []); // on their way
+  assert.deepEqual(openAnswers(true, false), ["right", "wrong", "unsure"]);
+  assert.deepEqual(openAnswers(false, true), ["unsure"]); // nobody can say right or wrong, and the next alert must be reached
 });

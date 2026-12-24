@@ -6,8 +6,8 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { alertDays, alertGoal, alertsQuery, askOrder, type AlertGoal } from "@/lib/alert-goal";
-import { changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
+import { alertDays, alertGoal, alertsQuery, askOrder, readAlerts, type AlertGoal } from "@/lib/alert-goal";
+import { changeId, joinQueue, latestVerdict, mergeAlerts, stepOn, withAnswers } from "@/lib/alert-walk";
 import { ApiError, type ApiEventPhotos, type ApiShelfEvent, type ApiShelfEventsResponse, type ShelfVerdict, type createApiClient } from "@/lib/api";
 import { isAlert } from "@/lib/changes";
 import { returnHome } from "@/lib/home-work";
@@ -53,7 +53,7 @@ export function useAlerts({ api, wanted, pictured, now }: Asked): Alerts {
   // The alerts are those of the 14 days up to the camera's last reading, which the product list knows.
   const readAt = shelf.data ? readingOf(shelf.data.displays, now, { asOf: shelf.data.as_of }).at : null;
   const days = shelf.data ? alertDays(readAt, now) : null;
-  const read = useRead(wanted && days !== null ? "alerts" : null, `${readAt}|${days}`, () => api.getShelfEvents(alertsQuery(days ?? 0)));
+  const read = useRead(wanted && days !== null ? "alerts" : null, `${readAt}|${days}`, () => readAlerts(api.getShelfEvents, days ?? 0));
   const { given, keep } = useAnswers();
   const [walk, setWalk] = useState<Walk | null>(null);
 
@@ -95,9 +95,7 @@ export function useAlerts({ api, wanted, pictured, now }: Asked): Alerts {
     ahead.take(changeId({ store_id: storeId, event_key: eventKey }), () => api.getShelfEventPhotos(storeId, eventKey));
 
   const current = walk ? (walk.queue[walk.index] ?? null) : null;
-  // not when the window was closed, or another alert came on, while an answer was on its way
-  const goOn = (from: ApiShelfEvent, saved: boolean) =>
-    setWalk((w) => (w && w.queue[w.index] === from ? { ...w, index: w.index + 1, back: false, saved } : w));
+  const goOn = (from: ApiShelfEvent, saved: boolean) => setWalk((w) => stepOn(w, from, saved));
 
   // A new shelf plan works the last days out again, and an alert can be gone from them: the walk goes on without it.
   const gone = (error: unknown, event: ApiShelfEvent): boolean => {

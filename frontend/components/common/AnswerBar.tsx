@@ -46,13 +46,14 @@ interface AnswersProps {
   pressed: ShelfVerdict | null | undefined;
   /** The answer on its way. */
   busy?: ShelfVerdict | null;
-  disabled?: boolean;
+  /** The answers that can be given now (lib openAnswers); the others are greyed out. */
+  open: ShelfVerdict[];
   /** The window hears the keys, so the buttons show them. */
   keys?: boolean;
   onAnswer: (answer: ShelfVerdict) => void;
 }
 
-export function Answers({ question, pressed, busy = null, disabled = false, keys = false, onAnswer }: AnswersProps) {
+export function Answers({ question, pressed, busy = null, open, keys = false, onAnswer }: AnswersProps) {
   return (
     <div role="group" aria-label={question} className="flex flex-wrap items-center gap-x-4 gap-y-2 max-sm:w-full">
       <p className="text-body font-medium">{question}</p>
@@ -66,7 +67,7 @@ export function Answers({ question, pressed, busy = null, disabled = false, keys
             data-key={a.key}
             aria-pressed={pressed === a.id}
             busy={busy === a.id}
-            disabled={disabled || busy !== null}
+            disabled={!open.includes(a.id) || busy !== null}
             onClick={() => onAnswer(a.id)}
             className={`${PRESSED} ${keys ? KEY : ""}`}
           >

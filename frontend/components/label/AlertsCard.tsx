@@ -4,8 +4,8 @@
 // alert asked first (when the card stands on top), and the result once the answers are in. Answering happens in the window
 // (useAlerts).
 
-import React from "react";
-import { GOAL, countText, type AlertGoal } from "@/lib/alert-goal";
+import React, { useEffect, useRef } from "react";
+import { ALERTS_TITLE, GOAL, TOO_FEW, countText, type AlertGoal } from "@/lib/alert-goal";
 import type { ApiShelfEvent } from "@/lib/api";
 import { changeTitle } from "@/lib/change-words";
 import { levels } from "@/lib/changes";
@@ -16,9 +16,8 @@ import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { Alerts } from "./useAlerts";
 
-const TITLE = "Are the alerts right?";
 const WHAT = "An alert says a product ran low or out. Ten answers show how often that is right.";
-const WORDS = "max-w-[60ch] text-body text-[var(--text-secondary)]";
+const WORDS = "max-w-[60ch] text-pretty text-body text-[var(--text-secondary)]";
 /** Both photos, or their places while they are on the way. */
 const PAIR = "grid grid-cols-2 gap-3";
 const FRAME = "aspect-[4/3] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]";
@@ -29,25 +28,59 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
   const before = usePhoto(photos.data?.before_url, photos.at);
   const after = usePhoto(photos.data?.after_url, photos.at);
 
+  // Closing the window after the last answer finds another card: the button that opened it is gone, or is now Check more,
+  // where a second Enter would ask again. The heading takes the focus then; else it goes back to the button by itself.
+  const openedAs = useRef<{ state: AlertGoal["state"] | undefined } | null>(null);
+  useEffect(() => {
+    if (alerts.open) {
+      openedAs.current ??= { state: goal?.state };
+      return;
+    }
+    const was = openedAs.current;
+    openedAs.current = null;
+    if (!was || !goal || (goal.state === was.state && (goal.state === "ask" || document.activeElement !== document.body))) return;
+    const heading = document.querySelector<HTMLElement>("[data-alerts-card] h2");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.style.outline = "none";
+    heading.focus({ preventScroll: true });
+  }, [alerts.open, goal]);
+
   if (!goal && alerts.failed) {
     return (
-      <Card data-alerts-card="failed" title={TITLE}>
+      <Card data-alerts-card="failed" title={ALERTS_TITLE}>
         <LoadFailed what="The alerts" onRetry={alerts.retry} busy={alerts.busy} />
       </Card>
     );
   }
   if (goal?.state === "few") {
-    return <Card data-alerts-card="few" title={TITLE} note={`Too few alerts in the camera's last 14 days to say. It takes ${GOAL}.`} />;
+    return <Card data-alerts-card="few" title={ALERTS_TITLE} note={TOO_FEW} />;
   }
   if (goal?.state === "done") {
+    // on the narrowest screens the button does not fit beside the heading: it stands under the result, as wide as the card
     return (
-      <Card data-alerts-card="done" title={TITLE} action={more && <Button onClick={check}>Check more</Button>}>
+      <Card
+        data-alerts-card="done"
+        title={ALERTS_TITLE}
+        action={
+          more && (
+            <Button onClick={check} className="max-[359px]:hidden">
+              Check more
+            </Button>
+          )
+        }
+      >
         <p className="flex flex-wrap items-baseline gap-x-2.5">
           <span className="text-number font-semibold tabular-nums tracking-[-0.02em] text-[var(--text-primary)]">
             {goal.right} of {goal.answered}
           </span>
           <span className="text-body text-[var(--text-secondary)]">alerts were right, from the camera&apos;s last 14 days.</span>
         </p>
+        {more && (
+          <Button block onClick={check} className="mt-3 min-[360px]:hidden">
+            Check more
+          </Button>
+        )}
       </Card>
     );
   }
@@ -61,7 +94,7 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
   );
   if (!onTop) {
     return (
-      <Card data-alerts-card="ask" title={TITLE} action={button}>
+      <Card data-alerts-card="ask" title={ALERTS_TITLE} action={button}>
         <p className={WORDS}>{WHAT}</p>
         <Progress goal={goal} className="mt-2" />
       </Card>
@@ -76,7 +109,7 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
       <div className={pictured ? "grid gap-x-6 gap-y-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center" : ""}>
         {pictured && <Pictures event={first} alerts={alerts} />}
         <div className="min-w-0">
-          <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{TITLE}</h2>
+          <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{ALERTS_TITLE}</h2>
           <p className={`mt-1 ${WORDS}`}>{WHAT}</p>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 xl:justify-start">
             <Progress goal={goal} />

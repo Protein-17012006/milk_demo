@@ -3,7 +3,7 @@
 
 import { isAlert } from "./changes.ts";
 import { ictDay } from "./time.ts";
-import type { ApiShelfEvent } from "./api-types";
+import type { ApiShelfEvent, ApiShelfEventsResponse } from "./api-types";
 
 /** Answers, right or wrong, before anybody says how often alerts are right (ALERT_MIN_VERIFIED of the backend). */
 export const GOAL = 10;
@@ -23,6 +23,22 @@ export function alertDays(readAt: string | null, now: Date): number {
 }
 
 export const alertsQuery = (days: number) => ({ days, kind: "alerts", limit: 200 }) as const;
+
+/** The newest alerts of the window of time and, while answers are missing, the older pages too, one after the other: with
+ * more alerts than a page holds, the answered ones move past the first page and the team would be asked for them again.
+ * next_cursor is that of the last page read. */
+export async function readAlerts(
+  read: (query: ReturnType<typeof alertsQuery> & { cursor?: string }) => Promise<ApiShelfEventsResponse>,
+  days: number
+): Promise<ApiShelfEventsResponse> {
+  let page = await read(alertsQuery(days));
+  const items = [...page.items];
+  while (page.next_cursor && alertGoal(items, true).left > 0) {
+    page = await read({ ...alertsQuery(days), cursor: page.next_cursor });
+    items.push(...page.items);
+  }
+  return { items, next_cursor: page.next_cursor };
+}
 
 /** One alert of each product, then the next of each, newest first: ten answers then tell of every product, not of the one that
  * went low ten times on the last day. Order the answered ones too and leave them out afterwards, or a product comes up twice. */
@@ -69,10 +85,15 @@ export function rightMeans(type: ApiShelfEvent["type"]): string {
 export const countText = (goal: Pick<AlertGoal, "answered">, free: boolean): string =>
   free ? `${goal.answered} answers` : `${goal.answered} of ${GOAL} answers`;
 
+export const ALERTS_TITLE = "Are the alerts right?";
+/** Said on the card, and by the window opened from its address: nobody is asked. */
+export const TOO_FEW = `Too few alerts in the camera's last 14 days to say. It takes ${GOAL}.`;
+
 /** What the window says when it has no alert to show: the result once the answers are in, else that there are none (left).
- * total: how many alerts the window of time holds. */
-export function endWords(goal: AlertGoal, total: number): { title: string; note: string | null } {
+ * total: how many alerts the window of time holds. atStart: nothing was answered or walked past in this window yet. */
+export function endWords(goal: AlertGoal, total: number, atStart = false): { title: string; note: string | null } {
   if (goal.state === "done") return { title: `${goal.right} of ${goal.answered} alerts were right.`, note: "From the camera's last 14 days." };
   if (total === 0) return { title: "No alerts to check.", note: null };
+  if (atStart && goal.state === "few") return { title: ALERTS_TITLE, note: TOO_FEW };
   return { title: "No more alerts to check.", note: `${goal.answered} of ${GOAL} answers so far.` };
 }

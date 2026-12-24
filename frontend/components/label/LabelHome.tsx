@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/lib/auth";
 import { createApiClient, type ApiLabelHome } from "@/lib/api";
-import { mayStart, nextJob, pageEnterStarts } from "@/lib/label-home";
+import { jobRun, mayStart, pageEnterStarts } from "@/lib/label-home";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
 import { Select } from "@/components/ui/Field";
@@ -29,7 +29,8 @@ function watchNarrow(changed: () => void) {
  * camera that wait, most useful job first, with Start into the label studio; and the question whether the alerts are
  * right, answered in a window. Work that waits stands on top and has the orange button. Start (and Enter) runs the jobs one
  * after another: when the studio closes after a job's last frame, the list is read again and the next job with a frame not
- * yet opened starts. A day chosen by its own button runs only that day.
+ * yet opened starts; opening the window of the alerts meanwhile ends the run. A day chosen by its own button runs only
+ * that day.
  */
 export function LabelHome() {
   const { isLoading, isApproved, hasGroup, getIdToken } = useAuth();
@@ -45,8 +46,7 @@ export function LabelHome() {
   const reading = readKey !== want;
   // the studio's frames; run counts the opened lists, so each one mounts a fresh studio
   const [open, setOpen] = useState<{ ids: string[]; chain: boolean; run: number } | null>(null);
-  const opened = useRef(new Set<string>()); // frames opened in this run of jobs
-  const chainNext = useRef(false); // the next worklist read opens the next job
+  const [run] = useState(jobRun); // which frames this run of jobs opened, and whether the next read opens the next job
 
   useEffect(() => {
     if (!allowed) return;
@@ -59,30 +59,29 @@ export function LabelHome() {
         setReadKey(key);
         setHome(res);
         setError(false);
-        if (chainNext.current) {
-          chainNext.current = false;
-          const ids = nextJob(res.jobs, opened.current);
-          if (ids) {
-            ids.forEach((id) => opened.current.add(id));
-            setOpen((prev) => ({ ids, chain: true, run: (prev?.run ?? 0) + 1 }));
-          }
-        }
+        const ids = run.next(res.jobs);
+        if (ids) setOpen((prev) => ({ ids, chain: true, run: (prev?.run ?? 0) + 1 }));
       })
       .catch(() => {
         if (cancelled) return;
-        chainNext.current = false;
+        run.stop();
         setReadKey(key);
         setError(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [allowed, api, cameraId, reloadKey]);
+  }, [allowed, api, cameraId, reloadKey, run]);
 
   const now = useNow();
   const waits = (home?.jobs.length ?? 0) > 0;
   // the alerts are read after the list, and the product list they need after that: the account runs few Lambdas at once
   const alerts = useAlerts({ api, wanted: allowed && (home !== null || error), pictured: !waits, now });
+
+  // At once when the window of the alerts opens (a layout effect: before a list on its way can arrive): the run ends
+  useLayoutEffect(() => {
+    if (alerts.open) run.stop();
+  }, [alerts.open, run]);
 
   // The photo of the frame that opens first, read after the alerts; only where the studio can be.
   const narrow = useSyncExternalStore(watchNarrow, () => window.matchMedia(NARROW).matches, () => true);
@@ -96,23 +95,24 @@ export function LabelHome() {
    * it), the list is old, or the screen is narrow (lib mayStart). */
   const start = (ids: string[], chain: boolean) => {
     if (ids.length === 0 || !mayStart({ reading, failed: error, open: !!open, alerts: alerts.open, narrow: window.matchMedia(NARROW).matches })) return;
-    opened.current = new Set(ids);
+    run.start(ids);
     setOpen((prev) => ({ ids, chain, run: (prev?.run ?? 0) + 1 }));
   };
 
   /** The studio closed: after the last frame of a chained run the next job opens once the worklist is read again. */
   const closeStudio = (finished: boolean) => {
-    chainNext.current = finished && !!open?.chain;
+    run.closed(finished && !!open?.chain);
     setOpen(null);
     setReloadKey((k) => k + 1);
   };
 
   // Enter on the page starts the first job (lib pageEnterStarts: not while a control of the page has the focus, except
-  // the menu link of this page); start() has the other conditions
+  // the menu link of this page); start() has the other conditions. A heading that was given the focus (the alerts card
+  // after its window) keeps Enter too.
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
-    const control = target?.closest?.("button, a, input, select, textarea, [contenteditable='true']") ?? null;
+    const control = target?.closest?.("button, a, input, select, textarea, h2[tabindex], [contenteditable='true']") ?? null;
     const path = control instanceof HTMLAnchorElement ? new URL(control.href, window.location.href).pathname : null;
     if (!pageEnterStarts(control && { tag: control.tagName.toLowerCase(), path }, window.location.pathname)) return;
     const first = home?.jobs[0];

@@ -86,7 +86,7 @@ export function CardChanges({ sku, again, now }: CardChangesProps) {
           </p>
         </>
       )}
-      {open && <ChangePhotos event={open} now={now} loadPhotos={api.getShelfEventPhotos} onClose={() => setOpen(null)} />}
+      {open && <ChangePhotos event={open} seen={again} now={now} loadPhotos={api.getShelfEventPhotos} onClose={() => setOpen(null)} />}
     </section>
   );
 }

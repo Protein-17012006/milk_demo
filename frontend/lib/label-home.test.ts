@@ -10,6 +10,7 @@ import {
   firstText,
   framesTitle,
   halfText,
+  jobRun,
   jobTitle,
   kindSentence,
   mayStart,
@@ -101,6 +102,28 @@ test("after a job, the page opens the first job that still has a frame not opene
   assert.equal(nextJob([], new Set()), null);
 });
 
+test("a run goes on to the next job after a finished one, until something else is asked for", () => {
+  const jobs = [{ audit_ids: ["AUD-1"] }, { audit_ids: ["AUD-2"] }];
+  const run = jobRun();
+  run.start(["AUD-1"]);
+  assert.equal(run.next(jobs), null); // the studio is still open: nothing is asked for
+  run.closed(true);
+  assert.deepEqual(run.next(jobs), ["AUD-2"]);
+  assert.equal(run.next(jobs), null); // one read of the list opens one job
+  run.closed(true);
+  assert.equal(run.next(jobs), null); // both were opened in this run
+  run.start(["AUD-1"]); // a new run: what the last one opened does not count
+  run.closed(true);
+  assert.deepEqual(run.next(jobs), ["AUD-2"]);
+  run.start(["AUD-1"]);
+  run.closed(false); // closed before its last frame
+  assert.equal(run.next(jobs), null);
+  run.start(["AUD-1"]);
+  run.closed(true);
+  run.stop(); // the window of the alerts opened while the list was read again
+  assert.equal(run.next(jobs), null);
+});
+
 test("the frames card is named by how many frames wait", () => {
   assert.equal(framesTitle(0), "Frames to label");
   assert.equal(framesTitle(1), "1 frame to label");
@@ -127,6 +150,11 @@ test("work that is no plain day is named before Start", () => {
   assert.equal(firstText(job({ kind: "run", day: null })), "First: Questions from the training run");
   assert.equal(firstText(job({ kind: "compare", day: null })), "First: Comparison frames");
   assert.equal(firstText(job({ kind: "test_day", day: "2026-12-03" })), "First: Test day · Thu 3 Dec");
+});
+
+test("without a photo to stand above its name, a day is named before Start too", () => {
+  assert.equal(firstText(job({ day: "2026-12-18" }), false), "First: Fri 18 Dec");
+  assert.equal(firstText(job({ kind: "compare", day: null }), false), "First: Comparison frames");
 });
 
 test("the person's own count, only when there is one", () => {

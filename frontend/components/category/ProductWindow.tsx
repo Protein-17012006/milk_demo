@@ -62,21 +62,16 @@ function focusRow(name: string) {
   main.focus({ preventScroll: true });
 }
 
-interface ProductWindowProps {
-  /** The team's answer about a reading was saved. */
-  onAnswered?: () => void;
-}
-
-export function ProductWindow(props: ProductWindowProps) {
+export function ProductWindow() {
   // the address is read in the browser: only this part of the page waits for it
   return (
     <Suspense>
-      <Opened {...props} />
+      <Opened />
     </Suspense>
   );
 }
 
-function Opened({ onAnswered }: ProductWindowProps) {
+function Opened() {
   const asked = useSearchParams().get("product");
   const { hasGroup } = useAuth();
   const team = hasGroup("field_team", "team_admin");
@@ -106,7 +101,7 @@ function Opened({ onAnswered }: ProductWindowProps) {
       readAt={reading.at}
       now={now}
       team={team}
-      onSend={(of, wrong) => send(of, wrong).then(onAnswered)}
+      onSend={send}
       onClose={close}
     />
   );

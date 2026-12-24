@@ -54,7 +54,10 @@ interface Shown {
 export function AlertWindow({ walk, goal, verdict, total, older, more, broken, busy, retry, now, loadPhotos, onAnswer, onPhotosFailed, onBack, onMore, onClose }: Shown) {
   const current = walk.queue[walk.index] ?? null;
   const result = goal?.state === "done" && !walk.free && !walk.back;
-  const end = goal && (result || (!current && !older)) ? (result ? "result" : "end") : null;
+  // opened from its address with too few alerts to ever reach the answers, it says what the card says
+  const atStart = walk.index === 0 && !walk.back && !walk.free;
+  const none = (!current && !older) || (atStart && goal?.state === "few");
+  const end = goal && (result || none) ? (result ? "result" : "end") : null;
   // at the end nothing more is counted: "10 left" would contradict "No more alerts to check."
   const said = walk.saved ? savedText(end || walk.free || !goal?.left ? undefined : goal.left) : "";
 
@@ -69,7 +72,7 @@ export function AlertWindow({ walk, goal, verdict, total, older, more, broken, b
   let ask: Ask | undefined;
   let over: Over | null = null;
   if (goal && end) {
-    const words = endWords(goal, total);
+    const words = endWords(goal, total, atStart);
     over = {
       title: words.title,
       note: words.note,
