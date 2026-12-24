@@ -130,8 +130,8 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   const [tried, setTried] = useState<ShelfVerdict | null>(null); // stays pressed when it could not be saved
 
   const photos = links.data;
-  const before = usePhoto(photos?.before_url);
-  const after = usePhoto(photos?.after_url);
+  const before = usePhoto(photos?.before_url, links.at);
+  const after = usePhoto(photos?.after_url, links.at);
   const both = typeof before === "object" && typeof after === "object";
   // A photo that is no longer kept is said so; one that did not load is neither, and only the mouse may answer then.
   const seen = Boolean(photos) && (photos?.before_url == null || typeof before === "object") && (photos?.after_url == null || typeof after === "object");
@@ -226,6 +226,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
             <PhotoSheet
               key={side.title}
               side={side}
+              linkAt={links.at}
               product={event.sku_name}
               focus={focus}
               over={comparing && i === 0 ? sides[1] : null}

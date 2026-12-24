@@ -6,7 +6,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { focusRegion, type Box, type Region } from "@/lib/frame-geometry";
-import { cornerPaths, outlinePaths, photoRegion, tagPlace } from "@/lib/photo-marks";
+import { cornerPaths, outlinePaths, overlap, photoRegion, tagPlace } from "@/lib/photo-marks";
 import { heldPhoto, photoOf, readPhoto, type LoadedPhoto } from "@/lib/photo-store";
 
 /** One product's outlines and their colour. */
@@ -20,31 +20,34 @@ export interface PhotoLayer {
 /** The outlines of one product alone. */
 export const oneLayer = (name: string, boxes: Box[]): PhotoLayer[] => [{ name, color: null, boxes }];
 
-/** The photo and its real size. Once it is there, a newer link to it changes nothing. */
-export function usePhoto(url: string | null | undefined): "loading" | "failed" | LoadedPhoto {
-  const [got, setGot] = useState<{ url: string; photo: LoadedPhoto | null } | null>(() => {
+/** The photo and its real size. Once it is there, a newer link to it changes nothing. linkAt: when the link was read; a
+ * photo that did not load is asked for again with every newer link, even when it is the same words. */
+export function usePhoto(url: string | null | undefined, linkAt = 0): "loading" | "failed" | LoadedPhoto {
+  const [got, setGot] = useState<{ url: string; linkAt: number; photo: LoadedPhoto | null } | null>(() => {
     const photo = url ? heldPhoto(url) : null;
-    return photo && url ? { url, photo } : null;
+    return photo && url ? { url, linkAt, photo } : null;
   });
   const same = got !== null && Boolean(url) && photoOf(got.url) === photoOf(url ?? "");
-  const settled = same && (got.photo !== null || got.url === url);
+  const settled = same && (got.photo !== null || (got.url === url && got.linkAt === linkAt));
   useEffect(() => {
     if (settled || !url) return;
     let alive = true;
     readPhoto(url).then(
-      (photo) => alive && setGot({ url, photo }),
-      () => alive && setGot({ url, photo: null })
+      (photo) => alive && setGot({ url, linkAt, photo }),
+      () => alive && setGot({ url, linkAt, photo: null })
     );
     return () => {
       alive = false;
     };
-  }, [url, settled]);
+  }, [url, linkAt, settled]);
   if (!settled) return "loading";
   return got.photo ?? "failed";
 }
 
 interface BoxedPhotoProps {
   url: string;
+  /** When the link was read, in ms: with a newer one a photo that did not load is asked for again. */
+  linkAt?: number;
   /** Read aloud in place of the picture. */
   label: string;
   layers: PhotoLayer[];
@@ -119,13 +122,15 @@ function Marks({ boxes, gone, numbered, view, px, wide }: { boxes: Box[]; gone: 
   );
 }
 
-export function BoxedPhoto({ url, label, layers, focus = [], close = false, fill = false, numbered = false, gone = [], className = "", loading, failed }: BoxedPhotoProps) {
-  const photo = usePhoto(url);
+export function BoxedPhoto({ url, linkAt, label, layers, focus = [], close = false, fill = false, numbered = false, gone = [], className = "", loading, failed }: BoxedPhotoProps) {
+  const photo = usePhoto(url, linkAt);
   const [size, measured] = useSize();
   if (photo === "loading") return <>{loading}</>;
   if (photo === "failed") return <>{failed}</>;
   const view = fill && size ? photoRegion(focus, photo.w, photo.h, size.w / size.h) : focusRegion(focus, photo.w, photo.h, close);
   const scale = size ? Math.min(size.w / view.w, size.h / view.h) : null;
+  // a place of another shape shows more of the photo than the part asked for: the tag may use that room
+  const shown = size && scale ? overlap(view, size.w / scale, size.h / scale, photo) : view;
   return (
     <svg
       ref={measured}
@@ -140,7 +145,7 @@ export function BoxedPhoto({ url, label, layers, focus = [], close = false, fill
       {layers.map((layer) => (
         <g key={layer.name}>
           {layer.color === null && scale && (
-            <Marks boxes={layer.boxes} gone={gone} numbered={numbered} view={view} px={1 / scale} wide={view.w * scale} />
+            <Marks boxes={layer.boxes} gone={gone} numbered={numbered} view={shown} px={1 / scale} wide={view.w * scale} />
           )}
           {/* a unit's own box: what is drawn in a colour of the legend, and what says where the unit is */}
           {layer.boxes.map(([x, y, w, h], i) => (

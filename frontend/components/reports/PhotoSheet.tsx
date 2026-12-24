@@ -6,7 +6,7 @@
 import React from "react";
 import { Maximize2 } from "lucide-react";
 import type { Box } from "@/lib/frame-geometry";
-import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
+import { BoxedPhoto, oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { FLAT } from "./ShelfParts";
@@ -27,6 +27,8 @@ export interface PhotoSide {
 
 interface PhotoSheetProps {
   side: PhotoSide;
+  /** When the links were read, in ms. */
+  linkAt: number | undefined;
   product: string;
   focus: Box[];
   /** Laid over the picture: the other photo, while the two are compared. */
@@ -40,14 +42,16 @@ interface PhotoSheetProps {
   busy: boolean;
 }
 
-export function PhotoSheet({ side, product, focus, over, away, empty, onOpen, onRetry, busy }: PhotoSheetProps) {
+export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, onOpen, onRetry, busy }: PhotoSheetProps) {
   // around the units there is room for a picture that stands higher; a whole frame keeps its own shape
   const wide = focus.length === 0;
   const shape = wide ? "aspect-video" : "aspect-[4/3] max-sm:aspect-[3/2]";
+  const here = typeof usePhoto(side.url, linkAt) === "object";
   const picture = (of: PhotoSide) =>
     of.url && (
       <BoxedPhoto
         url={of.url}
+        linkAt={linkAt}
         label={`${of.title}: ${product} on the shelf, ${of.boxes.length} outlined`}
         layers={oneLayer(product, of.boxes)}
         focus={focus}
@@ -77,7 +81,7 @@ export function PhotoSheet({ side, product, focus, over, away, empty, onOpen, on
       {away && <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-body text-[var(--text-secondary)]">It lies over the photo before.</p>}
       <figure
         data-photo-sheet={side.title}
-        className={`relative -m-[1.5px] border-[1.5px] border-[var(--steel)] p-2.5 pb-0 max-sm:p-2 max-sm:pb-0 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-[var(--focus)] ${PAPER} ${away ? "invisible" : ""}`}
+        className={`relative -m-[1.5px] border-[1.5px] border-[var(--steel)] p-2.5 pb-0 max-sm:p-2 max-sm:pb-0 has-[[data-photo-open]:focus-visible]:outline-2 has-[[data-photo-open]:focus-visible]:outline-offset-2 has-[[data-photo-open]:focus-visible]:outline-[var(--focus)] ${PAPER} ${away ? "invisible" : ""}`}
       >
         <div className={`relative overflow-hidden ${shape}`}>
           {side.url === undefined ? <Skeleton className="h-full w-full rounded-none!" /> : picture(side)}
@@ -85,9 +89,9 @@ export function PhotoSheet({ side, product, focus, over, away, empty, onOpen, on
         </div>
         <figcaption className="flex h-10 max-sm:h-8 items-center justify-between gap-3 text-body font-semibold">
           <span data-photo-words>{words}</span>
-          {side.url && <Maximize2 aria-hidden="true" className="h-4 w-4 text-[#46545d]" strokeWidth={1.8} />}
+          {here && <Maximize2 aria-hidden="true" className="h-4 w-4 text-[#46545d]" strokeWidth={1.8} />}
         </figcaption>
-        {side.url && (
+        {here && (
           <button
             type="button"
             data-photo-open

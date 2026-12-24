@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Box } from "./frame-geometry";
-import { cornerPaths, outlinePaths, photoRegion, tagPlace } from "./photo-marks.ts";
+import { cornerPaths, outlinePaths, overlap, photoRegion, tagPlace } from "./photo-marks.ts";
 
 test("both photos of a change are cut to the units, with room round them, inside the frame", () => {
   const r = photoRegion([[1187, 276, 78, 161], [905, 285, 62, 151]], 2560, 1440, 4 / 3);
@@ -35,6 +35,10 @@ test("the empty place: units that touched are one place, others keep their own",
   assert.equal(paths.length, 2);
   assert.equal(paths[0].split("M").length - 1, 4); // never closed
   assert.deepEqual(cornerPaths([], 0), { paths: [], places: [] });
+});
+
+test("a place that is higher than the part shows more of the photo, up to its edge", () => {
+  assert.deepEqual(overlap({ x: 100, y: 10, w: 160, h: 90 }, 160, 160, { w: 2560, h: 1440 }), { x: 100, y: 0, w: 160, h: 135 });
 });
 
 test("the tag stands on the highest unit, beside it where the picture ends", () => {
