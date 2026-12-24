@@ -29,7 +29,7 @@ const SLACK = 1000;
 
 export type ShelfKeeper<T> = ReturnType<typeof shelfKeeper<T>>;
 
-export function shelfKeeper<T>({ read, every, now = Date.now, later = timer, visible = inSight }: KeeperOptions<T>) {
+export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = timer, visible = inSight }: KeeperOptions<T>) {
   let held: Held<T> = { data: null, failed: false, loadedAt: 0 };
   let asked: number | null = null; // when the newest read began
   let newest = 0;
