@@ -162,7 +162,7 @@ function ShelfRow({ row, before, old, now, moment, badge, long, on, onPoint, cha
   const notes = [
     row.notInView && <span data-not-in-view>{notInViewText(row.notInView, now)}</span>,
     moment && (
-      <span data-moment data-is={before ? "" : undefined} className="inline-block whitespace-nowrap text-[var(--text-secondary)]">
+      <span data-moment data-words data-is={before ? "" : undefined} className="inline-block whitespace-nowrap text-[var(--text-secondary)]">
         {moment}
       </span>
     ),
@@ -242,7 +242,7 @@ const unitsOf = (row: ShelfNowRow) => (row.status === "NOT_IN_VIEW" ? null : row
 
 function State({ row, before, old, className }: StockProps & { className: string }) {
   return (
-    <span className={`relative ${className}`}>
+    <span data-words className={`relative ${className}`}>
       <Turn className="flex" is={<StateWord status={row.status} old={old} />} was={before && <StateWord status={before.status} old={old} />} />
     </span>
   );

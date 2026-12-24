@@ -96,6 +96,12 @@ function pass(row: HTMLElement, delay: number): Animation[] {
   for (const part of row.querySelectorAll<HTMLElement>("[data-was], [data-is]")) {
     const at = part.getBoundingClientRect();
     const share = (x: number) => Math.min(1, Math.max(0, (x - box.left) / box.width));
+    if (part.closest("[data-words]")) {
+      // words change as a whole when the light is at their middle: half of two words reads as a third
+      const [a, b, mid] = [part.dataset.was === undefined ? 0 : 1, part.dataset.was === undefined ? 1 : 0, share((at.left + at.right) / 2)];
+      all.push(part.animate([{ opacity: a, offset: 0 }, { opacity: a, offset: mid }, { opacity: b, offset: mid }, { opacity: b, offset: 1 }], timing));
+      continue;
+    }
     const [from, to] = part.dataset.was === undefined ? ["inset(-8px 100% -8px 0)", "inset(-8px 0 -8px 0)"] : ["inset(-8px 0 -8px 0)", "inset(-8px 0 -8px 100%)"];
     all.push(part.animate([{ clipPath: from, offset: 0 }, { clipPath: from, offset: share(at.left) }, { clipPath: to, offset: share(at.right) }, { clipPath: to, offset: 1 }], timing));
   }
