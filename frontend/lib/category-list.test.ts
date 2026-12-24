@@ -114,7 +114,7 @@ const note = (over: Partial<Parameters<typeof photoNote>[0]>) =>
 
 test("the note under the photo says why the photo and the number differ", () => {
   assert.equal(note({}), null);
-  assert.equal(note({ shown: 5, units: 3 }), "This photo shows 5. The number above is the middle of the last three photos.");
+  assert.equal(note({ shown: 5, units: 3 }), "A count comes from three photos, so one photo can show more or fewer.");
   assert.equal(note({ units: 0, shown: 2, status: "OOS" }), "Last seen in this photo, 16:35, 18 Dec.");
   assert.equal(note({ units: 0, shown: 0, status: "OOS" }), null);
 });
