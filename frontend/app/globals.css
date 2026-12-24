@@ -105,6 +105,12 @@ body {
   }
 }
 
+/* The even digits of Mona Sans draw the zero with a stroke through it, unlike the zero of the landing page. So digits stay
+   plain everywhere; a column of numbers is set right. */
+.tabular-nums {
+  font-variant-numeric: normal;
+}
+
 /* Custom subtle scrollbar matching Figma */
 * {
   scrollbar-width: thin;
