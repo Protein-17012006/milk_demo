@@ -76,7 +76,8 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
   no known flavour" ở dòng của nó. Mở ra thì cuộn cho thấy.
 - "You labelled 31 frames in the last 7 days." chỉ khi khác 0.
 - Start và Enter chạy như cũ: từ việc đầu, xong thì sang việc kế.
-- **Ảnh khung kế tiếp:** chỉ vẽ ảnh, không hộp, không tên, không mã khung ở bất cứ đâu (kể cả `alt`, `title`, `data-*`), vì gói trả về có
+- **"Model"** trong câu "để làm gì" là đường dẫn: ở đó nhãn thành con số.
+- **Ảnh khung kế tiếp:** cắt quanh kệ (vị trí các hộp chỉ dùng để cắt), chỉ vẽ ảnh, không hộp, không tên, không mã khung ở bất cứ đâu (kể cả `alt`, `title`, `data-*`), vì gói trả về có
   tên món và khung có thể là khung kiểm. Chỉ từ 768 px, gọi một lần, sau khi danh sách đã hiện. Hỏng hoặc quá 10 phút thì bỏ ô ảnh.
 - Dưới 768 px: "Labelling needs a computer screen." thay cho Start.
 

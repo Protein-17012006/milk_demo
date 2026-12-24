@@ -1,14 +1,16 @@
 "use client";
 
 // The card of the frames that wait: how many, what labelling them is for, what one takes, and Start, beside the photo of the
-// frame that opens first; under them the other days. The photo is drawn bare: some frames are hidden test frames, so it
-// carries no box, no name and no frame id.
+// frame that opens first; under them the other days. The photo is cut to the shelf and drawn bare: some frames are hidden
+// test frames, so it carries no box, no name and no frame id.
 
 import React from "react";
+import Link from "next/link";
 import type { ApiLabelHome, ApiLabelJob } from "@/lib/api";
+import type { Box } from "@/lib/frame-geometry";
 import { eachText, firstText, framesTitle, halfText, jobTitle, kindSentence, mineText, towardsText, trainingOn } from "@/lib/label-home";
 import { BoxedPhoto, usePhoto } from "@/components/common/BoxedPhoto";
-import { Button } from "@/components/ui/Button";
+import { Button, FOCUS } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -17,8 +19,9 @@ import { Kbd } from "./ProductPicker";
 
 const WORDS = "max-w-[60ch] text-body text-[var(--text-secondary)]";
 
-/** The next frame's photo: undefined while it is on its way, null where none is shown. */
-export type NextPhoto = { url: string; at: number | undefined } | null | undefined;
+/** The next frame's photo: undefined while it is on its way, null where none is shown. shelf: where the units stand in it,
+ * for cutting it only. */
+export type NextPhoto = { url: string; shelf: Box[]; at: number | undefined } | null | undefined;
 
 interface FramesCardProps {
   /** null: the list is not read yet. */
@@ -38,7 +41,7 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
   const problem = failed && <LoadFailed what="The list of frames" busy={busy} onRetry={onRetry} />;
   if (!home) {
     return (
-      <Card data-frames-card title={framesTitle(0)} note={failed ? undefined : kindSentence("shelf", false)} aria-busy={!failed || undefined}>
+      <Card data-frames-card title={framesTitle(0)} note={failed ? undefined : <ToModel text={kindSentence("shelf", false)} />} aria-busy={!failed || undefined}>
         {problem || (
           <div data-jobs-loading className="space-y-2">
             <Skeleton className="h-4 w-full max-w-[28rem]" />
@@ -64,7 +67,9 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
           note={
             <>
               None waiting. New ones come while the camera runs.
-              <span className="mt-1 block max-w-[60ch]">{kindSentence("shelf", trainingOn(did))}</span>
+              <span className="mt-1 block max-w-[60ch]">
+                <ToModel text={kindSentence("shelf", trainingOn(did))} />
+              </span>
             </>
           }
           className={grey}
@@ -99,6 +104,8 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
                     linkAt={photo.at}
                     label="The next shelf photo to label"
                     layers={[]}
+                    focus={photo.shelf}
+                    fill
                     className="h-full w-full"
                     loading={<Skeleton className="h-full w-full" />}
                     failed={null}
@@ -113,7 +120,7 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
           <div className="min-w-0 space-y-1">
             <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{framesTitle(jobs.reduce((n, j) => n + j.frames, 0))}</h2>
             <p data-kind-sentence className={WORDS}>
-              {kindSentence(job.kind, training)}
+              <ToModel text={kindSentence(job.kind, training)} />
             </p>
             {half && <p className={WORDS}>{half}</p>}
             {towards && <p className={WORDS}>{towards}</p>}
@@ -136,5 +143,20 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
         {jobs.length > 1 && <JobList key={home.camera_id ?? ""} jobs={jobs} old={old} onStart={(j) => onStart(j, false)} />}
       </Card>
     </div>
+  );
+}
+
+/** A sentence in which "Model" leads to the page of that name: there the labels turn into numbers. */
+function ToModel({ text }: { text: string }) {
+  const [before, after] = text.split(" on Model");
+  if (after === undefined) return <>{text}</>;
+  return (
+    <>
+      {before} on{" "}
+      <Link href="/model/" className={`rounded-[3px] font-medium text-[var(--text-primary)] underline decoration-[var(--line)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] ${FOCUS}`}>
+        Model
+      </Link>
+      {after}
+    </>
   );
 }

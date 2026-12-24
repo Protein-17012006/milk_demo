@@ -87,9 +87,12 @@ export function LabelHome() {
   const narrow = useSyncExternalStore(watchNarrow, () => window.matchMedia(NARROW).matches, () => true);
   const nextId = home?.jobs[0]?.audit_ids[0];
   const turn = alerts.goal !== null || alerts.failed;
-  const next = useRead(allowed && !narrow && turn && nextId ? nextId : null, "", () => api.getStudioFrame(nextId as string).then((f) => f.frame_url));
-  let photo: NextPhoto = next.data && next.at ? { url: next.data, at: next.at } : undefined;
-  if (narrow || next.failed || next.data === null || (next.at && now.getTime() - next.at > PHOTO_FRESH_MS)) photo = null;
+  const next = useRead(allowed && !narrow && turn && nextId ? nextId : null, "", () =>
+    // of the boxes only where they are: the photo is cut to the shelf, and nothing is drawn on it
+    api.getStudioFrame(nextId as string).then((f) => ({ url: f.frame_url, shelf: f.ai_boxes.map((b) => b.box) }))
+  );
+  let photo: NextPhoto = next.data?.url && next.at ? { url: next.data.url, shelf: next.data.shelf, at: next.at } : undefined;
+  if (narrow || next.failed || next.data?.url === null || (next.at && now.getTime() - next.at > PHOTO_FRESH_MS)) photo = null;
 
   /** Opens the studio on a job; nothing while one is open or the window of the alerts is (a key reaching the page behind
    * it), the list is old, or the screen is narrow (lib mayStart). */

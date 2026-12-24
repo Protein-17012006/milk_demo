@@ -182,7 +182,7 @@ flowchart LR
 | GPU machine | `releases/`, `training/<camera>/` (frames, proposals, runs, held-out days) | kept |
 
 What an answer carries depends on who asks. Team accounts get the model's alias, confidence and flags, the review queue
-and what was answered; other accounts get named fields only (`api/api_products.py`, `openapi.yaml`). What a person said
+(no page of the website shows it since the design of 25/12/2026) and what was answered; other accounts get named fields only (`api/api_products.py`, `openapi.yaml`). What a person said
 about a reading is in `api/api_answers.py`: it belongs to that reading, and the last answer counts.
 
 Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).

@@ -97,14 +97,6 @@ export function farText(far: number | null): string | null {
   return `${num(far)} ${far === 1 ? "can matches" : "cans match"} no known flavour`;
 }
 
-/** How kept answers work. The Label page no longer shows it; the studio's Keys panel takes its first sentence while
- * answers are kept. */
-export const HOW_IT_WORKS = [
-  "A unit you answered today keeps its answer while it stands at the same place and looks the same.",
-  "You are asked only about new or changed spots: one key says what the unit is.",
-  "One look for units the model missed, then Enter saves. A frame with nothing new never reaches you.",
-];
-
 const samePath = (a: string, b: string) => (a.replace(/\/+$/, "") || "/") === (b.replace(/\/+$/, "") || "/");
 
 /** Whether Enter on the page starts the first job, given the control that has the focus (`tag` lower case; `path` the
