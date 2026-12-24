@@ -3,6 +3,7 @@
 import React from "react";
 import type { ApiStudioDayFrame } from "@/lib/api";
 import { dayMarkOpens, leftInDay } from "@/lib/label-studio";
+import { FOCUS } from "@/components/ui/Button";
 
 const KIND: Record<string, string> = {
   scoring: "scoring frame",
@@ -15,7 +16,7 @@ const KIND: Record<string, string> = {
 function look(frame: ApiStudioDayFrame, current: boolean): { className: string; text: string } {
   if (current)
     return {
-      className: "border-[var(--text-primary)] bg-[var(--cta-bg)] ring-2 ring-[var(--cta-bg)]/30",
+      className: "border-[var(--text-primary)] bg-[var(--mark)] ring-2 ring-[var(--mark)]/30",
       text: "this frame",
     };
   if (frame.status === "done") return { className: "border-[var(--success-text)] bg-[var(--success-text)]", text: "saved" };
@@ -66,14 +67,14 @@ export function DayStrip({ day, currentId, homeId, onOpen }: DayStripProps) {
                 title={`${title} · click to open it`}
                 aria-label={`${title} · open it`}
                 onClick={() => onOpen(f.audit_id)}
-                className={`${mark} cursor-pointer p-0 hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--text-primary)]`}
+                className={`${mark} cursor-pointer p-0 hover:brightness-110 ${FOCUS}`}
               />
             );
           }
           return <i key={`${i}-${f.time}`} data-day-mark={text} title={title} className={mark} />;
         })}
       </div>
-      <span className="ml-1 shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
+      <span className="ml-1 shrink-0 text-note tabular-nums text-[var(--text-muted)]">
         {leftInDay(day)} left
       </span>
     </div>
