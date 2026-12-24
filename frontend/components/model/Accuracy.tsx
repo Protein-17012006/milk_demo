@@ -3,6 +3,7 @@
 // "Accuracy": how much was labelled, the three numbers, each product, and the two folds under them.
 
 import React from "react";
+import { Loader2 } from "lucide-react";
 import type { ApiModelSummary } from "@/lib/api-types";
 import { headlines, sampleText, enoughSamples, type Headline } from "@/lib/accuracy";
 import { OUT_OF_SCOPE_LIMIT, keptText, pct } from "@/lib/model-ui";
@@ -88,7 +89,20 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
               <div data-old-rule-frames className="flex flex-wrap items-center gap-2">
                 <p>{`${count(data.old_rule_frames, "frame")} ${data.old_rule_frames === 1 ? "was" : "were"} labelled before rule B.`}</p>
                 {/* the label studio needs a wide screen, as on the Label page */}
-                <Button kind="quiet" size={32} data-relabel-old-frames busy={finding} onClick={onRelabel} className="max-md:hidden">
+                {/* aria-disabled while the frames are looked for, as Start: a disabled button loses the focus, and the label
+                    studio gives it back to where it was */}
+                <Button
+                  kind="quiet"
+                  size={32}
+                  data-relabel-old-frames
+                  aria-disabled={finding || undefined}
+                  aria-busy={finding || undefined}
+                  onClick={() => {
+                    if (!finding) onRelabel();
+                  }}
+                  className="max-md:hidden aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                >
+                  {finding && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}
                   Relabel
                 </Button>
                 <p data-needs-computer className="text-note text-[var(--text-muted)] md:hidden">
