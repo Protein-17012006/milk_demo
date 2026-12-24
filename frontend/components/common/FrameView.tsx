@@ -6,7 +6,9 @@
 import React, { useId, useState } from "react";
 import { Maximize2, ShieldCheck, X, ZoomIn } from "lucide-react";
 import { count } from "@/lib/format";
+import { PHOTO_DIFFERS } from "@/lib/photo-days";
 import { timeText } from "@/lib/time";
+import { FOCUS } from "@/components/ui/Button";
 import { useModal } from "@/components/ui/Dialog";
 import { BoxedPhoto, type PhotoLayer } from "./BoxedPhoto";
 
@@ -19,39 +21,38 @@ interface FrameViewProps {
   now: Date;
   facesBlurred: number;
   layers: PhotoLayer[];
-  /** Name and count of every colour; without it the outlines are numbered. */
+  /** Name and count of every colour; without it a tag counts the outlines. */
   legend?: boolean;
   onClose: () => void;
   /** Asks for a new link; the photo's own lives 15 minutes. */
   onRetry?: () => void;
 }
 
-const DARK_BUTTON =
-  "inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 text-note font-medium text-white transition-colors hover:bg-white/20 cursor-pointer max-md:h-10";
+const DARK_BUTTON = `inline-flex h-8 items-center gap-1.5 rounded-[3px] border border-[var(--field)] bg-[var(--surface-pill)] px-3 text-body font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] cursor-pointer max-md:h-10 ${FOCUS}`;
 
 export function FrameView({ url, title, takenAt, now, facesBlurred, layers, legend = false, onClose, onRetry }: FrameViewProps) {
   const modal = useModal(onClose);
   const titleId = useId();
   const [whole, setWhole] = useState(false);
   const boxes = layers.flatMap((l) => l.boxes);
-  const message = (text: React.ReactNode) => <div className="flex flex-col items-center gap-3 text-body text-white/80">{text}</div>;
+  const message = (text: React.ReactNode) => <div className="flex flex-col items-center gap-3 text-body text-[var(--text-secondary)]">{text}</div>;
 
   return (
     <dialog
       {...modal}
       data-frame-view
       aria-labelledby={titleId}
-      className="dark m-0 h-dvh max-h-none w-screen max-w-none bg-black/90 p-0 text-white backdrop:bg-black/60"
+      className="dark m-0 h-dvh max-h-none w-screen max-w-none bg-[var(--canvas-bg)] p-0 text-[var(--text-primary)] backdrop:bg-black/60"
     >
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-[var(--canvas-bg)] px-5 py-2.5">
+        <div className="flex items-center justify-between gap-3 border-b-[1.5px] border-[var(--steel)] px-5 py-2.5 max-sm:px-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-0.5 text-body">
-            <h2 id={titleId} className="font-medium">
+            <h2 id={titleId} className="font-semibold">
               {title}
             </h2>
-            {takenAt && <span className="text-white/75">{timeText(takenAt, now)}</span>}
+            {takenAt && <span className="text-[var(--text-secondary)]">{timeText(takenAt, now)}</span>}
             {facesBlurred > 0 && (
-              <span className="inline-flex items-center gap-1 text-note text-white/75">
+              <span className="inline-flex items-center gap-1 text-note text-[var(--text-secondary)]">
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Faces blurred by software: {facesBlurred}
               </span>
@@ -66,7 +67,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
               type="button"
               onClick={onClose}
               aria-label="Close photo"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white cursor-pointer max-md:h-10 max-md:w-10"
+              className={`flex h-8 w-8 items-center justify-center rounded-[3px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer max-md:h-10 max-md:w-10 ${FOCUS}`}
             >
               <X className="h-4 w-4" />
             </button>
@@ -74,17 +75,17 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
         </div>
 
         {legend && (
-          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b border-white/10 bg-[var(--surface-elevated)] px-5 py-2 text-note">
-            {layers.length === 0 && <li className="text-white/75">No product was counted in this photo.</li>}
+          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-5 py-2 text-note max-sm:px-4">
+            {layers.length === 0 && <li className="text-[var(--text-secondary)]">No product was counted in this photo.</li>}
             {layers.map((l) => (
               <li key={l.name} className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: l.color }} />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: l.color ?? "var(--mark)" }} />
                 {l.name} × {l.boxes.length}
               </li>
             ))}
             {layers.length > 0 && (
-              <li className="basis-full text-white/65">
-                The page shows the middle of the last three photos, so a number there can differ from this photo.
+              <li className="basis-full text-[var(--text-muted)]">
+                {PHOTO_DIFFERS}
               </li>
             )}
           </ul>
