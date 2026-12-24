@@ -180,3 +180,31 @@ test("the numbers belong to one account with its rights", () => {
   assert.equal(shelfOwner(a, false), null);
   assert.equal(shelfOwner(null, false), null);
 });
+
+test("what is out of date is read again at once for an open page, and on opening for the next one", async () => {
+  const s = stage();
+  s.keeper.stale(); // nobody needs it yet
+  assert.equal(s.calls.length, 0);
+  const leave = s.keeper.need();
+  await s.calls[0].answer("a");
+  s.keeper.stale();
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.keeper.state().data, "a"); // on show until the new answer is in
+  await s.calls[1].answer("b");
+  leave();
+  s.keeper.stale();
+  assert.equal(s.calls.length, 2);
+  s.keeper.need();
+  assert.equal(s.calls.length, 3);
+});
+
+test("a tab out of sight reads what is out of date when it is looked at again", async () => {
+  const s = stage();
+  s.keeper.need();
+  await s.calls[0].answer("a");
+  s.tab(false);
+  s.keeper.stale();
+  assert.equal(s.calls.length, 1);
+  s.tab(true);
+  assert.equal(s.calls.length, 2);
+});

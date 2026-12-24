@@ -1,4 +1,4 @@
-// How a product's stock stands, in the site's four words, each with a small gauge of how full its place is, so it is read
+// How a product's stock stands, in the site's words (four, and "Check the shelf" for a 0 the camera contradicts), each with a small gauge of how full its place is, so it is read
 // without the colour too. Red and orange mean now: on an old reading the word and the gauge stay and the colour goes.
 
 import React from "react";
@@ -18,16 +18,25 @@ function Gauge({ status }: { status: StockStatus }) {
   );
 }
 
-export function StockState({ status, old = false, className = "" }: { status: StockStatus; old?: boolean; className?: string }) {
+interface StockStateProps {
+  status: StockStatus;
+  /** The count is 0, but the camera saw the product again since. */
+  check?: boolean;
+  old?: boolean;
+  className?: string;
+}
+
+export function StockState({ status, check = false, old = false, className = "" }: StockStateProps) {
   const short = status === "OOS" || status === "LOW";
   return (
     <span
       data-stock-state={status}
+      data-check={check || undefined}
       className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-body ${short ? "font-semibold" : ""} ${className}`}
       style={{ color: `var(${stockColor(status, old)})` }}
     >
       <Gauge status={status} />
-      {stockStatusLabel(status)}
+      {stockStatusLabel(status, check)}
     </span>
   );
 }

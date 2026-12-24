@@ -3,6 +3,7 @@
 // The numbers are the latest reading of each product (GET /products), the same ones the Category page lists. The
 // backend says which products are on the shelf plan and how each one's stock stands; nothing here recomputes that.
 import type { ReliabilityBadge } from "./api-types";
+import type { SeenAgain } from "./check-shelf";
 import { count } from "./format.ts";
 import type { Box } from "./frame-geometry";
 import { timeText } from "./time.ts";
@@ -40,6 +41,8 @@ export interface ShelfNowRow {
   badge: ReliabilityBadge | null;
   /** Set when status is NOT_IN_VIEW; then units is the last reading, not today's stock. */
   notInView: NotInView | null;
+  /** Set when the count is 0 (OOS) but the camera saw the product again since: the page says "Check the shelf". */
+  check: SeenAgain | null;
 }
 
 const ATTENTION: Record<StockStatus, number> = { OOS: 0, LOW: 1, NOT_IN_VIEW: 2, IN_STOCK: 3 };
@@ -49,8 +52,8 @@ function shownUnits(r: ShelfNowRow): number {
 }
 
 /** Products of the shelf plan: out of stock first, then low, then not in view, then in stock; fewer units first
- * (a product not in view counts as none); then by name. */
-export function shelfNowRows(products: ShelfNowInput[]): ShelfNowRow[] {
+ * (a product not in view counts as none); then by name. check: whether a product at 0 is one to check. */
+export function shelfNowRows<T extends ShelfNowInput>(products: T[], check: (product: T) => SeenAgain | null = () => null): ShelfNowRow[] {
   return products
     .filter((p) => p.in_shelf_plan === true && p.stock_status != null)
     .map((p) => ({
@@ -65,6 +68,7 @@ export function shelfNowRows(products: ShelfNowInput[]): ShelfNowRow[] {
         p.stock_status === "NOT_IN_VIEW" && p.not_in_view
           ? { since: p.not_in_view.since, lastUnits: p.not_in_view.last_units, lastAt: p.not_in_view.last_at }
           : null,
+      check: check(p),
     }))
     .sort(
       (a, b) =>
@@ -75,7 +79,10 @@ export function shelfNowRows(products: ShelfNowInput[]): ShelfNowRow[] {
 export interface ShelfNowSummary {
   products: number;
   units: number;
+  /** Counted 0 and not seen since. */
   out: number;
+  /** Counted 0, but the camera saw it again. */
+  toCheck: number;
   low: number;
   /** Products whose place is not in view; their last readings are in no total. */
   notInView: number;
@@ -86,7 +93,8 @@ export function shelfNowSummary(rows: ShelfNowRow[]): ShelfNowSummary {
   return {
     products: rows.length,
     units: rows.reduce((sum, r) => sum + shownUnits(r), 0),
-    out: rows.filter((r) => r.status === "OOS").length,
+    out: rows.filter((r) => r.status === "OOS" && !r.check).length,
+    toCheck: rows.filter((r) => r.check).length,
     low: rows.filter((r) => r.status === "LOW").length,
     notInView: rows.filter((r) => r.status === "NOT_IN_VIEW").length,
     inStock: rows.filter((r) => r.status === "IN_STOCK").length,
@@ -94,7 +102,7 @@ export function shelfNowSummary(rows: ShelfNowRow[]): ShelfNowSummary {
 }
 
 export interface SummaryPart {
-  key: "units" | "out" | "low" | "not-in-view" | "in-stock";
+  key: "units" | "out" | "check" | "low" | "not-in-view" | "in-stock";
   n: number;
   text: string;
 }
@@ -104,6 +112,7 @@ export interface SummaryPart {
 export function summaryParts(s: ShelfNowSummary): SummaryPart[] {
   const parts: SummaryPart[] = [{ key: "units", n: s.units, text: count(s.units, "unit") }];
   if (s.out > 0) parts.push({ key: "out", n: s.out, text: `${s.out} out of stock` });
+  if (s.toCheck > 0) parts.push({ key: "check", n: s.toCheck, text: `${s.toCheck} to check` });
   if (s.low > 0) parts.push({ key: "low", n: s.low, text: `${s.low} low` });
   if (s.notInView > 0) parts.push({ key: "not-in-view", n: s.notInView, text: `${s.notInView} not in view` });
   if (s.inStock > 0) {
@@ -133,8 +142,9 @@ export const noneRated = (rows: ShelfNowRow[]): boolean => rows.length > 0 && ro
 
 const STATUS_LABELS = { OOS: "Out of stock", LOW: "Low", IN_STOCK: "In stock", NOT_IN_VIEW: "Not in view" } as const;
 
-export function stockStatusLabel(status: StockStatus): "Out of stock" | "Low" | "In stock" | "Not in view" {
-  return STATUS_LABELS[status];
+/** check: the count is 0, but the camera saw the product again since. */
+export function stockStatusLabel(status: StockStatus, check = false): "Out of stock" | "Check the shelf" | "Low" | "In stock" | "Not in view" {
+  return check && status === "OOS" ? "Check the shelf" : STATUS_LABELS[status];
 }
 
 /** "since 12:15 · last seen 6 at 12:10", "since 12:15 · was out of stock at 12:10", or just "since 12:15" when

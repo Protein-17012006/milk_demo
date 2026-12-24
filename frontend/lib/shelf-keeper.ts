@@ -53,6 +53,7 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
     const call = ++newest;
     const mine = () => call === newest && !stopped;
     asked = now();
+    outdated = false;
     wait();
     return read().then(
       (data) => {
@@ -66,7 +67,8 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
     );
   };
 
-  const due = () => asked === null || now() - asked >= every - SLACK;
+  let outdated = false; // something happened that the held answer does not know of
+  const due = () => asked === null || outdated || now() - asked >= every - SLACK;
 
   /** The minute is over, or the tab is back in sight: reads if a page needs it and it is time. */
   function look() {
@@ -94,6 +96,12 @@ export function shelfKeeper<T>({ read, every, now = () => Date.now(), later = ti
       };
     },
     look,
+    /** What is held is out of date: it stays on show, and is read again now if a page needs it, else when one opens. */
+    stale: () => {
+      if (asked === null) return;
+      outdated = true;
+      look();
+    },
     /** Reads now, because somebody asked; resolves to the answer, or null when it failed. */
     reload: ask,
     /** The account is gone: nothing is read, shown or answered any more. */

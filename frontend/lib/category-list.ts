@@ -108,11 +108,11 @@ export function openWindow(history: Address, here: string, url: string): void {
 }
 
 /**
- * Closes it. One the list opened is left by going back, so the browser's Back does not open it again; one reached from
- * a link or a typed address gives its place to the list. Without a query there is no window left to close.
+ * Closes it. One the page opened is left by going back, so the browser's Back does not open it again; one reached from
+ * a link or a typed address gives its place to the page under it. Without a query there is no window left to close.
  */
 export function closeWindow(history: Address, here: string): void {
   if (!here.includes("?")) return;
   if ((history.state as { fromList?: boolean } | null)?.fromList) history.back();
-  else history.replaceState(null, "", "/category/");
+  else history.replaceState(null, "", here.slice(0, here.indexOf("?")));
 }

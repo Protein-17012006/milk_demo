@@ -49,13 +49,13 @@ test("the table lists the plan's products, the ones that need attention first", 
       ["Sour", 6, "IN_STOCK"],
     ]
   );
-  assert.deepEqual(shelfNowSummary(rows), { products: 5, units: 12, out: 1, low: 2, notInView: 0, inStock: 2 });
+  assert.deepEqual(shelfNowSummary(rows), { products: 5, units: 12, out: 1, toCheck: 0, low: 2, notInView: 0, inStock: 2 });
 });
 
 test("no plan, or an older backend without the fields, gives no rows", () => {
   assert.deepEqual(shelfNowRows([]), []);
   assert.deepEqual(shelfNowRows([{ sku_id: "A", sku_name: "A", image_url: null, unit_count: 4 }]), []);
-  assert.deepEqual(shelfNowSummary([]), { products: 0, units: 0, out: 0, low: 0, notInView: 0, inStock: 0 });
+  assert.deepEqual(shelfNowSummary([]), { products: 0, units: 0, out: 0, toCheck: 0, low: 0, notInView: 0, inStock: 0 });
 });
 
 test("a row carries the product's photo and reliability badge", () => {
@@ -112,7 +112,7 @@ test("a product not in view comes after low stock and before in stock", () => {
 
 test("the summary leaves products not in view out of the units and counts them", () => {
   const rows = shelfNowRows([p("Cheese", 5, "IN_STOCK"), p("TH", 6, "NOT_IN_VIEW")]);
-  assert.deepEqual(shelfNowSummary(rows), { products: 2, units: 5, out: 0, low: 0, notInView: 1, inStock: 1 });
+  assert.deepEqual(shelfNowSummary(rows), { products: 2, units: 5, out: 0, toCheck: 0, low: 0, notInView: 1, inStock: 1 });
 });
 
 test("not in view says since when and what was seen last", () => {
@@ -168,4 +168,15 @@ test("Reliability is said once when no product is rated", () => {
   assert.equal(noneRated([...rated("insufficient"), ...rated("low")]), false);
   assert.equal(noneRated(shelfNowRows([p("A", 3, "IN_STOCK")])), false); // an older backend rates nothing and is not quoted
   assert.equal(noneRated([]), false);
+});
+
+test("a product counted 0 that the camera saw again is one to check, not one out of stock", () => {
+  const check = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00" };
+  const rows = shelfNowRows([p("Milk", 0, "OOS"), p("Cheese", 0, "OOS"), p("Hot", 3, "IN_STOCK")], (one) => (one.sku_id === "Milk" ? check : null));
+  assert.deepEqual(rows.map((r) => [r.name, r.status, r.check]), [["Cheese", "OOS", null], ["Milk", "OOS", check], ["Hot", "IN_STOCK", null]]);
+  assert.deepEqual(shelfNowSummary(rows), { products: 3, units: 3, out: 1, toCheck: 1, low: 0, notInView: 0, inStock: 1 });
+  assert.deepEqual(summaryParts(shelfNowSummary(rows)).map((part) => part.text), ["3 units", "1 out of stock", "1 to check", "1 in stock"]);
+  assert.equal(stockStatusLabel("OOS", true), "Check the shelf");
+  assert.equal(stockStatusLabel("OOS"), "Out of stock");
+  assert.deepEqual(needsLook(rows).map((r) => r.name), ["Cheese", "Milk"]);
 });

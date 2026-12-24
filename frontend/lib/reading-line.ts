@@ -42,7 +42,8 @@ export function openMinutes(from: Date, to: Date, open?: string | null, close?: 
   return total / 60_000;
 }
 
-const newest = (displays: ApiDisplayStatus[]): ApiDisplayStatus | undefined =>
+/** The camera that saw its shelf last. */
+export const newestDisplay = (displays: ApiDisplayStatus[]): ApiDisplayStatus | undefined =>
   displays
     .filter((d) => d.last_visible_at)
     .sort((a, b) => Date.parse(b.last_visible_at as string) - Date.parse(a.last_visible_at as string))[0];
@@ -57,7 +58,7 @@ export function readingOf(
   { storeId, asOf }: { storeId?: string; asOf?: string | null } = {}
 ): Reading {
   const cameras = (displays ?? []).filter((d) => !storeId || d.store_id === storeId);
-  const camera = newest(cameras) ?? cameras[0];
+  const camera = newestDisplay(cameras) ?? cameras[0];
   const at = camera ? camera.last_visible_at : (asOf ?? null);
   const open = camera?.open_time;
   const close = camera?.close_time;
