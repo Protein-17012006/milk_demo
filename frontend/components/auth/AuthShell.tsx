@@ -13,7 +13,8 @@ import { Rules } from "./PasswordField";
 import { useDoorLight } from "./use-door-light";
 import "./door.css";
 
-const mona = Mona_Sans({ variable: "--font-mona", subsets: ["latin", "vietnamese"], axes: ["wdth"] });
+// The subsets are what is loaded ahead; Vietnamese letters are in the font, too, and come when a page has one.
+const mona = Mona_Sans({ variable: "--font-mona", subsets: ["latin"], axes: ["wdth"] });
 
 interface AuthShellProps {
   children: React.ReactNode;
@@ -148,13 +149,17 @@ function Waiting({ drawn }: { drawn: boolean }) {
             {["Email", "Password"].map((label) => (
               <div key={label} className="field">
                 <label>{label}</label>
-                <div />
+                <div className="justify-end">{label === "Password" && <span className="show self-center">Show</span>}</div>
               </div>
             ))}
             {signUp && <Rules password="" />}
-            <Under />
+            <Under>{!signUp && <span className="link">Forgot your password?</span>}</Under>
             <div className="acts">
               <span className="button">{signUp ? "Sign up" : "Log in"}</span>
+              <p>
+                {signUp ? "Already have an account? " : "No account yet? "}
+                <span className="link">{signUp ? "Log in" : "Sign up"}</span>
+              </p>
             </div>
           </div>
         </div>
