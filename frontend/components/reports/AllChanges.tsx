@@ -1,10 +1,13 @@
 "use client";
 
-// "All changes": every change of the Dashboard's period and category, newest first, a page at a time.
+// "All changes": every change of the Dashboard's period and category, day by day, newest first, a page at a time.
 
 import React, { useState } from "react";
 import type { ApiShelfEvent, ApiShelfEventsResponse } from "@/lib/api";
-import { foldEvents } from "@/lib/changes";
+import { mergeAlerts } from "@/lib/alert-walk";
+import { changesByDay } from "@/lib/changes";
+import { dayCount, dayHeading } from "@/lib/photo-days";
+import type { UnitPicture } from "@/lib/unit-picture";
 import { useRead } from "@/lib/use-read";
 import { NONE_RATED } from "@/lib/reliability-ui";
 import { Button } from "@/components/ui/Button";
@@ -12,13 +15,14 @@ import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { allUnrated, ChangeRow } from "./ChangeRow";
+import { FLAT, SQUARE } from "./ShelfParts";
 
 export type ChangeKind = "all" | "alerts" | "restocked";
 
-const KINDS: { id: ChangeKind; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "alerts", label: "Alerts" },
-  { id: "restocked", label: "Restocked" },
+const KINDS: { id: ChangeKind; label: string; one: string }[] = [
+  { id: "all", label: "All", one: "change" },
+  { id: "alerts", label: "Alerts", one: "alert" },
+  { id: "restocked", label: "Restocked", one: "restock" },
 ];
 
 /** Grey frames in place of rows on their way. */
@@ -38,6 +42,10 @@ export function ChangesLoading({ rows }: { rows: number }) {
 interface AllChangesProps {
   /** One page of the Dashboard's period and category. */
   load: (kind: ChangeKind, cursor?: string) => Promise<ApiShelfEventsResponse>;
+  /** The first page of "All", when the Dashboard has read it already: the window opens with it and does not read it again. */
+  first?: ApiShelfEventsResponse;
+  /** The picture of a unit, by SKU; a product without one is a plain pack. */
+  pictures?: Map<string, UnitPicture>;
   now: Date;
   /** "Alerts confirmed right: 7 of 10", or null. */
   accuracy: string | null;
@@ -53,18 +61,22 @@ interface Older {
   cursor: string | null;
 }
 
-export function AllChanges({ load, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
+export function AllChanges({ load, first, pictures, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
   const [kind, setKind] = useState<ChangeKind>("all");
-  const first = useRead(kind, "", () => load(kind));
+  const [given] = useState(first); // as it was on opening: a newer first page would not fit the older ones read after it
+  const read = useRead(given && kind === "all" ? null : kind, "", () => load(kind));
+  const top = kind === "all" && given ? given : read.data;
   const [older, setOlder] = useState<Older | null>(null);
   const [busy, setBusy] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
 
   const paged = older?.kind === kind ? older : null;
-  const items = first.data ? [...first.data.items, ...(paged?.items ?? [])] : null;
-  const cursor = paged ? paged.cursor : (first.data?.next_cursor ?? null);
+  const items = top ? mergeAlerts(top.items, [paged?.items ?? []]) : null;
+  const cursor = paged ? paged.cursor : (top?.next_cursor ?? null);
   const unrated = allUnrated(items ?? []);
   const showStore = new Set(items?.map((e) => e.store_id)).size > 1;
+  const days = changesByDay(items ?? []);
+  const one = KINDS.find((k) => k.id === kind)?.one ?? "change";
 
   const loadMore = async () => {
     if (!cursor) return;
@@ -92,6 +104,7 @@ export function AllChanges({ load, now, accuracy, empty, onPhotos, onClose }: Al
               setKind(k.id);
               setMoreFailed(false);
             }}
+            className={SQUARE}
           >
             {k.label}
           </Button>
@@ -99,8 +112,8 @@ export function AllChanges({ load, now, accuracy, empty, onPhotos, onClose }: Al
       </div>
 
       {!items ? (
-        first.failed ? (
-          <LoadFailed what="The changes" onRetry={first.reload} busy={first.busy} className="mt-3" />
+        read.failed ? (
+          <LoadFailed what="The changes" onRetry={read.reload} busy={read.busy} className={`mt-3 ${FLAT}`} />
         ) : (
           <ChangesLoading rows={4} />
         )
@@ -109,20 +122,44 @@ export function AllChanges({ load, now, accuracy, empty, onPhotos, onClose }: Al
       ) : (
         <>
           {unrated && <p className="pt-3 text-note text-[var(--text-muted)]">{NONE_RATED}</p>}
-          <ul className="divide-y divide-[var(--border-subtle)]">
-            {foldEvents(items).map((fold) => (
-              <ChangeRow key={fold.head.event_key + fold.head.store_id} fold={fold} openable now={now} showStore={showStore} unrated={unrated} onPhotos={onPhotos} />
-            ))}
-          </ul>
-          {moreFailed ? (
-            <LoadFailed what="The changes" onRetry={() => void loadMore()} />
-          ) : (
-            cursor && (
-              <Button block busy={busy} onClick={() => void loadMore()}>
-                Load more
-              </Button>
-            )
-          )}
+          {days.map(({ day, folds }, i) => {
+            const cut = i === days.length - 1 && cursor !== null; // where the page ends, the day may go on
+            const n = folds.reduce((sum, f) => sum + 1 + f.earlier.length, 0);
+            return (
+              <section key={day} data-change-day={day} className="pt-3">
+                <h3 className="sticky top-0 z-10 -mx-4 flex flex-wrap items-baseline justify-between gap-x-4 border-b-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-4 pb-1.5 pt-3 sm:-mx-5 sm:px-5">
+                  <span className="text-title font-semibold">{dayHeading(day, now)}</span>
+                  <span data-day-count className="text-note text-[var(--text-secondary)]">
+                    {dayCount(n, one, cut)}
+                  </span>
+                </h3>
+                <ul>
+                  {folds.map((fold) => (
+                    <ChangeRow
+                      key={fold.head.event_key + fold.head.store_id}
+                      fold={fold}
+                      cut={cut}
+                      picture={pictures?.get(fold.head.sku_id)}
+                      showStore={showStore}
+                      unrated={unrated}
+                      onPhotos={onPhotos}
+                    />
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+          <div className="pt-4">
+            {moreFailed ? (
+              <LoadFailed what="The changes" onRetry={() => void loadMore()} className={FLAT} />
+            ) : (
+              cursor && (
+                <Button block busy={busy} onClick={() => void loadMore()} className={SQUARE}>
+                  Load more
+                </Button>
+              )
+            )}
+          </div>
         </>
       )}
     </Dialog>

@@ -16,7 +16,7 @@ import { NONE_RATED } from "@/lib/reliability-ui";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 import { unitPicture, type UnitPicture } from "@/lib/unit-picture";
-import type { Changes } from "@/lib/use-changes";
+import { LIMIT, type Changes } from "@/lib/use-changes";
 import { useRead } from "@/lib/use-read";
 import { Button, FOCUS } from "@/components/ui/Button";
 import { LoadFailed } from "@/components/ui/Notice";
@@ -149,15 +149,6 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
     alerts.reload();
     goOn(event);
     return true;
-  };
-
-  const loadPhotos = async (storeId: string, eventKey: string) => {
-    try {
-      return await api.getShelfEventPhotos(storeId, eventKey);
-    } catch (error) {
-      if (current) gone(error, current);
-      throw error;
-    }
   };
 
   const answer = async (verdict: ShelfVerdict) => {
@@ -336,7 +327,9 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
 
       {allOpen && (
         <AllChanges
-          load={(kind, cursor) => api.getShelfEvents({ ...query, kind, limit: 20, cursor })}
+          first={changes.first}
+          pictures={shelf.pictures}
+          load={(kind, cursor) => api.getShelfEvents({ ...query, kind, limit: LIMIT, cursor })}
           now={now}
           accuracy={accuracyText(kpi?.alert_accuracy)}
           empty={noChangeText(kpi, days, lastReading, now)}
@@ -354,7 +347,9 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
           answered={alerts.data ? answeredCount(answered) : undefined}
           older={cursor ? (next.failed ? "failed" : "reading") : null}
           onRetryOlder={next.reload}
-          loadPhotos={loadPhotos}
+          loadPhotos={api.getShelfEventPhotos}
+          onPhotosFailed={gone}
+          next={viewer.walking ? (viewer.queue[viewer.index + 1] ?? null) : null}
           onAnswer={answer}
           onClose={() => setViewer(null)}
         />

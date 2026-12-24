@@ -10,12 +10,14 @@ import { DEFAULT_DAYS } from "./over-time";
 import { useRead } from "./use-read";
 
 /** The most one read of the API brings. */
-const LIMIT = 200;
+export const LIMIT = 200;
 const OPENING = `${DEFAULT_DAYS}|`;
 
 export interface Changes {
   /** The changes of the chosen period and category read so far, newest first; undefined until the first answer. */
   items: ApiShelfEvent[] | undefined;
+  /** The first page of them as the API sent it: "All changes" opens with it instead of reading it again. */
+  first: ApiShelfEventsResponse | undefined;
   failed: boolean;
   busy: boolean;
   reload: () => void;
@@ -65,6 +67,7 @@ export function useChanges(api: ReturnType<typeof createApiClient>, { approved, 
 
   return {
     items: all?.items,
+    first: first.data,
     failed: first.failed,
     busy: first.busy,
     reload: first.reload,
