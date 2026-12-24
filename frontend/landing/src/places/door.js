@@ -63,6 +63,7 @@ export default class Door extends Place {
     this.t = how?.by === "own" ? 0 : OVER;
     this.start = this.t === 0 && now ? { ...now.light } : null; // what the light was at the press: the hour, the lamp, a shutter that is still going up
     this.was = this.start && this.narrow ? { ...now.view, cy: now.view.cy + this.top } : null;
+    this.page.recount?.();
     this.released = false;
     this.eve = from === "closing" && this.evening && !this.theme.dark ? 1 : 0;
     this.evening = false;

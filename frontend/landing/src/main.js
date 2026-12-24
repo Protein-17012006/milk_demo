@@ -181,8 +181,9 @@ async function start(route, kind) {
   // Where the words of this place stand: there the counter and the wall stay plain. They move with the page, so the list is made again when a place begins and when the scrolling rests.
   let calmer;
   const calmWords = () => {
+      // (at the door nothing keeps the light off: the still picture behind the real form was taken without words, and that is where this one goes)
       const r = stage.canvas.getBoundingClientRect(); // (the canvas, not its frame: on a telephone the closing makes it longer than that)
-      light.quiet(wordBoxes(stage.canvas, director.place === "shelf"), r.width, r.height, !shop.calm);
+      light.quiet(route.step ? [] : wordBoxes(stage.canvas, director.place === "shelf"), r.width, r.height, !shop.calm);
       stage.draw = true;
       stage.wake();
     },

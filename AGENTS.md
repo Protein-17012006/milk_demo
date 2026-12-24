@@ -14,7 +14,7 @@ is **public**. The team's decisions, partners and machine details are in a priva
 | Folder | What | Runs on |
 |---|---|---|
 | `backend/` | Website backend. `api/handler.py` and `ingest/handler.py` are routers; routes live in `api_*.py`, `ingest_*.py`; shared rules sit beside them (`shelf`, `audit_scoring`, `keep`, `compare`...) | 2 AWS Lambdas, imports by bare name (a flat zip) |
-| `frontend/` | Website: Next.js 16, static export. Logic in `lib/*.ts` with a test beside it; screens in `components/<page>/` | Amplify |
+| `frontend/` | Website: Next.js 16, static export. Logic in `lib/*.ts` with a test beside it; screens in `components/<page>/`; the front page is `landing/` | Amplify |
 | `server/milk/` | The counting worker (`counter.py`) and the hub (`web/app.py`): one package, two programs | GPU machine; hub (EC2) |
 | `ops/` | `runner.py` starts and switches releases; `cycle*.py` runs one training cycle; `close_frames.py`; `backup.py` (nightly copy to S3) | GPU machine, scheduled tasks |
 | `training/store_view/` | Harvest, auto-labelling (`auto_label_*`), data set, training, gates, benchmark (`bench_*`) | GPU machine |
@@ -33,6 +33,7 @@ is **public**. The team's decisions, partners and machine details are in a priva
 | The e-mail when a camera goes quiet | `backend/ingest/ingest_watch.py` |
 | What the GPU machine may do in AWS | `infra/gpu-access.yaml`: a program that makes a new AWS call needs it there first |
 | Which frames people label | `backend/ingest/ingest_frames.py`, `backend/label_signals.py` |
+| The front page `/` | `frontend/landing/README.md`: a page of its own in plain JavaScript, put in front of the app by the build |
 | A page of the website | `frontend/README.md` (shared parts), `frontend/components/<page>/`, its rules in the spec of 23/12 (`website-tidy`, section 3) |
 | The label studio | `backend/api/api_label.py`, `backend/keep*.py`, `frontend/components/label/`, `frontend/lib/label-studio.ts` |
 | How a can or carton is read | `server/milk/pipeline.py`, `slide_adapter.py`, `long_adapter.py`; the cans they miss: `finder.py`; settings of a release: `server/milk/release.py` |

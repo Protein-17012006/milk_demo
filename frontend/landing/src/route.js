@@ -129,7 +129,9 @@ export class Route {
       });
     if (!light) return;
     // the picture behind the form (components/auth/door.css), the one for this window
-    link(`/images/door/${NARROW.matches ? "nho" : "rong"}-${light === "night" ? "dem" : "ngay"}.avif`);
+    // Kept as a picture, not only as a file: the browser then has it at hand for the first picture of the real page, or its place is empty there for a moment
+    this.behind = Object.assign(new Image(), { src: `/images/door/${NARROW.matches ? "nho" : "rong"}-${light === "night" ? "dem" : "ngay"}.avif` });
+    this.behind.decode().catch(() => {});
     if (one.all) return;
     one.all = true;
     one.text.then((t) => {

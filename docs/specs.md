@@ -20,6 +20,7 @@ spec and the code differ, the code is right. **Bold** = read this one first for 
 |  | [2026-11-23-model-quality-page](superpowers/specs/2026-11-23-model-quality-page-design.md) | Model page: label frames, the 12 measures, live health. Its layout is now that of 2026-12-23, section 4.4 |
 |  | [2026-11-26-website-feature-review](superpowers/specs/2026-11-26-website-feature-review-design.md) | Which features viewers need and which the team needs |
 |  | [2026-12-23-website-tidy](superpowers/specs/2026-12-23-website-tidy-design.md) | **Every page stays and is tidied inside**: one job a page, one wording a fact, shared parts, the order of releases. The backend is live since 23/12/2026; the pages are built, not live |
+|  | [2026-12-24-landing-page](superpowers/specs/2026-12-24-landing-page-design.md) | **The front page `/`**: a drawn shelf in front of the app, the way to log in, the box as one constant. Replaces section 4.8 of 2026-12-23 for `/`. Built, not live |
 | Labels | [2026-12-02-label-studio](superpowers/specs/2026-12-02-label-studio-design.md) | **The label studio**: keeping answers through the day, what an answer changed. The page in front of it (5.6) and its colours (5.7) are now those of 2026-12-23, section 4.5 |
 |  | [2026-11-28-blind-flavour-labels](superpowers/specs/2026-11-28-blind-flavour-labels-design.md) | Look-alike flavours are labelled without the model's name |
 |  | [2026-11-29-missed-flavour-not-visible](superpowers/specs/2026-11-29-missed-flavour-not-visible-design.md) | Missed cans whose flavour cannot be seen; covered cans |

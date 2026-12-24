@@ -70,7 +70,7 @@ export const AFTER = { dark: 0.5, back: 0.35, lampOn: 0.45, lampOff: 1.8, eyes: 
 export const CARS = false;                                                   // no car passes: right after the strip lamp had gone out its light lay on the counter for more than a second, and people took that for a fault
 export const DRIVE = { from: 0.25, time: 1.7 };                              // (with CARS) night: the car comes when a quarter of the shutter's way is done; once in a visit
 
-// (Film.) The telephone comes from the visitor's side, from below the edge of the window: held nearly flat, then upright; its foot touches the counter at 0.50 s,
+// (Only if carried.) The telephone comes from the visitor's side, from below the edge of the window: held nearly flat, then upright; its foot touches the counter at 0.50 s,
 // it tips back against the shelf (gravity: the angle grows with the square of the time) and rocks once. p in seconds.
 //   up, out, side: how far it still is from its place, in units of the page (100 mm); lean: how far it leans back, 22 degrees at rest
 export function phoneAt(p) {

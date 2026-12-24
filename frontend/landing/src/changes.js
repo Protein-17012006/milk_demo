@@ -1,7 +1,7 @@
 // "What changed". The number that is new runs into a slot in the page, and out of the slot comes a photo on paper. The next photo pushes it away: it flies up to the wall over the shelf and hangs there, the older
 // ones move on, more than four wait in a pile ("3 more"). On a phone the older ones hang on a rail that one swipes. Point at a photo: its product answers on the shelf. Press it: the shelf goes back to that moment, until
 // somebody presses "Back to now", an empty place, the shelf itself or Esc, or scrolls away.
-// How a sheet looks and moves at any moment is sums (giay/giay.js); here is which sheet is where, and when. No loop of its own: reading.js asks step(now) in every picture, whoever has the say, so a sheet that is half
+// How a sheet looks and moves at any moment is sums (paper/paper.js); here is which sheet is where, and when. No loop of its own: reading.js asks step(now) in every picture, whoever has the say, so a sheet that is half
 // out comes out. places/shelf.js fetches this file in a quiet moment or at the first touch: it is not part of the first screen.
 import { Marks, lookAt, markPhoto } from "./marks.js";
 import { PRODUCTS } from "./products.js";

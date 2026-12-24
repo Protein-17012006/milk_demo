@@ -162,6 +162,8 @@ flowchart LR
 - `frontend/`: a page in `app/` shows one component of `components/<page>/`, built from `components/ui` and `common`; what
   it computes is in `lib/*.ts`, which has no React and has tests. Home, Dashboard and Category read the same
   `GET /products` once a minute and draw it with the same parts, so they cannot say different things.
+- `frontend/landing/`: the front page `/`, plain JavaScript and three.js without React. The build puts it in front of the pages of
+  the app; it asks the API nothing, and hands only the light (`sessionStorage`) to `/login/`.
 - `server/milk/` never imports `ops` or `training`.
 
 ## 5. Where data lives
