@@ -253,6 +253,7 @@ export class Changes {
     if (!q.first) this.changed = true;
     if (last?.q.first && last.state === "waits") this.drop(last);
     this.sheets.unshift(this.sheet(q));
+    for (const f of this.page.onPhoto) f();
     for (const s of this.sheets.slice(MOST)) this.drop(s);
     if (q.shown) this.feed(LONG_AGO);
     this.stage.wake();

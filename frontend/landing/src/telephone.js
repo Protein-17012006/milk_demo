@@ -238,10 +238,12 @@ export class Telephone {
     this.due = []; // what is still to do after painting: the page goes to the graphics card, its light is counted
     this.stale = true;
     this.frozen = false; // somebody looks at it: its page stays as it is
-    page.onReading.add(() => {
-      this.stale = true;
-      this.later();
-    });
+    // (the photo, too: found out of date only when the closing begins, the page would be painted in the middle of the flight, 0.07 s)
+    for (const news of [page.onReading, page.onPhoto])
+      news.add(() => {
+        this.stale = true;
+        this.later();
+      });
   }
   // Once per arrangement of the shelf. Whoever comes second (closing, door) waits for the same
   build(world) {

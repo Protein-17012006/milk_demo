@@ -122,6 +122,7 @@ async function start(route, kind) {
     views: null,
     glow: thingMaterial.glow.value,
     onReading: new Set(),
+    onPhoto: new Set(), // f() when "What changed" has a new photo: it can come long after its reading
     say: (t) => {
       live.textContent = "";
       requestAnimationFrame(() => {
