@@ -82,8 +82,8 @@ export function CardChanges({ sku, team, now }: { sku: string; team: boolean; no
             {days.size === 0
               ? `No change was read ${oldest ? `since ${oldest}` : `in the last ${DEFAULT_DAYS} days`}.`
               : oldest
-                ? `Changes since ${oldest}.`
-                : `Changes of the last ${DEFAULT_DAYS} days.`}
+                ? `The list goes back to ${oldest}.`
+                : `The list goes back ${DEFAULT_DAYS} days.`}
           </p>
         </>
       )}

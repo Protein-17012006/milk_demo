@@ -31,5 +31,5 @@ export function reliabilitySentence(r: ApiReliability): string {
       : `${line} People checked ${count(r.frames, "photo")} of it ${days}, too few to say.`;
   }
   const confused = r.confused_as ? ` Mostly mixed up with ${r.confused_as}.` : "";
-  return `${line} In ${count(r.frames, "photo")} people checked ${days}, the camera found ${Math.round(r.found_right * 100)}% of its ${count(r.true_units, "unit")}.${confused}`;
+  return `${line} In ${count(r.frames, "photo")} that people checked ${days}, the camera found ${Math.round(r.found_right * 100)}% of the ${count(r.true_units, "unit")}.${confused}`;
 }

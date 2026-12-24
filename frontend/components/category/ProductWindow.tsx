@@ -54,7 +54,13 @@ function focusRow(name: string) {
   if (document.querySelector("dialog[open]")) return;
   const row = document.querySelector(`[data-sku-row="${CSS.escape(name)}"]`);
   const target = row?.matches("a, button") ? row : row?.querySelector("a, button");
-  if (target instanceof HTMLElement && target !== document.activeElement) target.focus({ preventScroll: document.activeElement !== document.body });
+  if (target instanceof HTMLElement) return target.focus();
+  // the list leaves it out (in stock on Home, or a long list): the focus stays inside the page, not at its very top
+  const main = document.querySelector("main");
+  if (document.activeElement !== document.body || !main) return;
+  main.tabIndex = -1;
+  main.style.outline = "none";
+  main.focus({ preventScroll: true });
 }
 
 /** queue: the page's own queue of readings, where it holds one; else the card reads it. */

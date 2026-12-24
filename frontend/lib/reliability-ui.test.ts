@@ -25,11 +25,11 @@ test("under a product's name: small words, lower case", () => {
 test("on the product's card: one sentence with its numbers", () => {
   assert.equal(
     reliabilitySentence(rel({})),
-    "Count reliability: low. In 9 photos people checked in the last 14 days, the camera found 24% of its 21 units. Mostly mixed up with Slide Cheese 145g."
+    "Count reliability: low. In 9 photos that people checked in the last 14 days, the camera found 24% of the 21 units. Mostly mixed up with Slide Cheese 145g."
   );
   assert.equal(
     reliabilitySentence(rel({ badge: "high", found_right: 0.9, confused_as: null, true_units: 40, frames: 12 })),
-    "Count reliability: high. In 12 photos people checked in the last 14 days, the camera found 90% of its 40 units."
+    "Count reliability: high. In 12 photos that people checked in the last 14 days, the camera found 90% of the 40 units."
   );
   // a percent of a handful would say too much
   assert.equal(

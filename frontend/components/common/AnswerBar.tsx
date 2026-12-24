@@ -102,7 +102,7 @@ export function AnswerBar({ onBack, tools, said, problem, note, children }: Answ
             {tools}
           </div>
         )}
-        {children && <div className="min-w-0 max-sm:w-full sm:ml-auto">{children}</div>}
+        {children && <div className="min-w-0 has-[form]:order-first has-[form]:w-full max-sm:w-full sm:ml-auto">{children}</div>}
       </div>
       {problem && (
         <p role="alert" className="mt-2 text-body text-[var(--danger-text)] sm:text-right">

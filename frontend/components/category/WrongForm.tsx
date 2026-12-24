@@ -54,11 +54,14 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
     >
       <fieldset disabled={busy}>
         <legend className="text-body font-medium">What is wrong?</legend>
-        {choice("product", "It is another product")}
+        <div className="gap-x-6 sm:flex sm:flex-wrap">
+          {choice("product", "It is another product")}
+          {choice("number", "The number is wrong")}
+          {choice("none", "It is not on the shelf")}
+        </div>
         {kind === "product" && (
-          <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} className="mb-2 ml-6" />
+          <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} className="mb-2" />
         )}
-        {choice("number", "The number is wrong")}
         {kind === "number" && (
           <TextField
             label="Number of units"
@@ -68,10 +71,9 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
             max={99}
             value={units}
             onChange={(e) => setUnits(e.target.value)}
-            className="mb-2 ml-6 w-40"
+            className="mb-2 w-40"
           />
         )}
-        {choice("none", "It is not on the shelf")}
       </fieldset>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button kind="main" type="submit" disabled={!wrong} busy={busy} aria-describedby={missingId}>
