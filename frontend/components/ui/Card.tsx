@@ -21,7 +21,7 @@ export function Card({ title, note, action, flush = false, className = "", child
         // column squeezed by the act breaks the words into a tower. The act's margin keeps the note close to the title.
         <div className={`flex flex-wrap items-center gap-x-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
           {title && <h2 className="min-w-0 text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
-          {action && <div className="ml-auto shrink-0 md:-my-1.5">{action}</div>}
+          {action && <div className="ml-auto shrink-0 md:-my-1">{action}</div>}
           {note && <div className="mt-0.5 basis-full text-body text-[var(--text-secondary)]">{note}</div>}
         </div>
       )}

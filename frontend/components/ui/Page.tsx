@@ -19,7 +19,7 @@ export function Page({ title, line, action, children }: PageProps) {
         <h1 className="flex min-h-9 min-w-0 items-center text-page text-[var(--text-primary)] max-md:min-h-10">
           {title}
         </h1>
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="ml-auto shrink-0">{action}</div>}
         {line && <div className="basis-full">{line}</div>}
       </header>
       {children}

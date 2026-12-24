@@ -98,7 +98,7 @@ export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonP
           data-export-panel
           role="dialog"
           aria-label={EXPORT_FILES[kind]}
-          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[300px] max-w-[calc(100vw-40px)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 text-left shadow-[0_8px_24px_rgba(23,34,44,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+          className="absolute right-0 top-[calc(100%+6px)] z-40 w-[300px] max-md:w-[330px] max-w-[calc(100vw-40px)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 text-left shadow-[0_8px_24px_rgba(23,34,44,0.12)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
         >
           <p className="text-body font-medium text-[var(--text-primary)]">{EXPORT_FILES[kind]}</p>
           {start.nothing || !range ? (
@@ -107,7 +107,7 @@ export function ExportCsvButton({ kind, lastReading, request }: ExportCsvButtonP
             </p>
           ) : (
             <>
-              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5 max-[350px]:grid-cols-1">
                 {(["from", "to"] as const).map((end) => (
                   <TextField
                     key={end}
