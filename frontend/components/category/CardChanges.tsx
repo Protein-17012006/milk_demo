@@ -6,15 +6,14 @@
 
 import React, { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { createApiClient, type ApiShelfEvent, type ShelfVerdict } from "@/lib/api";
-import { changeId } from "@/lib/alert-walk";
+import { createApiClient, type ApiShelfEvent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { gapTexts, kindsText } from "@/lib/change-words";
 import type { SeenAgain } from "@/lib/check-shelf";
 import { DEFAULT_DAYS } from "@/lib/over-time";
 import { dayHeading, dayOf, wholeDay } from "@/lib/photo-days";
 import { bucketIso, timeText } from "@/lib/time";
-import { useAnswers, useShelfChanges } from "@/lib/use-shelf";
+import { useShelfChanges } from "@/lib/use-shelf";
 import { ChangesLoading } from "@/components/reports/AllChanges";
 import { ChangePhotos } from "@/components/reports/ChangePhotos";
 import { ChangeLines } from "@/components/reports/ChangeRow";
@@ -28,17 +27,15 @@ interface CardChangesProps {
   sku: string;
   /** What the camera saw of it after it had been counted out. */
   again: SeenAgain | null;
-  team: boolean;
   now: Date;
 }
 
-export function CardChanges({ sku, again, team, now }: CardChangesProps) {
+export function CardChanges({ sku, again, now }: CardChangesProps) {
   const { getIdToken } = useAuth();
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const { data, failed, busy, reload } = useShelfChanges();
   const [open, setOpen] = useState<ApiShelfEvent | null>(null);
   const [every, setEvery] = useState(false);
-  const { given, keep } = useAnswers();
 
   const all = data?.items ?? [];
   const more = Boolean(data?.next_cursor); // the shared read stops at 200 changes
@@ -46,12 +43,6 @@ export function CardChanges({ sku, again, team, now }: CardChangesProps) {
   for (const e of all) if (e.sku_id === sku) days.set(dayOf(e), [...(days.get(dayOf(e)) ?? []), e]);
   const shown = every || days.size <= DAYS_SHOWN + 2 ? [...days] : [...days].slice(0, DAYS_SHOWN);
   const oldest = more && all.length > 0 ? timeText(bucketIso(all[all.length - 1].at), now) : null;
-
-  const answer = async (verdict: ShelfVerdict) => {
-    if (!open) return;
-    await api.saveShelfEventVerdict(open.store_id, open.event_key, verdict);
-    keep(open, verdict);
-  };
 
   return (
     <section data-card-changes className="min-w-0">
@@ -95,21 +86,7 @@ export function CardChanges({ sku, again, team, now }: CardChangesProps) {
           </p>
         </>
       )}
-      {open && (
-        <ChangePhotos
-          event={open}
-          place={null}
-          older={null}
-          onRetryOlder={() => {}}
-          now={now}
-          team={team}
-          verdict={given[changeId(open)] ?? open.verdict}
-          answered={undefined}
-          loadPhotos={api.getShelfEventPhotos}
-          onAnswer={answer}
-          onClose={() => setOpen(null)}
-        />
-      )}
+      {open && <ChangePhotos event={open} now={now} loadPhotos={api.getShelfEventPhotos} onClose={() => setOpen(null)} />}
     </section>
   );
 }

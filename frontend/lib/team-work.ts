@@ -1,25 +1,8 @@
 // The team's waiting work: the frames to label and the answers still missing about alerts. Home lists the two, each with
 // what it is for. Viewers have none.
 
-import { count } from "./format.ts";
 import { ALERTS_HREF, LABEL_HREF } from "./links.ts";
 import type { AlertGoal } from "./alert-goal";
-
-/** Alerts are counted over the last 14 days, whatever the Dashboard's filters say, and at most this many are read. */
-export const ALERTS_QUERY = { days: 14, kind: "alerts", limit: 200 } as const;
-
-/** more: older alerts exist past the ones counted. */
-export interface AlertCount {
-  n: number;
-  more: boolean;
-}
-
-export const alertsText = ({ n, more }: AlertCount): string => (more ? `${n}+ alerts to confirm` : `${count(n, "alert")} to confirm`);
-
-/** Alerts nobody has answered; a restock is good news, not an alert. */
-export function alertsToConfirm<T extends { type: string; verdict?: string }>(items: T[]): T[] {
-  return items.filter((i) => i.type !== "RESTOCKED" && !i.verdict);
-}
 
 export interface WaitingRow {
   key: "frames" | "alerts";

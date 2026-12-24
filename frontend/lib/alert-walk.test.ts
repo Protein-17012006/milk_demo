@@ -1,8 +1,8 @@
-// The walk through the alerts to confirm (run: npm test).
+// The walk through the alerts the team is asked about (run: npm test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiShelfEvent } from "./api-types";
-import { answeredCount, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "./alert-walk.ts";
+import { joinQueue, latestVerdict, mergeAlerts, withAnswers } from "./alert-walk.ts";
 
 const alert = (event_key: string, verdict?: ApiShelfEvent["verdict"]) => ({ store_id: "S1", event_key, verdict });
 const keys = (items: { event_key: string }[]) => items.map((i) => i.event_key);
@@ -14,10 +14,6 @@ test("the pages of alerts read so far, an alert once", () => {
 test("the answers given here stand on top of the list's", () => {
   const items = withAnswers([alert("2"), alert("1", "wrong")], { "S1|2": "right" });
   assert.deepEqual(items.map((i) => i.verdict), ["right", "wrong"]);
-});
-
-test("answers that count towards the share: right and wrong, not unsure", () => {
-  assert.equal(answeredCount([alert("1", "right"), alert("2", "wrong"), alert("3", "unsure"), alert("4")]), 2);
 });
 
 test("an alert that appears during the walk joins its end", () => {

@@ -11,9 +11,10 @@ import { IconButton } from "./Button";
 
 /** What turns a <dialog> into a window that is open as long as it is on the page. addressed: an address opened it
  * (?product=), so Back closes it already. */
-export function useModal(onClose: () => void, addressed = false) {
+export function useModal(onClose: () => void, addressed = false, about?: string) {
   const ref = useRef<HTMLDialogElement>(null);
-  const justOpened = useJustShown();
+  // a window that has just turned to something else (about) is as good as new: a second click of a double click is meant for what stood there
+  const justOpened = useJustShown(about);
   const pressedOutside = useRef(false); // a press that began inside, such as marking text, does not close the window
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -83,7 +84,7 @@ interface DialogProps {
 }
 
 export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, addressed, children, name, said = "", onKeyDown, about }: DialogProps) {
-  const modal = useModal(onClose, addressed);
+  const modal = useModal(onClose, addressed, about);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);

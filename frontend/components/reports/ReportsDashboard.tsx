@@ -2,13 +2,13 @@
 
 // The Dashboard: one list that answers "what is short, and what happened today and yesterday", a line for each product.
 // Everything else is one press away, where people look for it: a product's story in its row, a day's changes in the heading
-// of the day, the whole period in the card under the shelf.
+// of the day, the whole period in the card under the shelf. Nothing here asks anything: the team answers about alerts on
+// Label.
 
 import React, { useCallback, useMemo, useState } from "react";
-import { createApiClient } from "@/lib/api";
+import { createApiClient, type ApiShelfEvent } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryOptionsFrom } from "@/lib/category-ui";
-import { accuracyText } from "@/lib/changes";
 import { readBackTo } from "@/lib/day-strip";
 import { SHELF_ID } from "@/lib/links";
 import { DEFAULT_DAYS, noChangeText, openingDays } from "@/lib/over-time";
@@ -34,9 +34,9 @@ import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 import { AllChanges } from "./AllChanges";
+import { ChangePhotos } from "./ChangePhotos";
 import { DayButtons, DayCells, DayHeadings } from "./DayColumns";
 import { HowNumbersAreMade } from "./HowNumbersAreMade";
-import { useAlertWalk } from "./useAlertWalk";
 import { WholePeriod } from "./WholePeriod";
 
 /** The window of every change: the day it opens at, and which changes it goes through. */
@@ -47,8 +47,7 @@ interface Listed {
 }
 
 export function ReportsDashboard() {
-  const { isApproved, getIdToken, user } = useAuth();
-  const team = (user?.groups ?? []).some((g) => g === "team_admin" || g === "field_team");
+  const { isApproved, getIdToken } = useAuth();
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const shelf = useShelf();
   const changes = useShelfChanges();
@@ -59,6 +58,7 @@ export function ReportsDashboard() {
   const [category, setCategory] = useState("");
   const [allRows, setAllRows] = useState(false);
   const [listed, setListed] = useState<Listed | null>(null);
+  const [looked, setLooked] = useState<ApiShelfEvent | null>(null); // the change whose photos are open
 
   const data = shelf.data;
   const failed = shelf.failed && !data;
@@ -82,7 +82,6 @@ export function ReportsDashboard() {
   const kpi = useRead(isApproved && answered ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
   // of every category, whatever the period below is set to: it also says on which days the shelf was measured
   const shares = useRead(isApproved ? "shares" : null, stamp, () => api.getTrends("osa", { days: DEFAULT_DAYS }));
-  const alerts = useAlertWalk({ api, approved: isApproved, team, now, stamp, onAnswered: kpi.reload });
 
   const newest = changes.data;
   /** Whether anybody measured the shelf on one of the last 14 days; undefined when that is not known. */
@@ -105,7 +104,6 @@ export function ReportsDashboard() {
     if (shelf.failed) void shelf.reload();
     if (changes.failed) void changes.reload();
     for (const read of [kpi, shares]) if (read.failed) read.reload();
-    alerts.retry();
   };
   const openDay = (day: string) => setListed({ day, days: DEFAULT_DAYS, category: "" });
 
@@ -121,10 +119,8 @@ export function ReportsDashboard() {
       title="Dashboard"
       // a list that could not be read has no time to say; the shelf says it failed
       line={failed ? undefined : <div ref={line}><ReadingLine reading={reading} /></div>}
-      action={alerts.link}
     >
       {photo.rest}
-      {alerts.failed && !failed && <LoadFailed what="The alerts" onRetry={retry} busy={alerts.busy} />}
       <Card
         id={SHELF_ID}
         tabIndex={-1}
@@ -210,13 +206,12 @@ export function ReportsDashboard() {
           category={listed.category}
           load={(kind, cursor) => api.getShelfEvents({ days: listed.days, category: listed.category || undefined, kind, limit: CHANGES_LIMIT, cursor })}
           now={now}
-          accuracy={same ? accuracyText(kpi.data?.alert_accuracy) : null}
           empty={noChangeText(same ? (kpi.data ?? null) : null, listed.days, readAt, now)}
-          onPhotos={alerts.openOne}
+          onPhotos={setLooked}
           onClose={() => setListed(null)}
         />
       )}
-      {alerts.rest}
+      {looked && <ChangePhotos event={looked} now={now} loadPhotos={api.getShelfEventPhotos} onClose={() => setLooked(null)} />}
       <ProductWindow />
     </Page>
   );

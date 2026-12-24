@@ -1,20 +1,18 @@
 "use client";
 
-// The window of one change: the shelf before and after it on two sheets of paper, the number the page counted, and for the
-// team "is this alert right?". Opened from the number of alerts, it goes on to the next one after each answer, says how
-// many are left, and Back returns to the one just answered.
+// The window of one change: the shelf before and after it on two sheets of paper and the number the page counted. Where the
+// team checks alerts (Label) it also asks "is this alert right?" (`ask`); everywhere else it is only for looking.
 
 import React, { useEffect, useRef, useState } from "react";
 import type { ApiEventPhotos, ApiShelfEvent, ShelfVerdict } from "@/lib/api";
 import { changeId } from "@/lib/alert-walk";
 import { changeTitle, gapTexts } from "@/lib/change-words";
-import { changeTime, confirmText, isAlert, levels } from "@/lib/changes";
+import { changeTime, isAlert, levels } from "@/lib/changes";
 import type { Box } from "@/lib/frame-geometry";
 import { photoAhead } from "@/lib/photo-ahead";
 import { countedText, photoTimes } from "@/lib/photo-days";
 import { COMPARE_KEY } from "@/lib/photo-keys";
 import { readPhoto } from "@/lib/photo-store";
-import { savedText } from "@/lib/reading-answer";
 import { bucketIso } from "@/lib/time";
 import { useJustShown } from "@/lib/use-just-shown";
 import { useRead } from "@/lib/use-read";
@@ -25,90 +23,80 @@ import { FrameView } from "@/components/common/FrameView";
 import { Button } from "@/components/ui/Button";
 import { Dialog, focusTitle } from "@/components/ui/Dialog";
 import { LoadFailed } from "@/components/ui/Notice";
-import { ChangesLoading } from "./AllChanges";
 import { PhotoSheet, type PhotoSide } from "./PhotoSheet";
 
 /** What presses a button from the keyboard. */
 const PRESS_KEYS = new Set(["Enter", " "]);
 
+/** The team is asked about the change on show. */
+export interface Ask {
+  /** How far the answers are: "3 of 10 answers". */
+  place: string;
+  /** The answer already given. */
+  verdict: ShelfVerdict | undefined;
+  /** "Saved. 7 left.", after an answer. */
+  said: string;
+  /** Under the buttons: what Right means for this one. */
+  note: string;
+  /** The alert after this one: its photos are read while this one is looked at. loadPhotos must then do nothing but
+   * read, because it is called for an alert that is not open; what a failure means goes into onPhotosFailed. */
+  next: ApiShelfEvent | null;
+  /** Back to the one before; null at the first. */
+  onBack: (() => void) | null;
+  /** Rejects when the answer was not saved; false: there was nothing to save, because the alert is gone. */
+  onAnswer: (verdict: ShelfVerdict) => Promise<void | false>;
+  /** The photos of the alert on show could not be read. */
+  onPhotosFailed: (error: unknown, event: ApiShelfEvent) => void;
+}
+
+/** What stands in the window when it has no change to show: the result of the answers, no alert, alerts on their way. */
+export interface Over {
+  title: string;
+  /** Another one: the title takes the focus and is read aloud. */
+  about: string;
+  size?: 480 | 680;
+  note?: React.ReactNode;
+  said?: string;
+  footer?: React.ReactNode;
+  children?: React.ReactNode;
+}
+
 interface ContentProps {
   event: ApiShelfEvent;
   now: Date;
-  team: boolean;
-  /** The answer already given. */
-  verdict: ShelfVerdict | undefined;
-  /** Alerts of the last 14 days answered right or wrong, for the line under the buttons; undefined until read. */
-  answered: number | undefined;
   loadPhotos: (storeId: string, eventKey: string) => Promise<ApiEventPhotos>;
-  /** The alert after this one: its photos are read while this one is looked at. loadPhotos must then do nothing but
-   * read, because it is called for an alert that is not open; what a failure means goes into onPhotosFailed. */
-  next?: ApiShelfEvent | null;
-  /** The photos of the alert on show could not be read. */
-  onPhotosFailed?: (error: unknown, event: ApiShelfEvent) => void;
-  /** Rejects when the answer was not saved; false: there was nothing to save, because the alert is gone. */
-  onAnswer: (verdict: ShelfVerdict) => Promise<void | false>;
-  /** "Saved. 153 left.", after an answer. */
-  said: string;
-  /** Walking through the alerts: back to the one before; null at the first. */
-  onBack?: (() => void) | null;
+  /** Without it the window is only for looking. */
+  ask?: Ask;
   ahead: ReturnType<typeof photoAhead<ApiEventPhotos>>;
 }
 
-interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead" | "said"> {
-  /** null: every alert of the queue has its answer. */
+interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead"> {
+  /** null only with `over`. */
   event: ApiShelfEvent | null;
-  /** Alerts still waiting, for "Saved. 153 left." */
-  left?: number;
-  /** "1 of 95" when the window walks through the alerts to confirm. */
-  place: string | null;
-  /** Alerts older than the queue's: a page of them is on its way, or could not be read. null: there is none. */
-  older: "reading" | "failed" | null;
-  onRetryOlder: () => void;
+  over?: Over | null;
   onClose: () => void;
 }
 
-export function ChangePhotos({ event, place, left, older, onRetryOlder, onClose, onBack, onAnswer, ...content }: ChangePhotosProps) {
+export function ChangePhotos({ event, over, now, loadPhotos, ask, onClose }: ChangePhotosProps) {
   const [ahead] = useState(() => photoAhead<ApiEventPhotos>());
   const { rows } = useShelfRows();
-  const [saved, setSaved] = useState(false); // the last thing done here was an answer, and it is kept
-  const said = saved ? savedText(left) : "";
-  const back = onBack
-    ? () => {
-        setSaved(false);
-        onBack();
-      }
-    : null;
-  if (!event && older) {
-    return (
-      <Dialog name="change-photos" size={680} title="Alerts to confirm" said={said} onClose={onClose}>
-        {older === "failed" ? <LoadFailed what="The alerts" onRetry={onRetryOlder} /> : <ChangesLoading rows={3} />}
-      </Dialog>
-    );
-  }
-  if (!event) {
+  // One Dialog element for both, so the window stays the same window (and one step of the browser's Back).
+  if (over || !event) {
     return (
       <Dialog
         name="change-photos"
-        title="All alerts are confirmed."
-        about="none left"
-        note={said}
-        said={said}
+        size={over?.size}
+        title={over?.title}
+        about={over?.about}
+        note={over?.note}
+        said={over?.said}
+        footer={over?.footer}
         onClose={onClose}
-        footer={
-          <div className="flex justify-between gap-2">
-            <div>{back && <Button onClick={back}>Back</Button>}</div>
-            <Button onClick={onClose}>Close</Button>
-          </div>
-        }
       >
-        {null}
+        {over?.children ?? null}
       </Dialog>
     );
   }
-  const answer = async (verdict: ShelfVerdict) => {
-    setSaved(false);
-    setSaved((await onAnswer(verdict)) !== false);
-  };
   return (
     <Dialog
       name="change-photos"
@@ -116,11 +104,11 @@ export function ChangePhotos({ event, place, left, older, onRetryOlder, onClose,
       size={1040}
       bar
       title={event.sku_name}
-      said={said}
+      said={ask?.said}
       note={
         <>
-          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event, rows?.find((r) => r.skuId === event.sku_id)?.seen)}</span> · {changeTime(event, content.now)}
-          {place && ` · ${place}`}
+          <span className="font-semibold text-[var(--text-primary)]">{changeTitle(event, rows?.find((r) => r.skuId === event.sku_id)?.seen)}</span> · {changeTime(event, now)}
+          {ask && ` · ${ask.place}`}
           {gapTexts([event]).map((gap) => (
             <span key={gap} data-shelf-event-gap className="block text-note text-[var(--text-muted)]">
               {gap}
@@ -131,15 +119,15 @@ export function ChangePhotos({ event, place, left, older, onRetryOlder, onClose,
       onClose={onClose}
     >
       {/* keyed: the next alert starts clean inside the same window */}
-      <Content key={changeId(event)} event={event} ahead={ahead} said={said} onBack={back} onAnswer={answer} {...content} />
+      <Content key={changeId(event)} event={event} now={now} loadPhotos={loadPhotos} ask={ask} ahead={ahead} />
     </Dialog>
   );
 }
 
-function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhotosFailed, onAnswer, said, onBack, ahead }: ContentProps) {
+function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
   const links = useRead(changeId(event), "", () =>
     ahead.take(changeId(event), () => loadPhotos(event.store_id, event.event_key)).catch((error: unknown) => {
-      onPhotosFailed?.(error, event);
+      ask?.onPhotosFailed(error, event);
       throw error;
     })
   );
@@ -170,19 +158,19 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
     { title: "After", words: times.after, url: photos && photos.after_url, boxes: boxes.after, counted: counted(boxes.after, level?.after), gone: level?.after === 0 ? boxes.before : [] },
   ];
   const opened = sides.find((s) => s.title === large);
-  const asks = team && isAlert(event);
+  const asks = ask !== undefined && isAlert(event);
   const numbers = countedText(event, photos);
 
   const place = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const answer = async (v: ShelfVerdict) => {
-    if (sending.current || justShown()) return; // the second half of a double click on the alert before
+    if (!ask || sending.current || justShown()) return; // justShown: the second half of a double click on the alert before
     sending.current = true;
     setSaving(v);
     setTried(v);
     setNotSaved(false);
     try {
-      await onAnswer(v);
+      await ask.onAnswer(v);
       setTried(null);
     } catch {
       setNotSaved(true);
@@ -206,7 +194,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   useEffect(() => {
     nextLoad.current = loadPhotos;
   });
-  const [nextStore, nextKey] = [next?.store_id, next?.event_key];
+  const [nextStore, nextKey] = [ask?.next?.store_id, ask?.next?.event_key];
   useEffect(() => {
     if (!settled || !nextStore || !nextKey) return;
     ahead.ahead(changeId({ store_id: nextStore, event_key: nextKey }), () => nextLoad.current(nextStore, nextKey)).then(
@@ -241,7 +229,7 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
   };
 
   return (
-    <div ref={place} className={asks || onBack ? "" : "pb-5"}>
+    <div ref={place} className={ask ? "" : "pb-5"}>
       {links.failed ? (
         <LoadFailed what="The photos" onRetry={links.reload} busy={links.busy} />
       ) : (
@@ -285,14 +273,9 @@ function Content({ event, now, team, verdict, answered, loadPhotos, next, onPhot
         </div>
       )}
 
-      {(asks || onBack) && (
-        <AnswerBar
-          onBack={onBack}
-          said={said}
-          problem={asks && notSaved ? "Not saved. Try again." : null}
-          note={asks && answered !== undefined && confirmText(answered)}
-        >
-          {asks && <Answers question="Is this alert right?" pressed={tried ?? verdict} busy={saving} disabled={!settled} keys onAnswer={(v) => void answer(v)} />}
+      {ask && (
+        <AnswerBar onBack={ask.onBack} said={ask.said} problem={asks && notSaved ? "Not saved. Try again." : null} note={asks && ask.note}>
+          {asks && <Answers question="Is this alert right?" pressed={tried ?? ask.verdict} busy={saving} disabled={!settled} keys onAnswer={(v) => void answer(v)} />}
         </AnswerBar>
       )}
 

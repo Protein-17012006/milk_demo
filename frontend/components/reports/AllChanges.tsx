@@ -55,15 +55,13 @@ interface AllChangesProps {
   /** Whether anybody measured the shelf on a day; undefined when that is not known. */
   measured?: (day: string) => boolean | undefined;
   now: Date;
-  /** "Alerts confirmed right: 7 of 10", or null. */
-  accuracy: string | null;
   /** What an empty list means: nothing changed, or nothing was measured. */
   empty: string;
   onPhotos: (e: ApiShelfEvent) => void;
   onClose: () => void;
 }
 
-export function AllChanges({ load, first, rows, category = "", at = null, measured, now, accuracy, empty, onPhotos, onClose }: AllChangesProps) {
+export function AllChanges({ load, first, rows, category = "", at = null, measured, now, empty, onPhotos, onClose }: AllChangesProps) {
   const [kind, setKind] = useState<ChangeKind>("all");
   const [picked, setPicked] = useState<string | null>(at);
   const [given] = useState(first); // as it was on opening: a newer first page would not fit the older ones read after it
@@ -109,7 +107,6 @@ export function AllChanges({ load, first, rows, category = "", at = null, measur
       size={680}
       steady
       title={category ? `Changes in ${category}` : "All changes"}
-      note={accuracy && <span data-alert-accuracy>{accuracy}</span>}
       onKeyDown={(e) => {
         if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
         const to = e.key === "ArrowLeft" ? before : e.key === "ArrowRight" ? after : null;

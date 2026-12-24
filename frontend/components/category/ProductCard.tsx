@@ -230,7 +230,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
           </div>
           {planned && (
             <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-              <CardChanges sku={product.sku_id} again={again} team={team} now={now} />
+              <CardChanges sku={product.sku_id} again={again} now={now} />
             </div>
           )}
           {team && (

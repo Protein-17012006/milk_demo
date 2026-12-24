@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AlertGoal } from "./alert-goal";
-import { alertsToConfirm, alertsText, waitingRows } from "./team-work.ts";
+import { waitingRows } from "./team-work.ts";
 
 const goal = (state: AlertGoal["state"], left: number): AlertGoal => ({ state, left, answered: 10 - left, right: 0 });
 
@@ -39,15 +39,4 @@ test("a count that is not known is a dash, and its line still opens the work", (
     { ...FRAMES, n: "—" },
     { ...ALERTS, n: "—" },
   ]);
-});
-
-test("the Dashboard's words for the alerts nobody has answered", () => {
-  assert.equal(alertsText({ n: 95, more: false }), "95 alerts to confirm");
-  assert.equal(alertsText({ n: 1, more: false }), "1 alert to confirm");
-  assert.equal(alertsText({ n: 200, more: true }), "200+ alerts to confirm");
-});
-
-test("a restock is not an alert, and an answered alert no longer waits", () => {
-  const items = [{ type: "LOW_STOCK" }, { type: "RESTOCKED" }, { type: "OOS", verdict: "unsure" }, { type: "DEPLETED" }];
-  assert.deepEqual(alertsToConfirm(items), [items[0], items[3]]);
 });
