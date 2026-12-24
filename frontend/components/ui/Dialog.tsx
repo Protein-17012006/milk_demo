@@ -98,6 +98,8 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
     content.current?.scrollBy({ top: by * content.current.clientHeight });
   };
   useEffect(() => heading.current?.focus({ preventScroll: true }), [about]);
+  // a title and buttons and nothing between them: no strip is left empty for a content that is not there
+  const bare = children === null || children === undefined || children === false;
   return (
     <dialog
       {...modal}
@@ -110,7 +112,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
       className={`mx-auto max-h-none ${steady ? "mb-auto mt-[max(8px,calc(50dvh-300px))]" : "my-auto"} w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
     >
       <div className={`flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] ${steady ? "max-h-[min(600px,calc(100dvh-16px))]" : "max-h-[calc(100dvh-16px)] md:max-h-[92dvh]"} ${height}`}>
-        <div className="flex items-start gap-3 px-4 pb-1.5 pt-4 sm:px-5">
+        <div className={`flex items-start gap-3 px-4 pt-4 sm:px-5 ${bare ? "pb-4" : "pb-1.5"}`}>
           {picture}
           <div className="min-w-0 flex-1">
             <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-medium tracking-[-0.01em] outline-none">
@@ -120,7 +122,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
           </div>
           <IconButton label="Close" icon={X} onClick={onClose} className="-mr-2 -mt-1.5 max-md:-my-2.5" />
         </div>
-        <div ref={content} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>
+        {!bare && <div ref={content} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1.5 sm:px-5 ${bar ? "" : "pb-5"}`}>{children}</div>}
         <p role="status" className="sr-only">
           {said}
         </p>
