@@ -1,7 +1,7 @@
 // Unit tests for "Check the shelf" (run: npm test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { seenAgain } from "./check-shelf.ts";
+import { checkText, seenAgain } from "./check-shelf.ts";
 
 const camera = (last_visible_at: string) => [{ camera_id: "C1", store_id: "S1", visible: true, since: null, last_visible_at, open_time: "06:00", close_time: "22:00" }];
 const milk = (capture_timestamp: string | null, stock_status: "OOS" | "LOW" | "IN_STOCK" | "NOT_IN_VIEW" | null = "OOS") => ({ sku_id: "TH", stock_status, capture_timestamp });
@@ -40,4 +40,10 @@ test("without the facts it is out of stock, as the backend says", () => {
   // one count of two shelves: which of them the camera saw is not told
   assert.equal(seenAgain(milk(seen), [change("OOS", "20261218-0635"), change("LOW_STOCK", "20261217-0635", "S2")], READ), null);
   for (const status of ["LOW", "IN_STOCK", "NOT_IN_VIEW", null] as const) assert.equal(seenAgain(milk(seen, status), [change("OOS", "20261218-0635")], READ), null);
+});
+
+test("both facts in one sentence, with the day where it is another one", () => {
+  const check = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00" };
+  assert.equal(checkText(check, new Date("2026-12-18T16:42:00+07:00")), "Counted 0 since 06:35, but the camera saw it at 16:35");
+  assert.equal(checkText(check, new Date("2026-12-24T10:00:00+07:00")), "Counted 0 since 06:35, 18 Dec, but the camera saw it at 16:35, 18 Dec");
 });

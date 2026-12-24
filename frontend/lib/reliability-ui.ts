@@ -12,21 +12,24 @@ const LABELS: Record<ReliabilityBadge, string> = {
   insufficient: "Not rated",
 };
 
-/** Under a product's name and on each change of the shelf: "Reliability: low", small, grey, lower case. */
-export const reliabilityLine = (badge: ReliabilityBadge): string => `Reliability: ${LABELS[badge].toLowerCase()}`;
+/** The one place that names it. "Reliability" alone was read as the quality of the goods; it is about the count. */
+const NAME = "Count reliability";
+
+/** Under a product's name: "Count reliability: low", small, grey, lower case. */
+export const reliabilityLine = (badge: ReliabilityBadge): string => `${NAME}: ${LABELS[badge].toLowerCase()}`;
 
 /** Said once above a list in which no product is rated. */
-export const NONE_RATED = "Reliability: not rated yet, too few checked photos in the last 14 days.";
+export const NONE_RATED = `${NAME}: not rated yet, too few checked photos in the last 14 days.`;
 
-/** On the product's card: the badge and the numbers behind it in one sentence. Without enough samples no percent. */
+/** On the product's card: the badge and what it was made of, in plain words. Without enough samples no percent. */
 export function reliabilitySentence(r: ApiReliability): string {
   const line = `${reliabilityLine(r.badge)}.`;
   const days = "in the last 14 days";
   if (r.badge === "insufficient" || r.found_right === null) {
     return r.frames === 0
-      ? `${line} No photo of it was checked ${days}.`
-      : `${line} It was checked in ${count(r.frames, "photo")} ${days}, too few to say.`;
+      ? `${line} Nobody checked a photo of it ${days}.`
+      : `${line} People checked ${count(r.frames, "photo")} of it ${days}, too few to say.`;
   }
-  const confused = r.confused_as ? `, often read as ${r.confused_as}` : "";
-  return `${line} Found right ${Math.round(r.found_right * 100)}% of ${count(r.true_units, "unit")} in ${count(r.frames, "photo")} checked ${days}${confused}.`;
+  const confused = r.confused_as ? ` Mostly mixed up with ${r.confused_as}.` : "";
+  return `${line} In ${count(r.frames, "photo")} people checked ${days}, the camera found ${Math.round(r.found_right * 100)}% of its ${count(r.true_units, "unit")}.${confused}`;
 }

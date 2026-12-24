@@ -5,7 +5,7 @@
 
 import type { ApiDisplayStatus, ApiProduct, ApiShelfEvent } from "./api-types";
 import { newestDisplay, openMinutes } from "./reading-line.ts";
-import { bucketIso } from "./time.ts";
+import { bucketIso, timeText } from "./time.ts";
 
 /** Two empty checks, five minutes each, count a product out: only a photo after both is a new sight of it. */
 const COUNTED_OUT_MS = 10 * 60_000;
@@ -37,3 +37,6 @@ export function seenAgain(
   const ago = openMinutes(seen, new Date(camera.last_visible_at), camera.open_time, camera.close_time);
   return ago <= LATELY_MINUTES ? { outAt, seenAt: product.capture_timestamp } : null;
 }
+
+/** "Counted 0 since 06:35, but the camera saw it at 16:35": both facts, and somebody has to look. */
+export const checkText = ({ outAt, seenAt }: SeenAgain, now: Date): string => `Counted 0 since ${timeText(outAt, now)}, but the camera saw it at ${timeText(seenAt, now)}`;
