@@ -50,7 +50,7 @@ export function Bay({ picture, units, status, old }: { picture: UnitPicture; uni
     return (
       <span aria-hidden="true" className="relative block w-full max-w-[var(--bay)]" style={{ height: `calc(${picture.tall} * var(--mm) + 4px)` }}>
         {CORNERS.map((c) => (
-          <span key={c} className={`absolute h-3.5 w-5 ${c} ${color}`} />
+          <span key={c} className={`absolute h-[min(14px,32%)] w-5 ${c} ${color}`} />
         ))}
       </span>
     );

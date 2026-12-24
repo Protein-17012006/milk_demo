@@ -11,6 +11,8 @@ export interface LedgerPoint extends LedgerRow {
   x: number;
   /** 0 on the line at the foot, 1 at the top; null when nobody measured. */
   y: number | null;
+  /** Its number is written under it: a low point, where the line would run through words above it. */
+  below: boolean;
 }
 
 export interface LedgerGap {
@@ -44,7 +46,7 @@ export function dayLedger(rows: LedgerRow[], unit?: string): Ledger {
   const n = rows.length;
   const values = rows.flatMap((r) => (r.value === null ? [] : [r.value]));
   const top = unit === "%" ? 100 : roundTop(Math.max(0, ...values));
-  const points = rows.map((r, i) => ({ ...r, x: (i + 0.5) / n, y: r.value === null ? null : r.value / top }));
+  const points = rows.map((r, i) => ({ ...r, x: (i + 0.5) / n, y: r.value === null ? null : r.value / top, below: isDip(rows, i, top) }));
 
   const lines: LedgerPoint[][] = [];
   const gaps: LedgerGap[] = [];
@@ -57,6 +59,14 @@ export function dayLedger(rows: LedgerRow[], unit?: string): Ledger {
     i = end + 1;
   }
   return { points, top, lines, gaps, told: tell(points) };
+}
+
+/** Clearly lower than a measured neighbour and not higher than the other, and far enough from the foot for words under it. */
+function isDip(rows: LedgerRow[], i: number, top: number): boolean {
+  const value = rows[i].value;
+  if (value === null || value / top < 0.2) return false;
+  const beside = [rows[i - 1]?.value, rows[i + 1]?.value].filter((v) => v != null);
+  return beside.some((v) => v - value > top / 10) && beside.every((v) => v >= value);
 }
 
 function tell(points: LedgerPoint[]): number[] {

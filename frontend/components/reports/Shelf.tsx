@@ -140,7 +140,7 @@ function ShelfRow({ row, old, now, badge, on, onPoint }: { row: ShelfNowRow; old
         </span>
         {badge && row.badge && (
           // beside the goods it stands right of the state, in a column of its own
-          <span data-reliability={row.badge} className="col-span-3 row-start-3 text-note text-[var(--text-muted)] md:col-start-3 md:col-span-1 md:ml-[118px] md:self-baseline">
+          <span data-reliability={row.badge} className="col-span-3 row-start-3 text-note text-[var(--text-muted)] md:col-start-3 md:col-span-1 md:ml-[118px] md:self-center">
             {reliabilityLine(row.badge)}
           </span>
         )}
@@ -163,7 +163,7 @@ function Stock({ row, old }: { row: ShelfNowRow; old: boolean }) {
       <span className="row-start-4 self-end pb-1.5 md:col-start-2 md:row-span-3 md:row-start-2 md:self-start md:pb-0 md:pt-1">
         <Count units={away ? null : row.units} status={row.status} old={old} />
       </span>
-      <StateWord status={row.status} old={old} className="row-start-4 mb-2.5 self-end md:col-start-3 md:row-start-3 md:mb-0 md:self-baseline" />
+      <StateWord status={row.status} old={old} className="row-start-4 mb-3.5 self-end md:col-start-3 md:row-start-3 md:mb-0 md:self-center md:justify-self-start" />
     </>
   );
 }
@@ -171,9 +171,9 @@ function Stock({ row, old }: { row: ShelfNowRow; old: boolean }) {
 /** A product's bay in the place of its change, for a phone, where the shelf itself is out of sight. */
 export function ShelfPeek({ row, old }: { row: ShelfNowRow; old: boolean }) {
   return (
-    <div data-shelf-peek className="border-2 border-[var(--mark)] px-2.5 pt-2 xl:hidden">
+    <div data-shelf-peek className="pt-2 xl:hidden">
       <p className="text-note text-[var(--text-secondary)]">{shelfHeading(old)}</p>
-      <div className={`grid ${COLUMNS} border-b-[1.5px] border-[var(--steel)] mb-2.5`}>
+      <div className={`grid ${COLUMNS}`}>
         <Stock row={row} old={old} />
       </div>
     </div>

@@ -86,7 +86,7 @@ export function TrendChart({ rows, name, unit = "" }: TrendChartProps) {
                 <span key={p.label} className="absolute" style={{ left: pct(p.x), bottom: pct(p.y) }}>
                   <span className={`absolute rounded-full bg-[var(--text-primary)] ${n > 31 ? "-left-[3px] -top-[3px] h-1.5 w-1.5" : "-left-1 -top-1 h-2 w-2"}`} />
                   <span
-                    className={`absolute bottom-2 left-0 -translate-x-1/2 whitespace-nowrap text-note font-semibold text-[var(--text-primary)] ${
+                    className={`absolute left-0 ${p.below ? "top-1.5" : "bottom-2"} -translate-x-1/2 whitespace-nowrap text-note font-semibold text-[var(--text-primary)] ${
                       day !== null ? (i === day ? "" : "hidden") : told.includes(i) ? "" : roomy ? "hidden @[700px]:block" : "hidden"
                     }`}
                   >

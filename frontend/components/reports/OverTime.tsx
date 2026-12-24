@@ -47,7 +47,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
         <h2 className="mr-1 text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Over time</h2>
         {/* a phone: the two boxes take a line of their own, under the title and how much was measured */}
-        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full [&_select]:rounded-[3px]!">
+        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full [&_select]:rounded-[3px]! [&_select:focus-visible]:outline-2! [&_select:focus-visible]:outline-offset-2! [&_select:focus-visible]:outline-[var(--focus)]!">
           <Select
             label="Period"
             className="w-[150px] max-sm:w-auto max-sm:flex-1"
@@ -108,7 +108,7 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
         ) : (
           // the book of a period nobody measured: no dot, and the broken line at its foot
           <div className="flex h-[120px] items-center justify-center border-b-[1.5px] border-dashed border-[var(--field)] px-6 text-center">
-            <p data-period-empty className="max-w-[360px] text-body text-[var(--text-secondary)]">
+            <p data-period-empty className="max-w-[480px] text-body text-[var(--text-secondary)]">
               {emptyPeriodText(kpi.data ?? null, days, lastReading, now)}
             </p>
           </div>

@@ -34,10 +34,10 @@ import { WhatChanged } from "./WhatChanged";
 // A signed photo link lives 15 minutes: a product list older than this is read again before the photo opens.
 const PHOTO_LINK_FRESH_MS = 600_000;
 
-// One scale for every unit on the page, in pixels for a millimetre: a can is 72 px tall, 48 where the plan is long and
+// One scale for every unit on the page, in pixels for a millimetre: a can is 80 px tall, 48 where the plan is long and
 // 56 on a phone. A bay has room for 8 cans; a row is as high as a can.
 const SCALE = {
-  roomy: "[--mm:0.244px] md:[--mm:0.313px]",
+  roomy: "[--mm:0.244px] md:[--mm:0.348px]",
   close: "[--mm:0.209px]",
 };
 const ROOM = "[--bay:calc(8*76*var(--mm)+21px)] [--row:calc(230*var(--mm)+10px)]";
@@ -145,7 +145,7 @@ export function ReportsDashboard() {
             if (to) setAllRows((all) => all || !firstRows(rows ?? [], FIRST_ROWS).some((r) => r.skuId === to.sku));
           }}
         />
-        <Thread pointed={pointed} />
+        <Thread />
       </div>
 
       <OverTime

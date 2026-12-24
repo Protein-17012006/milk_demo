@@ -1,14 +1,13 @@
 "use client";
 
 // The line from a change to its product's bay, drawn while one of the two is pointed at and only where they stand
-// side by side. It reads the places of the rows, so it is right whatever their heights.
+// side by side. It reads the places of the rows each time the page is drawn, so it is right whatever their heights.
 
 import React, { useLayoutEffect, useRef } from "react";
-import type { Pointed } from "./pointing";
 
 const OUT = 10; // how far the outline of a row stands out of it
 
-export function Thread({ pointed }: { pointed: Pointed | null }) {
+export function Thread() {
   const path = useRef<SVGPathElement>(null);
   useLayoutEffect(() => {
     const line = path.current;
@@ -30,7 +29,7 @@ export function Thread({ pointed }: { pointed: Pointed | null }) {
             .join("")
         : ""
     );
-  }, [pointed]);
+  });
   return (
     <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
       <path ref={path} fill="none" stroke="var(--mark)" strokeWidth="2" />

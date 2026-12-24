@@ -63,7 +63,9 @@ export function ChangeLine({ fold, now, showStore, unrated, picture, bay, old, o
         <div className="min-w-0 self-center py-2">
           <h3 className="text-body font-semibold text-[var(--text-primary)]">
             {bay ? (
-              <button type="button" aria-pressed={called} onClick={onCall} className={`cursor-pointer text-left ${FOCUS}`}>
+              <button type="button" aria-pressed={called} onClick={onCall} title="Show it on the shelf"
+                // the whole change can be pressed, not only the name
+                className={`cursor-pointer text-left before:absolute before:inset-0 ${FOCUS}`}>
                 {item.sku_name}
               </button>
             ) : (
@@ -71,9 +73,14 @@ export function ChangeLine({ fold, now, showStore, unrated, picture, bay, old, o
             )}
           </h3>
           <p className="text-note text-[var(--text-secondary)]">
-            {changeText(item)} · {changeTime(item, now)}
+            {changeText(item)} · <span className="whitespace-nowrap">{changeTime(item, now)}</span>
             {showStore && ` · ${item.store_name}`}
-            {more && <span data-event-earlier> · {more}</span>}
+            {more && (
+              <span data-event-earlier>
+                {" · "}
+                <span className="whitespace-nowrap">{more}</span>
+              </span>
+            )}
           </p>
           {gap && (
             <p data-shelf-event-gap className="text-note text-[var(--text-muted)]">
@@ -86,7 +93,7 @@ export function ChangeLine({ fold, now, showStore, unrated, picture, bay, old, o
             </p>
           )}
         </div>
-        <button type="button" aria-label={`Photos of ${item.sku_name}`} onClick={() => onPhotos(item)} className={`self-center ${WORDS}`}>
+        <button type="button" aria-label={`Photos of ${item.sku_name}`} onClick={() => onPhotos(item)} className={`relative self-center ${WORDS}`}>
           Photos
         </button>
       </article>

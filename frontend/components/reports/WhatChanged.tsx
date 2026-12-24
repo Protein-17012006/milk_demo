@@ -145,7 +145,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
   };
 
   return (
-    <section id={CHANGES_ID} data-shelf-events className="min-w-0 scroll-mt-4">
+    <section id={CHANGES_ID} data-shelf-events className="min-w-0 scroll-mt-4 xl:sticky xl:top-5 xl:self-start">
       <div className="flex min-h-12 items-start justify-between gap-x-4">
         <div className="min-w-0">
           <h2 className="text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">What changed</h2>

@@ -56,3 +56,9 @@ test("two weeks write every day, 90 days one a week", () => {
   assert.equal(dayStep(24), 2);
   assert.equal(dayStep(90), 7);
 });
+
+test("a point the line comes down to has its number under it, unless it stands near the foot", () => {
+  assert.deepEqual(dayLedger(rows(81, 66, 80, 80, 96, null), "%").points.map((p) => p.below), [false, true, false, true, false, false]);
+  assert.equal(dayLedger(rows(80, 80, 85), "%").points[1].below, false); // the line hardly moves
+  assert.equal(dayLedger(rows(80, 5, 80), "%").points[1].below, false);
+});
