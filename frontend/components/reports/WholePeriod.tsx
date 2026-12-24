@@ -93,6 +93,7 @@ export function WholePeriod(props: WholePeriodProps) {
 
 function Panel({ api, days, onDays, category, onCategory, categories, kpi, shares, newest, newestStamp, stamp, onDay, lastReading, now, requestExport }: WholePeriodProps) {
   const [tab, setTab] = useState<PeriodTab>("osa");
+  const chart = useRef<HTMLDivElement>(null);
   const usual = days === DEFAULT_DAYS && category === "";
   const asked = usual && tab === "osa";
   const other = useRead(asked ? null : `${tab}|${days}|${category}`, stamp, () => api.getTrends(tab, { days, category: category || undefined }));
@@ -152,7 +153,7 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
               <Heading>Which product ran out most</Heading>
               <ProductTable changes={changes} days={days} figure={kpi.data?.period?.oos_started ?? null} />
             </div>
-            <div className="min-w-0">
+            <div ref={chart} className="min-w-0 scroll-my-4">
               <Heading>
                 {chosen.label}, {days === 1 ? "hour by hour" : "day by day"}
               </Heading>
@@ -180,7 +181,10 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
                   aria-pressed={on}
                   data-kpi={f.tab}
                   data-kpi-value={loading ? undefined : f.value}
-                  onClick={() => setTab(f.tab)}
+                  onClick={() => {
+                    setTab(f.tab);
+                    chart.current?.scrollIntoView({ block: "nearest" }); // on a phone it stands out of sight above
+                  }}
                   // the figure of the chart above has the bright edge towards it
                   className={`flex cursor-pointer flex-col items-start border-t-[3px] pt-2.5 text-left ${FOCUS} ${on ? "border-[var(--text-primary)]" : "border-[var(--steel)] hover:border-[var(--field)]"}`}
                 >

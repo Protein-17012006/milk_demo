@@ -48,14 +48,17 @@ const often = (n: number, partly: boolean): string => (n === 1 ? "" : `${partly 
 
 type Change = Pick<ApiShelfEvent, "type" | "at">;
 
-/** One product's changes of one day: "Low 15:15", "Low 4 times", "Low 3 times, restocked". */
+/** One product's changes of one day, newest first: "Low 15:15", "Low 4 times", "Low 3 times, restocked". Of three kinds it
+ * names the worst and the newest. */
 export function dayWords(items: Change[], partly = false): string {
   const kinds = KINDS.flatMap(([type, word]) => {
     const n = items.filter((e) => e.type === type).length;
-    return n > 0 ? [{ word, n }] : [];
+    return n > 0 ? [{ type, word, n }] : [];
   });
   if (items.length === 1 && kinds.length === 1) return `${kinds[0].word} ${items[0].at.slice(9, 11)}:${items[0].at.slice(11, 13)}`;
-  const said = kinds.slice(0, 2).map(({ word, n }, i) => (i === 0 ? word : word.toLowerCase()) + often(n, partly));
+  const newest = kinds.findIndex((k) => k.type === items[0]?.type);
+  const named = kinds.filter((_, i) => i === 0 || i === Math.max(1, newest));
+  const said = named.map(({ word, n }, i) => (i === 0 ? word : word.toLowerCase()) + often(n, partly));
   return [...said, ...(kinds.length > 2 ? ["and more"] : [])].join(", ");
 }
 

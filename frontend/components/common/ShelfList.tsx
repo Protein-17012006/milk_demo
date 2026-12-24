@@ -28,12 +28,13 @@ const SCALE = {
 // 5 cans side by side, or 8 where a product has more than 5
 const WIDTH = { narrow: "md:[--bay:calc(5*76*var(--mm)+28px)]", wide: "md:[--bay:calc(8*76*var(--mm)+23px)]" };
 
-/** For what holds the shelf and its headings: the sizes they share, and @container, which the day columns ask for room. */
-export const shelfScale = (plan: ShelfNowRow[] | null): string =>
-  `@container [--bay:calc(8*76*var(--mm)+21px)] ${WIDTH[bayWidth((plan ?? []).map((r) => r.units))]} ${SCALE[shelfSize(plan?.length ?? 0)]}`;
+/** For what holds the shelf and its headings: the sizes they share, and @container, which the day columns ask for room.
+ * shown: the rows that are on show, where that is not the whole plan: the bays are as wide as their goods need. */
+export const shelfScale = (plan: ShelfNowRow[] | null, shown = plan): string =>
+  `@container [--bay:calc(8*76*var(--mm)+21px)] ${WIDTH[bayWidth((shown ?? []).map((r) => r.units))]} ${SCALE[shelfSize(plan?.length ?? 0)]}`;
 
 /** The columns of a row, and of the headings above it. */
-export const DAY_COLUMNS = "@[860px]:grid-cols-[var(--bay)_44px_minmax(0,1fr)_152px_208px]";
+export const DAY_COLUMNS = "@[860px]:grid-cols-[var(--bay)_44px_minmax(0,1fr)_168px_192px]";
 
 export interface ShelfGroup {
   /** Over its rows, in place of the same word in each of them. */
@@ -59,6 +60,7 @@ interface ShelfListProps {
 export function ShelfList({ plan, groups, readAt, old, note, rated = false, days }: ShelfListProps) {
   const list = useRef<HTMLDivElement>(null);
   const before = useReadingNews(plan, readAt, list);
+  const long = shelfSize(plan.length) === "close";
 
   const step = (e: React.KeyboardEvent) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
@@ -79,7 +81,7 @@ export function ShelfList({ plan, groups, readAt, old, note, rated = false, days
               {heading && <h3 className="pb-0.5 pt-3.5 text-body font-medium text-[var(--text-secondary)] max-md:pt-3">{heading}</h3>}
               <ul>
                 {rows.map((r) => (
-                  <ShelfRow key={r.skuId} row={r} before={before?.get(r.skuId) ?? null} old={old} note={note(r)} rated={rated} days={days?.(r)} />
+                  <ShelfRow key={r.skuId} row={r} before={before?.get(r.skuId) ?? null} old={old} note={note(r)} rated={rated} days={days?.(r)} long={long} />
                 ))}
               </ul>
             </React.Fragment>
@@ -97,9 +99,11 @@ interface ShelfRowProps {
   note: string | null;
   rated: boolean;
   days?: React.ReactNode;
+  /** One of a long list: on a phone it leaves the reliability of its count to the product's card, so more is in sight. */
+  long: boolean;
 }
 
-function ShelfRow({ row, before, old, note, rated, days }: ShelfRowProps) {
+function ShelfRow({ row, before, old, note, rated, days, long }: ShelfRowProps) {
   const short = row.status !== "IN_STOCK";
   const units = unitsOf(row);
   return (
@@ -136,7 +140,7 @@ function ShelfRow({ row, before, old, note, rated, days }: ShelfRowProps) {
           {(short || note) && (
             <p className="flex flex-wrap items-center gap-x-3 text-note text-[var(--text-muted)]">
               {short && <State row={row} before={before} old={old} className="max-md:hidden" />}
-              {short && rated && row.badge && <span data-reliability={row.badge}>{reliabilityNote(row.badge)}</span>}
+              {short && rated && row.badge && <span data-reliability={row.badge} className={long ? "max-md:hidden" : ""}>{reliabilityNote(row.badge)}</span>}
               {note && (
                 <span data-note className="text-[var(--text-secondary)] max-md:order-first md:basis-full">
                   {note}

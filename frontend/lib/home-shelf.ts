@@ -3,6 +3,7 @@
 import { restockedText } from "./shelf-notes.ts";
 import { needsLook, type ShelfNowRow } from "./shelf-now.ts";
 
+/** So many of a long list. */
 const MOST = 12;
 
 export interface HomeShelf {

@@ -129,7 +129,7 @@ export function ReportsDashboard() {
           </p>
         ) : (
           <div className="mt-1.5">
-            {changes.failed && !newest && <LoadFailed what="The changes" onRetry={() => void changes.reload()} busy={changes.busy} className="mb-2" />}
+            {changes.failed && !newest && <LoadFailed what="The changes" onRetry={() => void changes.reload()} busy={changes.busy} className="mb-2 mt-3" />}
             <ShelfList
               plan={plan}
               groups={groups}

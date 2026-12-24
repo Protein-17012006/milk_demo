@@ -105,14 +105,16 @@ export function HomeView() {
   const readAt = reading?.at ?? null;
   const old = reading?.old ?? false;
   const items = changes.data?.items ?? [];
-  const shelf = homeShelf(plan ?? [], items, now, old);
+  // the page's clock ticks twice a minute: a reading can be ahead of it
+  const moment = readAt && Date.parse(readAt) > now.getTime() ? new Date(readAt) : now;
+  const shelf = homeShelf(plan ?? [], items, moment, old);
 
   return (
     <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />} action={photo.button}>
       <SkipToShelf />
       {photo.rest}
       {team && <WaitingWork waiting={waiting} />}
-      <section id={SHELF_ID} tabIndex={-1} data-shelf-card="look" className={`outline-none ${shelfScale(plan)}`}>
+      <section id={SHELF_ID} tabIndex={-1} data-shelf-card="look" className={`outline-none ${shelfScale(plan, shelf.rows)}`}>
         <ShelfHeading plan={plan} readAt={readAt} old={old} now={now} failed={failed && !data} />
         {plan === null ? (
           failed ? (

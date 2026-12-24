@@ -24,8 +24,10 @@ test("two kinds stand worst first, whatever came last", () => {
   assert.equal(dayWords([ev("LOW_STOCK"), ev("OOS")]), "Out of stock, low");
 });
 
-test("a third kind is not kept quiet", () => {
-  assert.equal(dayWords([ev("RESTOCKED"), ...times("LOW_STOCK", 2), ev("OOS")]), "Out of stock, low twice, and more");
+test("of three kinds the worst and the newest are named: who has just filled the shelf looks for it", () => {
+  assert.equal(dayWords([ev("RESTOCKED"), ...times("LOW_STOCK", 2), ev("OOS")]), "Out of stock, restocked, and more");
+  assert.equal(dayWords([...times("LOW_STOCK", 2), ev("RESTOCKED"), ev("OOS")]), "Out of stock, low twice, and more");
+  assert.equal(dayWords([ev("OOS"), ev("LOW_STOCK"), ev("RESTOCKED")]), "Out of stock, low, and more");
 });
 
 test("a day that is not read to its end says so in its counts", () => {
