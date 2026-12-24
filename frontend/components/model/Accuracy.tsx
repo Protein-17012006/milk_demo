@@ -34,6 +34,14 @@ const TONE: Record<Headline["tone"], string> = {
   none: "text-[var(--text-primary)]",
 };
 
+/** The Relabel button goes with the last old-rule frame. When it holds the keyboard then, the choice of frames beside
+ * it takes it over. */
+function handOnFocus(button: HTMLButtonElement | null) {
+  return () => {
+    if (document.activeElement === button) document.querySelector<HTMLElement>("[data-focus-back]")?.focus();
+  };
+}
+
 function Numbers({ summary }: { summary: ApiModelSummary }) {
   return (
     <ul className="grid gap-3 sm:grid-cols-3">
@@ -71,7 +79,7 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
       action={
         <div className="flex items-center gap-2 text-body text-[var(--text-secondary)]">
           <span aria-hidden="true">Frames from</span>
-          <Select label="Frames from" className="w-[190px]" value={choice} onChange={onChoice} options={options} />
+          <Select data-focus-back label="Frames from" className="w-[190px]" value={choice} onChange={onChoice} options={options} />
         </div>
       }
     >
@@ -92,6 +100,7 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
                 {/* aria-disabled while the frames are looked for, as Start: a disabled button loses the focus, and the label
                     studio gives it back to where it was */}
                 <Button
+                  ref={handOnFocus}
                   kind="quiet"
                   size={32}
                   data-relabel-old-frames

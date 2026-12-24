@@ -96,14 +96,15 @@ function firstLabelling(): boolean {
   }
 }
 
-/** The keyboard goes back to the button that opened the studio, or to the first Start button when that one is gone. The
- * page reads its list again as the studio closes, and its buttons wait until then. */
+/** The keyboard goes back to the button that opened the studio. When that one is gone it goes to the first Start button
+ * (the Label page), or to what the page marks with data-focus-back (the Model page, where the last relabelled frame
+ * takes the Relabel button away). The page reads its list again as the studio closes, and its buttons wait until then. */
 function giveFocusBack(opener: Element | null) {
   const until = Date.now() + 10_000;
   const attempt = () => {
     const at = document.activeElement;
     if (document.querySelector(STUDIO) || (at && at !== document.body)) return; // another studio, or the person moved on
-    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start]");
+    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start], [data-focus-back]");
     if (to instanceof HTMLElement && !to.matches(":disabled")) to.focus();
     else if (Date.now() < until) window.setTimeout(attempt, 100);
   };
