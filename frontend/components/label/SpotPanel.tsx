@@ -4,6 +4,7 @@ import React from "react";
 import type { ApiStudioFrame } from "@/lib/api";
 import { closeUpRegion, type Box } from "@/lib/frame-geometry";
 import { lostWasText, spotsLeft, type FrameState, type LostResult, type Reason, type Spot } from "@/lib/label-studio";
+import { FOCUS } from "@/components/ui/Button";
 import { spotBox } from "./FrameCanvas";
 import { Kbd, ProductPicker, type Catalog } from "./ProductPicker";
 
@@ -37,9 +38,9 @@ interface SpotPanelProps {
   onMark(sku: string | null, lookAlikes?: string[]): void;
 }
 
-const btn = "cursor-pointer rounded-xl border text-left font-medium transition-colors";
+const btn = `cursor-pointer rounded-xl border text-left text-body font-medium transition-colors ${FOCUS}`;
 const plain = (on: boolean) =>
-  `${btn} flex items-center gap-2 px-3 py-2 text-[12.5px] ${
+  `${btn} flex items-center gap-2 px-3 py-2 ${
     on
       ? "border-[var(--text-primary)] bg-[var(--surface-pill)] text-[var(--text-primary)] ring-1 ring-[var(--text-primary)]"
       : "border-[var(--border-subtle)] bg-[var(--canvas-bg)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
@@ -52,7 +53,8 @@ function CloseUp({ url, size, box, brightness }: { url: string; size: { w: numbe
       data-close-up
       viewBox={`${r.x} ${r.y} ${r.w} ${r.h}`}
       preserveAspectRatio="xMidYMid meet"
-      className="block h-[230px] w-full shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[#09090B]"
+      // takes the room the panel has, and gives it back down to its floor when the choices under it need it
+      className="block h-[300px] min-h-[clamp(130px,calc(100dvh_-_660px),230px)] w-full rounded-xl border border-[var(--border-subtle)] bg-[#09090B]"
       role="img"
       aria-label="Close-up of the spot"
     >
@@ -113,13 +115,13 @@ function BoxSpot({ frame, fs, catalog, onAnswer }: Pick<SpotPanelProps, "frame" 
   const plainBox = box !== undefined && box.sku_id === null && !box.needs_flavour;
   return (
     <>
-      <div className="text-[14px] font-medium text-[var(--text-primary)]">What is this unit?</div>
+      <div className="text-title font-medium text-[var(--text-primary)]">What is this unit?</div>
       {named !== null && (
         <button
           type="button"
           data-model-right
           onClick={() => onAnswer(named)}
-          className={`${btn} flex w-full items-center gap-2.5 border-[var(--success-text)]/40 bg-[var(--success-bg)] px-3 py-2 text-[13px] text-[var(--success-text)] hover:border-[var(--success-text)]/70 ${
+          className={`${btn} flex w-full items-center gap-2.5 border-[var(--success-text)]/40 bg-[var(--success-bg)] px-3 py-2 text-[var(--success-text)] hover:border-[var(--success-text)]/70 ${
             spot.answer === named ? "ring-1 ring-[var(--success-text)]" : ""
           }`}
         >
@@ -134,20 +136,28 @@ function BoxSpot({ frame, fs, catalog, onAnswer }: Pick<SpotPanelProps, "frame" 
         selected={spot.answer}
         onPick={onAnswer}
       />
-      <div className="flex gap-[7px]">
-        <button type="button" data-answer="not_ours" onClick={() => onAnswer("not_ours")} className={`${plain(spot.answer === "not_ours")} flex-1`}>
-          <Kbd>3</Kbd> Not our product
-        </button>
-        <button type="button" data-answer="cant_tell" onClick={() => onAnswer("cant_tell")} className={`${plain(spot.answer === "cant_tell")} flex-1`}>
-          <Kbd>4</Kbd> Can&apos;t tell
-        </button>
-      </div>
       {plainBox && (
         <button type="button" data-answer="not_goods" onClick={() => onAnswer("not_goods")} className={plain(spot.answer === "not_goods")}>
           Not a product at all
         </button>
       )}
     </>
+  );
+}
+
+/** The two answers any box may get. They stand under the part that scrolls, so they are always in sight. */
+function NoProduct({ fs, onAnswer }: Pick<SpotPanelProps, "fs" | "onAnswer">) {
+  const spot = fs.phase === "spots" ? fs.spots[fs.active] : undefined;
+  if (spot?.kind !== "box") return null;
+  return (
+    <div data-always className="flex gap-[7px] border-t border-[var(--border-subtle)] px-3.5 py-2">
+      <button type="button" data-answer="not_ours" onClick={() => onAnswer("not_ours")} className={`${plain(spot.answer === "not_ours")} flex-1`}>
+        <Kbd>3</Kbd> Not our product
+      </button>
+      <button type="button" data-answer="cant_tell" onClick={() => onAnswer("cant_tell")} className={`${plain(spot.answer === "cant_tell")} flex-1`}>
+        <Kbd>4</Kbd> Can&apos;t tell
+      </button>
+    </div>
   );
 }
 
@@ -159,9 +169,9 @@ function LostSpot({ frame, fs, catalog, onAnswer, onLost }: Pick<SpotPanelProps,
   const lost = frame.studio.lost.find((l) => l.lost_id === spot.lostId);
   return (
     <>
-      <div className="text-[14px] font-medium text-[var(--text-primary)]">Is the unit still there?</div>
+      <div className="text-title font-medium text-[var(--text-primary)]">Is the unit still there?</div>
       {lost && (
-        <p data-lost-was className="text-[13px] text-[var(--text-secondary)]">
+        <p data-lost-was className="text-body text-[var(--text-secondary)]">
           {lostWasText(lost.from_time, catalog.name(lost.answer))}
         </p>
       )}
@@ -172,7 +182,7 @@ function LostSpot({ frame, fs, catalog, onAnswer, onLost }: Pick<SpotPanelProps,
       ))}
       {spot.result === "other" && (
         <>
-          <div className="text-[14px] font-medium text-[var(--text-primary)]">What is here now?</div>
+          <div className="text-title font-medium text-[var(--text-primary)]">What is here now?</div>
           <ProductPicker key={`lost-${fs.active}`} catalog={catalog} group={[]} withKeys={false} selected={spot.answer}
             onPick={onAnswer} listOpen />
         </>
@@ -188,8 +198,8 @@ function MissedStep({ frame, fs, catalog, saved, onMark }: Pick<SpotPanelProps, 
   const products = [...new Set(groups.flatMap((g) => g.look_alikes))];
   return (
     <>
-      <div className="text-[14px] font-medium text-[var(--text-primary)]">Anything the model missed?</div>
-      <p data-missed-guidance className="text-[13px] leading-normal text-[var(--text-secondary)]">
+      <div className="text-title font-medium text-[var(--text-primary)]">Anything the model missed?</div>
+      <p data-missed-guidance className="text-body leading-normal text-[var(--text-secondary)]">
         Look over the shelf and click each unit that has no box. A unit that is partly covered (under a bag, behind a
         tub or a net) is still on the shelf: mark it too
         {groups.length > 0 ? "; when only its lid shows, pick its brand's “flavour not visible”" : ""}.{" "}
@@ -200,29 +210,29 @@ function MissedStep({ frame, fs, catalog, saved, onMark }: Pick<SpotPanelProps, 
       </p>
       {fs.pending ? (
         <>
-          <div className="text-[14px] font-medium text-[var(--text-primary)]">What is the unit you clicked?</div>
+          <div className="text-title font-medium text-[var(--text-primary)]">What is the unit you clicked?</div>
           {groups.length > 0 && (
             <div className="flex flex-wrap gap-[7px]">
               {groups.map((g) => (
                 <button key={g.name} type="button" data-group={g.name} onClick={() => onMark(null, g.look_alikes)}
                   className={plain(false)}>
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[10px] font-semibold text-white">?</span>
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--mark)] text-note font-semibold leading-none text-white">?</span>
                   {g.name}
                 </button>
               ))}
             </div>
           )}
           <ProductPicker catalog={catalog} group={products} withKeys={false} selected={null} onPick={(label) => onMark(label)} />
-          <div className="text-[12px] text-[var(--text-muted)]">
+          <div className="text-note text-[var(--text-muted)]">
             <Kbd>Esc</Kbd> cancel this mark
           </div>
         </>
       ) : saved ? (
-        <div data-saved-note className="rounded-xl bg-[var(--success-bg)] px-3 py-2 text-[12.5px] leading-snug text-[var(--success-text)]">
+        <div data-saved-note className="rounded-xl bg-[var(--success-bg)] px-3 py-2 text-body leading-snug text-[var(--success-text)]">
           Saved. Press <Kbd>Enter</Kbd> {saved === "your frame" ? "to go back to your frame" : "for the next frame"}.
         </div>
       ) : mine > 0 ? (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-[12.5px] leading-snug text-[var(--text-secondary)]">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 text-body leading-snug text-[var(--text-secondary)]">
           {mine} new {mine === 1 ? "mark" : "marks"} on this frame.
         </div>
       ) : null}
@@ -242,7 +252,7 @@ function KeptSummary({ frame, fs, catalog }: Pick<SpotPanelProps, "frame" | "fs"
   const byMachine = frame.studio.boxes.every((b) => b.state !== "kept" || b.by === "machine");
   return (
     <div className="border-t border-[var(--border-subtle)] pt-3">
-      <h4 className="mb-2 text-[11.5px] font-medium uppercase tracking-[0.04em] text-[var(--text-muted)]">
+      <h4 className="mb-2 text-note font-medium uppercase tracking-[0.04em] text-[var(--text-muted)]">
         {byMachine ? "Decided by the machine" : "Kept from earlier today"} · {total}
       </h4>
       <div className="flex flex-wrap gap-1.5">
@@ -251,13 +261,13 @@ function KeptSummary({ frame, fs, catalog }: Pick<SpotPanelProps, "frame" | "fs"
           .map(([answer, n]) => (
             <span
               key={answer}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] text-[var(--text-secondary)]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-note text-[var(--text-secondary)]"
             >
               {catalog.name(answer)} × {n}
             </span>
           ))}
       </div>
-      <p className="mt-2 text-[12px] leading-normal text-[var(--text-muted)]">
+      <p className="mt-2 text-note leading-normal text-[var(--text-muted)]">
         A kept answer is wrong? Click its faint box on the picture to answer it again.
       </p>
     </div>
@@ -274,7 +284,7 @@ export function SpotPanel(props: SpotPanelProps) {
   const hint = spot ? reasonHint(frame, spot, catalog) : "";
   const note = checkNote(frame, fs, catalog);
   const step = (on: boolean, ok: boolean) =>
-    `flex-auto whitespace-nowrap rounded-full px-2.5 py-1 text-center text-[11.5px] font-medium ${
+    `flex-auto whitespace-nowrap rounded-full px-2.5 py-1 text-center text-note font-medium ${
       on
         ? "bg-[var(--text-primary)] text-[var(--canvas-bg)]"
         : ok
@@ -290,11 +300,11 @@ export function SpotPanel(props: SpotPanelProps) {
         </div>
         <div className={step(fs.phase === "missed", false)}>2 · Anything missed?</div>
       </div>
-      <div data-spot-body className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3 [&>*]:shrink-0">
+      <div data-spot-body className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3 [&>*:not([data-close-up])]:shrink-0">
         {note && (
           <div
             data-check-note
-            className={`rounded-xl px-3 py-2 text-[12.5px] leading-snug ${
+            className={`rounded-xl px-3 py-2 text-body leading-snug ${
               note.ok ? "bg-[var(--success-bg)] text-[var(--success-text)]" : "bg-[var(--cta-soft-bg)] text-[var(--cta-soft-text)]"
             }`}
           >
@@ -304,11 +314,11 @@ export function SpotPanel(props: SpotPanelProps) {
         {spot ? (
           <>
             <div className="flex flex-wrap items-baseline gap-2">
-              <span className="text-[14px] font-medium text-[var(--text-primary)]">
+              <span className="font-medium text-[var(--text-primary)]">
                 Spot {fs.active + 1} of {fs.spots.length}
               </span>
-              {pill && <span className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${pill.className}`}>{pill.text}</span>}
-              {hint && <small className="text-[12px] text-[var(--text-muted)]">{hint}</small>}
+              {pill && <span className={`rounded-full px-2.5 py-0.5 text-note font-medium ${pill.className}`}>{pill.text}</span>}
+              {hint && <small className="text-note text-[var(--text-muted)]">{hint}</small>}
             </div>
             {box && size && frame.frame_url && <CloseUp url={frame.frame_url} size={size} box={box} brightness={brightness} />}
             <BoxSpot {...props} />
@@ -319,6 +329,7 @@ export function SpotPanel(props: SpotPanelProps) {
         )}
         <KeptSummary {...props} />
       </div>
+      <NoProduct {...props} />
     </>
   );
 }

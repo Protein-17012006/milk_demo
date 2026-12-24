@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { Button, FOCUS } from "@/components/ui/Button";
+import { Select, TextField } from "@/components/ui/Field";
 import { Kbd } from "./ProductPicker";
 
 const SKIP_REASONS: { value: string; label: string }[] = [
@@ -39,42 +41,21 @@ function SkipBox({ reason, onReason, busy, onSkip, onBack }: {
 }) {
   const [note, setNote] = useState("");
   return (
-    <div className="flex flex-col gap-2">
-      <select
-        aria-label="Skip reason"
-        value={reason}
-        onChange={(e) => onReason(e.target.value)}
-        className="h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--text-muted)] focus:outline-none"
-      >
-        {SKIP_REASONS.map((r) => (
-          <option key={r.value} value={r.value}>
-            {r.label}
-          </option>
-        ))}
-      </select>
-      <input
+    <div data-skip-box className="flex flex-col gap-2">
+      <Select label="Skip reason" aria-label="Skip reason" options={SKIP_REASONS} value={reason} onChange={onReason} />
+      <TextField
+        label="Skip note"
+        hideLabel
         aria-label="Skip note"
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="Note (optional)"
-        className="h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-muted)] focus:outline-none"
       />
       <div className="flex gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onSkip(reason, note)}
-          className="inline-flex h-9 flex-1 cursor-pointer items-center justify-center rounded-full bg-[var(--text-primary)] px-4 text-[13px] font-medium text-[var(--canvas-bg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
+        <Button className="flex-1" disabled={busy} onClick={() => onSkip(reason, note)}>
           Skip this frame
-        </button>
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)]"
-        >
-          Back
-        </button>
+        </Button>
+        <Button onClick={onBack}>Back</Button>
       </div>
     </div>
   );
@@ -101,40 +82,32 @@ export function StudioFooter(props: StudioFooterProps) {
         <SkipBox reason={reason} onReason={setReason} busy={busy} onSkip={props.onSkip} onBack={() => props.onSkipping(false)} />
       ) : (
         <>
-          <button
-            type="button"
+          <Button
+            kind="main"
+            block
             data-go
             disabled={!ready}
             onClick={props.onGo}
-            className={`inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-4 text-[13.5px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)] disabled:cursor-not-allowed disabled:opacity-45 ${
-              step === "spots" && !ready ? "invisible" : "" // out of sight until it can be pressed; its place is kept
-            }`}
+            // gone until it can be pressed: the close-up above has its room while the spots are answered
+            className={step === "spots" && !ready ? "hidden!" : ""}
           >
             {label}
-            <span className="ml-1">
-              <Kbd light>Enter</Kbd>
-            </span>
-          </button>
+            <Kbd light>Enter</Kbd>
+          </Button>
           <div className="flex items-center gap-3">
             {!props.lookBack && (
-              <button
-                type="button"
-                data-skip
-                disabled={!props.canSkip || busy}
-                onClick={() => props.onSkipping(true)}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)] disabled:opacity-40"
-              >
+              <Button size={32} data-skip disabled={!props.canSkip || busy} onClick={() => props.onSkipping(true)}>
                 Skip…
-              </button>
+              </Button>
             )}
             {isAdmin && !saved && (
-              <label className="flex min-w-0 items-start gap-2 text-[12.5px] leading-snug text-[var(--text-secondary)]">
+              <label className="flex min-w-0 items-start gap-2 text-body leading-snug text-[var(--text-secondary)]">
                 <input
                   type="checkbox"
                   data-answer-key
                   checked={props.asKey}
                   onChange={(e) => props.onAsKey(e.target.checked)}
-                  className="mt-0.5 cursor-pointer accent-[var(--cta-bg)]"
+                  className={`mt-0.5 cursor-pointer accent-[var(--text-primary)] ${FOCUS}`}
                 />
                 Use as answer key (I checked every unit)
               </label>

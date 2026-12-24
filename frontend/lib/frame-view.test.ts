@@ -1,7 +1,7 @@
 // Unit tests for the labelling page's picture view (run: npm test). Expected values are worked out by hand.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayView, pan, reveal, zoomAt } from "./frame-view.ts";
+import { dayView, freeSide, markSize, pan, reveal, zoomAt } from "./frame-view.ts";
 import type { Box } from "./frame-geometry.ts";
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
@@ -85,4 +85,23 @@ test("reveal moves only when the box is outside", () => {
   assert.ok(near(r.w, 400) && near(r.h, 300) && near(r.x, 820) && near(r.y, 760), JSON.stringify(r));
   const half = reveal(view, [480, 150, 50, 50]); // sticks out to the right: centre (505, 175)
   assert.ok(near(half.x, 305) && near(half.y, 25), JSON.stringify(half));
+});
+
+test("a box's number is never smaller than 11 screen pixels", () => {
+  const view = { x: 0, y: 0, w: 1240, h: 620 };
+  // one screen pixel per frame pixel: a 62nd of the view (20 px) is large enough
+  assert.equal(markSize(view, { w: 1240, h: 620 }), 20);
+  // drawn at a quarter: a 62nd of the view would be 5 px, so 11 px = 44 frame pixels
+  assert.ok(near(markSize(view, { w: 310, h: 155 }), 44));
+  // the picture is fitted inside the area: the tighter side gives the scale
+  assert.ok(near(markSize(view, { w: 310, h: 600 }), 44));
+  assert.equal(markSize(view, null), 20); // not measured yet
+});
+
+test("the free side of a box, for a panel that must not cover it", () => {
+  const view = { x: 100, y: 0, w: 1000, h: 500 };
+  assert.deepEqual(freeSide(view, [800, 100, 100, 200]), { side: "left", room: 0.7 });
+  assert.deepEqual(freeSide(view, [200, 100, 100, 200]), { side: "right", room: 0.8 });
+  assert.deepEqual(freeSide(view, null), { side: "right", room: 1 });
+  assert.equal(freeSide(view, [0, 0, 2000, 100]).room, 0); // wider than the view: no room on either side
 });

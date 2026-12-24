@@ -83,8 +83,8 @@ function copies(pattern: RegExp): number {
 
 // Lower these when a page takes the shared parts. They never go up: use text-note, text-body, text-title, text-page or
 // text-number, and <Button kind="main">.
-const TYPED_SIZES = 60;
-const ORANGE_BUTTONS = 7;
+const TYPED_SIZES = 0;
+const ORANGE_BUTTONS = 1;
 
 test("typed text sizes and hand-made orange buttons only become fewer", () => {
   assert.equal(copies(/text-\[[\d.]+px\]/g), TYPED_SIZES);

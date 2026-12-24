@@ -6,6 +6,8 @@ import { Check } from "lucide-react";
 import type { ApiStudioFrame, ApiStudioProduct } from "@/lib/api";
 import { FLAVOUR_KEYS } from "@/lib/audit-labeling";
 import { productThumbnail } from "@/lib/product-thumbnail";
+import { Button, FOCUS, FOCUS_INSIDE } from "@/components/ui/Button";
+import { TextField } from "@/components/ui/Field";
 
 /** What the answers that are not a product are called on the page. */
 const SPECIAL_NAMES: Record<string, string> = {
@@ -45,7 +47,7 @@ export function catalogOf(frame: ApiStudioFrame): Catalog {
 export function Kbd({ children, light = false }: { children: React.ReactNode; light?: boolean }) {
   return (
     <kbd
-      className={`inline-block min-w-[20px] rounded-[5px] border border-b-2 px-[5px] text-center font-sans text-[11px] font-medium leading-4 ${
+      className={`inline-block min-w-[20px] rounded-[5px] border border-b-2 px-[5px] text-center font-sans text-note font-medium leading-4 ${
         light
           ? "border-white/40 bg-white/15 text-white"
           : "border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text-primary)]"
@@ -94,7 +96,7 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                 data-pick={label}
                 onClick={() => onPick(label)}
                 title={catalog.name(label)}
-                className={`relative flex cursor-pointer flex-col items-center gap-1 rounded-xl border-[1.5px] px-1 pb-1.5 pt-[7px] text-[var(--text-primary)] transition-colors ${
+                className={`relative flex cursor-pointer flex-col items-center gap-1 rounded-xl border-[1.5px] px-1 pb-1.5 pt-[7px] text-[var(--text-primary)] transition-colors ${FOCUS} ${
                   on
                     ? "bg-[var(--cta-soft-bg)]"
                     : "border-[var(--border-subtle)] bg-[var(--canvas-bg)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
@@ -108,7 +110,7 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                   </span>
                 )}
                 <Image src={catalog.image(label)} alt="" width={58} height={58} className="h-[58px] w-[58px] object-contain" />
-                <span className="line-clamp-2 text-center text-[12px] font-medium leading-[1.2] text-[var(--text-primary)]">
+                <span className="line-clamp-2 text-center text-note font-medium leading-tight text-[var(--text-primary)]">
                   {catalog.name(label)}
                 </span>
               </button>
@@ -116,21 +118,17 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
           })}
         </div>
       )}
-      <button
-        type="button"
-        data-other-product
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="w-full cursor-pointer rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-subtle)] px-3 py-2 text-left text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--text-muted)] hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)]"
-      >
+      <Button block data-other-product onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {open ? "Hide the product list" : "Other product…"}
-      </button>
+      </Button>
       {open && (
         <div
           ref={showList}
           className="flex flex-col gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-2"
         >
-          <input
+          <TextField
+            label="Filter products"
+            hideLabel
             aria-label="Filter products"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
@@ -139,24 +137,24 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
             }}
             placeholder="Type to filter…"
             autoFocus
-            className="h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--text-muted)] focus:outline-none"
           />
           <ul className="flex max-h-[220px] flex-col gap-0.5 overflow-y-auto">
-            {listed.length === 0 && <li className="px-1.5 py-1 text-[12px] text-[var(--text-muted)]">No product matches.</li>}
+            {listed.length === 0 && <li className="px-1.5 py-1 text-note text-[var(--text-muted)]">No product matches.</li>}
             {listed.map((p) => (
               <li key={p.label}>
                 <button
                   type="button"
                   data-pick={p.label}
                   onClick={() => onPick(p.label)}
-                  className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] transition-colors ${
+                  title={p.name}
+                  className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-body transition-colors ${FOCUS_INSIDE} ${
                     selected === p.label
                       ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
                       : "text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]"
                   }`}
                 >
                   <Image src={catalog.image(p.label)} alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" />
-                  <span className="min-w-0 truncate">{p.name}</span>
+                  <span className="min-w-0 break-words leading-snug">{p.name}</span>
                 </button>
               </li>
             ))}

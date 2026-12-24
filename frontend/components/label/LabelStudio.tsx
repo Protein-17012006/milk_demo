@@ -6,8 +6,11 @@ import { X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { ApiError, createApiClient, type ApiStudioDayFrame, type ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
-import { dayView, reveal, type View } from "@/lib/frame-view";
+import { dayView, freeSide, reveal, type View } from "@/lib/frame-view";
 import { dayLabel } from "@/lib/label-home";
+import { takePlace } from "@/lib/window-places";
+import { Button, FOCUS, IconButton } from "@/components/ui/Button";
+import { Notice } from "@/components/ui/Notice";
 import { SkeletonFrameCanvas } from "@/components/ui/Skeleton";
 import {
   afterConflict,
@@ -55,11 +58,15 @@ import { StudioFooter } from "./StudioFooter";
 
 // the four kinds of frame and what each is for, as the labelling overlay says them
 const PURPOSE_TEXT: Record<string, string> = {
-  compare: "Comparison frame: a frame a candidate model version read differently; never scored",
-  review: "Review frame: cans the machine was not sure of, never scored",
-  training: "Training frame: for training the model, never scored",
-  scoring: "Scoring frame: counts in the accuracy numbers",
+  compare: "Compares two model versions",
+  review: "The model was not sure about this one",
+  training: "For training the model",
+  scoring: "Counts in the accuracy on Model",
 };
+
+const STUDIO = '[role="dialog"][aria-label="Label studio"]';
+/** Set once the Keys panel has opened by itself on this computer. */
+const KEYS_SEEN = "milk-label-keys-seen";
 
 const dayKey = (f: ApiStudioFrame) => `${f.camera_id}|${f.capture_timestamp.slice(0, 10)}`;
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -72,6 +79,34 @@ function browserStore(): Storage | Pick<Storage, "getItem" | "setItem" | "remove
   } catch {
     return { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
   }
+}
+
+/** The panel has opened by itself since the page loaded: enough where the browser cannot store that it has. */
+let keysShownHere = false;
+
+/** The first labelling on this computer. A browser that blocks storage counts as not the first: the panel could not be
+ * remembered and would open again every time. */
+function firstLabelling(): boolean {
+  if (keysShownHere) return false;
+  try {
+    return window.localStorage.getItem(KEYS_SEEN) === null;
+  } catch {
+    return false;
+  }
+}
+
+/** The keyboard goes back to the button that opened the studio, or to the first Start button when that one is gone. The
+ * page reads its list again as the studio closes, and its buttons wait until then. */
+function giveFocusBack(opener: Element | null) {
+  const until = Date.now() + 10_000;
+  const attempt = () => {
+    const at = document.activeElement;
+    if (document.querySelector(STUDIO) || (at && at !== document.body)) return; // another studio, or the person moved on
+    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start]");
+    if (to instanceof HTMLElement && !to.matches(":disabled")) to.focus();
+    else if (Date.now() < until) window.setTimeout(attempt, 100);
+  };
+  window.setTimeout(attempt);
 }
 
 /** The drafts of one account in it. */
@@ -100,7 +135,7 @@ interface LabelStudioProps {
   onClose(finished: boolean): void;
   /** Called after a save or a skip, so the page can reload its numbers. */
   onChanged(): void;
-  /** A team admin may vouch for a frame's answers (answer key) and sees the technical line. */
+  /** A team admin may vouch for a frame's answers (answer key). */
   isAdmin: boolean;
   /** The list is of finished frames opened to relabel them (the Model page's "Relabel"): it is walked as given.
    * Without it the list is a worklist job, whose walk passes over the frames a day strip reports finished. */
@@ -128,7 +163,10 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   const [moved, setMoved] = useState<{ key: string; view: View } | null>(null); // zoomed or panned by the person
   const [hide, setHide] = useState(false);
   const [brightness, setBrightness] = useState(100);
-  const [keysOpen, setKeysOpen] = useState(false);
+  // "auto": opened by itself at the first labelling on this computer, and shut by the first answer
+  const [keys, setKeys] = useState<"auto" | "asked" | null>(() => (firstLabelling() ? "auto" : null));
+  // the button that opened the studio: read while rendering, before the page behind is made inert
+  const [opener] = useState(() => document.activeElement);
   const [skipping, setSkipping] = useState(false);
   const [asKey, setAsKey] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -163,13 +201,16 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   // the studio takes the focus, so no key reaches a control of the page behind it; the focus goes back on close
   useEffect(() => {
     open.current = true;
-    const before = document.activeElement;
     dialogRef.current?.focus();
     return () => {
       open.current = false;
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
+      giveFocusBack(opener);
     };
-  }, []);
+  }, [opener]);
+
+  // the browser's Back closes the studio as its X does, and the page stays; answers of a frame not saved are in its draft
+  const close = useRef<() => void>(() => undefined);
+  useEffect(() => takePlace(() => close.current()), []);
 
   // A look back's frame opens with its stored answers and has no draft; the person's own frame comes back with its
   // draft (lib loadDraft keeps what still applies). A frame that waited and is finished now is not shown as waiting.
@@ -234,17 +275,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     };
   }, [loaded, workId]);
 
-  // the Keys panel closes on a click anywhere else
-  useEffect(() => {
-    if (!keysOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Element;
-      if (!keysRef.current?.contains(target) && !target.closest?.("[data-keys-button]")) setKeysOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [keysOpen]);
-
   const frame = work && work.id === currentId ? work.frame : null;
   const fs = frame && work ? work.fs : null;
   const frameSize = size && size.id === currentId ? size : null;
@@ -258,6 +288,30 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   }, [dayBoxes, day, frameSize, aspect]);
   const viewKey = base ? `${currentId}|${base.x}|${base.y}|${base.w}|${base.h}` : "";
   const view = moved && moved.key === viewKey ? moved.view : base;
+
+  // the panel that opens by itself waits for the picture: only then is it known which side the asked box leaves free
+  const keysOpen = keys === "asked" || (keys === "auto" && view !== null);
+  const autoOpen = keys === "auto" && keysOpen;
+  useEffect(() => {
+    if (!autoOpen) return;
+    keysShownHere = true;
+    try {
+      window.localStorage.setItem(KEYS_SEEN, "1");
+    } catch {
+      // not stored: it opens again after the page is loaded again
+    }
+  }, [autoOpen]);
+
+  // the Keys panel closes on a click anywhere else
+  useEffect(() => {
+    if (!keysOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element;
+      if (!keysRef.current?.contains(target) && !target.closest?.("[data-keys-button]")) setKeys(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [keysOpen]);
 
   /** Every change of the frame's state: kept in the draft (a look back has none), the active spot kept in sight. None
    * once it is saved. */
@@ -274,6 +328,22 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     }
   };
 
+  const shutOwnKeys = () => setKeys((k) => (k === "auto" ? null : k));
+
+  /** A change that answers something: the Keys panel that opened by itself has been read by now. */
+  const answer = (next: FrameState) => {
+    apply(next);
+    shutOwnKeys();
+  };
+
+  /** The keyboard stays in the studio when what was pressed goes away: a day mark, the way back, the skip box. */
+  const keepFocus = () => dialogRef.current?.focus({ preventScroll: true });
+
+  const closeSkip = () => {
+    setSkipping(false);
+    keepFocus();
+  };
+
   /** Shows another frame: a frame of the walk, a look back, or the way back from one. */
   const show = (id: string | undefined) => {
     linkRetried.current = null;
@@ -284,6 +354,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     setLoadError(null);
     setMessage(null);
     setCurrentId(id);
+    shutOwnKeys();
+    keepFocus();
   };
 
   /** After a save or a skip: the frame the server names next, else the next of the list not settled in this session;
@@ -441,7 +513,11 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   const checkDiffers =
     check !== null && check.first !== null && check.same === false && checkSpot?.kind === "box" && checkSpot.answer !== check.earlier;
   const onKey = (e: KeyboardEvent) => {
-    if (isTyping(e.target)) return;
+    // a key in a field is typing; Esc also leaves from the Brightness slider and from the fields of the skip box
+    const escapes =
+      e.key === "Escape" &&
+      ((e.target as HTMLInputElement).type === "range" || !!(e.target as Element).closest?.("[data-skip-box]"));
+    if (isTyping(e.target) && !escapes) return;
     if (ended !== null && (e.key === "Enter" || (e.key === "Escape" && !keysOpen))) {
       e.preventDefault(); // the end of the list, kept open on a word to read: Enter and Esc close as its end does
       onClose(true);
@@ -450,8 +526,8 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     if (e.key === "Escape") {
       // one thing at a time: the Keys panel, the skip box, a pending mark; with nothing open, back from a look back
       // (not while its save runs), else the studio closes
-      if (keysOpen) setKeysOpen(false);
-      else if (skipping) setSkipping(false);
+      if (keysOpen) setKeys(null);
+      else if (skipping) closeSkip();
       else if (fs?.pending && !heldHere) apply(cancelMark(fs));
       else if (back && !heldOn) goBack();
       else onClose(false);
@@ -488,16 +564,17 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       apply(moveSpot(fs, e.key === "ArrowRight" ? 1 : -1));
     } else if (!e.repeat) {
       const spot = fs.spots[fs.active];
-      const answer = spot ? answerForKey(e.key, spot, frame) : null;
-      if (!spot || answer === null) return;
+      const value = spot ? answerForKey(e.key, spot, frame) : null;
+      if (!spot || value === null) return;
       e.preventDefault();
-      apply(spot.kind === "lost" ? resolveLost(fs, answer as LostResult) : answerSpot(fs, answer));
+      answer(spot.kind === "lost" ? resolveLost(fs, value as LostResult) : answerSpot(fs, value));
     }
   };
   const onKeyRef = useRef(onKey);
   useEffect(() => {
     onKeyRef.current = onKey;
     finishedRef.current = onFinished;
+    close.current = () => onClose(ended !== null);
   });
   useEffect(() => {
     const listener = (e: KeyboardEvent) => onKeyRef.current(e);
@@ -520,15 +597,15 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       role="dialog"
       aria-modal="true"
       aria-label="Label studio"
-      className="fixed inset-0 z-[60] flex flex-col bg-[var(--shell-bg)] text-[13px] text-[var(--text-primary)] outline-none"
+      className="fixed inset-0 z-[60] flex flex-col bg-[var(--shell-bg)] text-body text-[var(--text-primary)] outline-none"
     >
       <div
         data-top-bar
         className="relative flex items-center gap-4 border-b border-[var(--border-subtle)] bg-[var(--shell-bg)] px-4 py-2 text-[var(--text-primary)]"
       >
-        <span className="shrink-0 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] max-lg:hidden">Label studio</span>
+        <span className="shrink-0 text-body font-medium text-[var(--text-primary)] max-lg:hidden">Label studio</span>
         {frame && (
-          <span className="shrink-0 text-[13px] text-[var(--text-secondary)]">
+          <span className="shrink-0 text-body text-[var(--text-secondary)]">
             {frame.camera_id} · {dayLabel(frame.capture_timestamp)}
           </span>
         )}
@@ -541,7 +618,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
           />
         )}
         <div className="ml-auto flex shrink-0 items-center gap-3 text-[var(--text-secondary)]">
-          <label className="flex items-center gap-1.5 text-[12px]">
+          <label className="flex items-center gap-1.5 text-note">
             Brightness
             <input
               type="range"
@@ -551,36 +628,31 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
               onChange={(e) => setBrightness(Number(e.target.value))}
               onPointerUp={(e) => e.currentTarget.blur()} // the keys work again at once
               aria-label="Brightness"
-              className="w-[90px] accent-[var(--cta-bg)]"
+              className={`w-[90px] cursor-pointer accent-[var(--text-secondary)] ${FOCUS}`}
             />
           </label>
-          <button
-            type="button"
-            data-keys-button
-            onClick={() => setKeysOpen((o) => !o)}
-            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-pill-hover)]"
-          >
+          <Button size={32} data-keys-button aria-expanded={keysOpen} onClick={() => setKeys(keysOpen ? null : "asked")}>
             Keys
-          </button>
-          <button
-            type="button"
-            onClick={() => onClose(ended !== null)}
-            aria-label="Close the label studio"
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          </Button>
+          <IconButton label="Close the label studio" icon={X} onClick={() => onClose(ended !== null)} />
         </div>
-        {keysOpen && <KeysPanel ref={keysRef} keeping={!!frame && (frame.studio.keeping || hasKept || frame.studio.lost.length > 0)} />}
+        {keysOpen && (
+          <KeysPanel
+            ref={keysRef}
+            keeping={!!frame && (frame.studio.keeping || hasKept || frame.studio.lost.length > 0)}
+            sameDay={!!frame?.studio.keeping}
+            beside={autoOpen && view ? freeSide(view, frame && fs?.phase === "spots" ? spotBox(frame, fs.spots[fs.active]) : null) : null}
+          />
+        )}
       </div>
 
       <div
         data-info-line
-        className="flex min-h-9 flex-wrap items-center gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-1.5 text-[12.5px] text-[var(--text-secondary)]"
+        className="flex min-h-9 flex-wrap items-center gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-1.5 text-body text-[var(--text-secondary)]"
       >
         {frame && fs && (
           <>
-            <b className="text-[13.5px] font-semibold tabular-nums text-[var(--text-primary)]">
+            <b className="font-semibold tabular-nums text-[var(--text-primary)]">
               {frame.capture_timestamp.slice(11, 16)}
             </b>
             <span>{PURPOSE_TEXT[frame.purpose] ?? PURPOSE_TEXT.scoring}</span>
@@ -590,19 +662,19 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
                 {kept.you > 0 && (
                   <span
                     data-kept-pill
-                    className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]"
+                    className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-note font-medium text-[var(--text-secondary)]"
                   >
                     {kept.you} kept from earlier today
                   </span>
                 )}
                 {kept.machine > 0 && (
-                  <span className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)]">
+                  <span className="rounded-full bg-[var(--surface-pill)] px-2.5 py-0.5 text-note font-medium text-[var(--text-secondary)]">
                     {kept.machine} decided by the machine
                   </span>
                 )}
                 <span
                   data-for-you-pill
-                  className="rounded-full bg-[var(--cta-bg)] px-2.5 py-0.5 text-[12px] font-medium text-white"
+                  className="rounded-full bg-[var(--cta-soft-bg)] px-2.5 py-0.5 text-note font-medium text-[var(--cta-soft-text)]"
                 >
                   {fs.spots.length} for you
                 </span>
@@ -611,17 +683,12 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             {closed.length > 0 && (
               <span
                 data-closed-note
-                className="rounded-full bg-[var(--success-bg)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--success-text)]"
+                className="rounded-full bg-[var(--success-bg)] px-2.5 py-0.5 text-note font-medium text-[var(--success-text)]"
               >
                 {closedText}
               </span>
             )}
             <span className="flex-1" />
-            {isAdmin && (
-              <span data-technical className="text-[12px] text-[var(--text-muted)]">
-                <span className="font-mono">{frame.capture_id}</span> · Model {frame.model_version}
-              </span>
-            )}
             {hasKept && <span className="tabular-nums text-[var(--text-secondary)]">{plural(frame.ai_boxes.length, "box", "boxes")}</span>}
           </>
         )}
@@ -638,7 +705,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       {message && (
         <p
           data-studio-message
-          className="border-b border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-4 py-2 text-[12.5px] text-[var(--cta-soft-text)]"
+          className="border-b border-[var(--border-subtle)] bg-[var(--cta-soft-bg)] px-4 py-2 text-body text-[var(--cta-soft-text)]"
         >
           {message}
         </p>
@@ -650,43 +717,29 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             data-ended
             className="flex min-w-0 flex-1 flex-col items-center justify-center gap-4 bg-[#09090B] px-8 text-center text-zinc-200"
           >
-            <p className="max-w-[640px] text-[14px] leading-relaxed">{ended}</p>
-            <button
-              type="button"
-              data-close-ended
-              onClick={() => onClose(true)}
-              className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--cta-bg)] px-5 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]"
-            >
+            <p className="max-w-[640px] leading-relaxed">{ended}</p>
+            <Button kind="main" data-close-ended onClick={() => onClose(true)}>
               Close
-              <span className="ml-0.5">
-                <Kbd light>Enter</Kbd>
-              </span>
-            </button>
+              <Kbd light>Enter</Kbd>
+            </Button>
           </div>
         ) : failed ? (
-          <div
-            data-load-error
-            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-[#09090B] text-[13px] text-zinc-200"
-          >
-            <p>Could not open this frame: {failed}</p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                data-retry
-                onClick={retry}
-                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full bg-[var(--cta-bg)] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]"
-              >
-                Try again
-              </button>
-              <button
-                type="button"
-                data-next-frame
-                onClick={() => (back ? goBack() : goOn(null))}
-                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full border border-white/20 bg-white/10 px-4 text-[13px] font-medium text-white transition-colors hover:bg-white/15"
-              >
-                {back ? "Back to your frame" : "Next frame"}
-              </button>
-            </div>
+          <div data-load-error className="flex min-w-0 flex-1 items-center justify-center p-6">
+            <Notice
+              tone="attention"
+              action={
+                <div className="flex gap-2">
+                  <Button size={32} data-retry onClick={retry}>
+                    Try again
+                  </Button>
+                  <Button size={32} data-next-frame onClick={() => (back ? goBack() : goOn(null))}>
+                    {back ? "Back to your frame" : "Next frame"}
+                  </Button>
+                </div>
+              }
+            >
+              Could not open this frame: {failed}
+            </Notice>
           </div>
         ) : frame && fs && frameSize && base && view && catalog ? (
           <FrameCanvas
@@ -707,7 +760,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             onPictureClick={(x, y) => apply(placeMark(fs, Math.round(x), Math.round(y)))}
           />
         ) : (
-          <div className="flex min-w-0 flex-1 items-center justify-center bg-[#09090B] text-[13px] text-zinc-400">
+          <div className="flex min-w-0 flex-1 items-center justify-center bg-[#09090B] text-zinc-400">
             {!currentId ? "No frame to label." : frame && !frame.frame_url ? "This frame has no picture." : <SkeletonFrameCanvas />}
           </div>
         )}
@@ -723,9 +776,9 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
               brightness={brightness}
               catalog={catalog}
               saved={heldHere ? (heldHere.where.to === "home" ? "your frame" : "next frame") : null}
-              onAnswer={(answer) => apply(answerSpot(fs, answer))}
-              onLost={(result) => apply(resolveLost(fs, result))}
-              onMark={(sku, lookAlikes) => apply(nameMark(fs, sku, lookAlikes))}
+              onAnswer={(value) => answer(answerSpot(fs, value))}
+              onLost={(result) => answer(resolveLost(fs, result))}
+              onMark={(sku, lookAlikes) => answer(nameMark(fs, sku, lookAlikes))}
             />
           )}
           <StudioFooter
@@ -734,7 +787,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             busy={busy}
             canSkip={!!frame && !heldHere}
             skipping={skipping}
-            onSkipping={setSkipping}
+            onSkipping={(on) => (on ? setSkipping(true) : closeSkip())}
             onGo={go}
             onSkip={(reason, note) => void skip(reason, note)}
             isAdmin={isAdmin}
