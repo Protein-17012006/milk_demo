@@ -34,14 +34,15 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
 +------------------------------------------------------------------------------+
 | [ ảnh Before ]  [ ảnh After ]            Are the alerts right?               |
 |   viền quanh      viền quanh             An alert says a product ran low or  |
-|   món             món                    out. Ten answers show how often     |
-|                                          that is right.                      |
+|   món             món                    out. Answer ten, and this page says |
+|                                          how often alerts are right.         |
 | Before            After                  o o o o o o o o o o                 |
-| Slide Original 145g · Low                0 of 10 answers   (( Check alerts ))|
+| Slide Original 145g ran low, 15:15       0 of 10 answers  (( Review alerts ))|
 +------------------------------------------------------------------------------+
 | Frames to label                                                              |
 | None waiting. New ones come while the camera runs.                           |
-| Naming the products in a shelf photo gives the accuracy on Model.            |
+| Name the products in each photo. Your answers are compared with the          |
+| camera's to see how accurate it is. See the accuracy                         |
 +------------------------------------------------------------------------------+
 ```
 
@@ -49,19 +50,21 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
 ```
 +------------------------------------------------------------------------------+
 | [ ảnh khung kế tiếp, trơn ]              411 frames to label                 |
-|                                          Naming the products in a shelf photo|
-|                                          gives the accuracy on Model.        |
-|                                          About half are for training, which  |
-|                                          is off now; those are only kept.    |
+|                                          Name the products in each photo.    |
+|                                          Your answers are compared with the  |
+|                                          camera's to see how accurate it is. |
+|                                          See the accuracy                    |
+|                                          About half are saved to teach the   |
+|                                          next model; training is off now.    |
 |                                          About 3 min each. Stop any time:    |
 |                                          saved frames stay saved.            |
 | Fri 18 Dec                               (( Start  Enter ))                  |
 |------------------------------------------------------------------------------|
 | > Choose a day                                                               |
 +------------------------------------------------------------------------------+
-| Are the alerts right?                                       ( Check alerts ) |
-| An alert says a product ran low or out. Ten answers show how often that is   |
-| right.   o o o o o o o o o o   0 of 10 answers                               |
+| Are the alerts right?                                      ( Review alerts ) |
+| An alert says a product ran low or out. Answer ten, and this page says how   |
+| often alerts are right.   o o o o o o o o o o   0 of 10 answers              |
 +------------------------------------------------------------------------------+
 ```
 
@@ -76,7 +79,7 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
   no known flavour" ở dòng của nó. Mở ra thì cuộn cho thấy.
 - "You labelled 31 frames in the last 7 days." chỉ khi khác 0.
 - Start và Enter chạy như cũ: từ việc đầu, xong thì sang việc kế.
-- **"Model"** trong câu "để làm gì" là đường dẫn: ở đó nhãn thành con số.
+- **"See the accuracy"** sau câu "để làm gì" của ngày thường là đường dẫn sang trang Model: ở đó nhãn thành con số.
 - **Ảnh khung kế tiếp:** cắt quanh kệ (vị trí các hộp chỉ dùng để cắt), chỉ vẽ ảnh, không hộp, không tên, không mã khung ở bất cứ đâu (kể cả `alt`, `title`, `data-*`), vì gói trả về có
   tên món và khung có thể là khung kiểm. Chỉ từ 768 px, gọi một lần, sau khi danh sách đã hiện. Hỏng hoặc quá 10 phút thì bỏ ô ảnh.
 - Dưới 768 px: "Labelling needs a computer screen." thay cho Start.
@@ -88,26 +91,34 @@ Hai thẻ, không có dòng chữ nào dưới tên trang. **Còn khung chờ th
   từng trang, Label và Home như nhau.
 - **Thứ tự hỏi:** mỗi vòng một alert của mỗi món, trong từng món thì mới trước; xếp trên cả alert đã trả lời rồi mới lọc. Hỏi "mới trước"
   thì mười câu đầu chỉ rơi vào hai món của cùng một ngày.
-- **Đủ mười:** "8 of 10" cỡ lớn, "alerts were right, from the camera's last 14 days.", nút xám "Check more". Không ghi phần trăm.
+- **Đủ mười:** "8 of 10" cỡ lớn, "alerts were right, from the camera's last 14 days.", nút xám "Review more". Không ghi phần trăm.
 - **Không đủ để hỏi:** "Too few alerts in the camera's last 14 days to say. It takes 10.", không nút.
 - Hai ảnh chỉ có khi thẻ này đứng đầu và còn việc; cắt cùng một vùng quanh món. Bấm ảnh cũng mở cửa sổ. Hỏng thì bỏ ô ảnh.
 - Điện thoại trả lời được như máy tính.
-- Đang tải: tên và câu chữ hiện ngay, số và ảnh là khung xám, không hiện 0. Một thẻ hỏng không kéo theo thẻ kia.
+
+### Lúc đang tải
+Trang chỉ hiện **một thẻ xám** cho tới khi biết thẻ nào đứng trên và nó trông ra sao, rồi mới hiện cả hai: không thẻ nào đổi chỗ, không ô ảnh nào
+hiện ra rồi biến mất, không số 0 nào khi chưa đọc xong. Danh sách khung hỏng thì thẻ khung báo lỗi và đứng trên; một thẻ hỏng không kéo theo
+thẻ kia.
 
 ### Cửa sổ alerts
-Dùng lại cửa sổ ảnh trước và sau, phím R, W, U, C, nút Back. Khác:
+Dùng lại cửa sổ ảnh trước và sau, phím C, nút Back. Khác:
+- **Câu hỏi là điều nhìn ảnh trả lời được**, theo đúng luật của `backend/shelf.py`: sắp hết "Were only 1 or 2 left?", hết hàng "Was none left?",
+  tụt nhanh "Did it fall by 3 or more?". Ba nút Yes, No, Unsure, phím Y, N, U; lưu thành right, wrong, unsure như cũ.
 - "1 of 76" thành "3 of 10 answers"; sau mỗi câu "Saved. 7 left." đếm tới mười.
-- Dưới ba nút, một dòng nói Right nghĩa là gì, đúng luật của `backend/shelf.py`: Low "Right means only 1 or 2 were left.", hết hàng "Right
-  means none was left.", tụt nhanh "Right means it really fell by 3 or more."
-- Đủ mười: "8 of 10 alerts were right.", nút Check more và Close. Hết alert trước khi đủ: "No more alerts to check. 6 of 10 answers so far."
-  Không có gì để mở: "No alerts to check." Không bao giờ nói "All alerts are confirmed." khi chưa ai trả lời.
+- Dưới mỗi ảnh "Camera found: 2" và dưới cả hai "The camera counted 3, then 2.": nói rõ đó là số của máy, không phải đáp án.
+- Hàng nút đứng yên một chỗ suốt lượt trả lời, ở mọi cỡ màn: người ta bấm mười lần liền.
+- Đủ mười: "8 of 10 alerts were right.", nút Review more và Close. Hết alert trước khi đủ: "No more alerts to review. 6 of 10 answers so far."
+  Không có gì để mở: "No alerts to review." Không bao giờ nói "All alerts are confirmed." khi chưa ai trả lời.
 - Mở từ địa chỉ khi không đủ để hỏi: cửa sổ nói đúng câu của thẻ. Không đọc được đường ảnh thì chỉ bấm được Unsure, bằng chuột, để không
   kẹt ở alert đó.
 - Mở cửa sổ này giữa hai việc gán nhãn thì việc kế không tự mở: hai màn không được cùng nghe phím.
-- Đang mở thì Enter của trang nằm im. Đóng (X, Esc, Back) thì về đúng nơi đã mở: dòng của Home, hoặc trang Label.
+- Đang mở thì Enter của trang nằm im. Đóng (X, Esc, Back) thì về đúng nơi đã mở: dòng của Home, hoặc trang Label. Hết phiên đăng nhập lúc đang
+  mở thì về trang đăng nhập như mọi lúc khác.
 
 ## 4. Home
-"Waiting for the team" còn hai dòng: `411 frames to label · to measure the model`, `10 alerts to check · to see how often alerts are right`.
+"Waiting for the team" còn hai dòng: `411 frames to label · to see how well the camera reads the shelf`, `10 past alerts to review · to see how often
+alerts are right`. "Past" và "review" để không lẫn với "Check the shelf", là việc ra kệ nhìn.
 Số alerts là số câu còn thiếu tới mười; đủ mười hay không đủ để hỏi thì không có dòng. Dòng alerts mở thẳng câu đầu (`/label/?alerts=1`).
 
 ## 5. Dashboard và Category: chỉ để xem
@@ -155,3 +166,8 @@ Luật của alerts nằm trong một tệp có test, `lib/alert-goal.ts`, dùng
 
 ## 10. Người làm tự quyết
 Tên tệp, khoảng cách, cách chia linh kiện, thứ tự việc, chữ phụ miễn là theo mục 3 của bản 23/12.
+
+## 11. Vì sao chữ như vậy
+Một người chưa biết gì về dự án xem sáu ảnh của bản dựng đầu (25/12) rồi nói từng khối để làm gì. Họ không hiểu "Is this alert right?" phải nhìn vào
+đâu, đọc dòng "Right means only 1 or 2 were left." sau cùng, không biết số dưới ảnh là của máy hay là sự thật, tưởng "alerts to check" là việc ra kệ,
+và không thấy "gives the accuracy on Model" dẫn tới đâu. Chữ ở mục 3 và 4 đã đổi theo đó.
