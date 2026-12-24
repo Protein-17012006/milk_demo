@@ -1,7 +1,7 @@
 // Unit tests for "Check the shelf" (run: npm test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { seenAgain } from "./check-shelf.ts";
+import { checkText, seenAgain } from "./check-shelf.ts";
 
 const camera = (last_visible_at: string) => [{ camera_id: "C1", store_id: "S1", visible: true, since: null, last_visible_at, open_time: "06:00", close_time: "22:00" }];
 const milk = (capture_timestamp: string | null, stock_status: "OOS" | "LOW" | "IN_STOCK" | "NOT_IN_VIEW" | null = "OOS") => ({ sku_id: "TH", stock_status, capture_timestamp });
@@ -13,6 +13,7 @@ test("counted 0, and the camera saw it again since: somebody should look", () =>
   assert.deepEqual(seenAgain(milk("2026-12-18T16:35:28+07:00"), [change("OOS", "20261218-0635")], READ), {
     outAt: "2026-12-18T06:35:00+07:00",
     seenAt: "2026-12-18T16:35:28+07:00",
+    lately: true,
   });
 });
 
@@ -23,9 +24,12 @@ test("a product that really ran out was last seen before it was counted out", ()
   assert.notEqual(seenAgain(milk("2026-12-18T16:40:20+07:00"), [change("OOS", "20261218-1630")], READ), null);
 });
 
-test("seen long before the last reading is not seen now", () => {
-  assert.equal(seenAgain(milk("2026-12-18T09:00:00+07:00"), [change("OOS", "20261218-0635")], READ), null);
-  assert.notEqual(seenAgain(milk("2026-12-18T16:11:00+07:00"), [change("OOS", "20261218-0635")], READ), null);
+test("seen hours ago is still told that day, but it is no reason to call it one to check", () => {
+  // of 34,940 photos of 27 days: a label that stayed all day would have covered 69% of the time at 0, half an hour covers 17%
+  const at = (seen: string, out = "20261218-0635", read = READ) => seenAgain(milk(seen), [change("OOS", out)], read)?.lately;
+  assert.equal(at("2026-12-18T16:11:00+07:00"), true);
+  assert.equal(at("2026-12-18T09:00:00+07:00"), false);
+  assert.equal(at("2026-12-17T21:00:00+07:00", "20261217-1200"), undefined); // another day: nothing is told
   // the night does not count: seen at 21:50, read again at 06:05
   assert.notEqual(seenAgain(milk("2026-12-17T21:50:00+07:00"), [change("OOS", "20261217-1200")], camera("2026-12-18T06:05:00+07:00")), null);
 });
@@ -40,4 +44,10 @@ test("without the facts it is out of stock, as the backend says", () => {
   // one count of two shelves: which of them the camera saw is not told
   assert.equal(seenAgain(milk(seen), [change("OOS", "20261218-0635"), change("LOW_STOCK", "20261217-0635", "S2")], READ), null);
   for (const status of ["LOW", "IN_STOCK", "NOT_IN_VIEW", null] as const) assert.equal(seenAgain(milk(seen, status), [change("OOS", "20261218-0635")], READ), null);
+});
+
+test("both facts in one sentence, with the day where it is another one", () => {
+  const check = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00", lately: true };
+  assert.equal(checkText(check, new Date("2026-12-18T16:42:00+07:00")), "Counted 0 since 06:35, but the camera saw it at 16:35");
+  assert.equal(checkText(check, new Date("2026-12-24T10:00:00+07:00")), "18 Dec: counted 0 since 06:35, but the camera saw it at 16:35");
 });

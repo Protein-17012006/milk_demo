@@ -78,7 +78,7 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
     try {
       await api.saveShelfEventVerdict(current.store_id, current.event_key, verdict);
     } catch (error) {
-      if (viewer?.walking && gone(error, current)) return;
+      if (viewer?.walking && gone(error, current)) return false; // nothing was saved, and the window must not say so
       throw error;
     }
     unread.current = true;

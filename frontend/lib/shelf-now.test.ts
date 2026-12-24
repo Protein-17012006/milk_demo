@@ -171,8 +171,10 @@ test("Reliability is said once when no product is rated", () => {
 });
 
 test("a product counted 0 that the camera saw again is one to check, not one out of stock", () => {
-  const check = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00" };
-  const rows = shelfNowRows([p("Milk", 0, "OOS"), p("Cheese", 0, "OOS"), p("Hot", 3, "IN_STOCK")], (one) => (one.sku_id === "Milk" ? check : null));
+  const check = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00", lately: true };
+  const long = { ...check, lately: false }; // seen hours ago: told, but out of stock
+  const rows = shelfNowRows([p("Milk", 0, "OOS"), p("Cheese", 0, "OOS"), p("Hot", 3, "IN_STOCK")], (one) => (one.sku_id === "Milk" ? check : one.sku_id === "Cheese" ? long : null));
+  assert.deepEqual(rows.map((r) => r.seen), [long, check, null]);
   assert.deepEqual(rows.map((r) => [r.name, r.status, r.check]), [["Cheese", "OOS", null], ["Milk", "OOS", check], ["Hot", "IN_STOCK", null]]);
   assert.deepEqual(shelfNowSummary(rows), { products: 3, units: 3, out: 1, toCheck: 1, low: 0, notInView: 0, inStock: 1 });
   assert.deepEqual(summaryParts(shelfNowSummary(rows)).map((part) => part.text), ["3 units", "1 out of stock", "1 to check", "1 in stock"]);

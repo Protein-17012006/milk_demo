@@ -17,7 +17,7 @@ import { useNow } from "@/lib/use-now";
 import { useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ProductWindow } from "@/components/category/ProductWindow";
 import { ReadingLine } from "@/components/common/ReadingLine";
-import { ShelfHeading, SkipToShelf } from "@/components/common/ShelfHeading";
+import { ShelfHeading } from "@/components/common/ShelfHeading";
 import { ShelfList, ShelfLoading, shelfScale } from "@/components/common/ShelfList";
 import { useShelfPhoto } from "@/components/common/ShelfPhoto";
 import { FOCUS, LinkButton } from "@/components/ui/Button";
@@ -111,7 +111,6 @@ export function HomeView() {
 
   return (
     <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />} action={photo.button}>
-      <SkipToShelf />
       {photo.rest}
       {team && <WaitingWork waiting={waiting} />}
       <section id={SHELF_ID} tabIndex={-1} data-shelf-card="look" className={`outline-none ${shelfScale(plan, shelf.rows)}`}>

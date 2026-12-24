@@ -1,19 +1,18 @@
 "use client";
 
 // The team's answer about one reading: the three buttons, and what was right when it is wrong. The check of readings
-// and a product's card ask it the same way.
+// and a product's card ask it the same way; only the check of readings hears the keys R, W and U.
 
-import React, { useEffect, useState } from "react";
-import type { ApiProduct, ApiReviewQueueItem } from "@/lib/api-types";
-import { wrongPayload, type Answer, type Wrong } from "@/lib/reading-answer";
+import React, { useEffect, useId, useState } from "react";
+import type { ApiProduct, ApiReviewQueueItem, ShelfVerdict } from "@/lib/api-types";
+import { wrongOf, type Answer, type Wrong } from "@/lib/reading-answer";
 import { useJustShown } from "@/lib/use-just-shown";
+import { Answers, KEY, PRESSED, useAnswerKeys } from "@/components/common/AnswerBar";
 import { Button } from "@/components/ui/Button";
 import { Select, TextField } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 
 export type Asked = Pick<ApiReviewQueueItem, "sku_id" | "unit_count">;
-
-const PRESSED = "aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--surface-pill-hover)]";
 
 function productOptions(products: ApiProduct[], not: string) {
   const others = products.filter((p) => p.sku_id !== not).sort((a, b) => a.sku_name.localeCompare(b.sku_name));
@@ -35,11 +34,8 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
   const [sku, setSku] = useState(chosen?.kind === "product" ? chosen.sku : "");
   const [units, setUnits] = useState(chosen?.kind === "number" ? String(chosen.units) : "");
 
-  let wrong: Wrong | null = null;
-  if (kind === "product" && sku) wrong = { kind, sku };
-  if (kind === "number" && /^[1-9]\d?$/.test(units)) wrong = { kind, units: Number(units) };
-  if (kind === "none") wrong = { kind };
-  const ready = wrong !== null && wrongPayload(wrong, reading) !== null;
+  const { wrong, missing } = wrongOf(kind, sku, units, reading);
+  const missingId = useId();
 
   const choice = (value: Wrong["kind"], label: string) => (
     <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-body">
@@ -53,16 +49,19 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
       data-wrong-form
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready && wrong) onSave(wrong);
+        if (wrong) onSave(wrong);
       }}
     >
       <fieldset disabled={busy}>
         <legend className="text-body font-medium">What is wrong?</legend>
-        {choice("product", "It is another product")}
+        <div className="gap-x-6 sm:flex sm:flex-wrap">
+          {choice("product", "It is another product")}
+          {choice("number", "The number is wrong")}
+          {choice("none", "It is not on the shelf")}
+        </div>
         {kind === "product" && (
-          <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} className="mb-2 ml-6" />
+          <Select label="Product" options={productOptions(products, reading.sku_id)} value={sku} onChange={setSku} className="mb-2" />
         )}
-        {choice("number", "The number is wrong")}
         {kind === "number" && (
           <TextField
             label="Number of units"
@@ -72,19 +71,20 @@ export function WrongForm({ reading, products, chosen, busy, onSave, onCancel }:
             max={99}
             value={units}
             onChange={(e) => setUnits(e.target.value)}
-            problem={units !== "" && Number(units) === reading.unit_count ? "That is the number read." : null}
-            className="mb-2 ml-6 w-40"
+            className="mb-2 w-40"
           />
         )}
-        {choice("none", "It is not on the shelf")}
       </fieldset>
-      <div className="mt-2 flex gap-2">
-        <Button kind="main" type="submit" disabled={!ready} busy={busy}>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button kind="main" type="submit" disabled={!wrong} busy={busy} aria-describedby={missingId}>
           Save
         </Button>
         <Button kind="quiet" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
+        <p id={missingId} role="status" data-missing className="ml-1 text-body text-[var(--text-secondary)]">
+          {missing}
+        </p>
       </div>
     </form>
   );
@@ -96,13 +96,17 @@ interface ReadingQuestionProps {
   chosen?: Answer;
   /** A reading that is not waiting for an answer: it can only be said to be wrong. */
   wrongOnly?: boolean;
+  /** The window hears R, W and U, and its photo is on show. */
+  keys?: boolean;
+  /** Over the question: what was read. */
+  read?: string;
   /** Saves; resolves to false when it could not. */
   onSend: (answer: Answer) => Promise<boolean>;
   /** While the form of a wrong reading is open; keep it the same function between renders. */
   onEditing?: (editing: boolean) => void;
 }
 
-export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, onSend, onEditing }: ReadingQuestionProps) {
+export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, keys, read, onSend, onEditing }: ReadingQuestionProps) {
   const unknown = reading.sku_id === "UNRECOGNIZED";
   const [wrongOpen, setWrongOpen] = useState(false);
   const [tried, setTried] = useState<Answer | undefined>(chosen);
@@ -131,8 +135,25 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
     if (saved) setWrongOpen(false);
   };
 
-  const plain = (action: "confirm" | "unsure" | "not_ours", label: string) => (
-    <Button className={PRESSED} aria-pressed={tried?.action === action} disabled={busy} onClick={() => void send({ action })}>
+  const answer = (verdict: ShelfVerdict) => {
+    if (verdict === "wrong") setWrongOpen(true);
+    else void send({ action: verdict === "right" ? "confirm" : "unsure" });
+  };
+  useAnswerKeys((asked) => {
+    if (!keys || busy || wrongOpen || wrongOnly || asked === "compare") return;
+    if (!unknown || asked === "unsure") answer(asked);
+  });
+
+  const plain = (action: "unsure" | "not_ours", label: string, key?: string) => (
+    <Button
+      className={`${PRESSED} ${key ? KEY : ""}`}
+      aria-label={label}
+      aria-keyshortcuts={key}
+      data-key={key}
+      aria-pressed={tried?.action === action}
+      disabled={busy}
+      onClick={() => void send({ action })}
+    >
       {label}
     </Button>
   );
@@ -150,7 +171,7 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           {plain("not_ours", "Not one of ours")}
-          {plain("unsure", "Unsure")}
+          {plain("unsure", "Unsure", keys ? "U" : undefined)}
         </div>
       </>
     );
@@ -169,21 +190,19 @@ export function ReadingQuestion({ reading, products, chosen, wrongOnly = false, 
     body = <Button onClick={() => setWrongOpen(true)}>This reading is wrong</Button>;
   } else {
     body = (
-      <>
-        <p className="mb-2 text-body font-medium">Is this reading right?</p>
-        <div className="grid grid-cols-3 gap-2 sm:flex">
-          {plain("confirm", "Right")}
-          <Button className={PRESSED} aria-pressed={tried?.action === "correct"} disabled={busy} onClick={() => setWrongOpen(true)}>
-            Wrong
-          </Button>
-          {plain("unsure", "Unsure")}
-        </div>
-      </>
+      <Answers
+        question="Is this reading right?"
+        pressed={tried && { confirm: "right" as const, correct: "wrong" as const, unsure: "unsure" as const, not_ours: null }[tried.action]}
+        disabled={busy}
+        keys={keys}
+        onAnswer={answer}
+      />
     );
   }
 
   return (
     <div>
+      {read && <p className="mb-2 text-body text-[var(--text-secondary)]">{read}</p>}
       {body}
       {failed && (
         <Notice tone="problem" className="mt-2">

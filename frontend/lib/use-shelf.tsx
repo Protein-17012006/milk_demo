@@ -105,12 +105,12 @@ export const useShelf = (): Shelf => useKept(useKeepers().products);
 /** The newest changes of the last 14 days, of every product, newest first. */
 export const useShelfChanges = (): Kept<ApiShelfEventsResponse> => useKept(useKeepers().changes);
 
-/** How the shelf stands, product by product, worst first; null until it was read. checkOf: whether a product at 0 is one
- * to check. Every page that shows stock takes both from here, so they say the same. */
-export function useShelfRows(): { rows: ShelfNowRow[] | null; checkOf: (product: ApiProduct) => SeenAgain | null } {
+/** How the shelf stands, product by product, worst first; null until it was read. seenOf: what the camera saw of a product
+ * after it had been counted out. Every page that shows stock takes both from here, so they say the same. */
+export function useShelfRows(): { rows: ShelfNowRow[] | null; seenOf: (product: ApiProduct) => SeenAgain | null } {
   const { data } = useShelf();
   const changes = useShelfChanges().data?.items;
-  const checkOf = useCallback((product: ApiProduct) => seenAgain(product, changes ?? [], data?.displays), [changes, data]);
-  const rows = useMemo(() => (data ? shelfNowRows(data.items, checkOf) : null), [data, checkOf]);
-  return { rows, checkOf };
+  const seenOf = useCallback((product: ApiProduct) => seenAgain(product, changes ?? [], data?.displays), [changes, data]);
+  const rows = useMemo(() => (data ? shelfNowRows(data.items, seenOf) : null), [data, seenOf]);
+  return { rows, seenOf };
 }

@@ -2,19 +2,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiShelfEvent } from "./api-types";
-import { oldNumbersText, reliabilityNote, restockedText, shelfNote } from "./shelf-notes.ts";
+import { oldNumbersText, restockedText, shelfNote } from "./shelf-notes.ts";
 
 const RUNNING = new Date("2026-12-18T16:43:00+07:00");
 const LATER = new Date("2026-12-24T21:40:00+07:00");
 const READ = "2026-12-18T16:40:29+07:00";
 type Row = Parameters<typeof shelfNote>[0];
-const row = (over: Partial<Row>): Row => ({ skuId: "A", status: "LOW", units: 2, notInView: null, check: null, ...over });
+const row = (over: Partial<Row>): Row => ({ skuId: "A", status: "LOW", units: 2, notInView: null, seen: null, ...over });
 const change = (at: string, type: ApiShelfEvent["type"], level_before: number, level_after: number, more = {}) => ({ sku_id: "A", store_id: "S1", at, type, level_before, level_after, ...more });
 const GAP = { after_gap: true, gap_from: "20261217-2050", gap_to: "20261218-0635" };
 
 test("counted 0, seen again: both facts, each with its time", () => {
-  const check = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00" };
-  const milk = row({ status: "OOS", units: 0, check });
+  const seen = { outAt: "2026-12-18T06:35:00+07:00", seenAt: "2026-12-18T16:35:28+07:00", lately: false };
+  const milk = row({ status: "OOS", units: 0, seen });
   assert.equal(shelfNote(milk, [], READ, RUNNING), "Counted 0 since 06:35, but the camera saw it at 16:35");
   assert.equal(shelfNote(milk, [], READ, LATER), "18 Dec: counted 0 since 06:35, but the camera saw it at 16:35");
 });
@@ -70,9 +70,4 @@ test("above numbers that are old: for how long there was no reading", () => {
   assert.equal(say(READ, "2026-12-18T17:45:00+07:00"), "No new reading for 1 hour. These are the last numbers.");
   assert.equal(say(READ, "2026-12-18T17:15:00+07:00"), "No new reading for 34 minutes. These are the last numbers.");
   assert.equal(say(null, "2026-12-18T17:15:00+07:00"), null);
-});
-
-test("how far the count can be trusted is said of the count, not of the goods", () => {
-  assert.equal(reliabilityNote("low"), "Count reliability: low");
-  assert.equal(reliabilityNote("insufficient"), "Count reliability: not rated");
 });

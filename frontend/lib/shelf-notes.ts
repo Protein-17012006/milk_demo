@@ -1,9 +1,9 @@
 // The small line under a product's name on the drawn shelf: one sentence, only what was measured, and only where a product
 // is short. Without a fact there is no line. And the sentence above a shelf whose numbers are old.
 
-import type { ApiShelfEvent, ReliabilityBadge } from "./api-types";
+import type { ApiShelfEvent } from "./api-types";
+import { checkText } from "./check-shelf.ts";
 import { count } from "./format.ts";
-import { reliabilityLine } from "./reliability-ui.ts";
 import { notInViewText, type ShelfNowRow } from "./shelf-now.ts";
 import { bucketIso, dayText, ictDay } from "./time.ts";
 
@@ -14,7 +14,7 @@ const BACK_MS = 30 * 60_000;
 /** Up to this many units a product counts as low (backend/shelf.py). */
 const LOW_UNITS = 2;
 
-type Row = Pick<ShelfNowRow, "skuId" | "status" | "units" | "notInView" | "check">;
+type Row = Pick<ShelfNowRow, "skuId" | "status" | "units" | "notInView" | "seen">;
 type Change = Pick<ApiShelfEvent, "sku_id" | "store_id" | "type" | "at" | "level_after"> & Partial<Pick<ApiShelfEvent, "level_before" | "after_gap" | "gap_from">>;
 
 const clock = (iso: string) => iso.slice(11, 16);
@@ -36,10 +36,7 @@ function lastChange(skuId: string, changes: Change[]): Change | null {
  * measured is not known, and one unit more or less makes no change. */
 export function shelfNote(row: Row, changes: Change[], lastReading: string | null, now: Date): string | null {
   if (row.notInView) return notInViewText(row.notInView, now).replace(/^./, (c) => c.toUpperCase());
-  if (row.check) {
-    const words = `ounted 0 since ${clock(row.check.outAt)}, but the camera saw it at ${clock(row.check.seenAt)}`;
-    return row.check.seenAt.slice(0, 10) === ictDay(now) ? `C${words}` : `${dayText(row.check.seenAt)}: c${words}`;
-  }
+  if (row.seen) return checkText(row.seen, now);
   const last = lastChange(row.skuId, changes);
   if (!last || !lastReading || last.level_after !== row.units) return null;
   if (!(row.status === "OOS" && last.type === "OOS") && !(row.status === "LOW" && last.type === "LOW_STOCK")) return null;
@@ -71,6 +68,3 @@ export function oldNumbersText(at: string | null, now: Date): string | null {
   const long = days > 1 ? `for ${days} days` : days === 1 ? "since yesterday" : `for ${minutes < 60 ? count(minutes, "minute") : count(Math.floor(minutes / 60), "hour")}`;
   return `No new reading ${long}. These are the last numbers.`;
 }
-
-/** "Count reliability: low": people read "Reliability" as that of the goods. */
-export const reliabilityNote = (badge: ReliabilityBadge): string => `Count reliability: ${reliabilityLine(badge).split(": ")[1]}`;

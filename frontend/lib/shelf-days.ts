@@ -40,7 +40,7 @@ export function shelfDays(lastReading: string | null, now: Date, measured: (key:
 const KINDS: [ApiShelfEvent["type"], string][] = [
   ["OOS", "Out of stock"],
   ["LOW_STOCK", "Low"],
-  ["DEPLETED", "Dropped"],
+  ["DEPLETED", "Count fell"], // "Dropped" was read as goods that fell off the shelf
   ["RESTOCKED", "Restocked"],
 ];
 

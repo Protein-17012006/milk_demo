@@ -1,6 +1,7 @@
 // What Category lists, finds and says about one product.
 import type { ApiProduct } from "./api-types";
 import { categoryOf } from "./category-ui.ts";
+import { PHOTO_DIFFERS } from "./photo-days.ts";
 import type { NotInView, StockStatus } from "./shelf-now";
 import { timeText } from "./time.ts";
 
@@ -87,7 +88,7 @@ export function photoNote({ units, status, notInView, numbered, shown, takenAt }
     return [since, lastSeen].filter(Boolean).join(" ");
   }
   if (units === 0) return lastSeen;
-  return !numbered || shown === units ? null : `This photo shows ${shown}. The number above is the middle of the last three photos.`;
+  return !numbered || shown === units ? null : PHOTO_DIFFERS;
 }
 
 type Detail = { cv_output: { reading_id?: string | null } };

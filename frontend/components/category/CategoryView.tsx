@@ -2,21 +2,21 @@
 
 // Category: find one product and see all the camera knows about it. The team's readings to check open from here.
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, Search, X } from "lucide-react";
-import { createApiClient, type ApiProduct, type ApiReviewQueueItem } from "@/lib/api";
+import { createApiClient, type ApiProduct } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryFilterOptions, categoryOf } from "@/lib/category-ui";
-import { closeWindow, findProduct, linesOf, matches, openWindow, splitList } from "@/lib/category-list";
+import { findProduct, linesOf, matches, openWindow, splitList } from "@/lib/category-list";
 import { count } from "@/lib/format";
-import { CHECK_HREF, productHref } from "@/lib/links";
-import { answerPayload, type Answer, type Reading } from "@/lib/reading-answer";
+import { CHECK_HREF } from "@/lib/links";
 import { readingOf, shelfHeading } from "@/lib/reading-line";
 import { NONE_RATED } from "@/lib/reliability-ui";
 import { readingsText, readingsToCheck } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
-import { useShelf } from "@/lib/use-shelf";
+import { useReviewQueue } from "@/lib/use-review-queue";
+import { useShelf, useShelfRows } from "@/lib/use-shelf";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { ProductRow, ProductRowsLoading } from "@/components/common/ProductRow";
 import { ReadingLine } from "@/components/common/ReadingLine";
@@ -26,14 +26,10 @@ import { Select, TextField } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 import { CheckReadings } from "./CheckReadings";
-import { ProductCard } from "./ProductCard";
+import { openProduct, ProductWindow, useCloseWindow, useSendAnswer } from "./ProductWindow";
 
 /** A list this long is worth narrowing by category. */
 const FILTER_OVER = 12;
-/** The queue's photo links live 15 minutes. */
-const LINK_OLD_MS = 10 * 60_000;
-
-const here = () => window.location.pathname + window.location.search;
 
 export function CategoryView() {
   const { isApproved, hasGroup, getIdToken } = useAuth();
@@ -44,67 +40,26 @@ export function CategoryView() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [restOpen, setRestOpen] = useState(false);
-  const [queue, setQueue] = useState<{ items: ApiReviewQueueItem[] | null; failed: boolean }>({ items: null, failed: false });
   const [rereading, setRereading] = useState(false); // someone waits on the queue: Try again, or the button
-  const queueAt = useRef(0);
-  const newestRead = useRef(0); // an older answer that comes late is dropped
-  const closing = useRef(false); // going back takes a moment; a second close must not go back twice
-
-  const reread = useCallback(() => {
-    const call = ++newestRead.current;
-    return createApiClient(getIdToken)
-      .getReviewQueue()
-      .then(
-        ({ items }) => {
-          if (call === newestRead.current) {
-            queueAt.current = Date.now();
-            setQueue({ items, failed: false });
-          }
-          return items;
-        },
-        () => {
-          if (call === newestRead.current) setQueue((held) => ({ ...held, failed: true }));
-          return null;
-        }
-      );
-  }, [getIdToken]);
+  const { seenOf } = useShelfRows();
+  const close = useCloseWindow();
+  const send = useSendAnswer();
 
   const items = data?.items ?? [];
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
 
-  // the queue is read again with every new reading of the shelf, so a card knows which readings wait for an answer
-  const readAt = data ? (reading?.at ?? "") : failed ? "" : null;
-  useEffect(() => {
-    if (isApproved && team && readAt !== null) void reread();
-  }, [isApproved, team, reread, readAt]);
-
-  // each address of a window is closed once
-  useEffect(() => {
-    closing.current = false;
-  }, [params]);
-
+  const queue = useReviewQueue(isApproved && team, data ? (reading?.at ?? "") : failed ? "" : null);
   const readForUser = async () => {
     setRereading(true);
-    await reread();
+    await queue.reread();
     setRereading(false);
-  };
-
-  const send = (reading: Reading, answer: Answer) => {
-    const body = answerPayload(reading, answer);
-    return body ? createApiClient(getIdToken).submitCorrection(body) : Promise.reject(new Error("Nothing to save."));
   };
 
   const openCheck = async () => {
     const page = window.location.pathname;
-    if (Date.now() - queueAt.current > LINK_OLD_MS) await readForUser();
+    if (queue.isOld()) await readForUser();
     if (window.location.pathname !== page) return; // gone to another page while the queue was read
-    openWindow(window.history, here(), CHECK_HREF);
-  };
-
-  const close = () => {
-    if (closing.current) return;
-    closing.current = true;
-    closeWindow(window.history, here());
+    openWindow(window.history, page + window.location.search, CHECK_HREF);
   };
 
   const { list, rest } = splitList(items);
@@ -121,8 +76,7 @@ export function CategoryView() {
   const unmatched = data?.unrecognized_units ?? 0;
 
   const asked = params.get("product");
-  const card = asked ? findProduct(items, asked) : null;
-  const checking = team && !card && params.get("check") === "1";
+  const checking = team && !(asked && findProduct(items, asked)) && params.get("check") === "1";
 
   const clear = () => {
     setQuery("");
@@ -137,7 +91,8 @@ export function CategoryView() {
       packType={p.pack_type}
       units={numbered ? p.unit_count : null}
       status={p.stock_status ?? null}
-      badge={unrated ? null : (p.reliability?.badge ?? null)}
+      badge={unrated || (p.stock_status !== "OOS" && p.stock_status !== "LOW") ? null : (p.reliability?.badge ?? null)}
+      seen={seenOf(p)}
       notInView={
         p.not_in_view && p.stock_status === "NOT_IN_VIEW"
           ? { since: p.not_in_view.since, lastUnits: p.not_in_view.last_units, lastAt: p.not_in_view.last_at }
@@ -145,7 +100,7 @@ export function CategoryView() {
       }
       old={old}
       now={now}
-      onOpen={() => openWindow(window.history, here(), productHref(p.sku_name))}
+      onOpen={() => openProduct(p.sku_name)}
     />
   );
 
@@ -257,24 +212,9 @@ export function CategoryView() {
         )}
       </Card>
 
-      {card && (
-        <ProductCard
-          key={card.sku_id}
-          product={card}
-          products={items}
-          listed={!restIds.has(card.sku_id)}
-          old={old}
-          readAt={reading?.at ?? null}
-          now={now}
-          team={team}
-          queue={queue.items}
-          onSend={send}
-          onReread={reread}
-          onClose={close}
-        />
-      )}
+      <ProductWindow queue={queue} />
       {checking && data && queue.items && (
-        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={reread} onClose={close} />
+        <CheckReadings queue={queue.items} products={items} now={now} onSend={send} onReread={queue.reread} onClose={close} />
       )}
     </Page>
   );

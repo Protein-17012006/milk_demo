@@ -8,7 +8,7 @@
 import React, { useRef } from "react";
 import Link from "next/link";
 import { productHref } from "@/lib/links";
-import { reliabilityNote } from "@/lib/shelf-notes";
+import { reliabilityLine } from "@/lib/reliability-ui";
 import { bayWidth, shelfSize } from "@/lib/shelf-bay";
 import { stockStatusLabel, type ShelfNowRow } from "@/lib/shelf-now";
 import { unitPicture } from "@/lib/unit-picture";
@@ -140,7 +140,7 @@ function ShelfRow({ row, before, old, note, rated, days, long }: ShelfRowProps) 
           {(short || note) && (
             <p className="flex flex-wrap items-center gap-x-3 text-note text-[var(--text-muted)]">
               {short && <State row={row} before={before} old={old} className="max-md:hidden" />}
-              {short && rated && row.badge && <span data-reliability={row.badge} className={long ? "max-md:hidden" : ""}>{reliabilityNote(row.badge)}</span>}
+              {short && rated && row.badge && <span data-reliability={row.badge} className={long ? "max-md:hidden" : ""}>{reliabilityLine(row.badge)}</span>}
               {note && (
                 <span data-note className="text-[var(--text-secondary)] max-md:order-first md:basis-full">
                   {note}

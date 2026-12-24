@@ -20,7 +20,7 @@ test("one change says its hour, several say how often", () => {
 test("two kinds stand worst first, whatever came last", () => {
   assert.equal(dayWords([ev("RESTOCKED"), ev("LOW_STOCK")]), "Low, restocked");
   assert.equal(dayWords([...times("RESTOCKED", 2), ...times("LOW_STOCK", 3)]), "Low 3 times, restocked twice");
-  assert.equal(dayWords([...times("RESTOCKED", 3), ev("DEPLETED")]), "Dropped, restocked 3 times");
+  assert.equal(dayWords([...times("RESTOCKED", 3), ev("DEPLETED")]), "Count fell, restocked 3 times");
   assert.equal(dayWords([ev("LOW_STOCK"), ev("OOS")]), "Out of stock, low");
 });
 

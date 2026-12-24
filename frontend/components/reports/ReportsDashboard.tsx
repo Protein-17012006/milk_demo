@@ -11,7 +11,7 @@ import { categoryOptionsFrom } from "@/lib/category-ui";
 import { accuracyText } from "@/lib/changes";
 import { readBackTo } from "@/lib/day-strip";
 import { SHELF_ID } from "@/lib/links";
-import { DEFAULT_DAYS, noChangeText } from "@/lib/over-time";
+import { DEFAULT_DAYS, noChangeText, openingDays } from "@/lib/over-time";
 import { readStamp } from "@/lib/read-turn";
 import { readingOf } from "@/lib/reading-line";
 import { NONE_RATED } from "@/lib/reliability-ui";
@@ -26,7 +26,7 @@ import { CHANGES_LIMIT, useShelf, useShelfChanges, useShelfRows } from "@/lib/us
 import { ProductWindow } from "@/components/category/ProductWindow";
 import { useFadeOnChange } from "@/components/common/news";
 import { ReadingLine } from "@/components/common/ReadingLine";
-import { ShelfHeading, SkipToShelf } from "@/components/common/ShelfHeading";
+import { ShelfHeading } from "@/components/common/ShelfHeading";
 import { DAY_COLUMNS, ShelfList, ShelfLoading, shelfScale } from "@/components/common/ShelfList";
 import { useShelfPhoto } from "@/components/common/ShelfPhoto";
 import { Button } from "@/components/ui/Button";
@@ -54,7 +54,7 @@ export function ReportsDashboard() {
   const { rows: plan } = useShelfRows();
   const now = useNow();
   const photo = useShelfPhoto(now);
-  const [days, setDays] = useState(DEFAULT_DAYS);
+  const [chosenDays, setDays] = useState<number | null>(null);
   const [category, setCategory] = useState("");
   const [allRows, setAllRows] = useState(false);
   const [listed, setListed] = useState<Listed | null>(null);
@@ -64,6 +64,7 @@ export function ReportsDashboard() {
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
   const readAt = reading?.at ?? null;
   const old = reading?.old ?? false;
+  const days = chosenDays ?? openingDays(readAt, now);
   const pictures = useMemo(() => new Map(data?.items.map((p) => [p.sku_id, unitPicture(p)])), [data]);
   const categories = useMemo(() => categoryOptionsFrom(data?.items.map((p) => p.category) ?? []).slice(1), [data]);
 
@@ -73,14 +74,21 @@ export function ReportsDashboard() {
   if (reading && firstReading === null) setFirstReading(reading.at ?? "");
   const stamp = readStamp(readAt && firstReading !== null && readAt !== firstReading ? readAt : "", now);
 
-  const kpi = useRead(isApproved ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
+  // which period to open with is known once the time of the last reading is
+  const kpi = useRead(isApproved && (data || shelf.failed) ? `${days}|${category}` : null, stamp, () => api.getKpi({ days, category: category || undefined }));
   // of every category, whatever the period below is set to: it also says on which days the shelf was measured
   const shares = useRead(isApproved ? "shares" : null, stamp, () => api.getTrends("osa", { days: DEFAULT_DAYS }));
   const alerts = useAlertWalk({ api, approved: isApproved, team, now, stamp, onAnswered: kpi.reload });
 
   const newest = changes.data;
   /** Whether anybody measured the shelf on one of the last 14 days; undefined when that is not known. */
-  const measuredOn = useCallback((day: string) => shares.data && shares.data.points.some((p) => p.t === day && p.value !== null), [shares.data]);
+  const measuredOn = useCallback(
+    (day: string) => {
+      const point = shares.data?.points.find((p) => p.t === day);
+      return point && point.value !== null;
+    },
+    [shares.data]
+  );
   const columns = useMemo(
     () => shelfDays(readAt, now, measuredOn, readBackTo(newest?.items ?? [], Boolean(newest?.next_cursor), DEFAULT_DAYS)),
     [readAt, now, measuredOn, newest]
@@ -107,7 +115,6 @@ export function ReportsDashboard() {
       }
       action={photo.button}
     >
-      <SkipToShelf />
       {photo.rest}
       {alerts.problem}
       <section id={SHELF_ID} tabIndex={-1} data-shelf-card="all" data-shelf-events className={`outline-none ${shelfScale(plan)}`}>
@@ -183,6 +190,7 @@ export function ReportsDashboard() {
       {listed && (
         <AllChanges
           at={listed.day}
+          measured={measuredOn}
           first={listed.days === DEFAULT_DAYS && !listed.category ? (newest ?? undefined) : undefined}
           pictures={pictures}
           load={(kind, cursor) => api.getShelfEvents({ days: listed.days, category: listed.category || undefined, kind, limit: CHANGES_LIMIT, cursor })}

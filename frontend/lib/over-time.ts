@@ -11,6 +11,11 @@ export const PERIODS: { days: number; label: string }[] = [
   { days: 90, label: "Last 90 days" },
 ];
 export const DEFAULT_DAYS = 14;
+const LONG_DAYS = 90;
+
+/** The period a page opens with: 14 days, or 90 once the last reading is older than that, for 14 empty days say nothing. */
+export const openingDays = (lastReading: string | null, now: Date): number =>
+  lastReading && lastReading.slice(0, 10) < ictDay(new Date(now.getTime() - (DEFAULT_DAYS - 1) * 86_400_000)) ? LONG_DAYS : DEFAULT_DAYS;
 
 /** The `metric` of GET /reports/trends. */
 export type PeriodTab = "osa" | "oos" | "restock_volume" | "total_stock";

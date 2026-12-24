@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiKpiResponse } from "./api-types";
-import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures, pointsText, previousText } from "./over-time.ts";
+import { DEFAULT_DAYS, PERIODS, openingDays, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures, pointsText, previousText } from "./over-time.ts";
 
 const kpi = (over: Partial<ApiKpiResponse> = {}): ApiKpiResponse =>
   ({
@@ -124,4 +124,12 @@ test("the period before has its dates, and a difference is told in whole words",
   assert.equal(pointsText(0.7253, 0.8648), "14 points lower than");
   assert.equal(pointsText(0.51, 0.5), "1 point higher than");
   assert.equal(pointsText(0.5, 0.5002), "the same as");
+});
+
+test("a page opens with a period in which the shelf was read: 90 days once the last 14 are empty", () => {
+  const read = "2026-12-18T16:40:29+07:00";
+  assert.equal(openingDays(read, new Date("2026-12-24T21:40:00+07:00")), 14);
+  assert.equal(openingDays(read, new Date("2026-12-31T23:00:00+07:00")), 14); // the last day of it is still among them
+  assert.equal(openingDays(read, new Date("2027-01-01T00:10:00+07:00")), 90);
+  assert.equal(openingDays(null, new Date("2027-01-01T00:10:00+07:00")), 14);
 });

@@ -1,9 +1,10 @@
-// One product as Home and Category list it: one unit standing on the line of its row, name, Reliability, units and stock state. A click
-// anywhere opens the product's card on Category.
+// One product as Home and Category list it: one unit standing on the line of its row, name, units and stock state, and for
+// what needs a look how far its count can be trusted. A click anywhere opens the product's card.
 
 import React from "react";
 import Link from "next/link";
 import type { ReliabilityBadge } from "@/lib/api-types";
+import { checkText, type SeenAgain } from "@/lib/check-shelf";
 import { productHref } from "@/lib/links";
 import { reliabilityLine } from "@/lib/reliability-ui";
 import { notInViewText, type NotInView, type StockStatus } from "@/lib/shelf-now";
@@ -22,7 +23,9 @@ export interface ProductRowProps {
   units: number | null;
   /** null: the product is not on the shelf plan, so it has no state. */
   status: StockStatus | null;
-  /** Left out where the list says once that no product is rated. */
+  /** The count is 0, but the camera saw the product again since: somebody has to look. */
+  seen?: SeenAgain | null;
+  /** How reliable the count is: for a product that needs a look, and not where the list says once that none is rated. */
   badge?: ReliabilityBadge | null;
   notInView?: NotInView | null;
   /** The reading is old: the state keeps its word and loses its colour. */
@@ -32,7 +35,7 @@ export interface ProductRowProps {
   onOpen?: () => void;
 }
 
-export function ProductRow({ name, imageUrl, packType, units, status, badge, notInView, old, now, onOpen }: ProductRowProps) {
+export function ProductRow({ name, imageUrl, packType, units, status, seen, badge, notInView, old, now, onOpen }: ProductRowProps) {
   const away = status === "NOT_IN_VIEW";
   return (
     <li data-sku-row={name} data-status={status ?? "OFF_PLAN"}>
@@ -61,6 +64,11 @@ export function ProductRow({ name, imageUrl, packType, units, status, badge, not
               {notInViewText(notInView, now)}
             </span>
           )}
+          {seen && (
+            <span data-check-text className="block text-note text-[var(--text-secondary)]">
+              {checkText(seen, now)}
+            </span>
+          )}
           {badge && (
             <span data-reliability={badge} className="block text-note text-[var(--text-muted)]">
               {reliabilityLine(badge)}
@@ -77,7 +85,7 @@ export function ProductRow({ name, imageUrl, packType, units, status, badge, not
             </span>
           )}
           {status ? (
-            <StockState status={status} old={old} className="w-[104px]" />
+            <StockState status={status} check={seen?.lately ?? false} old={old} className="w-[132px]" />
           ) : (
             <span className="text-note text-[var(--text-muted)]">Not on the shelf plan</span>
           )}

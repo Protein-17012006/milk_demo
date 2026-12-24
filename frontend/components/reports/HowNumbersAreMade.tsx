@@ -9,9 +9,9 @@ import { FOCUS } from "@/components/ui/Button";
 const LINES = [
   "The shelf is read every 5 minutes in opening hours. A reading takes a few photos, seconds apart; the number shown is the middle of the last three.",
   "Low: 1 or 2 units left. Out of stock: none left.",
-  "Check the shelf: the count is 0, but the camera has seen the product again since. Somebody has to look.",
+  "Check the shelf: the count is 0, but the camera saw the product again in the half hour before the last reading. Somebody has to look.",
   "Not in view: the camera cannot see the product's place, so it does not count as out of stock.",
-  "Each day lists four things, once two readings in a row show them (10 minutes). Out of stock: the last unit is gone. Low: from 3 or more units down to 1 or 2. Dropped: 3 or more units fewer, with 3 or more still there. Restocked: 2 or more units more.",
+  "Each day lists four things, once two readings in a row show them (10 minutes). Out of stock: the last unit is gone. Low: from 3 or more units down to 1 or 2. Count fell: 3 or more units fewer, with 3 or more still there. Restocked: 2 or more units more.",
   "A smaller move, such as one unit put back, is counted but not listed. So the shelf can show another number than the last change of a product.",
   "In stock for a share of opening hours: of all readings in opening hours, those in which a product this store tracks had at least 1 unit.",
   "Count reliability: how often the count was right on the photos checked in the last 14 days. It says nothing about the goods.",

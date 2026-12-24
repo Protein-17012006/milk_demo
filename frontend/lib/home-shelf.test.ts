@@ -5,7 +5,7 @@ import type { ShelfNowRow, StockStatus } from "./shelf-now.ts";
 import { homeShelf } from "./home-shelf.ts";
 
 const NOW = new Date("2026-12-18T16:52:00+07:00");
-const row = (skuId: string, status: StockStatus, units = 4): ShelfNowRow => ({ skuId, name: skuId, imageUrl: null, packType: null, units, status, badge: null, notInView: null, check: null });
+const row = (skuId: string, status: StockStatus, units = 4): ShelfNowRow => ({ skuId, name: skuId, imageUrl: null, packType: null, units, status, badge: null, notInView: null, check: null, seen: null });
 const back = { sku_id: "Milk", store_id: "S1", type: "RESTOCKED" as const, at: "20261218-1645", level_before: 0, level_after: 4 };
 const say = (plan: ShelfNowRow[], items = [] as (typeof back)[], old = false) => {
   const { rows, quiet, rest } = homeShelf(plan, items, NOW, old);

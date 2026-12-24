@@ -17,27 +17,27 @@ function rel(over: Partial<ApiReliability>): ApiReliability {
 }
 
 test("under a product's name: small words, lower case", () => {
-  assert.equal(reliabilityLine("high"), "Reliability: high");
-  assert.equal(reliabilityLine("low"), "Reliability: low");
-  assert.equal(reliabilityLine("insufficient"), "Reliability: not rated");
+  assert.equal(reliabilityLine("high"), "Count reliability: high");
+  assert.equal(reliabilityLine("low"), "Count reliability: low");
+  assert.equal(reliabilityLine("insufficient"), "Count reliability: not rated");
 });
 
 test("on the product's card: one sentence with its numbers", () => {
   assert.equal(
     reliabilitySentence(rel({})),
-    "Reliability: low. Found right 24% of 21 units in 9 photos checked in the last 14 days, often read as Slide Cheese 145g."
+    "Count reliability: low. In 9 photos that people checked in the last 14 days, the camera found 24% of the 21 units. Mostly mixed up with Slide Cheese 145g."
   );
   assert.equal(
     reliabilitySentence(rel({ badge: "high", found_right: 0.9, confused_as: null, true_units: 40, frames: 12 })),
-    "Reliability: high. Found right 90% of 40 units in 12 photos checked in the last 14 days."
+    "Count reliability: high. In 12 photos that people checked in the last 14 days, the camera found 90% of the 40 units."
   );
   // a percent of a handful would say too much
   assert.equal(
     reliabilitySentence(rel({ badge: "insufficient", found_right: 0.9, true_units: 8, frames: 2 })),
-    "Reliability: not rated. It was checked in 2 photos in the last 14 days, too few to say."
+    "Count reliability: not rated. People checked 2 photos of it in the last 14 days, too few to say."
   );
   assert.equal(
     reliabilitySentence(rel({ badge: "insufficient", found_right: null, true_units: 0, frames: 0, confused_as: null })),
-    "Reliability: not rated. No photo of it was checked in the last 14 days."
+    "Count reliability: not rated. Nobody checked a photo of it in the last 14 days."
   );
 });

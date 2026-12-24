@@ -14,6 +14,7 @@ import {
   replaceReading,
   savedText,
   startCheck,
+  wrongOf,
   wrongPayload,
 } from "./reading-answer.ts";
 
@@ -96,8 +97,9 @@ test("nothing is said while nobody answered, or by a backend that sends no answe
 });
 
 test("after a save: how many are left", () => {
-  assert.equal(savedText(7), "Saved. 7 left to check.");
-  assert.equal(savedText(0), "Saved. All readings are checked.");
+  assert.equal(savedText(153), "Saved. 153 left.");
+  assert.equal(savedText(0), "Saved."); // the window itself says that all are checked
+  assert.equal(savedText(), "Saved."); // one change opened alone
 });
 
 const item = (reading_id: string, sku_id = "A", frame = "old") => ({ reading_id, sku_id, frame });
@@ -191,4 +193,20 @@ test("the shelf is read again while a reading is open: it stays, with what is be
   // a colleague answered it: nothing of that product waits any more, so it leaves
   const gone = afterQueue(start, [queued("B", "KB")]);
   assert.deepEqual([ids(gone), gone.current], [["B"], "B"]);
+});
+
+test("the form of a wrong reading says what is missing until it can be saved", () => {
+  const says = (...[kind, sku = "", units = ""]: [Parameters<typeof wrongOf>[0], string?, string?]) => {
+    const { wrong, missing } = wrongOf(kind, sku, units, reading);
+    return missing ?? wrong;
+  };
+  assert.equal(says(null), "Choose what is wrong.");
+  assert.equal(says("product"), "Choose the product.");
+  assert.equal(says("number"), "Type the number of units.");
+  assert.equal(says("number", "", "2"), "That is the number read.");
+  assert.equal(says("number", "", "0"), "For none, choose: It is not on the shelf.");
+  assert.equal(says("number", "", "120"), "Type a number from 1 to 99.");
+  assert.deepEqual(says("number", "", "3"), { kind: "number", units: 3 });
+  assert.deepEqual(says("product", "Slide Original 145g"), { kind: "product", sku: "Slide Original 145g" });
+  assert.deepEqual(says("none"), { kind: "none" });
 });

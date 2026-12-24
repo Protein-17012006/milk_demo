@@ -11,6 +11,7 @@ import { shellState } from "@/lib/shell-ui";
 import { ShelfProvider } from "@/lib/use-shelf";
 import { BottomBar } from "./BottomBar";
 import { Sidebar } from "./Sidebar";
+import { PAGE_ID, SkipLink } from "./SkipLink";
 import { WaitingPanel } from "./WaitingPanel";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -30,9 +31,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--shell-bg)] text-[var(--text-primary)] md:flex-row">
+      <SkipLink />
       <Sidebar />
       {/* relative: a label hidden for readers stands inside this box, or it would make the whole page longer than the screen */}
-      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <main id={PAGE_ID} tabIndex={-1} className="relative min-h-0 min-w-0 flex-1 overflow-y-auto outline-none">
         {state === "waiting" ? <WaitingPanel /> : <ShelfProvider>{children}</ShelfProvider>}
       </main>
       <BottomBar />

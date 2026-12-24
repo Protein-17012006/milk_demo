@@ -41,8 +41,11 @@ export interface ShelfNowRow {
   badge: ReliabilityBadge | null;
   /** Set when status is NOT_IN_VIEW; then units is the last reading, not today's stock. */
   notInView: NotInView | null;
-  /** Set when the count is 0 (OOS) but the camera saw the product again since: the page says "Check the shelf". */
+  /** Set when the count is 0 (OOS) but the camera saw the product again just before the last reading: the page says "Check
+   * the shelf". */
   check: SeenAgain | null;
+  /** The same, and also when it saw it hours ago that day: only the sentence under the name tells it. */
+  seen: SeenAgain | null;
 }
 
 const ATTENTION: Record<StockStatus, number> = { OOS: 0, LOW: 1, NOT_IN_VIEW: 2, IN_STOCK: 3 };
@@ -52,11 +55,13 @@ function shownUnits(r: ShelfNowRow): number {
 }
 
 /** Products of the shelf plan: out of stock first, then low, then not in view, then in stock; fewer units first
- * (a product not in view counts as none); then by name. check: whether a product at 0 is one to check. */
-export function shelfNowRows<T extends ShelfNowInput>(products: T[], check: (product: T) => SeenAgain | null = () => null): ShelfNowRow[] {
+ * (a product not in view counts as none); then by name. seenOf: what the camera saw of a product after it had been
+ * counted out (seenAgain). */
+export function shelfNowRows<T extends ShelfNowInput>(products: T[], seenOf: (product: T) => SeenAgain | null = () => null): ShelfNowRow[] {
   return products
     .filter((p) => p.in_shelf_plan === true && p.stock_status != null)
-    .map((p) => ({
+    .map((p) => ({ p, seen: seenOf(p) }))
+    .map(({ p, seen }) => ({
       skuId: p.sku_id,
       name: p.sku_name,
       imageUrl: p.image_url ?? null,
@@ -68,7 +73,8 @@ export function shelfNowRows<T extends ShelfNowInput>(products: T[], check: (pro
         p.stock_status === "NOT_IN_VIEW" && p.not_in_view
           ? { since: p.not_in_view.since, lastUnits: p.not_in_view.last_units, lastAt: p.not_in_view.last_at }
           : null,
-      check: check(p),
+      check: seen?.lately ? seen : null,
+      seen,
     }))
     .sort(
       (a, b) =>

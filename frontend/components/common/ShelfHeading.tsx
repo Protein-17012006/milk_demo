@@ -1,10 +1,9 @@
 "use client";
 
 // What stands over the drawn shelf on Home and the Dashboard: whether its numbers are of now, what they add up to, and,
-// once they are old, one sentence that says so. And the way past the menu to the first product.
+// once they are old, one sentence that says so.
 
 import React from "react";
-import { SHELF_ID } from "@/lib/links";
 import { shelfHeading } from "@/lib/reading-line";
 import { oldNumbersText } from "@/lib/shelf-notes";
 import { shelfNowSummary, summaryParts, type ShelfNowRow } from "@/lib/shelf-now";
@@ -50,25 +49,5 @@ export function ShelfHeading({ plan, readAt, old, now, failed, sums = false }: S
         </p>
       )}
     </div>
-  );
-}
-
-/** The first thing the keyboard meets on the page, before the menu: it leads to the first product. It is drawn only while
- * the keyboard is on it. */
-export function SkipToShelf() {
-  return (
-    <a
-      href={`#${SHELF_ID}`}
-      // before the menu, which stands before the page: the frame has no such link of its own
-      tabIndex={1}
-      onClick={(e) => {
-        e.preventDefault();
-        const shelf = document.getElementById(SHELF_ID);
-        (shelf?.querySelector<HTMLElement>("[data-sku-row] a") ?? shelf)?.focus();
-      }}
-      className="fixed left-3 top-3 z-50 rounded-[8px] border border-[var(--field)] bg-[var(--surface-elevated)] px-4 py-2.5 text-body font-medium text-[var(--text-primary)] outline-2 outline-offset-4 outline-[var(--focus)] not-focus:sr-only"
-    >
-      Skip to shelf
-    </a>
   );
 }
