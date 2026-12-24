@@ -29,7 +29,7 @@ export function periodLine(kpi: ApiKpiResponse, { days, category }: { days: numb
     value === null
       ? "how often products were in stock is not known."
       : previous === null
-        ? `in stock ${shareText(value)} of opening hours. No number for ${previousText(days, now)} to compare with.`
+        ? `in stock ${shareText(value)} of opening hours.`
         : `in stock ${shareText(value)} of opening hours, ${pointsText(value, previous)} ${previousText(days, now)}.`;
   return { period, text: [share, out === null ? "" : out === 0 ? "Nothing ran out." : `Ran out ${times(out)}.`].filter(Boolean).join(" ") };
 }

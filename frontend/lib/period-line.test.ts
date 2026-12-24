@@ -36,7 +36,7 @@ test("days nobody measured are said: the share is of the others", () => {
 });
 
 test("without a number of the period before it says so", () => {
-  assert.equal(line(kpi({ osa: osa(0.7823, null) }), 90), "Last 90 days, measured on 14: in stock 78.2% of opening hours. No number for 22 Jun to 19 Sep to compare with. Ran out 41 times.");
+  assert.equal(line(kpi({ osa: osa(0.7823, null) }), 90), "Last 90 days, measured on 14: in stock 78.2% of opening hours. Ran out 41 times.");
 });
 
 test("a period without a reading says why, never a dash", () => {
