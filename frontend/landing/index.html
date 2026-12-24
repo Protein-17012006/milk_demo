@@ -128,8 +128,14 @@
 </div>
 <p class="announce" aria-live="polite"></p>
 <script>
-// Back from the log in page: one stands where one was (src/route.js, out)
-(function (s) { if (!s || s["landing-at"] === undefined) return; history.scrollRestoration = "auto"; history.replaceState(null, ""); var n = performance.getEntriesByType("navigation")[0]; if (n && n.type === "back_forward") scrollTo(0, s["landing-at"]); })(history.state);
+// Back from the log in page: one stands where one was (src/route.js, out). The browser may restore places by itself again only when the page has loaded: what it remembers is the top, from the moment when the door was open
+(function (s) {
+  if (!s || s["landing-at"] === undefined) return;
+  history.replaceState(null, "");
+  addEventListener("load", function () { setTimeout(function () { history.scrollRestoration = "auto"; }, 500); });
+  var n = performance.getEntriesByType("navigation")[0];
+  if (n && n.type === "back_forward") scrollTo(0, s["landing-at"]);
+})(history.state);
 </script>
 <!--SCRIPT-->
 </body>
