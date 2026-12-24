@@ -15,7 +15,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)),
   ASSETS = path.join(HERE, "assets"),
   src = (f) => path.join(HERE, "src", f);
 
-// The pictures, packs and letters are not in git yet (README.md): without them there is no page to build.
+// Without the pictures, packs and letters there is no page to build.
 function missing() {
   const lacks = ["packs", "img", "img/door", "fonts"].filter((d) => !fs.existsSync(path.join(ASSETS, d)) || !fs.readdirSync(path.join(ASSETS, d)).length);
   return lacks.length ? `The landing page cannot be built: ${lacks.map((d) => `landing/assets/${d}`).join(", ")} ${lacks.length > 1 ? "are" : "is"} not there (landing/README.md says where they come from).` : "";

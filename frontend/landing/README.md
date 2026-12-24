@@ -11,7 +11,7 @@ node landing/build.mjs --dev         # after a change here, beside a running `np
 npm run build                        # the whole site; the page needs landing/assets/
 ```
 
-`assets/` (packs of shapes and pictures, still pictures, letters) is not in git yet. Without it the build stops and says so, and `npm run dev` runs
+`assets/` holds packs of shapes and pictures, still pictures and letters. Without it the build stops and says so, and `npm run dev` runs
 without this page. What is in there and where it comes from: [CREDITS.md](CREDITS.md).
 
 ## Where things are
