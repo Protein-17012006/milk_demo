@@ -4,7 +4,7 @@
 // Everything else is one press away, where people look for it: a product's story in its row, a day's changes in the heading
 // of the day, the whole period in the sentence under the shelf.
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { createApiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { categoryOptionsFrom } from "@/lib/category-ui";
@@ -79,11 +79,12 @@ export function ReportsDashboard() {
   const alerts = useAlertWalk({ api, approved: isApproved, team, now, stamp, onAnswered: kpi.reload });
 
   const newest = changes.data;
-  const columns = useMemo(() => {
-    const points = shares.data?.points;
-    const measured = (key: string) => points && points.some((p) => p.t === key && p.value !== null);
-    return shelfDays(readAt, now, measured, readBackTo(newest?.items ?? [], Boolean(newest?.next_cursor), DEFAULT_DAYS));
-  }, [readAt, now, shares.data, newest]);
+  /** Whether anybody measured the shelf on one of the last 14 days; undefined when that is not known. */
+  const measuredOn = useCallback((day: string) => shares.data && shares.data.points.some((p) => p.t === day && p.value !== null), [shares.data]);
+  const columns = useMemo(
+    () => shelfDays(readAt, now, measuredOn, readBackTo(newest?.items ?? [], Boolean(newest?.next_cursor), DEFAULT_DAYS)),
+    [readAt, now, measuredOn, newest]
+  );
   // a day without a change is not called quiet before it is known that it was measured
   const known = newest && (shares.data || shares.failed) ? newest.items : changes.failed && !newest ? null : undefined;
   const openDay = (day: string) => setListed({ day, days: DEFAULT_DAYS, category: "" });

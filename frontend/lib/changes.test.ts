@@ -7,7 +7,6 @@ import {
   changesByDay,
   changeText,
   changeTime,
-  changeWord,
   confirmText,
   earlierText,
   foldEvents,
@@ -120,11 +119,6 @@ test("the number before and after a change, or nothing when it is not told", () 
   assert.deepEqual(levels({ level_before: 3, level_after: 2 }), { before: 3, after: 2 });
   assert.deepEqual(levels({ level_before: 0, level_after: 0 }), { before: 0, after: 0 });
   assert.equal(levels({ level_after: 2 }), null);
-});
-
-test("a change with its two numbers beside it says only what kind it is", () => {
-  assert.equal(changeWord({ type: "LOW_STOCK" }), "Low");
-  assert.equal(changeWord({ type: "RESTOCKED" }), "Restocked");
 });
 
 // 18 Dec 2026: the page counted in the 20 newest changes and said "+3 earlier" where there were 6

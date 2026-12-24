@@ -30,11 +30,6 @@ export function changeText(e: Pick<ApiShelfEvent, "type" | "delta" | "level_afte
   }
 }
 
-const WORDS: Record<ApiShelfEvent["type"], string> = { OOS: "Out of stock", LOW_STOCK: "Low", DEPLETED: "Dropped", RESTOCKED: "Restocked" };
-
-/** The kind of a change that has its two numbers beside it: "Low", "Restocked". */
-export const changeWord = (e: Pick<ApiShelfEvent, "type">): string => WORDS[e.type];
-
 /** The number on the shelf before and after a change; null when an older backend does not say. */
 export function levels(e: Partial<Pick<ApiShelfEvent, "level_before" | "level_after">>): { before: number; after: number } | null {
   return typeof e.level_before === "number" && typeof e.level_after === "number" ? { before: e.level_before, after: e.level_after } : null;
