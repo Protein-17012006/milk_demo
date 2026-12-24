@@ -16,6 +16,8 @@ const LEGEND: Record<LegendEntry, { mark: string; text: string }> = {
   kept: { mark: KEPT_MARK, text: "kept from earlier today" },
   machine: { mark: KEPT_MARK, text: "decided by the machine" },
   needs: { mark: "inline-block h-3 w-[18px] rounded-[2px] border-[2.5px] border-[#EE730A]", text: "needs you" },
+  not_ours: { mark: "inline-block h-3 w-[18px] rounded-[2px] border-2 border-[#7C3AED]", text: "not our product" },
+  cant_tell: { mark: "inline-block h-3 w-[18px] rounded-[2px] border-2 border-[#9CA3AF]", text: "can't tell" },
   missed: { mark: "inline-block h-3 w-3 rounded-full border-2 border-white bg-[#EE730A]", text: "missed unit" },
 };
 
@@ -237,11 +239,16 @@ export function FrameCanvas(props: FrameCanvasProps) {
           </g>
         ))}
         {fs.pending && (
-          <circle cx={fs.pending.x} cy={fs.pending.y} r={font * 0.55} fill="none" stroke={ORANGE} strokeWidth={3}
-            strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+          // white under the orange, as every other mark: the unit clicked may be orange itself
+          <g data-pending pointerEvents="none" fill="none">
+            <circle cx={fs.pending.x} cy={fs.pending.y} r={font * 0.75} stroke="#FFFFFF" strokeWidth={7}
+              vectorEffect="non-scaling-stroke" />
+            <circle cx={fs.pending.x} cy={fs.pending.y} r={font * 0.75} stroke={ORANGE} strokeWidth={3}
+              strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+          </g>
         )}
       </svg>
-      <div data-legend className="pointer-events-none absolute bottom-2.5 left-3 flex max-w-[calc(100%-24px)] flex-wrap gap-x-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 px-3 py-1.5 text-note text-zinc-300 backdrop-blur-sm">
+      <div data-legend className="pointer-events-none absolute bottom-2.5 left-3 flex max-w-[calc(100%-24px)] flex-wrap gap-x-3.5 rounded-xl border border-white/10 bg-[#09090B]/85 empty:hidden px-3 py-1.5 text-note text-zinc-300 backdrop-blur-sm">
         {props.legend.map((entry) => (
           <span key={entry} className="inline-flex items-center gap-1.5">
             <em className={LEGEND[entry].mark} />

@@ -751,7 +751,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             hide={hide}
             brightness={brightness}
             catalog={catalog}
-            legend={legendEntries(fs, kept)}
+            legend={legendEntries(frame.studio.boxes, fs, hide)}
             onView={(v) => setMoved({ key: viewKey, view: v })}
             onAspect={setAspect}
             onKeptClick={(boxId) => apply(reopenBox(fs, boxId, frame))}

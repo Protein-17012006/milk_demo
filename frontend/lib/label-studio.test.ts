@@ -40,6 +40,7 @@ import {
   toSaveBody,
   undo,
   walkOn,
+  type FrameState,
 } from "./label-studio.ts";
 import type { ApiStudioFrame } from "./api-types.ts";
 
@@ -985,13 +986,39 @@ test("the day strip's count is the hourly frames that still wait", () => {
   assert.equal(leftInDay([]), 0);
 });
 
-test("the legend names only what the picture can show", () => {
-  const none = { you: 0, machine: 0 };
-  assert.deepEqual(legendEntries({ phase: "spots", marks: [] }, none), ["needs"]);
-  assert.deepEqual(legendEntries({ phase: "missed", marks: [] }, none), ["needs", "missed"]);
-  assert.deepEqual(legendEntries({ phase: "spots", marks: [{ sku_id: "a", x: 1, y: 2, kept: true }] }, none), ["needs", "missed"]);
-  assert.deepEqual(legendEntries({ phase: "spots", marks: [] }, { you: 3, machine: 1 }), ["kept", "needs"]);
-  assert.deepEqual(legendEntries({ phase: "spots", marks: [] }, { you: 0, machine: 4 }), ["machine", "needs"]);
+test("the legend names only the marks that are on the picture", () => {
+  const box = (boxId: number, answer: string | null) => ({ kind: "box" as const, boxId, reason: "ask" as const, answer });
+  const lost = (result: "still" | "gone" | "other" | null, answer: string | null = null) => ({
+    kind: "lost" as const,
+    lostId: "L1",
+    box: [1, 2, 3, 4] as [number, number, number, number],
+    result,
+    answer,
+  });
+  const kept = (box_id: number, answer: string, by: "you" | "machine") => ({ box_id, state: "kept" as const, answer, from_time: "06:20", by });
+  const mark = { sku_id: "a", x: 1, y: 2, kept: true };
+  const legend = (spots: FrameState["spots"], boxes: Studio["boxes"] = [], marks: FrameState["marks"] = [], hidden = false) =>
+    legendEntries(boxes, { spots, marks }, hidden);
+
+  // "needs you" only while a box waits, in either step
+  assert.deepEqual(legend([box(1, "a"), box(2, null)]), ["needs"]);
+  assert.deepEqual(legend([box(1, "a")]), []);
+  assert.deepEqual(legend([lost(null)]), ["needs"]);
+  assert.deepEqual(legend([lost("other")]), ["needs"]);
+  assert.deepEqual(legend([lost("gone"), lost("still")]), []);
+  // the two answers with a colour of their own
+  assert.deepEqual(legend([box(1, "cant_tell"), box(2, "not_ours"), box(3, null)]), ["needs", "not_ours", "cant_tell"]);
+  assert.deepEqual(legend([lost("other", "not_ours")]), ["not_ours"]);
+  assert.deepEqual(legend([box(1, "a")], [kept(4, "not_ours", "you"), kept(5, "cant_tell", "you")]), ["kept", "not_ours", "cant_tell"]);
+  // kept boxes: by the machine when no person gave any; a box asked again is a spot, not a kept box
+  assert.deepEqual(legend([], [kept(4, "a", "you"), kept(5, "a", "machine")]), ["kept"]);
+  assert.deepEqual(legend([], [kept(4, "a", "machine")]), ["machine"]);
+  assert.deepEqual(legend([box(4, null)], [kept(4, "not_ours", "you")]), ["needs"]);
+  // a missed unit once a mark is there
+  assert.deepEqual(legend([box(1, "a")], [], [mark]), ["missed"]);
+  // boxes hidden (key H): only the dots stay on the picture
+  assert.deepEqual(legend([box(1, "not_ours"), box(2, null)], [kept(4, "a", "you")], [mark], true), ["missed"]);
+  assert.deepEqual(legend([box(2, null)], [], [], true), []);
 });
 
 test("the frames a day reports finished", () => {

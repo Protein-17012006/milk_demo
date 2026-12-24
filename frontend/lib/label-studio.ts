@@ -515,16 +515,27 @@ export function leftInDay(day: readonly ApiStudioDayFrame[]): number {
   return day.filter((d) => (d.purpose === "scoring" || d.purpose === "training") && d.status === "pending").length;
 }
 
-export type LegendEntry = "kept" | "machine" | "needs" | "missed";
+export type LegendEntry = "kept" | "machine" | "needs" | "not_ours" | "cant_tell" | "missed";
 
-/** The legend of the picture: "needs you" always; kept boxes when there are some (by the machine when no person gave
- * any); missed units from the step that asks for them, or once a mark is there. */
-export function legendEntries(fs: Pick<FrameState, "phase" | "marks">, kept: { you: number; machine: number }): LegendEntry[] {
+/** The legend of the picture names only the marks that are on it: kept boxes (by the machine when no person gave any),
+ * "needs you" while a box waits, the two answers that have a colour of their own, and the dots of missed units. With the
+ * boxes hidden only the dots are left. */
+export function legendEntries(
+  boxes: ApiStudioFrame["studio"]["boxes"],
+  fs: Pick<FrameState, "spots" | "marks">,
+  hidden: boolean
+): LegendEntry[] {
   const entries: LegendEntry[] = [];
-  if (kept.you > 0) entries.push("kept");
-  else if (kept.machine > 0) entries.push("machine");
-  entries.push("needs");
-  if (fs.phase === "missed" || fs.marks.length > 0) entries.push("missed");
+  if (!hidden) {
+    const asked = new Set(fs.spots.flatMap((p) => (p.kind === "box" ? [p.boxId] : [])));
+    const kept = boxes.flatMap((b) => (b.state === "kept" && !asked.has(b.box_id) ? [b] : []));
+    if (kept.some((b) => b.by !== "machine")) entries.push("kept");
+    else if (kept.length > 0) entries.push("machine");
+    if (!fs.spots.every(isAnswered)) entries.push("needs");
+    const drawn = [...kept.map((b) => b.answer), ...fs.spots.map((p) => p.answer)];
+    for (const own of ["not_ours", "cant_tell"] as const) if (drawn.includes(own)) entries.push(own);
+  }
+  if (fs.marks.length > 0) entries.push("missed");
   return entries;
 }
 
