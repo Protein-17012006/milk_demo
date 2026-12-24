@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { ApiError, createApiClient, type ApiStudioDayFrame, type ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
 import { dayView, freeSide, reveal, type View } from "@/lib/frame-view";
+import { inertOthers } from "@/lib/inert-others";
 import { dayLabel } from "@/lib/label-home";
 import { takePlace } from "@/lib/window-places";
 import { Button, FOCUS, IconButton } from "@/components/ui/Button";
@@ -198,12 +199,16 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   const keysRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  // the studio takes the focus, so no key reaches a control of the page behind it; the focus goes back on close
+  // the studio takes the focus and everything else of the page goes inert: Tab cannot leave it, and no key reaches a
+  // control behind it. On close the page is as it was and the focus goes back.
   useEffect(() => {
     open.current = true;
-    dialogRef.current?.focus();
+    const studio = dialogRef.current;
+    const wake = inertOthers(document.body.children as HTMLCollectionOf<HTMLElement>, studio);
+    studio?.focus();
     return () => {
       open.current = false;
+      wake();
       giveFocusBack(opener);
     };
   }, [opener]);
