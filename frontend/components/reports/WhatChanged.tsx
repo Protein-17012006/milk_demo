@@ -1,25 +1,31 @@
 "use client";
 
-// "What changed": the newest changes of the shelf, the team's alerts to confirm, and the windows both open.
+// "What changed": a column beside the shelf with the newest changes, the team's alerts to confirm, and the windows
+// both open. Each change is tied to its product's bay on the shelf.
 
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
 import { ApiError, type ApiKpiResponse, type ApiShelfEvent, type ApiShelfEventsResponse, type ShelfVerdict, type createApiClient } from "@/lib/api";
 import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
 import { accuracyText, foldEvents } from "@/lib/changes";
 import { CHANGES_ID } from "@/lib/links";
-import { noChangeText } from "@/lib/over-time";
+import { choiceText, noChangeText } from "@/lib/over-time";
 import { NONE_RATED } from "@/lib/reliability-ui";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
+import { shelfSize } from "@/lib/shelf-bay";
+import type { ShelfNowRow } from "@/lib/shelf-now";
+import { unitPicture, type UnitPicture } from "@/lib/unit-picture";
 import { useRead } from "@/lib/use-read";
-import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { AllChanges, ChangesLoading } from "./AllChanges";
 import { ChangePhotos } from "./ChangePhotos";
-import { allUnrated, ChangeRow } from "./ChangeRow";
+import { ChangeLine } from "./ChangeLine";
+import { allUnrated } from "./ChangeRow";
+import type { Pointed } from "./pointing";
+import { WORDS } from "./ShelfParts";
 
+/** Changes on show; beside a long shelf there is room for more. */
 const SHOWN = 5;
+const SHOWN_LONG = 9;
 
 interface WhatChangedProps {
   api: ReturnType<typeof createApiClient>;
@@ -37,6 +43,17 @@ interface WhatChangedProps {
   lastReading: string | null;
   /** Answers were saved and their window is closed: the accuracy has moved. */
   onAnswered: () => void;
+  /** The shelf beside the list: the bays of the plan, whether they are old, and the picture of every known product. */
+  bays: ShelfNowRow[];
+  old: boolean;
+  pictures: Map<string, UnitPicture>;
+  /** The shelf already says that no product is rated. */
+  unratedSaid: boolean;
+  pointed: Pointed | null;
+  onPoint: (to: Pointed | null) => void;
+  /** The change whose bay was called into sight. */
+  called: Pointed | null;
+  onCall: (to: Pointed | null) => void;
 }
 
 /** The window of photos: one change, or a walk through the alerts to confirm. */
@@ -46,7 +63,7 @@ interface Viewer {
   walking: boolean;
 }
 
-export function WhatChanged({ api, approved, team, days, category, stamp, now, kpi, lastReading, onAnswered }: WhatChangedProps) {
+export function WhatChanged({ api, approved, team, days, category, stamp, now, kpi, lastReading, onAnswered, ...shelf }: WhatChangedProps) {
   const query = { days, category: category || undefined };
   const changes = useRead(approved ? `${days}|${category}` : null, stamp, () => api.getShelfEvents({ ...query, limit: 20 }));
   // The alerts do not follow the filters: an alert waits whatever the page is set to show.
@@ -77,7 +94,7 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
   }, [viewer, given, onAnswered]); // given: an answer can arrive after its window was closed
 
   const items = changes.data?.items;
-  const folds = foldEvents(items ?? []).slice(0, SHOWN);
+  const folds = foldEvents(items ?? []).slice(0, shelfSize(shelf.bays.length) === "close" ? SHOWN_LONG : SHOWN);
   const unrated = allUnrated(folds.map((f) => f.head));
   const showStore = new Set(items?.map((e) => e.store_id)).size > 1;
 
@@ -128,64 +145,63 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
   };
 
   return (
-    <Card
-      id={CHANGES_ID}
-      data-shelf-events
-      className="h-full scroll-mt-4"
-      title="What changed"
-      flush
-      action={
-        waiting.length > 0 && (
-          <Button
-            kind="quiet"
-            size={32}
-            data-alerts-waiting
-            onClick={() => setViewer({ queue: waiting, index: 0, walking: true })}
-            className="-mr-3"
-          >
-            {/* on a span: the quiet button's own colour would win on the button */}
-            <span className="inline-flex items-center gap-1 text-[var(--cta-soft-text)]">
-              {alertsText({ n: waiting.length, more })}
-              <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </span>
-          </Button>
-        )
-      }
-    >
-      {alerts.failed && !alerts.data && (
-        <div className="px-5 pt-3">
-          <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} />
+    <section id={CHANGES_ID} data-shelf-events className="min-w-0 scroll-mt-4">
+      <div className="flex min-h-12 items-start justify-between gap-x-4">
+        <div className="min-w-0">
+          <h2 className="text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">What changed</h2>
+          <p data-changes-of className="mt-0.5 text-body text-[var(--text-secondary)]">
+            {choiceText(days, category)}
+          </p>
         </div>
-      )}
-      {next.failed && (
-        <div className="px-5 pt-3">
-          <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} />
-        </div>
-      )}
-      <div className="px-5">
-        {!items ? (
-          changes.failed ? (
-            <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className="my-4" />
-          ) : (
-            <ChangesLoading rows={3} />
-          )
-        ) : folds.length === 0 ? (
-          <p className="py-6 text-body text-[var(--text-muted)]">{noChangeText(kpi, days, lastReading, now)}</p>
-        ) : (
-          <>
-            {unrated && <p className="pt-3 text-note text-[var(--text-muted)]">{NONE_RATED}</p>}
-            <ul className="divide-y divide-[var(--border-subtle)]">
-              {folds.map((fold) => (
-                <ChangeRow key={changeId(fold.head)} fold={fold} now={now} showStore={showStore} unrated={unrated} onPhotos={openOne} />
-              ))}
-            </ul>
-          </>
+        {waiting.length > 0 && (
+          <button type="button" data-alerts-waiting onClick={() => setViewer({ queue: waiting, index: 0, walking: true })} className={`mt-0.5 whitespace-nowrap ${WORDS}`}>
+            {alertsText({ n: waiting.length, more })}
+          </button>
         )}
       </div>
-      <div className="border-t border-[var(--border-subtle)] px-5 py-2.5">
-        <Button kind="quiet" size={32} disabled={!approved} onClick={() => setAllOpen(true)} className="-ml-3">
+
+      {alerts.failed && !alerts.data && <LoadFailed what="The alerts" onRetry={alerts.reload} busy={alerts.busy} className="mt-3 rounded-none!" />}
+      {next.failed && <LoadFailed what="The alerts" onRetry={next.reload} busy={next.busy} className="mt-3 rounded-none!" />}
+
+      {!items ? (
+        changes.failed ? (
+          <LoadFailed what="The changes" onRetry={changes.reload} busy={changes.busy} className="mt-3 rounded-none!" />
+        ) : (
+          <ChangesLoading rows={3} />
+        )
+      ) : folds.length === 0 ? (
+        <p className="border-b-[1.5px] border-[var(--steel)] py-6 text-body text-[var(--text-muted)]">{noChangeText(kpi, days, lastReading, now)}</p>
+      ) : (
+        <ul className="mt-2 md:mt-3">
+          {folds.map((fold) => {
+            const { sku_id: sku } = fold.head;
+            const change = changeId(fold.head);
+            const isCalled = shelf.called?.change === change;
+            return (
+              <ChangeLine
+                key={change}
+                fold={fold}
+                now={now}
+                showStore={showStore}
+                unrated={unrated}
+                picture={shelf.pictures.get(sku) ?? unitPicture({})}
+                bay={shelf.bays.find((b) => b.skuId === sku) ?? null}
+                old={shelf.old}
+                on={shelf.pointed?.sku === sku && (shelf.pointed.change ?? change) === change}
+                called={isCalled}
+                onPoint={shelf.onPoint}
+                onCall={() => shelf.onCall(isCalled ? null : { sku, change })}
+                onPhotos={openOne}
+              />
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 pt-2.5">
+        <button type="button" disabled={!approved} onClick={() => setAllOpen(true)} className={WORDS}>
           All changes
-        </Button>
+        </button>
+        {unrated && !shelf.unratedSaid && <p className="text-note text-[var(--text-muted)]">{NONE_RATED}</p>}
       </div>
 
       {allOpen && (
@@ -213,6 +229,6 @@ export function WhatChanged({ api, approved, team, days, category, stamp, now, k
           onClose={() => setViewer(null)}
         />
       )}
-    </Card>
+    </section>
   );
 }

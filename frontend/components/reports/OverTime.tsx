@@ -1,17 +1,16 @@
 "use client";
 
-// "Over time": the period and category on show, its four figures, and the line of the one that is open. Draws a
-// heading row and a card into the Dashboard's grid, so that "What changed" stands level with the card.
+// "Over time": the period and category on show, its four figures, and the day book of the one that is open.
 
 import React, { useState } from "react";
 import type { ApiKpiResponse, createApiClient } from "@/lib/api";
 import { emptyPeriodText, hasLine, measuredText, PERIODS, periodFigures, type PeriodTab } from "@/lib/over-time";
 import { trendRows } from "@/lib/trend-rows";
 import { useRead, type Read } from "@/lib/use-read";
-import { Card } from "@/components/ui/Card";
+import { FOCUS } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
-import { Skeleton, SkeletonChart } from "@/components/ui/Skeleton";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { TrendChart } from "./TrendChart";
 
 interface OverTimeProps {
@@ -44,88 +43,77 @@ export function OverTime({ api, approved, days, onDays, category, onCategory, ca
   const rows = trend.data ? trendRows(trend.data.points, unit) : null;
 
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 xl:col-span-12">
-        <h2 className="mr-1 text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">Over time</h2>
+    <section className="pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+        <h2 className="mr-1 text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Over time</h2>
         {/* a phone: the two boxes take a line of their own, under the title and how much was measured */}
-        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full">
+        <div className="flex gap-3 max-sm:order-1 max-sm:basis-full [&_select]:rounded-[3px]!">
           <Select
             label="Period"
-            className="w-[160px] max-sm:w-auto max-sm:flex-1"
+            className="w-[150px] max-sm:w-auto max-sm:flex-1"
             value={String(days)}
             onChange={(v) => onDays(Number(v))}
             options={PERIODS.map((p) => ({ value: String(p.days), label: p.label }))}
           />
           <Select
             label="Category"
-            className="w-[170px] max-sm:w-auto max-sm:flex-1"
+            className="w-[160px] max-sm:w-auto max-sm:flex-1"
             value={category}
             onChange={onCategory}
             options={[{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))]}
           />
         </div>
         {measured && (
-          <p data-measured className="ml-auto text-note text-[var(--text-muted)]">
+          <p data-measured className="ml-auto text-body text-[var(--text-secondary)]">
             {measured}
           </p>
         )}
       </div>
 
-      {/* as high as "What changed" beside it: the chart takes what is left */}
-      <Card className="flex min-w-0 flex-col xl:col-span-8 [&>div]:flex [&>div]:flex-1 [&>div]:flex-col">
-        <div className="flex flex-1 flex-col gap-3">
-          {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} />}
-          <div role="group" aria-label="Figures of the period" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {figures.map((f) => (
-              <button
-                key={f.tab}
-                type="button"
-                aria-pressed={tab === f.tab}
-                data-kpi={f.tab}
-                data-kpi-value={loading ? undefined : f.value}
-                onClick={() => setTab(f.tab)}
-                className={`flex cursor-pointer flex-col items-start justify-start rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                  tab === f.tab
-                    ? "border-[var(--text-primary)] bg-[var(--surface-subtle)]"
-                    : "border-[var(--border-subtle)] hover:bg-[var(--surface-subtle)]"
-                }`}
-              >
-                <span className="text-note text-[var(--text-secondary)]">{f.label}</span>
-                {loading ? (
-                  <Skeleton className="my-0.5 h-5 w-16" />
-                ) : (
-                  <span className="text-number font-medium text-[var(--text-primary)]">{f.value}</span>
-                )}
-                {!loading && (f.unit || f.change) && (
-                  <span className="text-note text-[var(--text-muted)]">{[f.unit, f.change].filter(Boolean).join(" · ")}</span>
-                )}
-              </button>
-            ))}
-          </div>
+      {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} className="mt-3 rounded-none!" />}
+      <div role="group" aria-label="Figures of the period" className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+        {figures.map((f) => (
+          <button
+            key={f.tab}
+            type="button"
+            aria-pressed={tab === f.tab}
+            data-kpi={f.tab}
+            data-kpi-value={loading ? undefined : f.value}
+            onClick={() => setTab(f.tab)}
+            // the open figure stands on a bright line, the others on steel
+            className={`flex cursor-pointer flex-col items-start justify-start border-b-[3px] pb-2 text-left transition-colors ${FOCUS} focus-visible:outline-offset-4 ${
+              tab === f.tab ? "border-[var(--text-primary)]" : "border-[var(--steel)] hover:border-[var(--field)]"
+            }`}
+          >
+            <span className={`text-body ${tab === f.tab ? "font-semibold text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{f.label}</span>
+            {loading ? <Skeleton className="my-1 h-6 w-16" /> : <span className="text-2xl font-semibold leading-snug text-[var(--text-primary)]">{f.value}</span>}
+            {!loading && (f.unit || f.change) && (
+              <span className="text-note text-[var(--text-secondary)]">{[f.unit, f.change].filter(Boolean).join(" · ")}</span>
+            )}
+          </button>
+        ))}
+      </div>
 
-          <div className="flex flex-1 flex-col gap-3">
-            <p data-trend-explainer className="text-body text-[var(--text-secondary)]">
-              {open.explain}
+      <p data-trend-explainer className="mt-3 text-body text-[var(--text-secondary)]">
+        {open.explain}
+      </p>
+      <div className="mt-2 min-h-[218px]">
+        {trend.failed && !rows ? (
+          <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} className="rounded-none!" />
+        ) : !rows || loading ? (
+          // the numbers say whether anything was counted: no line of zeros before they are in
+          <Skeleton className="h-[190px] w-full rounded-none!" />
+        ) : hasLine(rows, kpi.data ?? null) ? (
+          <TrendChart key={`${tab}|${days}|${category}`} rows={rows} name={open.label} unit={unit} />
+        ) : (
+          // the book of a period nobody measured: no dot, and the broken line at its foot
+          <div className="flex h-[120px] items-center justify-center border-b-[1.5px] border-dashed border-[var(--field)] px-6 text-center">
+            <p data-period-empty className="max-w-[360px] text-body text-[var(--text-secondary)]">
+              {emptyPeriodText(kpi.data ?? null, days, lastReading, now)}
             </p>
-            <div className="relative min-h-[260px] flex-1">
-              {trend.failed && !rows ? (
-                <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
-              ) : !rows || loading ? (
-                // the numbers say whether anything was counted: no line of zeros before they are in
-                <SkeletonChart heightClass="h-[260px]" />
-              ) : hasLine(rows, kpi.data ?? null) ? (
-                <TrendChart rows={rows} name={open.label} unit={unit} />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] px-6 text-center">
-                  <p data-period-empty className="max-w-[360px] text-body text-[var(--text-muted)]">
-                    {emptyPeriodText(kpi.data ?? null, days, lastReading, now)}
-                  </p>
-                </div>
-              )}
-            </div>
           </div>
-        </div>
-      </Card>
-    </>
+        )}
+      </div>
+    </section>
   );
 }
