@@ -12,6 +12,10 @@ export const PERIODS: { days: number; label: string }[] = [
 ];
 export const DEFAULT_DAYS = 14;
 
+/** What a list follows, where the two boxes that choose it are out of sight: "Last 14 days", "Last 14 days, Milk". */
+export const choiceText = (days: number, category: string): string =>
+  [PERIODS.find((p) => p.days === days)?.label ?? `Last ${days} days`, category].filter(Boolean).join(", ");
+
 /** The `metric` of GET /reports/trends. */
 export type PeriodTab = "osa" | "oos" | "restock_volume" | "total_stock";
 

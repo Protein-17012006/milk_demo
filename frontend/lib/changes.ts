@@ -24,6 +24,11 @@ export function changeText(e: Pick<ApiShelfEvent, "type" | "delta" | "level_afte
   }
 }
 
+/** The number on the shelf before and after a change; null when an older backend does not say. */
+export function levels(e: Partial<Pick<ApiShelfEvent, "level_before" | "level_after">>): { before: number; after: number } | null {
+  return typeof e.level_before === "number" && typeof e.level_after === "number" ? { before: e.level_before, after: e.level_after } : null;
+}
+
 export const changeTime = (e: Pick<ApiShelfEvent, "at">, now: Date): string => timeText(bucketIso(e.at), now);
 
 /** "between 20:30 and 08:45 (not measured)" for an event that came after a gap, from the end of the last measured

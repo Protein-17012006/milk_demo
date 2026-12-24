@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiShelfEvent } from "./api-types";
-import { accuracyText, changeText, changeTime, confirmText, earlierText, foldEvents, gapText, isAlert } from "./changes.ts";
+import { accuracyText, changeText, changeTime, confirmText, earlierText, foldEvents, gapText, isAlert, levels } from "./changes.ts";
 
 const e = (type: ApiShelfEvent["type"], delta: number, after: number, duration?: number) => ({
   type,
@@ -71,4 +71,10 @@ test("how often alerts are right is said from 10 answers on", () => {
   assert.equal(accuracyText({ value: 0.7, n: 10 }), "Alerts confirmed right: 7 of 10");
   assert.equal(accuracyText({ value: null, n: 9 }), null);
   assert.equal(accuracyText(undefined), null);
+});
+
+test("the number before and after a change, or nothing when it is not told", () => {
+  assert.deepEqual(levels({ level_before: 3, level_after: 2 }), { before: 3, after: 2 });
+  assert.deepEqual(levels({ level_before: 0, level_after: 0 }), { before: 0, after: 0 });
+  assert.equal(levels({ level_after: 2 }), null);
 });
