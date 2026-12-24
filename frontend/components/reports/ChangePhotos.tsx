@@ -49,6 +49,10 @@ interface ContentProps {
 interface ChangePhotosProps extends Omit<ContentProps, "event" | "ahead"> {
   /** null: every alert of the queue has its answer. */
   event: ApiShelfEvent | null;
+  /** Walking through the alerts: back to the one answered before; null at the first. */
+  onBack?: (() => void) | null;
+  /** Alerts still waiting, for "Saved. 153 left." */
+  left?: number;
   /** "1 of 95" when the window walks through the alerts to confirm. */
   place: string | null;
   /** Alerts older than the queue's: a page of them is on its way, or could not be read. null: there is none. */

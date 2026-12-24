@@ -45,6 +45,8 @@ interface AllChangesProps {
   first?: ApiShelfEventsResponse;
   /** The picture of a unit, by SKU; a product without one is a plain pack. */
   pictures?: Map<string, UnitPicture>;
+  /** The day the window opens at, "2026-12-17"; without it, the newest. */
+  at?: string | null;
   now: Date;
   /** "Alerts confirmed right: 7 of 10", or null. */
   accuracy: string | null;

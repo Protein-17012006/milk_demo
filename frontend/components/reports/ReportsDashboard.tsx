@@ -21,6 +21,7 @@ import { useChanges } from "@/lib/use-changes";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
 import { useShelf } from "@/lib/use-shelf";
+import { ProductWindow } from "@/components/category/ProductWindow";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
 import { FrameView } from "@/components/common/FrameView";
 import { useFadeOnChange, useSteadyPlace } from "@/components/common/news";
@@ -257,6 +258,7 @@ export function ReportsDashboard() {
           onRetry={() => void shelf.reload().then((latest) => latest && setPhoto((open) => open && frameOf(latest)))}
         />
       )}
+      <ProductWindow />
     </Page>
   );
 }

@@ -12,6 +12,7 @@ import { shelfNowRows } from "@/lib/shelf-now";
 import { ALERTS_QUERY, alertsToConfirm, readingsToCheck, waitingRows, type AlertCount } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
 import { useShelf } from "@/lib/use-shelf";
+import { ProductWindow } from "@/components/category/ProductWindow";
 import { ReadingLine } from "@/components/common/ReadingLine";
 import { ShelfCard } from "@/components/common/ShelfCard";
 import { FOCUS_INSIDE, LinkButton } from "@/components/ui/Button";
@@ -114,6 +115,7 @@ export function HomeView() {
         }
       />
       {team && <WaitingCard waiting={waiting} />}
+      <ProductWindow />
     </Page>
   );
 }
