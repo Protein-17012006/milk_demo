@@ -21,6 +21,7 @@ export interface ShelfNowInput {
   sku_id: string;
   sku_name: string;
   image_url?: string | null;
+  pack_type?: string | null;
   unit_count: number;
   in_shelf_plan?: boolean;
   stock_status?: StockStatus | null;
@@ -32,6 +33,8 @@ export interface ShelfNowRow {
   skuId: string;
   name: string;
   imageUrl: string | null;
+  /** "Can" or "Box": the shape of the plain pack of a product without a picture. */
+  packType: string | null;
   units: number;
   status: StockStatus;
   badge: ReliabilityBadge | null;
@@ -54,6 +57,7 @@ export function shelfNowRows(products: ShelfNowInput[]): ShelfNowRow[] {
       skuId: p.sku_id,
       name: p.sku_name,
       imageUrl: p.image_url ?? null,
+      packType: p.pack_type ?? null,
       units: p.unit_count,
       status: p.stock_status as StockStatus,
       badge: p.reliability?.badge ?? null,
