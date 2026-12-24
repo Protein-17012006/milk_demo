@@ -35,9 +35,10 @@ test("boxes spread over the frame give the full frame", () => {
 
 // --- The labeller's close-up of the highlighted box (spec 2026-11-28-blind-flavour-labels-design, 4.8) ---
 
-test("a can: the box and a fifth of its long side around it", () => {
-  // long side 140 -> 28 px on every side
-  assert.deepEqual(closeUpRegion([1000, 500, 70, 140], 2560, 1440), { x: 972, y: 472, w: 126, h: 196 });
+test("a can: a fifth of its long side at the sides, a tenth above and below", () => {
+  // the picture is wide and low, so the height decides how close a standing can looks: long side 140 -> 28 px at
+  // each side, 14 px above and below
+  assert.deepEqual(closeUpRegion([1000, 500, 70, 140], 2560, 1440), { x: 972, y: 486, w: 126, h: 168 });
 });
 
 test("a small TH pack: at least 80 px each way, around the box's centre (816, 143.5)", () => {

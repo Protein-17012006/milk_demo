@@ -53,8 +53,8 @@ function CloseUp({ url, size, box, brightness }: { url: string; size: { w: numbe
       data-close-up
       viewBox={`${r.x} ${r.y} ${r.w} ${r.h}`}
       preserveAspectRatio="xMidYMid meet"
-      // shorter on a low screen, so the choices under it stay in sight
-      className="block h-[clamp(130px,calc(100dvh_-_660px),230px)] w-full shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[#09090B]"
+      // takes the room the panel has, and gives it back down to its floor when the choices under it need it
+      className="block h-[300px] min-h-[clamp(130px,calc(100dvh_-_660px),230px)] w-full rounded-xl border border-[var(--border-subtle)] bg-[#09090B]"
       role="img"
       aria-label="Close-up of the spot"
     >
@@ -300,7 +300,7 @@ export function SpotPanel(props: SpotPanelProps) {
         </div>
         <div className={step(fs.phase === "missed", false)}>2 · Anything missed?</div>
       </div>
-      <div data-spot-body className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3 [&>*]:shrink-0">
+      <div data-spot-body className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3 [&>*:not([data-close-up])]:shrink-0">
         {note && (
           <div
             data-check-note

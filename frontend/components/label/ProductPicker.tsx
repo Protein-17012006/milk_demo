@@ -146,6 +146,7 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                   type="button"
                   data-pick={p.label}
                   onClick={() => onPick(p.label)}
+                  title={p.name}
                   className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-body transition-colors ${FOCUS_INSIDE} ${
                     selected === p.label
                       ? "bg-[var(--cta-soft-bg)] font-medium text-[var(--cta-soft-text)]"
@@ -153,7 +154,7 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                   }`}
                 >
                   <Image src={catalog.image(p.label)} alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" />
-                  <span className="min-w-0 truncate">{p.name}</span>
+                  <span className="min-w-0 break-words leading-snug">{p.name}</span>
                 </button>
               </li>
             ))}

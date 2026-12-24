@@ -41,7 +41,7 @@ function SkipBox({ reason, onReason, busy, onSkip, onBack }: {
 }) {
   const [note, setNote] = useState("");
   return (
-    <div className="flex flex-col gap-2">
+    <div data-skip-box className="flex flex-col gap-2">
       <Select label="Skip reason" aria-label="Skip reason" options={SKIP_REASONS} value={reason} onChange={onReason} />
       <TextField
         label="Skip note"
@@ -88,7 +88,8 @@ export function StudioFooter(props: StudioFooterProps) {
             data-go
             disabled={!ready}
             onClick={props.onGo}
-            className={step === "spots" && !ready ? "invisible" : ""} // out of sight until it can be pressed; its place is kept
+            // gone until it can be pressed: the close-up above has its room while the spots are answered
+            className={step === "spots" && !ready ? "hidden!" : ""}
           >
             {label}
             <Kbd light>Enter</Kbd>

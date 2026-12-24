@@ -9,20 +9,23 @@ interface KeysPanelProps {
   keeping: boolean;
   /** Answers are kept within the day: a word on what is asked. */
   sameDay: boolean;
-  /** It opened by itself: it stands left of the side panel, so the first choices stay in sight. */
-  beside: boolean;
+  /** It opened by itself: it stands over the picture, left of the side panel so the first choices stay in sight, on the
+   * side away from the asked box (lib freeSide). null when it was asked for: it stands under its button. */
+  beside: { side: "left" | "right"; room: number } | null;
 }
 
 /** How to label, and the label studio's keys: opened from its top bar, and by itself at the first labelling on a
  * computer. */
 export function KeysPanel({ ref, keeping, sameDay, beside }: KeysPanelProps) {
+  const place = !beside ? "right-4 w-[380px]" : beside.side === "left" ? "left-3" : "right-[404px]";
+  // narrower where the room beside the box is less, down to 280 px (392 is the side panel)
+  const width = beside ? { width: `clamp(280px, calc((100vw - 392px) * ${beside.room} - 24px), 380px)` } : undefined;
   return (
     <div
       ref={ref}
       data-keys-panel
-      className={`absolute top-[46px] z-[70] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3.5 text-body leading-[1.9] text-[var(--text-secondary)] shadow-lg ${
-        beside ? "right-[404px] w-[min(380px,calc(100vw_-_416px))]" : "right-4 w-[380px]"
-      }`}
+      className={`absolute top-[46px] z-[70] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3.5 text-body leading-[1.9] text-[var(--text-secondary)] shadow-lg ${place}`}
+      style={width}
     >
       <h4 className="mb-1.5 font-medium text-[var(--text-primary)]">Keys</h4>
       <p className="mb-2 leading-normal text-[var(--text-primary)]">

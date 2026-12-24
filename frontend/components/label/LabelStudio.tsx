@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { ApiError, createApiClient, type ApiStudioDayFrame, type ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
-import { dayView, reveal, type View } from "@/lib/frame-view";
+import { dayView, freeSide, reveal, type View } from "@/lib/frame-view";
 import { dayLabel } from "@/lib/label-home";
 import { takePlace } from "@/lib/window-places";
 import { Button, FOCUS, IconButton } from "@/components/ui/Button";
@@ -81,9 +81,13 @@ function browserStore(): Storage | Pick<Storage, "getItem" | "setItem" | "remove
   }
 }
 
+/** The panel has opened by itself since the page loaded: enough where the browser cannot store that it has. */
+let keysShownHere = false;
+
 /** The first labelling on this computer. A browser that blocks storage counts as not the first: the panel could not be
  * remembered and would open again every time. */
 function firstLabelling(): boolean {
+  if (keysShownHere) return false;
   try {
     return window.localStorage.getItem(KEYS_SEEN) === null;
   } catch {
@@ -161,7 +165,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   const [brightness, setBrightness] = useState(100);
   // "auto": opened by itself at the first labelling on this computer, and shut by the first answer
   const [keys, setKeys] = useState<"auto" | "asked" | null>(() => (firstLabelling() ? "auto" : null));
-  const keysOpen = keys !== null;
   // the button that opened the studio: read while rendering, before the page behind is made inert
   const [opener] = useState(() => document.activeElement);
   const [skipping, setSkipping] = useState(false);
@@ -208,15 +211,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   // the browser's Back closes the studio as its X does, and the page stays; answers of a frame not saved are in its draft
   const close = useRef<() => void>(() => undefined);
   useEffect(() => takePlace(() => close.current()), []);
-
-  useEffect(() => {
-    if (keys !== "auto") return;
-    try {
-      window.localStorage.setItem(KEYS_SEEN, "1");
-    } catch {
-      // not remembered: it opens again next time
-    }
-  }, [keys]);
 
   // A look back's frame opens with its stored answers and has no draft; the person's own frame comes back with its
   // draft (lib loadDraft keeps what still applies). A frame that waited and is finished now is not shown as waiting.
@@ -281,17 +275,6 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     };
   }, [loaded, workId]);
 
-  // the Keys panel closes on a click anywhere else
-  useEffect(() => {
-    if (!keysOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Element;
-      if (!keysRef.current?.contains(target) && !target.closest?.("[data-keys-button]")) setKeys(null);
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [keysOpen]);
-
   const frame = work && work.id === currentId ? work.frame : null;
   const fs = frame && work ? work.fs : null;
   const frameSize = size && size.id === currentId ? size : null;
@@ -305,6 +288,30 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   }, [dayBoxes, day, frameSize, aspect]);
   const viewKey = base ? `${currentId}|${base.x}|${base.y}|${base.w}|${base.h}` : "";
   const view = moved && moved.key === viewKey ? moved.view : base;
+
+  // the panel that opens by itself waits for the picture: only then is it known which side the asked box leaves free
+  const keysOpen = keys === "asked" || (keys === "auto" && view !== null);
+  const autoOpen = keys === "auto" && keysOpen;
+  useEffect(() => {
+    if (!autoOpen) return;
+    keysShownHere = true;
+    try {
+      window.localStorage.setItem(KEYS_SEEN, "1");
+    } catch {
+      // not stored: it opens again after the page is loaded again
+    }
+  }, [autoOpen]);
+
+  // the Keys panel closes on a click anywhere else
+  useEffect(() => {
+    if (!keysOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element;
+      if (!keysRef.current?.contains(target) && !target.closest?.("[data-keys-button]")) setKeys(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [keysOpen]);
 
   /** Every change of the frame's state: kept in the draft (a look back has none), the active spot kept in sight. None
    * once it is saved. */
@@ -329,6 +336,14 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     shutOwnKeys();
   };
 
+  /** The keyboard stays in the studio when what was pressed goes away: a day mark, the way back, the skip box. */
+  const keepFocus = () => dialogRef.current?.focus({ preventScroll: true });
+
+  const closeSkip = () => {
+    setSkipping(false);
+    keepFocus();
+  };
+
   /** Shows another frame: a frame of the walk, a look back, or the way back from one. */
   const show = (id: string | undefined) => {
     linkRetried.current = null;
@@ -340,6 +355,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
     setMessage(null);
     setCurrentId(id);
     shutOwnKeys();
+    keepFocus();
   };
 
   /** After a save or a skip: the frame the server names next, else the next of the list not settled in this session;
@@ -497,8 +513,11 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
   const checkDiffers =
     check !== null && check.first !== null && check.same === false && checkSpot?.kind === "box" && checkSpot.answer !== check.earlier;
   const onKey = (e: KeyboardEvent) => {
-    // a key in a field is typing; Esc also leaves from the Brightness slider
-    if (isTyping(e.target) && !(e.key === "Escape" && (e.target as HTMLInputElement).type === "range")) return;
+    // a key in a field is typing; Esc also leaves from the Brightness slider and from the fields of the skip box
+    const escapes =
+      e.key === "Escape" &&
+      ((e.target as HTMLInputElement).type === "range" || !!(e.target as Element).closest?.("[data-skip-box]"));
+    if (isTyping(e.target) && !escapes) return;
     if (ended !== null && (e.key === "Enter" || (e.key === "Escape" && !keysOpen))) {
       e.preventDefault(); // the end of the list, kept open on a word to read: Enter and Esc close as its end does
       onClose(true);
@@ -508,7 +527,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
       // one thing at a time: the Keys panel, the skip box, a pending mark; with nothing open, back from a look back
       // (not while its save runs), else the studio closes
       if (keysOpen) setKeys(null);
-      else if (skipping) setSkipping(false);
+      else if (skipping) closeSkip();
       else if (fs?.pending && !heldHere) apply(cancelMark(fs));
       else if (back && !heldOn) goBack();
       else onClose(false);
@@ -612,17 +631,17 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
               className={`w-[90px] cursor-pointer accent-[var(--text-secondary)] ${FOCUS}`}
             />
           </label>
-          <Button size={32} data-keys-button aria-expanded={keysOpen} onClick={() => setKeys((k) => (k ? null : "asked"))}>
+          <Button size={32} data-keys-button aria-expanded={keysOpen} onClick={() => setKeys(keysOpen ? null : "asked")}>
             Keys
           </Button>
           <IconButton label="Close the label studio" icon={X} onClick={() => onClose(ended !== null)} />
         </div>
-        {keys && (
+        {keysOpen && (
           <KeysPanel
             ref={keysRef}
             keeping={!!frame && (frame.studio.keeping || hasKept || frame.studio.lost.length > 0)}
             sameDay={!!frame?.studio.keeping}
-            beside={keys === "auto"}
+            beside={autoOpen && view ? freeSide(view, frame && fs?.phase === "spots" ? spotBox(frame, fs.spots[fs.active]) : null) : null}
           />
         )}
       </div>
@@ -768,7 +787,7 @@ export function LabelStudio({ auditIds, onClose, onChanged, isAdmin, relabel = f
             busy={busy}
             canSkip={!!frame && !heldHere}
             skipping={skipping}
-            onSkipping={setSkipping}
+            onSkipping={(on) => (on ? setSkipping(true) : closeSkip())}
             onGo={go}
             onSkip={(reason, note) => void skip(reason, note)}
             isAdmin={isAdmin}

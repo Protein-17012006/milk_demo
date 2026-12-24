@@ -65,6 +65,29 @@ export function pan(view: View, dx: number, dy: number): View {
   return { x: view.x + dx, y: view.y + dy, w: view.w, h: view.h };
 }
 
+/** The smallest a box's number is drawn, in screen pixels. */
+const MARK_MIN_PX = 11;
+
+/**
+ * The size, in frame pixels, of the numbers, ticks and dots drawn on the picture: a 62nd of the view, and never under
+ * MARK_MIN_PX on the screen. `stage` is the drawing area in screen pixels, null before it is measured.
+ */
+export function markSize(view: View, stage: { w: number; h: number } | null): number {
+  const size = view.w / 62;
+  if (!stage) return size;
+  return Math.max(size, MARK_MIN_PX / Math.min(stage.w / view.w, stage.h / view.h));
+}
+
+/** The side of the view with more room beside the box, and that room as a part of the view's width: where a panel
+ * covers it least. No box: the right, all of it. */
+export function freeSide(view: View, box: Box | null): { side: "left" | "right"; room: number } {
+  if (!box) return { side: "right", room: 1 };
+  const [x, , w] = box;
+  const left = (x - view.x) / view.w;
+  const right = (view.x + view.w - x - w) / view.w;
+  return { side: left > right ? "left" : "right", room: Math.max(0, left, right) };
+}
+
 /** The same view when the box lies wholly inside it; otherwise a view of the same size centred on the box. */
 export function reveal(view: View, box: Box): View {
   const [bx, by, bw, bh] = box;

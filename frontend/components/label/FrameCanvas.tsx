@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { ApiStudioFrame } from "@/lib/api";
 import type { Box } from "@/lib/frame-geometry";
-import { pan, zoomAt, type View } from "@/lib/frame-view";
+import { markSize, pan, zoomAt, type View } from "@/lib/frame-view";
 import type { FrameState, LegendEntry, Spot } from "@/lib/label-studio";
 import type { Catalog } from "./ProductPicker";
 
@@ -77,13 +77,17 @@ export function FrameCanvas(props: FrameCanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const press = useRef<{ x: number; y: number; view: View; moved: boolean; target: Element | null } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [stage, setStage] = useState<{ w: number; h: number } | null>(null); // the drawing area, in screen pixels
 
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) onAspect(width / height);
+      if (width > 0 && height > 0) {
+        setStage({ w: width, h: height });
+        onAspect(width / height);
+      }
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -136,7 +140,7 @@ export function FrameCanvas(props: FrameCanvasProps) {
     }
   };
 
-  const font = view.w / 62;
+  const font = markSize(view, stage);
   const filter = `brightness(${brightness / 100})`;
   const asked = new Set(fs.spots.flatMap((p) => (p.kind === "box" ? [p.boxId] : [])));
   const kept = frame.studio.boxes.filter((b) => b.state === "kept" && !asked.has(b.box_id));
