@@ -110,7 +110,8 @@ export function ProductPicker({ catalog, group, withKeys, selected, onPick, list
                   </span>
                 )}
                 <Image src={catalog.image(label)} alt="" width={58} height={58} className="h-[58px] w-[58px] object-contain" />
-                <span className="line-clamp-2 text-center text-note font-medium leading-tight text-[var(--text-primary)]">
+                {/* the whole name: many differ only at their end ("Có Đường", "Ít Đường", "180ml") */}
+                <span className="w-full break-words text-center text-note font-medium leading-tight text-[var(--text-primary)]">
                   {catalog.name(label)}
                 </span>
               </button>
