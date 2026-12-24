@@ -7,7 +7,7 @@ every number comes from the REST API (`../backend/api`), after a Cognito sign-in
 npm ci
 npm run dev                          # http://localhost:3000
 npm test                             # lib/*.test.ts, with node's own test runner
-npm run build && npx tsc --noEmit    # writes out/: Next.js, then landing/build.mjs; tsc needs one build first
+npm run build && npx tsc --noEmit    # writes out/: Next.js, the names of its prefetch files, landing/build.mjs; tsc needs one build first
 ```
 
 | Path | What |

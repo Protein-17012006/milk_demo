@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "node landing/build.mjs --dev && next dev",
-    "build": "next build && node landing/build.mjs",
+    "build": "next build && node scripts/prefetch-names.mjs && node landing/build.mjs",
     "start": "next start",
     "lint": "eslint",
     "test": "node --test --experimental-strip-types lib/*.test.ts"
