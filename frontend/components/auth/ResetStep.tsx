@@ -6,8 +6,7 @@ import React, { useState } from "react";
 import { wrongCode } from "@/lib/auth-ui";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/Button";
-import { Notice } from "@/components/ui/Notice";
-import { AuthCard } from "./AuthShell";
+import { AuthCard, Under } from "./AuthShell";
 import { CodeField, isCode, NOT_A_CODE } from "./CodeField";
 import { PasswordField } from "./PasswordField";
 import { useAct, useCooldown } from "./use-act";
@@ -48,18 +47,20 @@ export function ResetStep({ email, onDone, foot }: { email: string; onDone: () =
   const problem = save.problem ?? resend.problem;
 
   return (
-    <AuthCard title="Choose a new password" lead={`We sent a code to ${address}.`} foot={foot}>
-      <form onSubmit={submit} noValidate className="space-y-4">
+    <AuthCard title="Choose a new password" lead={`We sent a code to ${address}.`}>
+      <form onSubmit={submit} noValidate>
         <CodeField value={code} onChange={setCode} showLabel />
         <PasswordField label="New password" value={password} onChange={setPassword} rules account={address} />
-        {problem && <Notice tone="problem">{problem}</Notice>}
-        {news && <Notice>{news}</Notice>}
-        <Button kind="main" type="submit" block busy={save.busy}>
-          {save.busy ? "Saving..." : "Save new password"}
-        </Button>
-        <Button kind="quiet" block busy={resend.busy} disabled={cooling} onClick={again}>
-          {resend.busy ? "Sending..." : "Send a new code"}
-        </Button>
+        <Under problem={problem} news={news} />
+        <div className="acts">
+          <Button kind="main" type="submit" className="button" busy={save.busy}>
+            {save.busy ? "Saving..." : "Save new password"}
+          </Button>
+          <button type="button" className="link" disabled={cooling || resend.busy} aria-busy={resend.busy || undefined} onClick={again}>
+            {resend.busy ? "Sending..." : "Send a new code"}
+          </button>
+          {foot}
+        </div>
       </form>
     </AuthCard>
   );

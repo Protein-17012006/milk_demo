@@ -7,8 +7,7 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth";
 import { Button, LinkButton } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
-import { Notice } from "@/components/ui/Notice";
-import { AuthCard, FOOT_LINK, TAP } from "./AuthShell";
+import { AuthCard, Under } from "./AuthShell";
 import { EmailCodeStep } from "./EmailCodeStep";
 import { PasswordField } from "./PasswordField";
 import { useAct } from "./use-act";
@@ -48,14 +47,14 @@ export function RegisterView() {
         onConfirmed={() => goTo("done")}
         // "Log in" too: a confirmation whose answer was lost leaves the address confirmed, with nothing left to do here.
         foot={
-          <div className="flex gap-6">
-            <button type="button" onClick={() => goTo("form")} className={`${FOOT_LINK} ${TAP} cursor-pointer max-md:-my-0.5`}>
+          <>
+            <button type="button" onClick={() => goTo("form")} className="link">
               Change the email
             </button>
-            <Link href="/login/" className={`${FOOT_LINK} ${TAP} max-md:-my-0.5`}>
+            <Link href="/login/" className="link">
               Log in
             </Link>
-          </div>
+          </>
         }
       />
     );
@@ -64,9 +63,11 @@ export function RegisterView() {
   if (step === "done") {
     return (
       <AuthCard key={step} arrived={moved} title="Account created" lead={`${earlier ? "Its password is the one you chose the first time. " : ""}An administrator now has to approve it. Your first log-in asks for an authenticator app on your phone.`}>
-        <LinkButton kind="main" href="/login/" block>
-          Log in
-        </LinkButton>
+        <div className="acts alone">
+          <LinkButton kind="main" href="/login/" className="button">
+            Log in
+          </LinkButton>
+        </div>
       </AuthCard>
     );
   }
@@ -76,29 +77,30 @@ export function RegisterView() {
       key={step}
       arrived={moved}
       title="Create an account"
+      large
       lead="An administrator approves each new account."
-      foot={
-        <>
-          Already have an account?
-          <Link href="/login/" className={`${FOOT_LINK} ${TAP} max-md:-my-2.5`}>
-            Log in
-          </Link>
-        </>
-      }
     >
-      <form onSubmit={submit} noValidate className="space-y-4">
-        <TextField id="register-email" name="email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setTaken(false); }} />
+      <form onSubmit={submit} noValidate>
+        <TextField id="register-email" name="email" className="field" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setTaken(false); }} />
         <PasswordField id="register-password" name="password" label="Password" value={password} onChange={setPassword} rules />
-        {problem && <Notice tone="problem">{problem}</Notice>}
+        <Under problem={problem} />
         {/* Asked for, not sent by itself: Cognito accepts a resend for a confirmed account too, so it cannot tell the two apart. */}
         {taken && (
-          <button type="button" disabled={busy} onClick={() => run("email-code", () => resendConfirmationCode(email), () => { setEarlier(true); goTo("code"); })} className={`${FOOT_LINK} ${TAP} cursor-pointer`}>
+          <button type="button" disabled={busy} onClick={() => run("email-code", () => resendConfirmationCode(email), () => { setEarlier(true); goTo("code"); })} className="link lost-code">
             Never entered the code from the email? Get a new one
           </button>
         )}
-        <Button kind="main" type="submit" block busy={busy}>
-          {busy ? "Signing up..." : "Sign up"}
-        </Button>
+        <div className="acts">
+          <Button kind="main" type="submit" className="button" busy={busy}>
+            {busy ? "Signing up..." : "Sign up"}
+          </Button>
+          <p>
+            Already have an account?{" "}
+            <Link href="/login/" className="link">
+              Log in
+            </Link>
+          </p>
+        </div>
       </form>
     </AuthCard>
   );
