@@ -14,7 +14,7 @@ test("one name for each kind of work", () => {
 test("the rows on Home: nothing for 0, a dash for a count that could not be read", () => {
   assert.deepEqual(waitingRows({ readings: 8, frames: 0, alerts: { n: 95, more: false } }), [
     { key: "readings", n: "8", text: "readings to check", href: "/category/?check=1" },
-    { key: "alerts", n: "95", text: "alerts to confirm", href: "/dashboard/#what-changed" },
+    { key: "alerts", n: "95", text: "alerts to confirm", href: "/dashboard/?alerts=1" },
   ]);
   assert.deepEqual(waitingRows({ readings: 1, frames: null, alerts: { n: 0, more: false } }), [
     { key: "readings", n: "1", text: "reading to check", href: "/category/?check=1" },

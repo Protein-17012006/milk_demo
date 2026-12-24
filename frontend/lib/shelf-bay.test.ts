@@ -1,7 +1,7 @@
 // Unit tests for one product's place on the drawn shelf (run: npm test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bayWidth, countsTwoKinds, shelfSize, standing } from "./shelf-bay.ts";
+import { bayWidth, countsTwoKinds, shelfGroups, shelfSize, standing } from "./shelf-bay.ts";
 
 test("every unit is drawn up to 8; from 9 on it is 7 and the rest in figures", () => {
   assert.deepEqual(standing(0), { drawn: 0, more: 0 });
@@ -35,4 +35,23 @@ test("the bays are narrow while no product has more than 5 units, and do not cha
   assert.equal(bayWidth([]), "narrow");
   assert.equal(bayWidth([0, 6]), "wide");
   assert.equal(bayWidth([9]), bayWidth([10]));
+});
+
+const plan = (short: number, stocked: number) => [...Array.from({ length: short }, () => ({ status: "LOW" })), ...Array.from({ length: stocked }, () => ({ status: "IN_STOCK" }))];
+const shape = (short: number, stocked: number, all = false) => {
+  const { groups, long, hidden } = shelfGroups(plan(short, stocked), all);
+  return { groups: groups.map((g) => [g.heading ?? "", g.rows.length]), long, hidden };
+};
+
+test("what needs a look stands first, what is in stock under one word", () => {
+  assert.deepEqual(shape(2, 3), { groups: [["", 2], ["In stock", 3]], long: false, hidden: 0 });
+  assert.deepEqual(shape(0, 5), { groups: [["In stock", 5]], long: false, hidden: 0 });
+  assert.deepEqual(shape(12, 0), { groups: [["", 12]], long: false, hidden: 0 });
+});
+
+test("over 12 products what is in stock waits behind a button, and a full shelf still shows a few", () => {
+  assert.deepEqual(shape(14, 33), { groups: [["", 14]], long: true, hidden: 33 });
+  assert.deepEqual(shape(14, 33, true), { groups: [["", 14], ["In stock", 33]], long: true, hidden: 0 });
+  assert.deepEqual(shape(0, 47), { groups: [["In stock", 5]], long: true, hidden: 42 });
+  assert.deepEqual(shape(14, 0), { groups: [["", 14]], long: false, hidden: 0 });
 });

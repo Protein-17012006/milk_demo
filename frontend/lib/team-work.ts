@@ -2,7 +2,7 @@
 // three; Category, Label and the Dashboard say the one that is done there. Viewers have none.
 
 import { count } from "./format.ts";
-import { CHANGES_HREF, CHECK_HREF, LABEL_HREF } from "./links.ts";
+import { ALERTS_HREF, CHECK_HREF, LABEL_HREF } from "./links.ts";
 
 /** Alerts are counted over the last 14 days, whatever the Dashboard's filters say, and at most this many are read. */
 export const ALERTS_QUERY = { days: 14, kind: "alerts", limit: 200 } as const;
@@ -50,6 +50,6 @@ export function waitingRows(c: { readings: number | null; frames: number | null;
   return [
     ...row("readings", c.readings, readingsText, CHECK_HREF),
     ...row("frames", c.frames, framesText, LABEL_HREF),
-    ...row("alerts", c.alerts && (c.alerts.n > 0 || !c.alerts.more) ? c.alerts.n : null, (n) => alertsText({ n, more: false }), CHANGES_HREF, c.alerts?.more),
+    ...row("alerts", c.alerts && (c.alerts.n > 0 || !c.alerts.more) ? c.alerts.n : null, (n) => alertsText({ n, more: false }), ALERTS_HREF, c.alerts?.more),
   ];
 }

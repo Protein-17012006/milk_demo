@@ -1,8 +1,8 @@
-// The Dashboard's "Over time" block in words: the periods on offer, its four figures, and what it says when a period
+// The Dashboard's whole period in words: the periods on offer, its four figures, and what it says when a period
 // has nothing to draw. The numbers are GET /kpi's; a number the backend did not count is a dash, never a 0.
 
 import type { ApiKpiResponse } from "./api-types";
-import { ictDay, timeText } from "./time.ts";
+import { dayText, ictDay, timeText } from "./time.ts";
 
 export const PERIODS: { days: number; label: string }[] = [
   { days: 1, label: "Today" },
@@ -29,15 +29,25 @@ const DAY_MS = 86_400_000;
 
 const num = (n: number) => n.toLocaleString("en-US");
 
-/** A change of a share in percentage points: "+4.2 pts"; "" without both values. */
-function pointsText(current: number | null | undefined, previous: number | null | undefined): string {
-  if (current == null || previous == null) return "";
-  const pts = (current - previous) * 100;
-  return `${pts < 0 ? "−" : "+"}${Math.abs(pts).toFixed(1)} pts vs before`;
+/** "72.5%" */
+export const shareText = (share: number): string => `${Math.round(share * 1000) / 10}%`;
+
+/** A change of a share: "14 points lower than", "the same as". */
+export function pointsText(current: number, previous: number): string {
+  const points = Math.round(Math.abs(current - previous) * 1000) / 10;
+  if (points === 0) return "the same as";
+  return `${points} ${points === 1 ? "point" : "points"} ${current < previous ? "lower" : "higher"} than`;
 }
 
-export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodFigure[] {
-  void days; // the answer is already of that period: no figure is worked out from its length
+/** The dates a period is compared with: "21 Nov to 4 Dec", the same number of days just before it (_windows of the backend). */
+export function previousText(days: number, now: Date): string {
+  if (days === 1) return "yesterday up to this hour";
+  const day = (back: number) => ictDay(new Date(now.getTime() - back * DAY_MS));
+  const [from, to] = [day(2 * days - 1), day(days)];
+  return from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))} to ${dayText(to)}` : `${dayText(from)} to ${dayText(to)}`;
+}
+
+export function periodFigures(kpi: ApiKpiResponse | null, days: number, now: Date): PeriodFigure[] {
   const figure = (tab: PeriodTab, label: string, explain: string, value: string | null, unit = "", change = ""): PeriodFigure => ({
     tab,
     label,
@@ -57,15 +67,15 @@ export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodF
     figure(
       "osa",
       "On-shelf availability",
-      "How often a product on the plan had at least 1 unit, in opening hours.",
-      osa?.value == null ? null : `${Math.round(osa.value * 1000) / 10}%`,
+      "How often a product this store tracks had at least 1 unit, in opening hours.",
+      osa?.value == null ? null : shareText(osa.value),
       "",
-      pointsText(osa?.value, osa?.previous)
+      osa?.value == null || osa.previous == null ? "" : `${pointsText(osa.value, osa.previous)} ${previousText(days, now)}`
     ),
     figure(
       "oos",
       "Times out of stock",
-      "How many times a product on the plan ran out.",
+      "How many times a product this store tracks ran out.",
       period?.oos_started == null ? null : num(period.oos_started)
     ),
     figure(
@@ -74,12 +84,12 @@ export function periodFigures(kpi: ApiKpiResponse | null, days: number): PeriodF
       "Units put back on the shelf, for each day that was measured.",
       rate === null ? null : num(rate),
       "units a day",
-      before == null ? "" : `vs ${num(before)} before`
+      before == null ? "" : `${num(before)} ${days === 1 ? "" : "from "}${previousText(days, now)}`
     ),
     figure(
       "total_stock",
       "Units on the shelf",
-      "All products on the plan together, at an average reading.",
+      "All products this store tracks together, at an average reading.",
       period?.avg_units == null ? null : num(period.avg_units),
       "on average"
     ),
@@ -91,6 +101,9 @@ const nothingCounted = (kpi: ApiKpiResponse | null) => kpi?.osa?.blocked_reason 
 /** Whether the chart has a line to draw. */
 export const hasLine = (rows: { value: number | null }[], kpi: ApiKpiResponse | null): boolean =>
   !nothingCounted(kpi) && rows.some((r) => r.value !== null);
+
+/** Nothing was counted in the period, or it cannot be: emptyPeriodText says why. */
+export const nothingMeasured = (kpi: ApiKpiResponse | null): boolean => noHours(kpi) || nothingCounted(kpi);
 
 const noHours = (kpi: ApiKpiResponse | null) =>
   kpi?.osa?.blocked_reason === "no_hours" || kpi?.restock_rate?.blocked_reason === "no_hours";
@@ -108,7 +121,7 @@ export function measuredText(kpi: ApiKpiResponse | null, days: number): string |
 
 /** In place of a list without a change: an unmeasured period is not one in which nothing changed. */
 export const noChangeText = (kpi: ApiKpiResponse | null, days: number, lastReading: string | null, now: Date): string =>
-  noHours(kpi) || nothingCounted(kpi) ? emptyPeriodText(kpi, days, lastReading, now) : "No change in this period.";
+  nothingMeasured(kpi) ? emptyPeriodText(kpi, days, lastReading, now) : "No change in this period.";
 
 /** In place of a chart with no point to draw. lastReading: the time of the shelf's last reading, ISO in UTC+7. */
 export function emptyPeriodText(kpi: ApiKpiResponse | null, days: number, lastReading: string | null, now: Date): string {

@@ -22,3 +22,27 @@ export const TWO_KINDS = "Both kinds are counted together";
 /** Up to this many products stand at full size; a longer plan is drawn smaller, all of it at one scale. */
 const ROOMY = 8;
 export const shelfSize = (products: number): "roomy" | "close" => (products <= ROOMY ? "roomy" : "close");
+
+/** Up to this many products every row is on show. */
+const WHOLE = 12;
+/** Of a long plan with nothing short, so many rows still stand on the shelf. */
+const FEW = 5;
+
+interface Standing {
+  status: string;
+}
+
+/** The rows of the drawn shelf: what needs a look first, then what is in stock under one word. Of a long plan the second
+ * part waits behind a button; hidden: how many rows it brings. */
+export function shelfGroups<T extends Standing>(plan: T[], all: boolean): { groups: { heading?: string; rows: T[] }[]; long: boolean; hidden: number } {
+  const look = plan.filter((r) => r.status !== "IN_STOCK");
+  const stocked = plan.filter((r) => r.status === "IN_STOCK");
+  const first = look.length > 0 ? 0 : FEW;
+  const long = plan.length > WHOLE && stocked.length > first;
+  const shown = long && !all ? stocked.slice(0, first) : stocked;
+  return {
+    groups: [{ rows: look }, { heading: "In stock", rows: shown }].filter((g) => g.rows.length > 0),
+    long,
+    hidden: stocked.length - shown.length,
+  };
+}

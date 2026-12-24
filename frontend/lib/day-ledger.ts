@@ -30,7 +30,7 @@ export interface Ledger {
   /** Runs of measured neighbours, two or more. */
   lines: LedgerPoint[][];
   gaps: LedgerGap[];
-  /** The points that say their value where there is no room for all: the last, the lowest and the highest. */
+  /** The points that say their value unasked: the lowest and the last. */
   told: number[];
 }
 
@@ -74,11 +74,8 @@ function tell(points: LedgerPoint[]): number[] {
   if (measured.length === 0) return [];
   const last = measured[measured.length - 1];
   const low = measured.reduce((a, b) => (b.value < a.value ? b : a));
-  const high = measured.reduce((a, b) => (b.value > a.value ? b : a));
   const apart = points.length / 7; // two values closer than this would lie on each other on a phone
-  const told: number[] = [];
-  for (const { i } of [last, low, high]) if (told.every((t) => Math.abs(t - i) >= apart)) told.push(i);
-  return told.sort((a, b) => a - b);
+  return last.i - low.i >= apart ? [low.i, last.i] : [last.i];
 }
 
 /** Every how many columns the day is written under the line, which has half the page: 1 for two weeks, 3 for the hours of

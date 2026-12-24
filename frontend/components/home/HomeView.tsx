@@ -1,22 +1,27 @@
 "use client";
 
-// Home: what the shelf is short of, and for the team what waits for them.
+// Home, the first page after signing in: for the team what waits for them, then what the shelf is short of. Nothing else:
+// the whole shelf is on the Dashboard.
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { createApiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { SHELF_ID } from "@/lib/links";
 import { readingOf } from "@/lib/reading-line";
-import { shelfNowRows } from "@/lib/shelf-now";
+import { homeShelf } from "@/lib/home-shelf";
+import { shelfNote } from "@/lib/shelf-notes";
 import { ALERTS_QUERY, alertsToConfirm, readingsToCheck, waitingRows, type AlertCount } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
-import { useShelf } from "@/lib/use-shelf";
+import { useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ProductWindow } from "@/components/category/ProductWindow";
 import { ReadingLine } from "@/components/common/ReadingLine";
-import { ShelfCard } from "@/components/common/ShelfCard";
-import { FOCUS_INSIDE, LinkButton } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
+import { ShelfHeading, SkipToShelf } from "@/components/common/ShelfHeading";
+import { ShelfList, ShelfLoading, shelfScale } from "@/components/common/ShelfList";
+import { useShelfPhoto } from "@/components/common/ShelfPhoto";
+import { FOCUS, LinkButton } from "@/components/ui/Button";
+import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 
 type Waiting = { readings: number | null; frames: number | null; alerts: AlertCount | null };
@@ -56,31 +61,33 @@ function useWaiting(wanted: boolean): Waiting {
   return waiting;
 }
 
-function WaitingCard({ waiting }: { waiting: Waiting }) {
+/** Each line opens the work itself, not a page on which it has to be found. */
+function WaitingWork({ waiting }: { waiting: Waiting }) {
   const rows = waitingRows(waiting);
   return (
-    <Card title="Waiting for the team" flush>
+    <section data-waiting-work>
+      <h2 className="text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Waiting for the team</h2>
       {rows.length === 0 ? (
-        <p className="px-5 py-4 text-body text-[var(--text-muted)]">Nothing is waiting for the team.</p>
+        <p className="mt-1 text-body text-[var(--text-secondary)]">Nothing is waiting for the team.</p>
       ) : (
-        <ul className="divide-y divide-[var(--border-subtle)]">
+        <ul className="mt-1.5 border-t-[1.5px] border-[var(--steel)]">
           {rows.map((row) => (
-            <li key={row.key}>
+            <li key={row.key} className="border-b-[1.5px] border-[var(--steel)]">
               <Link
                 href={row.href}
                 prefetch={false}
                 data-waiting={row.key}
-                className={`flex min-h-11 items-center gap-3 px-5 py-2 text-body transition-colors hover:bg-[var(--surface-subtle)] ${FOCUS_INSIDE}`}
+                className={`group flex min-h-11 items-center gap-3 py-1.5 text-title text-[var(--text-secondary)] hover:text-[var(--text-primary)] ${FOCUS}`}
               >
-                <span className="w-12 shrink-0 text-right text-title font-semibold tabular-nums">{row.n}</span>
-                <span className="min-w-0 flex-1 text-[var(--text-secondary)]">{row.text}</span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                <span className="min-w-11 text-right font-semibold text-[var(--text-primary)]">{row.n}</span>
+                <span className="min-w-0">{row.text}</span>
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-primary)]" />
               </Link>
             </li>
           ))}
         </ul>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -88,33 +95,52 @@ export function HomeView() {
   const { hasGroup } = useAuth();
   const team = hasGroup("team_admin", "field_team");
   const { data, failed, busy, reload } = useShelf();
+  const changes = useShelfChanges();
+  const { rows: plan } = useShelfRows();
   const now = useNow();
+  const photo = useShelfPhoto(now);
   const waiting = useWaiting(team && (data !== null || failed));
 
   const reading = data ? readingOf(data.displays, now, { asOf: data.as_of }) : null;
+  const readAt = reading?.at ?? null;
   const old = reading?.old ?? false;
+  const items = changes.data?.items ?? [];
+  const shelf = homeShelf(plan ?? [], items, now, old);
 
   return (
-    <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />}>
-      <ShelfCard
-        show="look"
-        rows={data ? shelfNowRows(data.items) : null}
-        old={old}
-        now={now}
-        failed={failed}
-        onRetry={() => void reload()}
-        busy={busy}
-        action={
-          <LinkButton href="/dashboard/" kind="quiet" size={32} aria-label="Open the Dashboard" className="-mr-3">
-            {/* short enough on a phone to stand beside the heading */}
-            <span>
-              <span className="max-sm:hidden">Open the </span>Dashboard
-            </span>
-            <ChevronRight className="h-4 w-4" strokeWidth={1.9} />
-          </LinkButton>
-        }
-      />
-      {team && <WaitingCard waiting={waiting} />}
+    <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />} action={photo.button}>
+      <SkipToShelf />
+      {photo.rest}
+      {team && <WaitingWork waiting={waiting} />}
+      <section id={SHELF_ID} tabIndex={-1} data-shelf-card="look" className={`outline-none ${shelfScale(plan)}`}>
+        <ShelfHeading plan={plan} readAt={readAt} old={old} now={now} failed={failed && !data} />
+        {plan === null ? (
+          failed ? (
+            <LoadFailed what="The shelf" onRetry={() => void reload()} busy={busy} className="mt-3" />
+          ) : (
+            <ShelfLoading rows={2} />
+          )
+        ) : plan.length === 0 ? (
+          <p data-shelf-message className="border-b-[1.5px] border-[var(--steel)] py-6 text-body text-[var(--text-muted)]">
+            No shelf plan yet. An administrator sets it in Settings.
+          </p>
+        ) : (
+          <>
+            {shelf.quiet && (
+              <p data-all-in-stock className="mt-1 text-title text-[var(--text-primary)]">
+                {shelf.quiet}
+              </p>
+            )}
+            <div className="mt-1.5">
+              <ShelfList plan={plan} groups={[{ rows: shelf.rows }]} readAt={readAt} old={old} note={(row) => shelf.back.get(row.skuId) ?? shelfNote(row, items, readAt, now)} />
+            </div>
+            <LinkButton kind="words" href="/dashboard/" data-rest className="mt-3 inline-flex items-center gap-1">
+              {shelf.rest ?? "Open the Dashboard"}
+              <ChevronRight aria-hidden="true" className="h-4 w-4" />
+            </LinkButton>
+          </>
+        )}
+      </section>
       <ProductWindow />
     </Page>
   );

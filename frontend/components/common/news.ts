@@ -1,11 +1,11 @@
 "use client";
 
 // A new reading on the drawn shelf. A light passes once over each row whose product ran out, went low or came back, and
-// leaves its outline there for a second; behind the light stands what was read, before it what stood there. Every other
+// leaves a mark at its left end for a second; behind the light stands what was read, before it what stood there. Every other
 // new number only comes up in 180 ms. Any touch, key or turn of the wheel ends it at once, and a tab that was out of
 // sight has nothing to catch up on.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readingNews } from "@/lib/reading-news";
 import type { ShelfNowRow } from "@/lib/shelf-now";
 
@@ -35,7 +35,7 @@ export type Before = Map<string, ShelfNowRow>;
 
 /**
  * readAt: the time of the reading the rows are of. The returned rows are drawn over the new ones in [data-was]; the new
- * ones are in [data-is], the light in [data-light], the outline that stays in [data-stay].
+ * ones are in [data-is], the light in [data-light], the mark that stays in [data-stay].
  */
 export function useReadingNews(rows: ShelfNowRow[] | null, readAt: string | null, list: React.RefObject<HTMLElement | null>): Before | null {
   const [seen, setSeen] = useState({ rows, readAt });
@@ -111,20 +111,4 @@ function pass(row: HTMLElement, delay: number): Animation[] {
     all.push(stay.animate([{ opacity: 1 }, { opacity: 1, offset: STAY_MS / whole }, { opacity: 0 }], { duration: whole, delay: delay + PASS_MS, fill: "forwards" }));
   }
   return all;
-}
-
-/** A place that stays under the hand that pressed there, when what stands above it becomes longer or shorter: call hold()
- * just before the change. what: moves with that change. */
-export function useSteadyPlace<T extends HTMLElement>(what: unknown) {
-  const place = useRef<T>(null);
-  const held = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const pane = place.current?.closest("main");
-    if (pane && place.current && held.current !== null) pane.scrollTop += place.current.getBoundingClientRect().top - held.current;
-    held.current = null;
-  }, [what]);
-  const hold = useCallback(() => {
-    held.current = place.current?.getBoundingClientRect().top ?? null;
-  }, []);
-  return [place, hold] as const;
 }

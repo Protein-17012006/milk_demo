@@ -70,15 +70,16 @@ export function Bay({ picture, units, status, old }: { picture: UnitPicture; uni
 }
 
 /** The number of units, read before anything else. As on the landing page a product that has run out has its 0 on a
- * filled tag; a low one has a tag with an outline; the others have the bare number. The digits stay in one column. */
-export function Count({ units, status, old }: { units: number | null; status: StockStatus; old: boolean }) {
+ * filled tag; one to check, a 0 the camera contradicts, has its 0 in a red outline; a low one has an outline too; the others
+ * have the bare number. The digits stay in one column. The row says the number to those who listen. */
+export function Count({ units, status, check = false, old }: { units: number | null; status: StockStatus; check?: boolean; old: boolean }) {
   const color = `var(${stockColor(status, old)})`;
   const tag: React.CSSProperties =
-    status === "OOS"
+    status === "OOS" && !check
       ? old
         ? { background: color, borderColor: color, color: "var(--canvas-bg)" }
         : { background: "var(--none)", borderColor: "var(--none)", color: "#fff" }
-      : status === "LOW"
+      : status === "LOW" || status === "OOS"
         ? { borderColor: color, color: old ? "var(--text-primary)" : color }
         : { borderColor: "transparent", color: "var(--text-primary)" };
   return (
@@ -90,7 +91,6 @@ export function Count({ units, status, old }: { units: number | null; status: St
       >
         {units ?? "–"}
       </span>
-      {units !== null && <span className="sr-only">{units === 1 ? " unit" : " units"}</span>}
     </span>
   );
 }

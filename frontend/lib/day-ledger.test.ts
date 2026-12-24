@@ -41,9 +41,10 @@ test("days stand in the middle of their own columns and a gap covers its columns
   assert.deepEqual([l.gaps[0].x0, l.gaps[0].x1], [0.5, 1]);
 });
 
-test("where there is no room the last, the lowest and the highest say their value, never two side by side", () => {
+test("the lowest and the last say their value, never two side by side", () => {
   assert.deepEqual(dayLedger(rows(81, 78, 66, 80, 80, 80, 96, 80, null, null, null, null, null, null), "%").told, [2, 7]);
-  assert.deepEqual(dayLedger(rows(90, 80, 80, 20, 80, 80, 80), "%").told, [0, 3, 6]);
+  assert.deepEqual(dayLedger(rows(80, 80, 80, 80, 80, 20, 80), "%").told, [5, 6]);
+  assert.deepEqual(dayLedger(rows(90, 80, 80, 20, 80, 80, 80), "%").told, [3, 6]);
   assert.deepEqual(dayLedger(rows(null, null)).told, []);
 });
 

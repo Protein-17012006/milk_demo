@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiKpiResponse } from "./api-types";
-import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures } from "./over-time.ts";
+import { DEFAULT_DAYS, PERIODS, emptyPeriodText, hasLine, measuredText, noChangeText, periodFigures, pointsText, previousText } from "./over-time.ts";
 
 const kpi = (over: Partial<ApiKpiResponse> = {}): ApiKpiResponse =>
   ({
@@ -13,7 +13,8 @@ const kpi = (over: Partial<ApiKpiResponse> = {}): ApiKpiResponse =>
     ...over,
   }) as ApiKpiResponse;
 
-const short = (k: ApiKpiResponse | null) => periodFigures(k, 14).map((f) => [f.tab, f.label, f.value, f.unit, f.change]);
+const NOW = new Date("2026-12-18T16:43:00+07:00");
+const short = (k: ApiKpiResponse | null) => periodFigures(k, 14, NOW).map((f) => [f.tab, f.label, f.value, f.unit, f.change]);
 
 test("the periods on offer, 14 days first", () => {
   assert.deepEqual(
@@ -25,23 +26,23 @@ test("the periods on offer, 14 days first", () => {
 
 test("four figures, in order, with what each measures", () => {
   assert.deepEqual(short(kpi()), [
-    ["osa", "On-shelf availability", "81%", "", "+4.2 pts vs before"],
+    ["osa", "On-shelf availability", "81%", "", "4.2 points higher than 21 Nov to 4 Dec"],
     ["oos", "Times out of stock", "3", "", ""],
-    ["restock_volume", "Restocked", "9.9", "units a day", "vs 13.6 before"],
+    ["restock_volume", "Restocked", "9.9", "units a day", "13.6 from 21 Nov to 4 Dec"],
     ["total_stock", "Units on the shelf", "11.4", "on average", ""],
   ]);
   assert.deepEqual(
-    periodFigures(kpi(), 14).map((f) => f.explain),
+    periodFigures(kpi(), 14, NOW).map((f) => f.explain),
     [
-      "How often a product on the plan had at least 1 unit, in opening hours.",
-      "How many times a product on the plan ran out.",
+      "How often a product this store tracks had at least 1 unit, in opening hours.",
+      "How many times a product this store tracks ran out.",
       "Units put back on the shelf, for each day that was measured.",
-      "All products on the plan together, at an average reading.",
+      "All products this store tracks together, at an average reading.",
     ]
   );
 });
 
-test("nothing counted is a dash; 0 is a number; a drop has a real minus", () => {
+test("nothing counted is a dash; 0 is a number", () => {
   const dashes = [
     ["osa", "On-shelf availability", "—", "", ""],
     ["oos", "Times out of stock", "—", "", ""],
@@ -50,7 +51,7 @@ test("nothing counted is a dash; 0 is a number; a drop has a real minus", () => 
   ];
   assert.deepEqual(short(null), dashes);
   const zero = kpi({ osa: { value: 0, previous: 0.04, blocked_reason: null }, period: { oos_started: 0, avg_units: 0 } });
-  assert.deepEqual(short(zero)[0], ["osa", "On-shelf availability", "0%", "", "−4.0 pts vs before"]);
+  assert.deepEqual(short(zero)[0], ["osa", "On-shelf availability", "0%", "", "4 points lower than 21 Nov to 4 Dec"]);
   assert.equal(short(zero)[1][2], "0");
   assert.equal(short(zero)[3][2], "0");
 });
@@ -97,7 +98,7 @@ test("a choice never counted is four dashes and no line, even when an older back
     restock_rate: { units_per_day: 0, previous_units_per_day: 3, change_pct: null, measured_days: 9, blocked_reason: null },
     period: { oos_started: 0, avg_units: 0 },
   });
-  assert.deepEqual(periodFigures(none, 14).map((f) => [f.value, f.unit, f.change]), Array(4).fill(["—", "", ""]));
+  assert.deepEqual(periodFigures(none, 14, NOW).map((f) => [f.value, f.unit, f.change]), Array(4).fill(["—", "", ""]));
   const zeros = [{ value: 0 }, { value: 0 }];
   assert.equal(hasLine(zeros, none), false);
   assert.equal(hasLine(zeros, kpi()), true);
@@ -112,4 +113,15 @@ test("no change is said only of a period that was measured", () => {
   assert.equal(noChangeText(kpi(), 14, last, now), "No change in this period.");
   assert.equal(noChangeText(null, 14, last, now), "No change in this period."); // the numbers could not be read: the list still was
   assert.equal(noChangeText(none, 14, last, now), "No reading in the last 14 days. The last was at 16:40, 18 Dec.");
+});
+
+test("the period before has its dates, and a difference is told in whole words", () => {
+  assert.equal(previousText(14, NOW), "21 Nov to 4 Dec");
+  assert.equal(previousText(7, NOW), "5 to 11 Dec");
+  assert.equal(previousText(1, NOW), "yesterday up to this hour");
+  // the day is the store's: 23:30 UTC on the 17th is the 18th there
+  assert.equal(previousText(14, new Date("2026-12-17T23:30:00Z")), "21 Nov to 4 Dec");
+  assert.equal(pointsText(0.7253, 0.8648), "14 points lower than");
+  assert.equal(pointsText(0.51, 0.5), "1 point higher than");
+  assert.equal(pointsText(0.5, 0.5002), "the same as");
 });
