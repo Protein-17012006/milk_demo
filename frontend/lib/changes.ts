@@ -49,16 +49,17 @@ export interface EventFold<T> {
 }
 
 /**
- * Folds repeats in a list of events (newest first): an event joins the fold of the same store, product and type
+ * Folds repeats in a list of events (newest first): an event joins the fold of the same day, store, product and type
  * unless an event of another type for that store and product lies between them. So five low-stock rows of one
- * product read as one row with "+4 earlier", while low, restocked, low stay three rows. Folds keep the place of
- * their newest event.
+ * product read as one row with "+4 earlier", while low, restocked, low stay three rows. A repeat of the day before is
+ * not hidden in the row of today: somebody who asks what changed yesterday would think nothing did. Folds keep the
+ * place of their newest event.
  */
-export function foldEvents<T extends { store_id: string; sku_id: string; type: string }>(items: T[]): EventFold<T>[] {
+export function foldEvents<T extends { store_id: string; sku_id: string; type: string; at: string }>(items: T[]): EventFold<T>[] {
   const folds: EventFold<T>[] = [];
-  const latest = new Map<string, EventFold<T>>(); // per store and product: the fold a same-type event still joins
+  const latest = new Map<string, EventFold<T>>(); // per day, store and product: the fold a same-type event still joins
   for (const item of items) {
-    const key = `${item.store_id}|${item.sku_id}`;
+    const key = `${item.at.slice(0, 8)}|${item.store_id}|${item.sku_id}`;
     const fold = latest.get(key);
     if (fold && fold.head.type === item.type) {
       fold.earlier.push(item);
@@ -69,6 +70,17 @@ export function foldEvents<T extends { store_id: string; sku_id: string; type: s
     latest.set(key, started);
   }
   return folds;
+}
+
+/** The changes of each day, newest day first, as the events come (newest first). day: "2026-12-18". */
+export function changesByDay<T extends { store_id: string; sku_id: string; type: string; at: string }>(items: T[]): { day: string; folds: EventFold<T>[] }[] {
+  const days: { day: string; folds: EventFold<T>[] }[] = [];
+  for (const fold of foldEvents(items)) {
+    const day = bucketIso(fold.head.at).slice(0, 10);
+    if (days.at(-1)?.day !== day) days.push({ day, folds: [] });
+    days.at(-1)?.folds.push(fold);
+  }
+  return days;
 }
 
 /** The label of the button that unfolds a row; null when there is nothing to unfold. */
