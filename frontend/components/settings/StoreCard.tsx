@@ -202,7 +202,7 @@ function PlanToRead({
             Availability, out of stock and restocks count only these products, in these hours.
           </p>
           {isTeam && plan.updated_by && plan.updated_at && (
-            <p data-shelf-plan-source className="[overflow-wrap:anywhere] text-note text-[var(--text-muted)]">
+            <p data-shelf-plan-source className="break-all text-note text-[var(--text-muted)]">
               Saved by {plan.updated_by}, {timeText(plan.updated_at, now)}
             </p>
           )}

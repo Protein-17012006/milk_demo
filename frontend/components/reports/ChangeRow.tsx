@@ -11,8 +11,7 @@ import { changeId } from "@/lib/alert-walk";
 import { changeWords, kindsText, type ProductDay } from "@/lib/change-words";
 import { levels } from "@/lib/changes";
 import { clockOf } from "@/lib/photo-days";
-import { unitPicture, type UnitPicture } from "@/lib/unit-picture";
-import { Unit } from "@/components/common/ShelfParts";
+import { ProductPicture } from "@/components/common/ProductRow";
 import { Button, FOCUS_INSIDE } from "@/components/ui/Button";
 
 /** Then the list says it once, and the changes leave their Reliability line out. */
@@ -59,25 +58,23 @@ interface ChangeRowProps {
   of: ProductDay<ApiShelfEvent>;
   /** Older changes of this day are not read yet. */
   partly: boolean;
-  picture: UnitPicture | undefined;
+  imageUrl: string | null | undefined;
   /** Said only where the list holds more than one store. */
   showStore: boolean;
   onPhotos: (e: ApiShelfEvent) => void;
 }
 
-export function ChangeRow({ of: { items }, partly, picture = unitPicture({}), showStore, onPhotos }: ChangeRowProps) {
+export function ChangeRow({ of: { items }, partly, imageUrl, showStore, onPhotos }: ChangeRowProps) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const item = items[0];
   const alone = items.length === 1 && !partly;
-  const row = "grid w-full min-h-[60px] grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-x-3 text-left text-body [--mm:0.23px]";
+  const row = "grid w-full min-h-[57px] grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-1 text-left text-body";
   const body = (
     <>
-      <span className="flex justify-center self-end">
-        <Unit picture={picture} />
-      </span>
+      <ProductPicture imageUrl={imageUrl} />
       <span className="min-w-0 py-1.5">
-        <span className="line-clamp-3 font-semibold text-[var(--text-primary)]">{item.sku_name}</span>
+        <span className="line-clamp-3 font-medium text-[var(--text-primary)]">{item.sku_name}</span>
         <span data-day-kinds className="block text-[var(--text-secondary)]">
           {kindsText(items, partly)}
           {alone && ` ${clockOf(item)}`}
@@ -92,7 +89,7 @@ export function ChangeRow({ of: { items }, partly, picture = unitPicture({}), sh
     </>
   );
   return (
-    <li data-product-day={item.sku_name} className="border-b-[1.5px] border-[var(--steel)]">
+    <li data-product-day={item.sku_name} className="border-b border-[var(--border-subtle)] last:border-b-0">
       {alone ? (
         <div data-shelf-event={item.type} className={row}>
           {body}
@@ -104,7 +101,7 @@ export function ChangeRow({ of: { items }, partly, picture = unitPicture({}), sh
             {body}
             <ChevronDown aria-hidden="true" className={`mr-1 h-4 w-4 text-[var(--text-secondary)] transition-transform ${open ? "rotate-180" : ""}`} />
           </button>
-          <div id={listId} hidden={!open} className="pb-2 pl-[34px]">
+          <div id={listId} hidden={!open} className="pb-2 pl-12">
             {open && <ChangeLines items={items} onPhotos={onPhotos} />}
           </div>
         </>

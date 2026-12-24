@@ -43,9 +43,9 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
       className="dark m-0 h-dvh max-h-none w-screen max-w-none bg-[var(--canvas-bg)] p-0 text-[var(--text-primary)] backdrop:bg-black/60"
     >
       <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between gap-3 border-b-[1.5px] border-[var(--steel)] px-5 py-2.5 max-sm:px-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-2.5 max-sm:px-4">
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-0.5 text-body">
-            <h2 id={titleId} className="font-semibold">
+            <h2 id={titleId} className="font-medium">
               {title}
             </h2>
             {takenAt && <span className="text-[var(--text-secondary)]">{timeText(takenAt, now)}</span>}
@@ -65,7 +65,7 @@ export function FrameView({ url, title, takenAt, now, facesBlurred, layers, lege
         </div>
 
         {legend && (
-          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-5 py-2 text-note max-sm:px-4">
+          <ul data-frame-legend className="flex max-h-[30dvh] flex-wrap overflow-y-auto gap-x-4 gap-y-1 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-5 py-2 text-note max-sm:px-4">
             {layers.length === 0 && <li className="text-[var(--text-secondary)]">No product was counted in this photo.</li>}
             {layers.map((l) => (
               <li key={l.name} className="inline-flex items-center gap-1.5">

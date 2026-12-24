@@ -2,7 +2,7 @@
 
 // The day book of one figure: a dot for every day that was measured, standing over its date, and nothing where nobody
 // measured. The lowest and the last say their number, any other when it is pointed at with the mouse or the keyboard.
-// Pressing a day opens the list of its changes. Drawn in the colour of the words: orange is for where one points.
+// Pressing a day opens the list of its changes.
 
 import React, { useState } from "react";
 import { dayLedger, dayStep, type LedgerPoint } from "@/lib/day-ledger";
@@ -56,7 +56,7 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
   return (
     <div data-trend-chart className="select-none">
       <div className="flex items-baseline justify-between gap-x-4">
-        <p data-trend-told className="whitespace-nowrap text-body font-semibold text-[var(--text-primary)]">
+        <p data-trend-told className="whitespace-nowrap text-body font-medium text-[var(--text-primary)]">
           {points[shownAt]?.label}: {words(shownAt)}
         </p>
         <p className="text-right text-note text-[var(--text-muted)]">Press {n === 24 ? "an hour" : "a day"} to see what changed</p>
@@ -82,25 +82,25 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
         {at !== null && !slots[at].ahead && (
           // as wide as the day's own column, and never too thin to see
           <span
-            className={`absolute top-1 min-w-4 -translate-x-1/2 border-2 border-[var(--mark)] ${n > 31 ? "bottom-[22px]" : "-bottom-0.5"}`}
+            className={`absolute top-1 min-w-4 -translate-x-1/2 rounded-md bg-[var(--surface-pill)] ${n > 31 ? "bottom-[22px]" : "-bottom-0.5"}`}
             style={{ left: pct(points[at].x), width: pct(1 / n) }}
           />
         )}
         <div className="relative h-[178px] pt-6">
           <span className={`absolute left-0 top-1.5 text-note leading-none text-[var(--text-muted)] ${at !== null && points[at].x < 0.08 ? "invisible" : ""}`}>{`${top.toLocaleString("en-US")}${unit}`}</span>
-          <div className="relative h-full border-t border-[var(--steel)]">
-            <span className="absolute inset-x-0 top-1/2 border-t border-[var(--steel)]" />
+          <div className="relative h-full border-t border-dashed border-[var(--border-strong)]">
+            <span className="absolute inset-x-0 top-1/2 border-t border-dashed border-[var(--border-strong)]" />
             <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
               {/* the line at the foot is whole where somebody measured and broken where nobody did */}
-              <path d={points.map((p, i) => (p.value === null ? "" : `M${(i / n) * 100} 100H${((i + 1) / n) * 100}`)).join("")} stroke="var(--field)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-              <path d={gaps.map((g) => `M${g.x0 * 100} 100H${g.x1 * 100}`).join("")} stroke="var(--field)" strokeWidth="1.5" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" />
+              <path d={points.map((p, i) => (p.value === null ? "" : `M${(i / n) * 100} 100H${((i + 1) / n) * 100}`)).join("")} stroke="var(--line)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+              <path d={gaps.map((g) => `M${g.x0 * 100} 100H${g.x1 * 100}`).join("")} stroke="var(--line)" strokeWidth="1" strokeDasharray="3 5" vectorEffect="non-scaling-stroke" />
               {lines.map((run) => (
                 <polyline
                   key={run[0].x}
                   points={run.map((p) => `${p.x * 100},${100 - (p.y ?? 0) * 100}`).join(" ")}
                   fill="none"
-                  stroke="var(--text-secondary)"
-                  strokeWidth="1.5"
+                  stroke="var(--chart)"
+                  strokeWidth="2"
                   vectorEffect="non-scaling-stroke"
                 />
               ))}
@@ -120,12 +120,12 @@ export function TrendChart({ slots, values, name, unit = "", onOpen }: TrendChar
               return (
                 <React.Fragment key={slots[i].key}>
                   <span
-                    className={`absolute -translate-x-1/2 translate-y-1/2 rounded-full bg-[var(--text-primary)] ${n > 31 ? "h-1.5 w-1.5" : "h-2 w-2"}`}
+                    className={`absolute -translate-x-1/2 translate-y-1/2 rounded-full bg-[var(--chart)] ${n > 31 ? "h-1 w-1" : "h-[7px] w-[7px]"}`}
                     style={{ left: pct(p.x), bottom: pct(p.y) }}
                   />
                   {shown && (
                     <span
-                      className={`absolute -translate-x-1/2 whitespace-nowrap text-note font-semibold text-[var(--text-primary)] ${p.below ? "mt-1.5" : "mb-2"}`}
+                      className={`absolute -translate-x-1/2 whitespace-nowrap text-note font-medium text-[var(--text-primary)] ${p.below ? "mt-1.5" : "mb-2"}`}
                       style={{ ...inside(p.x, 19), ...(p.below ? { top: pct(1 - p.y) } : { bottom: pct(p.y) }) }}
                     >
                       {say(p)}

@@ -24,7 +24,7 @@ import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 
 const CAMERA_COLORS = ["var(--cta-bg)", "var(--success-text)", "var(--text-secondary)", "var(--danger-text)"];
-const TICK = { fontSize: 13, fill: "var(--text-muted)" };
+const TICK = { fontSize: 12, fill: "var(--text-muted)" };
 const GRID = "grid grid-cols-2 gap-x-3 sm:grid-cols-[minmax(0,1fr)_110px_150px]";
 
 function Chart({ items, info }: { items: ApiModelHealthItem[]; info: HealthMetricInfo }) {

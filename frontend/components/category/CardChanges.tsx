@@ -47,7 +47,7 @@ export function CardChanges({ sku, team, now }: { sku: string; team: boolean; no
 
   return (
     <section data-card-changes className="min-w-0">
-      <h3 className="border-b-[1.5px] border-[var(--steel)] pb-1.5 text-body font-semibold">What changed</h3>
+      <h3 className="border-b border-[var(--border-subtle)] pb-1.5 text-body font-medium">What changed</h3>
       {!data ? (
         failed ? (
           <LoadFailed what="The changes" onRetry={() => void reload()} busy={busy} className="mt-3" />
@@ -57,7 +57,7 @@ export function CardChanges({ sku, team, now }: { sku: string; team: boolean; no
       ) : (
         <>
           {shown.map(([day, items], i) => (
-            <details key={day} open={i === 0} data-card-day={day} className="group border-b border-[var(--steel)]">
+            <details key={day} open={i === 0} data-card-day={day} className="group border-b border-[var(--border-subtle)]">
               <summary className={`flex min-h-10 cursor-pointer list-none items-center gap-x-3 py-1.5 text-body hover:bg-[var(--surface-subtle)] [&::-webkit-details-marker]:hidden ${FOCUS_INSIDE}`}>
                 <span className="shrink-0 font-medium">{dayHeading(day, now)}</span>
                 <span className="ml-auto text-right text-[var(--text-secondary)]">{kindsText(items, !wholeDay(day, all, more))}</span>

@@ -20,7 +20,7 @@ export function SkipLink() {
         const place = document.getElementById(SHELF_ID) ?? document.getElementById(PAGE_ID);
         (place?.querySelector<HTMLElement>("[data-sku-row] a") ?? place)?.focus();
       }}
-      className="fixed left-3 top-3 z-50 rounded-[8px] border border-[var(--field)] bg-[var(--surface-elevated)] px-4 py-2.5 text-body font-medium text-[var(--text-primary)] outline-2 outline-offset-4 outline-[var(--focus)] not-focus:sr-only"
+      className="fixed left-3 top-3 z-50 rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2.5 text-body font-medium text-[var(--text-primary)] outline-2 outline-offset-2 outline-[var(--focus)] not-focus:sr-only"
     >
       {shelf ? "Skip to shelf" : "Skip to page"}
     </a>

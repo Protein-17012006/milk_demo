@@ -12,15 +12,15 @@ interface PageProps {
 
 export function Page({ title, line, action, children }: PageProps) {
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-5 px-5 py-7 md:px-8 md:pt-9">
+    <div className="mx-auto w-full max-w-[1200px] space-y-5 px-5 py-7 md:px-8">
       {/* the line has the whole width: beside the button it would break on a phone */}
       <header className="flex flex-wrap items-center justify-between gap-x-4">
         {/* as high as the button, so the title stands at the same place on a page without one */}
-        <h1 className="flex min-h-9 min-w-0 items-center text-page text-[var(--text-primary)] max-md:min-h-10">
+        <h1 className="flex min-h-9 min-w-0 items-center text-page font-medium tracking-[-0.02em] text-[var(--text-primary)] max-md:min-h-10">
           {title}
         </h1>
         {action && <div className="ml-auto shrink-0">{action}</div>}
-        {line && <div className="mt-1 basis-full">{line}</div>}
+        {line && <div className="basis-full">{line}</div>}
       </header>
       {children}
     </div>

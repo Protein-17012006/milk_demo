@@ -1,4 +1,4 @@
-// One block of a page: a steel edge, a heading with an optional line under it, and one act at the right.
+// One block of a page: a rounded outline, a heading with an optional line under it, and one act at the right.
 
 import React from "react";
 
@@ -15,13 +15,13 @@ export function Card({ title, note, action, flush = false, className = "", child
   const headed = Boolean(title || note || action);
   const bare = children === null || children === undefined || children === false;
   return (
-    <section className={`rounded-[2px] border-[1.5px] border-[var(--steel)] bg-[var(--canvas-bg)] ${className}`} {...rest}>
+    <section className={`rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)] ${className}`} {...rest}>
       {headed && (
         // The note has the whole width, and an act that does not fit beside the title goes under it: on a phone a
         // column squeezed by the act breaks the words into a tower. The act's margin keeps the note close to the title.
         <div className={`flex flex-wrap items-center gap-x-4 px-5 pt-4 ${flush ? "pb-3" : ""}`}>
           {title && <h2 className="min-w-0 text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{title}</h2>}
-          {action && <div className="ml-auto shrink-0 md:-my-1">{action}</div>}
+          {action && <div className="ml-auto shrink-0 md:-my-1.5">{action}</div>}
           {note && <div className="mt-0.5 basis-full text-body text-[var(--text-secondary)]">{note}</div>}
         </div>
       )}

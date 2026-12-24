@@ -5,6 +5,7 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { ChevronRight } from "lucide-react";
 import { ApiError, type ApiShelfEvent, type ApiShelfEventsResponse, type ShelfVerdict, type createApiClient } from "@/lib/api";
 import { answeredCount, changeId, joinQueue, latestVerdict, mergeAlerts, withAnswers } from "@/lib/alert-walk";
 import { ALERTS_QUERY, alertsText, alertsToConfirm } from "@/lib/team-work";
@@ -93,8 +94,9 @@ export function useAlertWalk({ api, approved, team, now, stamp, onAnswered }: As
   return {
     openOne,
     link: waiting.length > 0 && (
-      <Button kind="words" data-alerts-waiting onClick={walk} className="whitespace-nowrap">
+      <Button data-alerts-waiting onClick={walk}>
         {alertsText({ n: waiting.length, more: cursor !== null })}
+        <ChevronRight aria-hidden="true" className="-mr-1 h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.9} />
       </Button>
     ),
     problem: (

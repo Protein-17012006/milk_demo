@@ -38,7 +38,7 @@ export function useShelfPhoto(now: Date): { button: React.ReactNode; rest: React
 
   return {
     button: frameOf(shelf.data) && (
-      <Button icon={Camera} busy={busy} data-shelf-photo onClick={() => void open()}>
+      <Button size={32} icon={Camera} busy={busy} data-shelf-photo onClick={() => void open()}>
         Shelf photo
       </Button>
     ),

@@ -40,7 +40,7 @@ function Numbers({ summary }: { summary: ApiModelSummary }) {
         <li key={h.key} data-headline={h.key} data-tone={h.tone} className="rounded-xl border border-[var(--border-subtle)] px-4 py-3">
           <p className="text-body text-[var(--text-secondary)]">{h.title}</p>
           {/* a count is too few to judge, so it is grey like the dash */}
-          <p className={`mt-1 text-number font-semibold tracking-[-0.02em] ${h.value.endsWith("%") ? TONE[h.tone] : "text-[var(--text-muted)]"}`}>
+          <p className={`mt-1 text-number font-semibold tracking-[-0.02em] tabular-nums ${h.value.endsWith("%") ? TONE[h.tone] : "text-[var(--text-muted)]"}`}>
             {h.value}
           </p>
           {h.detail && <p className="mt-0.5 text-note text-[var(--text-muted)]">{h.detail}</p>}
@@ -70,7 +70,7 @@ export function Accuracy({ summary, choice, options, onChoice, onRelabel, findin
       action={
         <div className="flex items-center gap-2 text-body text-[var(--text-secondary)]">
           <span aria-hidden="true">Frames from</span>
-          <Select label="Frames from" className="w-[190px] max-[380px]:w-[145px]" value={choice} onChange={onChoice} options={options} />
+          <Select label="Frames from" className="w-[190px]" value={choice} onChange={onChoice} options={options} />
         </div>
       }
     >

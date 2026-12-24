@@ -80,7 +80,7 @@ export function AuthCard({ title, lead, foot, arrived = false, children }: AuthC
   }, [arrived]);
   return (
     <Card>
-      <h1 ref={heading} tabIndex={-1} aria-describedby={lead ? leadId : undefined} className="text-page outline-none">
+      <h1 ref={heading} tabIndex={-1} aria-describedby={lead ? leadId : undefined} className="text-page font-medium tracking-[-0.02em] outline-none">
         {title}
       </h1>
       {lead && (

@@ -9,18 +9,19 @@ import { ChevronRight } from "lucide-react";
 import { createApiClient } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { SHELF_ID } from "@/lib/links";
-import { readingOf } from "@/lib/reading-line";
+import { readingOf, shelfHeading } from "@/lib/reading-line";
 import { homeShelf } from "@/lib/home-shelf";
 import { shelfNote } from "@/lib/shelf-notes";
 import { ALERTS_QUERY, alertsToConfirm, readingsToCheck, waitingRows, type AlertCount } from "@/lib/team-work";
 import { useNow } from "@/lib/use-now";
 import { useShelf, useShelfChanges, useShelfRows } from "@/lib/use-shelf";
 import { ProductWindow } from "@/components/category/ProductWindow";
+import { ProductRowsLoading } from "@/components/common/ProductRow";
 import { ReadingLine } from "@/components/common/ReadingLine";
-import { ShelfHeading } from "@/components/common/ShelfHeading";
-import { ShelfList, ShelfLoading, shelfScale } from "@/components/common/ShelfList";
+import { ShelfList } from "@/components/common/ShelfList";
 import { useShelfPhoto } from "@/components/common/ShelfPhoto";
-import { FOCUS, LinkButton } from "@/components/ui/Button";
+import { FOCUS_INSIDE } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 
@@ -65,31 +66,27 @@ function useWaiting(wanted: boolean): Waiting {
 function WaitingWork({ waiting }: { waiting: Waiting }) {
   const rows = waitingRows(waiting);
   return (
-    <section data-waiting-work>
-      <h2 className="text-number font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Waiting for the team</h2>
+    <Card data-waiting-work title="Waiting for the team" flush className="overflow-hidden">
       {rows.length === 0 ? (
-        <p className="mt-1 text-body text-[var(--text-secondary)]">Nothing is waiting for the team.</p>
+        <p className="px-5 py-4 text-body text-[var(--text-muted)]">Nothing is waiting for the team.</p>
       ) : (
-        <ul className="mt-1.5 border-t-[1.5px] border-[var(--steel)]">
+        <ul className="divide-y divide-[var(--border-subtle)]">
           {rows.map((row) => (
-            <li key={row.key} className="border-b-[1.5px] border-[var(--steel)]">
-              <Link
-                href={row.href}
-                prefetch={false}
-                data-waiting={row.key}
-                className={`group flex min-h-11 items-center gap-3 py-1.5 text-title text-[var(--text-secondary)] hover:text-[var(--text-primary)] ${FOCUS}`}
-              >
-                <span className="min-w-11 text-right font-semibold text-[var(--text-primary)]">{row.n}</span>
-                <span className="min-w-0">{row.text}</span>
-                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-primary)]" />
+            <li key={row.key}>
+              <Link href={row.href} prefetch={false} data-waiting={row.key} className={ROW}>
+                <span className="min-w-9 shrink-0 text-right text-title font-semibold tabular-nums text-[var(--text-primary)]">{row.n}</span>
+                <span className="min-w-0 flex-1">{row.text}</span>
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               </Link>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
+
+const ROW = `flex min-h-11 items-center gap-3 px-5 py-2 text-body text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)] ${FOCUS_INSIDE}`;
 
 export function HomeView() {
   const { hasGroup } = useAuth();
@@ -109,39 +106,48 @@ export function HomeView() {
   const moment = readAt && Date.parse(readAt) > now.getTime() ? new Date(readAt) : now;
   const shelf = homeShelf(plan ?? [], items, moment, old);
 
+  const listed = plan !== null && shelf.rows.length > 0;
+
   return (
-    <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />} action={photo.button}>
+    <Page title="Home" line={!data && failed ? null : <ReadingLine reading={reading} />}>
       {photo.rest}
       {team && <WaitingWork waiting={waiting} />}
-      <section id={SHELF_ID} tabIndex={-1} data-shelf-card="look" className={`outline-none ${shelfScale(plan, shelf.rows)}`}>
-        <ShelfHeading plan={plan} readAt={readAt} old={old} now={now} failed={failed && !data} />
+      <Card
+        id={SHELF_ID}
+        tabIndex={-1}
+        data-shelf-card="look"
+        title={plan === null ? "The shelf" : shelfHeading(old)}
+        action={photo.button}
+        flush
+        className="overflow-hidden outline-none"
+      >
         {plan === null ? (
           failed ? (
-            <LoadFailed what="The shelf" onRetry={() => void reload()} busy={busy} className="mt-3" />
+            <div className="p-5">
+              <LoadFailed what="The shelf" onRetry={() => void reload()} busy={busy} />
+            </div>
           ) : (
-            <ShelfLoading rows={2} />
+            <ProductRowsLoading rows={2} />
           )
         ) : plan.length === 0 ? (
-          <p data-shelf-message className="border-b-[1.5px] border-[var(--steel)] py-6 text-body text-[var(--text-muted)]">
+          <p data-shelf-message className="px-5 py-6 text-body text-[var(--text-muted)]">
             No shelf plan yet. An administrator sets it in Settings.
           </p>
         ) : (
           <>
             {shelf.quiet && (
-              <p data-all-in-stock className="mt-1 text-title text-[var(--text-primary)]">
+              <p data-all-in-stock className="px-5 py-4 text-body text-[var(--text-primary)]">
                 {shelf.quiet}
               </p>
             )}
-            <div className="mt-1.5">
-              <ShelfList plan={plan} groups={[{ rows: shelf.rows }]} readAt={readAt} old={old} note={(row) => shelf.back.get(row.skuId) ?? shelfNote(row, items, readAt, now)} />
-            </div>
-            <LinkButton kind="words" href="/dashboard/" data-rest className="mt-3 inline-flex items-center gap-1">
-              {shelf.rest ?? "Open the Dashboard"}
-              <ChevronRight aria-hidden="true" className="h-4 w-4" />
-            </LinkButton>
+            {listed && <ShelfList plan={plan} rows={shelf.rows} readAt={readAt} old={old} note={(row) => shelf.back.get(row.skuId) ?? shelfNote(row, items, readAt, now)} />}
+            <Link href="/dashboard/" data-rest className={`border-t border-[var(--border-subtle)] ${ROW}`}>
+              <span className="min-w-0 flex-1">{shelf.rest ?? "Open the Dashboard"}</span>
+              <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+            </Link>
           </>
         )}
-      </section>
+      </Card>
       <ProductWindow />
     </Page>
   );

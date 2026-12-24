@@ -1,16 +1,12 @@
 import type { Metadata } from "next";
-import { Mona_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
 import { AuthProvider } from "@/lib/auth";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { ThemeProvider } from "@/lib/theme-provider";
 import "./globals.css";
 
-// wdth: page titles are set wide. The subsets named here are loaded with the page: product names are Vietnamese.
-const monaSans = Mona_Sans({
-  variable: "--font-mona-sans",
-  subsets: ["latin", "vietnamese"],
-  axes: ["wdth"],
-});
+// The subsets named here are loaded with the page: product names are Vietnamese.
+const inter = Inter({ variable: "--font-inter", subsets: ["latin", "vietnamese"] });
 
 export const metadata: Metadata = {
   title: { template: "%s · Project A", default: "Project A" },
@@ -20,7 +16,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // The first-paint script may add `.dark` before React starts: the DOM wins on that attribute.
-    <html lang="en" className={`${monaSans.variable} h-full antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

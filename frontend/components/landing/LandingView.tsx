@@ -20,7 +20,7 @@ export function LandingView() {
     <AuthShell wide>
       <div className="space-y-8">
         <div className="text-center">
-          <h1 className="text-balance text-page">{LANDING.title}</h1>
+          <h1 className="text-balance text-page font-medium tracking-[-0.02em] sm:text-number">{LANDING.title}</h1>
           <p className="mx-auto mt-3 max-w-[520px] text-title text-[var(--text-secondary)]">{LANDING.lead}</p>
           {/* Until the stored session is read, neither way in is offered: the button would change under the finger. */}
           <div className="mt-5 flex h-10 items-center justify-center">

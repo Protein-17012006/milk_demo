@@ -6,7 +6,7 @@ import { ChevronDown } from "lucide-react";
 import { FOCUS, type Icon } from "./Button";
 
 const BOX =
-  "rounded-[8px] border border-[var(--field)] bg-[var(--surface-elevated)] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)]";
+  "rounded-xl border border-[var(--border-strong)] bg-[var(--surface-subtle)] text-[var(--text-primary)] transition-colors hover:border-[var(--text-muted)]";
 const TEXT = "text-body max-md:text-[16px]";
 
 interface TextFieldProps extends React.ComponentPropsWithRef<"input"> {
@@ -27,7 +27,7 @@ export function TextField({ label, hideLabel = false, problem, icon: Shape, end,
       <label htmlFor={input.id ?? id} className={hideLabel ? "sr-only" : "mb-1 block text-note font-medium text-[var(--text-secondary)]"}>
         {label}
       </label>
-      <div className={`flex h-9 items-center gap-2 px-3 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-4 has-[input:focus-visible]:outline-[var(--focus)] max-md:h-11 ${BOX}`}>
+      <div className={`flex h-9 items-center gap-2 px-3 focus-within:border-[var(--text-muted)] max-md:h-11 ${BOX}`}>
         {Shape && <Shape className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.8} />}
         <input
           id={id}

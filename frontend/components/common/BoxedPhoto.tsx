@@ -86,7 +86,7 @@ function useSize(): [{ w: number; h: number } | null, (node: Element | null) => 
 }
 
 /** The hairline on both sides, without which an orange line is lost on an orange can. */
-const HAIRLINE = "stroke-white/90 dark:stroke-[#101b2f]/75";
+const HAIRLINE = "stroke-white/90 dark:stroke-black/70";
 
 /** The marks of one product. px: one pixel of the screen, in pixels of the photo. */
 function Marks({ boxes, gone, numbered, view, px, wide }: { boxes: Box[]; gone: Box[]; numbered: boolean; view: Region; px: number; wide: number }) {
@@ -108,11 +108,11 @@ function Marks({ boxes, gone, numbered, view, px, wide }: { boxes: Box[]; gone: 
         <path key={`h${i}`} d={d} fill="none" strokeWidth={4 * px} className={HAIRLINE} />
       ))}
       {paths.map((d, i) => (
-        <path key={i} d={d} fill="none" strokeWidth={2 * px} strokeLinecap="square" stroke={none ? "var(--out)" : "var(--mark)"} />
+        <path key={i} d={d} fill="none" strokeWidth={2 * px} strokeLinecap="square" stroke={none ? "var(--gone)" : "var(--mark)"} />
       ))}
       {numbered && (
         <g data-count-tag={boxes.length}>
-          <rect x={tag.x} y={tag.y} width={w} height={h} rx={2 * scale} fill={none ? "var(--none)" : "var(--count)"} strokeWidth={px} className={HAIRLINE} />
+          <rect x={tag.x} y={tag.y} width={w} height={h} rx={2 * scale} fill={none ? "var(--gone)" : "var(--cta-bg)"} strokeWidth={px} className={HAIRLINE} />
           <text x={tag.x + w / 2} y={tag.y + h / 2 + 5.7 * scale} fontSize={16 * scale} fontWeight={700} textAnchor="middle" fill="#FFFFFF">
             {digits}
           </text>

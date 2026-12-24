@@ -1,8 +1,7 @@
 "use client";
 
 // The site's one window, built on the browser's <dialog>: Esc and a click outside close it, the page behind it cannot
-// be reached, and the focus goes back to what opened it. A window opened from a window lies over it. It is one flat
-// sheet with a steel edge, no shadow.
+// be reached, and the focus goes back to what opened it. A window opened from a window lies over it.
 
 import React, { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { X } from "lucide-react";
@@ -80,13 +79,13 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
       data-dialog={name}
       onKeyDown={onKeyDown}
       aria-labelledby={titleId}
-      className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/60`}
+      className={`m-auto max-h-none w-[calc(100%-32px)] max-sm:w-[calc(100%-16px)] ${SIZES[size]} overflow-visible bg-transparent p-0 backdrop:bg-black/40 dark:backdrop:bg-black/60`}
     >
-      <div className={`flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-[2px] border-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] text-[var(--text-primary)] md:max-h-[92dvh] ${steady ? "h-[600px]" : ""}`}>
+      <div className={`flex max-h-[calc(100dvh-16px)] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-[0_12px_36px_rgba(0,0,0,0.18)] dark:shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:max-h-[92dvh] ${steady ? "h-[600px]" : ""}`}>
         <div className="flex items-start gap-3 px-4 pb-1.5 pt-4 sm:px-5">
           {picture}
           <div className="min-w-0 flex-1">
-            <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-semibold tracking-[-0.01em] outline-none">
+            <h2 ref={heading} tabIndex={-1} id={titleId} className="text-title font-medium tracking-[-0.01em] outline-none">
               {title}
             </h2>
             {note && <div className="mt-0.5 text-body text-[var(--text-secondary)]">{note}</div>}

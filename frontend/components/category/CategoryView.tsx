@@ -88,7 +88,6 @@ export function CategoryView() {
       key={p.sku_id}
       name={p.sku_name}
       imageUrl={p.image_url}
-      packType={p.pack_type}
       units={numbered ? p.unit_count : null}
       status={p.stock_status ?? null}
       badge={unrated || (p.stock_status !== "OOS" && p.stock_status !== "LOW") ? null : (p.reliability?.badge ?? null)}

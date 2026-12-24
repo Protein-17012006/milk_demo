@@ -37,8 +37,8 @@ export function ProductTable({ changes, days, figure }: ProductTableProps) {
   return (
     <div>
       <table data-product-times className="w-full border-collapse text-body text-[var(--text-primary)]">
-        <thead className="text-note text-[var(--text-secondary)]">
-          <tr className="border-b-[1.5px] border-[var(--steel)]">
+        <thead className="text-note text-[var(--text-muted)]">
+          <tr className="border-b border-[var(--border-subtle)]">
             <th scope="col" className="py-1.5 text-left font-medium">
               Product
             </th>
@@ -53,13 +53,13 @@ export function ProductTable({ changes, days, figure }: ProductTableProps) {
         </thead>
         <tbody>
           {shown.map((r) => (
-            <tr key={r.skuId} className="border-b-[1.5px] border-[var(--steel)]">
+            <tr key={r.skuId} className="border-b border-[var(--border-subtle)]">
               <th scope="row" className="py-2 pr-3 text-left font-medium leading-[1.3]">
                 {r.name}
               </th>
               {/* the same number as a length, so the worst is seen before it is read */}
               <td aria-hidden="true" className="w-[92px] py-2 align-top max-sm:hidden">
-                <span className="mt-[5px] ml-auto block h-2 bg-[var(--field)]" style={{ width: `${(r.out / most) * 100}%` }} />
+                <span className="ml-auto mt-[7px] block h-1.5 rounded-full bg-[var(--chart)]" style={{ width: `${(r.out / most) * 100}%` }} />
               </td>
               <td data-times-out={r.out} className={`${number} align-top text-title font-semibold`}>
                 {r.out}

@@ -1,5 +1,5 @@
-// The site's buttons: main (orange, at most one a page), neutral (an edge), quiet (words only) and words (underlined, as
-// on the landing page), the same looks on a link, and a button that is only an icon.
+// The site's buttons: main (orange, at most one a page), neutral (grey), quiet (words only) and words (underlined, inside a
+// line or a heading), the same looks on a link, and a round button that is only an icon.
 
 import React from "react";
 import Link from "next/link";
@@ -9,7 +9,8 @@ export type Icon = React.ComponentType<{ className?: string; strokeWidth?: numbe
 
 interface Look {
   kind?: "main" | "neutral" | "quiet" | "words";
-  /** Height in pixels on a computer; on a phone both are 40, enough for a finger. Underlined words are as high as a line. */
+  /** Height in pixels on a computer; on a phone both are 40, enough for a finger. Underlined words are as high as a line,
+   * and 32 writes them small. */
   size?: 36 | 32;
   icon?: Icon;
   /** As wide as its place. */
@@ -19,21 +20,21 @@ interface Look {
 const KINDS = {
   main: "bg-[var(--cta-bg)] text-white hover:bg-[var(--cta-hover)] active:bg-[var(--cta-active)]",
   neutral:
-    "border border-[var(--field)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]",
+    "border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)]",
   quiet: "text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]",
 };
 const SIZES = { 36: "h-9 px-4 max-md:h-10", 32: "h-8 px-3 max-md:h-10" };
 /** The keyboard's outline, the same on everything that can be pressed. */
-export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--focus)]";
+export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]";
 /** The same, drawn inside: for a row or a photo that touches the edge of its card. */
 export const FOCUS_INSIDE = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus)]";
 
 const WORDS =
-  "cursor-pointer text-body font-medium text-[var(--text-primary)] underline decoration-[var(--field)] decoration-[1.5px] underline-offset-[5px] transition-colors hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 max-md:min-h-10";
+  "cursor-pointer rounded-[3px] font-medium underline decoration-[var(--line)] underline-offset-4 transition-colors hover:text-[var(--text-primary)] hover:decoration-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 max-md:min-h-10";
 
 function look({ kind = "neutral", size = 36, block = false }: Look, className: string): string {
-  if (kind === "words") return `${WORDS} ${FOCUS} ${className}`;
-  return `${block ? "flex w-full" : "inline-flex"} shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[8px] text-body font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS} ${SIZES[size]} ${KINDS[kind]} ${className}`;
+  if (kind === "words") return `${WORDS} ${size === 32 ? "text-note text-[var(--text-secondary)]" : "text-body text-[var(--text-primary)]"} ${FOCUS} ${className}`;
+  return `${block ? "flex w-full" : "inline-flex"} shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full text-body font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS} ${SIZES[size]} ${KINDS[kind]} ${className}`;
 }
 
 type ButtonProps = Look & { busy?: boolean } & React.ComponentPropsWithRef<"button">;
@@ -61,14 +62,14 @@ export function LinkButton({ kind, size, icon: Shape, block, className = "", chi
 
 type IconButtonProps = { label: string; icon: Icon } & Omit<React.ComponentPropsWithRef<"button">, "children">;
 
-/** A button with only an icon; its label is read aloud and shown on hover. */
+/** A round button with only an icon; its label is read aloud and shown on hover. */
 export function IconButton({ label, icon: Shape, className = "", type = "button", ...rest }: IconButtonProps) {
   return (
     <button
       type={type}
       aria-label={label}
       title={label}
-      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer max-md:h-10 max-md:w-10 ${FOCUS} ${className}`}
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-pill)] hover:text-[var(--text-primary)] cursor-pointer max-md:h-10 max-md:w-10 ${FOCUS} ${className}`}
       {...rest}
     >
       <Shape className="h-4 w-4" strokeWidth={1.8} />

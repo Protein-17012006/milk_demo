@@ -1,6 +1,6 @@
 "use client";
 
-// One of the two photos of a change on its paper. The two sheets have one crop, so the one after can lie exactly over the
+// One of the two photos of a change in its frame. The two have one crop, so the one after can lie exactly over the
 // one before.
 
 import React from "react";
@@ -68,13 +68,13 @@ export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, on
 
   if (side.url === null)
     return (
-      <figure data-photo-sheet={side.title} className="flex flex-col border-[1.5px] border-[var(--steel)] text-[var(--text-secondary)]">
+      <figure data-photo-sheet={side.title} className="flex flex-col rounded-xl border border-[var(--border-subtle)] text-[var(--text-secondary)]">
         <div className={`flex items-center justify-center px-3 text-center text-body ${empty ? "min-h-32 max-sm:min-h-20" : shape}`}>Photo no longer kept</div>
-        <figcaption className="flex h-10 items-center px-3 text-body font-semibold">{side.words}</figcaption>
+        <figcaption className="flex h-10 items-center px-3 text-body font-medium">{side.words}</figcaption>
       </figure>
     );
   return (
-    <div className={`relative border-[1.5px] ${away ? "border-[var(--steel)]" : "border-transparent"}`}>
+    <div className={`relative rounded-xl border ${away ? "border-[var(--border-subtle)]" : "border-transparent"}`}>
       {away && <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-body text-[var(--text-secondary)]">It lies over the photo before.</p>}
       <PhotoPaper
         name={side.title}
@@ -82,7 +82,7 @@ export function PhotoSheet({ side, linkAt, product, focus, over, away, empty, on
         units={here && top.counted ? top.boxes.length : null}
         shape={shape}
         open={here ? { label: `${side.title}: open the photo large`, act: onOpen } : undefined}
-        className={`-m-[1.5px] ${away ? "invisible" : ""}`}
+        className={`-m-px ${away ? "invisible" : ""}`}
       >
         {side.url === undefined ? <Skeleton className="h-full w-full" /> : picture(side)}
         {over && <div className="absolute inset-0">{picture(over)}</div>}

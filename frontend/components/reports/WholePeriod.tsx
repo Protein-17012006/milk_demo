@@ -1,11 +1,11 @@
 "use client";
 
-// The whole period under the shelf. Folded it is one sentence. Opened, in the order people ask: which period, how often
-// each product ran out, the days, the four figures with what they mean, how much was measured, and the photo log to take
-// away. What only the open part shows is read when it is opened.
+// The whole period, a card under the shelf. Folded it is one sentence and its small line. Opened: which period, its four
+// figures, the days of the one that is chosen, how often each product ran out, and the photo log to take away. What only the
+// open part shows is read when it is opened.
 
-import React, { useMemo, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import type { ApiExportLink, ApiKpiResponse, ApiShelfEventsResponse, ApiTrendsResponse, createApiClient } from "@/lib/api";
 import { changeSlot, stripSlots } from "@/lib/day-strip";
 import type { ExportKind, ExportRange } from "@/lib/export-ui";
@@ -15,10 +15,11 @@ import { trendRows } from "@/lib/trend-rows";
 import { usePeriodChanges } from "@/lib/use-changes";
 import { useRead, type Read } from "@/lib/use-read";
 import { ExportCsvButton } from "@/components/common/ExportCsvButton";
-import { Button, FOCUS } from "@/components/ui/Button";
+import { Button, FOCUS, FOCUS_INSIDE } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { PeriodSpark } from "./PeriodSpark";
 import { ProductTable } from "./ProductTable";
 import { TrendChart } from "./TrendChart";
 
@@ -48,9 +49,12 @@ interface WholePeriodProps {
 const PANEL_ID = "whole-period";
 const LONGEST = PERIODS[PERIODS.length - 1];
 
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 export function WholePeriod(props: WholePeriodProps) {
-  const { days, category, kpi, lastReading, now } = props;
+  const { days, category, kpi, shares, lastReading, now } = props;
   const [open, setOpen] = useState(false);
+  const card = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const line = kpi.data && lastReading !== undefined ? periodLine(kpi.data, { days, category }, lastReading, now) : null;
   const name = PERIODS.find((p) => p.days === days)?.label ?? "";
@@ -62,30 +66,44 @@ export function WholePeriod(props: WholePeriodProps) {
     button.current?.focus();
   };
 
+  // what has just opened stands under the edge of the screen
+  useEffect(() => {
+    if (open) card.current?.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [open]);
+
   return (
-    <section data-whole-period={open ? "open" : "folded"} onKeyDown={close}>
+    <section ref={card} data-whole-period={open ? "open" : "folded"} onKeyDown={close} className="scroll-my-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--canvas-bg)]">
       <button
         ref={button}
         type="button"
         aria-expanded={open}
         aria-controls={PANEL_ID}
         onClick={() => setOpen((o) => !o)}
-        className={`group flex w-full cursor-pointer items-start gap-2 py-2 text-left text-title text-[var(--text-secondary)] ${FOCUS}`}
+        className={`flex w-full cursor-pointer items-center gap-x-6 rounded-2xl px-5 py-4 text-left transition-colors hover:bg-[var(--surface-subtle)] ${open ? "rounded-b-none" : ""} ${FOCUS_INSIDE}`}
       >
-        <ChevronRight aria-hidden="true" className={`mt-[3px] h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform group-hover:text-[var(--text-primary)] motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
-        {line ? (
-          <span data-period-line className="max-w-[110ch]">
-            {line.period && <span className="font-semibold text-[var(--text-primary)] underline decoration-[var(--field)] decoration-[1.5px] underline-offset-[5px] group-hover:decoration-[var(--text-primary)]">{line.period}</span>}
-            {line.period && ": "}
-            {line.text}
-          </span>
-        ) : kpi.failed ? (
-          <span className="font-semibold text-[var(--text-primary)]">{name}</span>
-        ) : (
-          <Skeleton className="my-1 h-4 w-[min(620px,90%)]" />
+        <span className="min-w-0 flex-1">
+          {line ? (
+            <span data-period-line className="block">
+              {line.period && <span className="block text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{line.period}</span>}
+              <span className={`block text-body text-[var(--text-secondary)] ${line.period ? "mt-0.5" : ""}`}>{upper(line.text)}</span>
+            </span>
+          ) : (
+            <>
+              <span className="block text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{name}</span>
+              {!kpi.failed && <Skeleton className="mt-1.5 h-[13px] w-[min(520px,90%)]" />}
+            </>
+          )}
+        </span>
+        {!open && days === DEFAULT_DAYS && !category && shares.data && (
+          <PeriodSpark values={trendRows(shares.data.points, "%").map((r) => r.value)} className="max-sm:hidden" />
         )}
+        <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} strokeWidth={1.9} />
       </button>
-      {kpi.failed && !kpi.data && <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} className="mt-1" />}
+      {kpi.failed && !kpi.data && (
+        <div className="px-5 pb-4">
+          <LoadFailed what="The numbers" onRetry={kpi.reload} busy={kpi.busy} />
+        </div>
+      )}
       <div id={PANEL_ID}>{open && <Panel {...props} />}</div>
     </section>
   );
@@ -93,7 +111,6 @@ export function WholePeriod(props: WholePeriodProps) {
 
 function Panel({ api, days, onDays, category, onCategory, categories, kpi, shares, newest, newestStamp, stamp, onDay, lastReading, now, requestExport }: WholePeriodProps) {
   const [tab, setTab] = useState<PeriodTab>("osa");
-  const chart = useRef<HTMLDivElement>(null);
   const usual = days === DEFAULT_DAYS && category === "";
   const asked = usual && tab === "osa";
   const other = useRead(asked ? null : `${tab}|${days}|${category}`, stamp, () => api.getTrends(tab, { days, category: category || undefined }));
@@ -117,8 +134,8 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
   const lined = values !== undefined && hasLine(values.map((value) => ({ value })), kpi.data ?? null);
 
   return (
-    <div data-period-panel className="border-t-[1.5px] border-[var(--steel)] pb-4 pt-4">
-      <div className="flex gap-3">
+    <div data-period-panel className="border-t border-[var(--border-subtle)] px-5 pb-5 pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Select
           size={32}
           label="Period"
@@ -148,15 +165,41 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
         </div>
       ) : (
         <>
-          <div className="mt-6 grid gap-x-12 gap-y-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+          <div role="group" aria-label="Figures of the period: press one to see it day by day" className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {figures.map((f) => {
+              const on = tab === f.tab;
+              return (
+                <button
+                  key={f.tab}
+                  type="button"
+                  aria-pressed={on}
+                  data-kpi={f.tab}
+                  data-kpi-value={loading ? undefined : f.value}
+                  onClick={() => setTab(f.tab)}
+                  className={`flex cursor-pointer flex-col items-start justify-start rounded-xl border px-3 py-2.5 text-left transition-colors ${FOCUS} ${
+                    on ? "border-[var(--text-primary)] bg-[var(--surface-subtle)]" : "border-[var(--border-subtle)] hover:bg-[var(--surface-subtle)]"
+                  }`}
+                >
+                  <span className="text-note text-[var(--text-secondary)]">{f.label}</span>
+                  {loading ? <Skeleton className="mt-1.5 h-[28px] w-16" /> : <span className="text-number font-medium text-[var(--text-primary)]">{f.value}</span>}
+                  {!loading && (f.unit || f.change) && (
+                    <span data-figure-change className="text-note text-[var(--text-muted)]">
+                      {[f.unit, f.change].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-6 grid gap-x-12 gap-y-7 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
             <div className="min-w-0">
-              <Heading>Which product ran out most</Heading>
-              <ProductTable changes={changes} days={days} figure={kpi.data?.period?.oos_started ?? null} />
-            </div>
-            <div ref={chart} className="min-w-0 scroll-my-4">
               <Heading>
                 {chosen.label}, {days === 1 ? "hour by hour" : "day by day"}
               </Heading>
+              <p data-trend-explainer className="-mt-1.5 mb-3 text-note text-[var(--text-muted)]">
+                {chosen.explain}
+              </p>
               <div className="min-h-[230px]">
                 {trend.failed && !values ? (
                   <LoadFailed what="The chart" onRetry={trend.reload} busy={trend.busy} />
@@ -169,47 +212,15 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
                 )}
               </div>
             </div>
-          </div>
-
-          <div role="group" aria-label="Figures of the period: press one to see it day by day" className="mt-7 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-            {figures.map((f) => {
-              const on = tab === f.tab;
-              return (
-                <button
-                  key={f.tab}
-                  type="button"
-                  aria-pressed={on}
-                  data-kpi={f.tab}
-                  data-kpi-value={loading ? undefined : f.value}
-                  onClick={() => {
-                    setTab(f.tab);
-                    chart.current?.scrollIntoView({ block: "nearest" }); // on a phone it stands out of sight above
-                  }}
-                  // the figure of the chart above has the bright edge towards it
-                  className={`flex cursor-pointer flex-col items-start border-t-[3px] pt-2.5 text-left ${FOCUS} ${on ? "border-[var(--text-primary)]" : "border-[var(--steel)] hover:border-[var(--field)]"}`}
-                >
-                  <span className="block text-body font-medium text-[var(--text-primary)]">{f.label}</span>
-                  {loading ? (
-                    <Skeleton className="my-1 h-5 w-14" />
-                  ) : (
-                    <span className="block text-number font-semibold text-[var(--text-primary)]">
-                      {f.value} {f.unit && <span className="text-body font-normal text-[var(--text-secondary)]">{f.unit}</span>}
-                    </span>
-                  )}
-                  {!loading && f.change && (
-                    <span data-figure-change className="block text-note text-[var(--text-primary)]">
-                      {f.change}
-                    </span>
-                  )}
-                  <span className="mt-0.5 block text-note text-[var(--text-secondary)]">{f.explain}</span>
-                </button>
-              );
-            })}
+            <div className="min-w-0">
+              <Heading>Which product ran out most</Heading>
+              <ProductTable changes={changes} days={days} figure={kpi.data?.period?.oos_started ?? null} />
+            </div>
           </div>
         </>
       )}
 
-      <div className="mt-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t-[1.5px] border-[var(--steel)] pt-4 text-body text-[var(--text-secondary)]">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--border-subtle)] pt-4 text-body text-[var(--text-secondary)]">
         <p data-measured>{empty ? "" : measured}</p>
         <div className="flex items-center gap-3 max-sm:w-full max-sm:justify-between">
           Photo log, last 7 days
@@ -220,4 +231,4 @@ function Panel({ api, days, onDays, category, onCategory, categories, kpi, share
   );
 }
 
-const Heading = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 text-title font-semibold text-[var(--text-primary)]">{children}</h3>;
+const Heading = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 text-body font-medium text-[var(--text-primary)]">{children}</h3>;

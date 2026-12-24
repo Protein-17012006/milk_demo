@@ -3,125 +3,94 @@
 /* Class-based dark mode: `.dark` on <html> (set by lib/theme-provider.tsx). */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Colours of the inside pages, light and dark. The last of each block, from --steel on, are for the shelf, the photos and
-   the keyboard.
-   One ground for the whole window (a shop counter), one step up for a sheet that lies on it. Every pair that look.test.ts checks is at 4.5 or more; --field and --focus are at 3 or more.
-   Write colours as # or rgba only: look.test.ts cannot read color-mix() and would pass without checking anything. */
+/* Colours of the inside pages, light and dark; the last of each block, from --mark on, are for the photos, the chart and the
+   keyboard. Every pair that look.test.ts checks is at 4.5 or more. Write colours as # or rgba only: look.test.ts cannot
+   read color-mix() and would pass without checking anything. */
 :root {
-  --shell-bg: #e4e9e7;            /* the window: the same counter as the page, no second grey */
-  --canvas-bg: #e4e9e7;
-  --surface-subtle: #dbe2df;      /* a row under the pointer */
-  --surface-elevated: #f8faf9;    /* a sheet: dialog, menu, field */
-  --surface-pill: #d3dbd8;
-  --surface-pill-hover: #c7d1cd;
-  --border-subtle: #b7c3c0;       /* steel: every line, every shelf edge. 1.5 to 1 on the ground: never the edge of something one can press */
-  --border-strong: #6f7c7a;       /* the edge of a field and of a second button */
-  --text-primary: #17222c;
-  --text-secondary: #46545d;
-  --text-muted: #4b5962;
-  --cta-bg: #c2511b;              /* the one main button, white words */
-  --cta-hover: #b04614;
-  --cta-active: #973a0e;
-  --cta-soft-bg: rgba(240, 99, 15, 0.1);
-  --cta-soft-text: #913c09;       /* Low, and the time of a reading that is old */
-  --danger-text: #a01a24;         /* Out of stock, and what went wrong */
-  --danger-bg: rgba(160, 26, 36, 0.08);
-  --success-text: #1c6440;        /* saved, answered; not for In stock, which is plain ink */
-  --success-bg: rgba(28, 100, 64, 0.1);
-  --skeleton-base: #d6deda;
-  --skeleton-wave: rgba(255, 255, 255, 0.5);
-  --scrollbar-thumb: #a5b2af;
-  --scrollbar-thumb-hover: #87958f;
-  --steel: #b7c3c0;               /* same as --border-subtle, by the name the landing page uses */
-  --field: #6f7c7a;               /* same as --border-strong */
-  --mark: #f0630f;                /* the system's own sign: outline and count tag. Shapes only, never words: 2.6 to 1 */
-  --focus: #d2520f;               /* the keyboard's outline: 3.5 to 1 */
-  --low: #913c09;
-  --out: #a01a24;
-  --none: #a01a24;                /* the filled tag of a product that ran out, white 0: the tag of the landing page */
-  --count: #c2511b;               /* the filled tag of a number that was counted, white digits */
-  --lamp: rgba(248, 250, 249, 0.6); /* the light behind the goods while the reading is new; words stand on it */
-  --paper: #fcfbf7;               /* a photo of the camera lies on it */
-  --paper-ink: #17222c;
-  --paper-soft: #46545d;
+  --shell-bg: #f5f5f6;
+  --canvas-bg: #ffffff;
+  --surface-subtle: #f7f7f8;
+  --surface-elevated: #ffffff;
+  --surface-pill: #efeff1;
+  --surface-pill-hover: #e4e4e7;
+  --border-subtle: #e6e6ea;
+  --border-strong: #d4d4d8;
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --text-muted: #696972;
+  --cta-bg: #c2511b;
+  --cta-hover: #b24917;
+  --cta-active: #9a3e12;
+  --cta-soft-bg: rgba(201, 86, 30, 0.08);
+  --cta-soft-text: #a94414;
+  --danger-text: #b91c1c;
+  --danger-bg: #fef2f2;
+  --success-text: #15803d;
+  --success-bg: #f0fdf4;
+  --skeleton-base: #e7e8ec;
+  --skeleton-wave: rgba(255, 255, 255, 0.65);
+  --scrollbar-thumb: #c4c4c4;
+  --scrollbar-thumb-hover: #a3a3a3;
+  --mark: #f0630f;                /* outlines on a photo. Shapes only, never words */
+  --focus: #c2511b;               /* the keyboard's outline */
+  --gone: #b91c1c;                /* on a photo: here a product stood, and none is left; a white 0 stands on it */
+  --chart: #c2511b;
+  --line: #a1a1aa;                /* under words that can be pressed, and the foot of the chart */
 }
 
 .dark {
-  --shell-bg: #101b2f;
-  --canvas-bg: #101b2f;
-  --surface-subtle: #16233b;
-  --surface-elevated: #1a2842;
-  --surface-pill: #22324d;
-  --surface-pill-hover: #2b3d5c;
-  --border-subtle: #33455f;
-  --border-strong: #6b7c94;
-  --text-primary: #e9eff5;
-  --text-secondary: #a9b8ca;
-  --text-muted: #9dadc0;
+  --shell-bg: #090909;
+  --canvas-bg: #111111;
+  --surface-subtle: #161618;
+  --surface-elevated: #18181a;
+  --surface-pill: #212124;
+  --surface-pill-hover: #2b2b2f;
+  --border-subtle: #1f1f22;
+  --border-strong: #2c2c31;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #8e8e98;
   --cta-bg: #c2511b;
-  --cta-hover: #b04614;
-  --cta-active: #973a0e;
-  --cta-soft-bg: rgba(255, 122, 43, 0.14);
-  --cta-soft-text: #ffa56b;
-  --danger-text: #ff9a94;
-  --danger-bg: rgba(255, 154, 148, 0.12);
-  --success-text: #86d3a6;
-  --success-bg: rgba(134, 211, 166, 0.12);
-  --skeleton-base: #1c2a44;
-  --skeleton-wave: rgba(255, 255, 255, 0.06);
-  --scrollbar-thumb: #3a4d69;
-  --scrollbar-thumb-hover: #4c607e;
-  --steel: #33455f;
-  --field: #6b7c94;
+  --cta-hover: #b24917;
+  --cta-active: #9a3e12;
+  --cta-soft-bg: rgba(212, 96, 40, 0.14);
+  --cta-soft-text: #f08a54;
+  --danger-text: #f87171;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --success-text: #4ade80;
+  --success-bg: rgba(34, 197, 94, 0.12);
+  --skeleton-base: #1e1e22;
+  --skeleton-wave: rgba(255, 255, 255, 0.08);
+  --scrollbar-thumb: #2c2c31;
+  --scrollbar-thumb-hover: #3f3f46;
   --mark: #ff7a2b;
-  --focus: #ff7a2b;
-  --low: #ffa56b;
-  --out: #ff9a94;
-  --none: #b3242f;
-  --count: #c2511b;
-  --lamp: rgba(107, 124, 148, 0.38);
-  --paper: #cdd6e1;               /* dimmed at night, the ink stays */
-  --paper-ink: #17222c;
-  --paper-soft: #46545d;
+  --focus: #f08a54;
+  --gone: #c81e1e;
+  --line: #52525b;
 }
 
 @theme inline {
-  --font-sans: var(--font-mona-sans), "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 /* The five text sizes, each with its line height: text-note, text-body, text-title, text-page, text-number. */
 @theme {
-  --text-note: 13px;
+  --text-note: 12px;
   --text-note--line-height: 1.4;
-  --text-body: 14px;
+  --text-body: 13px;
   --text-body--line-height: 1.45;
-  --text-title: 16px;
-  --text-title--line-height: 1.4;
-  --text-page: 32px;
-  --text-page--line-height: 1.15;
-  --text-page--letter-spacing: -0.022em;
-  --text-page--font-weight: 600;
-  --text-number: 20px;
-  --text-number--line-height: 1.2;
+  --text-title: 15px;
+  --text-title--line-height: 1.35;
+  --text-page: 24px;
+  --text-page--line-height: 1.25;
+  --text-number: 28px;
+  --text-number--line-height: 1.1;
 }
 
 body {
   background: var(--shell-bg); /* also what shows past the end of a page that is pulled */
   color: var(--text-primary);
-  font-family: var(--font-mona-sans), "Mona Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-
-/* A page's title is set wide; its weight and spacing come with text-page above. */
-@layer components {
-  .text-page {
-    font-stretch: 112%;
-  }
-}
-
-/* The even digits of Mona Sans draw the zero with a stroke through it, unlike the zero of the landing page. So digits stay
-   plain everywhere; a column of numbers is set right. */
-.tabular-nums {
-  font-variant-numeric: normal;
+  font-family: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 /* Custom subtle scrollbar matching Figma */

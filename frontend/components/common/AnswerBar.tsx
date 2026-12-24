@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/Button";
 
 /** The key's letter on its button. It is drawn, not written: the button is still called "Right". A phone has no keys. */
 export const KEY =
-  "after:ml-0.5 after:flex after:h-5 after:min-w-5 after:items-center after:justify-center after:rounded-[4px] after:border after:border-[var(--field)] after:text-note after:leading-none after:text-[var(--text-secondary)] after:content-[attr(data-key)] [@media(hover:none)]:after:hidden";
+  "after:ml-0.5 after:flex after:h-5 after:min-w-5 after:items-center after:justify-center after:rounded-[5px] after:border after:border-[var(--line)] after:text-note after:leading-none after:text-[var(--text-secondary)] after:content-[attr(data-key)] [@media(hover:none)]:after:hidden";
 
 export const PRESSED = "aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--surface-pill-hover)]";
 
@@ -55,7 +55,7 @@ interface AnswersProps {
 export function Answers({ question, pressed, busy = null, disabled = false, keys = false, onAnswer }: AnswersProps) {
   return (
     <div role="group" aria-label={question} className="flex flex-wrap items-center gap-x-4 gap-y-2 max-sm:w-full">
-      <p className="text-body font-semibold">{question}</p>
+      <p className="text-body font-medium">{question}</p>
       <div className="grid grid-cols-3 gap-2 max-sm:w-full sm:w-[360px]">
         {ANSWERS.map((a) => (
           <Button
@@ -94,7 +94,7 @@ interface AnswerBarProps {
 /** For a <Dialog bar>: it sticks to the foot of the window. */
 export function AnswerBar({ onBack, tools, said, problem, note, children }: AnswerBarProps) {
   return (
-    <div data-answer-bar className="sticky bottom-0 z-20 -mx-4 mt-3 border-t-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
+    <div data-answer-bar className="sticky bottom-0 z-20 -mx-4 mt-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5">
         {(onBack || tools) && (
           <div className="flex gap-2 max-sm:order-last">

@@ -21,16 +21,16 @@ export function HowNumbersAreMade() {
   return (
     <details
       data-how-numbers
-      className="group text-body text-[var(--text-secondary)]"
+      className="group px-5 text-body text-[var(--text-muted)]"
       onKeyDown={(e) => {
         if (e.key === "Escape") e.currentTarget.open = false;
       }}
     >
-      <summary className={`flex w-fit cursor-pointer list-none items-center gap-2 py-2 font-medium [&::-webkit-details-marker]:hidden hover:text-[var(--text-primary)] ${FOCUS}`}>
+      <summary className={`flex w-fit cursor-pointer list-none items-center gap-1.5 py-1 [&::-webkit-details-marker]:hidden hover:text-[var(--text-primary)] ${FOCUS}`}>
         <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform group-open:rotate-90 motion-reduce:transition-none" />
         How these numbers are made
       </summary>
-      <ul className="max-w-[78ch] space-y-1.5 pb-2 pl-6">
+      <ul className="max-w-[78ch] space-y-1.5 pb-2 pt-1 text-[var(--text-secondary)]">
         {LINES.map((line) => (
           <li key={line}>{line}</li>
         ))}

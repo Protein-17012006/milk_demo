@@ -11,7 +11,6 @@ import { gapTexts, productDays } from "@/lib/change-words";
 import { isAlert } from "@/lib/changes";
 import { count } from "@/lib/format";
 import { dayFrom, dayHeading, dayOf, dayRange, noChangeOn, wholeDay } from "@/lib/photo-days";
-import type { UnitPicture } from "@/lib/unit-picture";
 import { useRead } from "@/lib/use-read";
 import { Button, FOCUS } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -46,8 +45,8 @@ interface AllChangesProps {
   load: (kind: ChangeKind, cursor?: string) => Promise<ApiShelfEventsResponse>;
   /** The first page of "All", when the Dashboard has read it already: the window opens with it and does not read it again. */
   first?: ApiShelfEventsResponse;
-  /** The picture of a unit, by SKU; a product without one is a plain pack. */
-  pictures?: Map<string, UnitPicture>;
+  /** The picture of each product, by SKU: image_url. */
+  pictures?: Map<string, string | null | undefined>;
   /** The day the window opens at, "2026-12-17"; without it, the newest with a change. */
   at?: string | null;
   /** Whether anybody measured the shelf on a day; undefined when that is not known. */
@@ -93,7 +92,7 @@ export function AllChanges({ load, first, pictures, at = null, measured, now, ac
       aria-label={to ? `${label}, ${dayHeading(to, now)}` : label}
       aria-disabled={!to}
       onClick={() => to && setPicked(to)}
-      className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--field)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)] aria-disabled:cursor-default aria-disabled:opacity-40 max-md:h-10 max-md:w-10 ${FOCUS}`}
+      className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-pill)] text-[var(--text-primary)] hover:bg-[var(--surface-pill-hover)] aria-disabled:cursor-default aria-disabled:opacity-40 max-md:h-10 max-md:w-10 ${FOCUS}`}
     >
       <Shape aria-hidden="true" className="h-4 w-4" />
     </button>
@@ -120,12 +119,12 @@ export function AllChanges({ load, first, pictures, at = null, measured, now, ac
         <p className="py-6 text-body text-[var(--text-muted)]">{empty}</p>
       ) : (
         <>
-          <div className="sticky -top-1.5 z-10 -mx-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b-[1.5px] border-[var(--steel)] bg-[var(--surface-elevated)] px-4 pb-3 pt-1.5 sm:-mx-5 sm:px-5">
+          <div className="sticky -top-1.5 z-10 -mx-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 pb-3 pt-1.5 sm:-mx-5 sm:px-5">
             <div className="flex items-center gap-2">
               {arrow("Day before", before, ChevronLeft)}
               {arrow("Day after", after, ChevronRight)}
               <div className="ml-1.5" aria-live="polite">
-                <h3 data-change-day={day} className="text-title font-semibold leading-tight">
+                <h3 data-change-day={day} className="text-title font-medium leading-tight">
                   {dayHeading(day, now)}
                 </h3>
                 {shown.length > 0 && (
@@ -161,7 +160,7 @@ export function AllChanges({ load, first, pictures, at = null, measured, now, ac
               {shown.length > 0 && (
                 <ul key={`${day}|${kind}`}>
                   {productDays(shown).map((of) => (
-                    <ChangeRow key={of.id} of={of} partly={!whole} picture={pictures?.get(of.items[0].sku_id)} showStore={showStore} onPhotos={onPhotos} />
+                    <ChangeRow key={of.id} of={of} partly={!whole} imageUrl={pictures?.get(of.items[0].sku_id)} showStore={showStore} onPhotos={onPhotos} />
                   ))}
                 </ul>
               )}

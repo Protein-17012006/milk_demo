@@ -15,12 +15,11 @@ import { reliabilitySentence } from "@/lib/reliability-ui";
 import { readingsToCheck } from "@/lib/team-work";
 import { countsTwoKinds, TWO_KINDS } from "@/lib/shelf-bay";
 import { timeText } from "@/lib/time";
-import { unitPicture } from "@/lib/unit-picture";
 import { useShelfRows } from "@/lib/use-shelf";
 import { BoxedPhoto, oneLayer } from "@/components/common/BoxedPhoto";
 import { FrameView } from "@/components/common/FrameView";
 import { PhotoPaper } from "@/components/common/PhotoPaper";
-import { Unit } from "@/components/common/ShelfParts";
+import { ProductPicture } from "@/components/common/ProductRow";
 import { Dialog } from "@/components/ui/Dialog";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -197,11 +196,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
         size={planned ? 1040 : 680}
         title={product.sku_name}
         note={aboutText(product) || undefined}
-        picture={
-          <span className="flex h-12 w-10 shrink-0 items-end justify-center border-b-[1.5px] border-[var(--steel)] [--mm:0.196px]">
-            <Unit picture={unitPicture(product)} />
-          </span>
-        }
+        picture={<ProductPicture imageUrl={product.image_url} size={44} />}
         onClose={onClose}
       >
         <div className={`grid gap-x-8 gap-y-5 ${planned ? "lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-[auto_1fr]" : ""}`}>
@@ -242,7 +237,7 @@ export function ProductCard({ product, products, listed, old, readAt, now, team,
           {team && (
             <div className="min-w-0 space-y-2">
               {cv && seen && (
-                <div data-team-answer className="space-y-2 border-t-[1.5px] border-[var(--steel)] pt-3">
+                <div data-team-answer className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
                   {notice && notice.readingId === cv.reading_id && !(checked && notice.text === SAVED) && <Notice>{notice.text}</Notice>}
                   {checked ? (
                     <p className="text-body">
