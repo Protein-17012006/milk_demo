@@ -10,7 +10,7 @@ import type { ApiShelfEvent } from "@/lib/api";
 import { levels } from "@/lib/changes";
 import { BoxedPhoto, oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
+import { Card, focusHeading } from "@/components/ui/Card";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { Alerts } from "./useAlerts";
@@ -39,10 +39,7 @@ export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: bool
     openedAs.current = null;
     if (!was || !goal || (goal.state === was.state && (goal.state === "ask" || document.activeElement !== document.body))) return;
     const heading = document.querySelector<HTMLElement>("[data-alerts-card] h2");
-    if (!heading) return;
-    heading.tabIndex = -1;
-    heading.style.outline = "none";
-    heading.focus({ preventScroll: true });
+    if (heading) focusHeading(heading);
   }, [alerts.open, goal]);
 
   if (!goal && alerts.failed) {

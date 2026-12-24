@@ -11,6 +11,13 @@ interface CardProps extends Omit<React.ComponentPropsWithRef<"section">, "title"
   flush?: boolean;
 }
 
+/** Gives a heading the keyboard where no button is left to take it: it becomes no tab stop and draws no ring. */
+export function focusHeading(heading: HTMLElement) {
+  heading.tabIndex = -1;
+  heading.style.outline = "none";
+  heading.focus({ preventScroll: true });
+}
+
 export function Card({ title, note, action, flush = false, className = "", children, ...rest }: CardProps) {
   const headed = Boolean(title || note || action);
   const bare = children === null || children === undefined || children === false;

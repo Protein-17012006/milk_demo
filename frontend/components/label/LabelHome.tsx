@@ -6,7 +6,7 @@ import { createApiClient, type ApiLabelHome } from "@/lib/api";
 import { jobRun, mayStart, pageEnterStarts, topCard } from "@/lib/label-home";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
-import { Card } from "@/components/ui/Card";
+import { Card, focusHeading } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Field";
 import { Page } from "@/components/ui/Page";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -88,16 +88,29 @@ export function LabelHome() {
     if (alerts.open) run.stop();
   }, [alerts.open, run]);
 
-  // The photo of the frame that opens first, read after the alerts; only where the studio can be.
+  // The photo of the frame that opens first, read after the alerts; only where the studio can be, and not under it.
   const narrow = useSyncExternalStore(watchNarrow, () => window.matchMedia(NARROW).matches, () => true);
   const nextId = home?.jobs[0]?.audit_ids[0];
   const turn = alerts.goal !== null || alerts.failed;
-  const next = useRead(allowed && !narrow && turn && nextId ? nextId : null, "", () =>
+  const next = useRead(allowed && !narrow && !open && turn && nextId ? nextId : null, "", () =>
     // of the boxes only where they are: the photo is cut to the shelf, and nothing is drawn on it
     api.getStudioFrame(nextId as string).then((f) => ({ url: f.frame_url, shelf: f.ai_boxes.map((b) => b.box) }))
   );
   let photo: NextPhoto = next.data?.url && next.at ? { url: next.data.url, shelf: next.data.shelf, at: next.at } : undefined;
   if (narrow || next.failed || next.data?.url === null || (next.at && now.getTime() - next.at > PHOTO_FRESH_MS)) photo = null;
+
+  // After the studio: the button that opened it may go with the list read again (a day labelled to its end is listed no
+  // more). With the list read and nothing holding the keyboard, Start takes it; without Start, the heading on top.
+  const closed = useRef(false);
+  useEffect(() => {
+    if (!closed.current || reading || open) return;
+    closed.current = false;
+    if (document.activeElement !== document.body) return;
+    const button = document.querySelector<HTMLElement>('[data-start="all"]');
+    const heading = document.querySelector<HTMLElement>("[data-frames-card] h2, [data-alerts-card] h2");
+    if (button) button.focus();
+    else if (heading) focusHeading(heading);
+  }, [reading, open]);
 
   /** Opens the studio on a job; nothing while one is open or the window of the alerts is (a key reaching the page behind
    * it), the list is old, or the screen is narrow (lib mayStart). */
@@ -110,6 +123,7 @@ export function LabelHome() {
   /** The studio closed: after the last frame of a chained run the next job opens once the worklist is read again. */
   const closeStudio = (finished: boolean) => {
     run.closed(finished && !!open?.chain);
+    closed.current = true;
     setOpen(null);
     setReloadKey((k) => k + 1);
   };
