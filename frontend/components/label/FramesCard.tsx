@@ -41,7 +41,7 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
   const problem = failed && <LoadFailed what="The list of frames" busy={busy} onRetry={onRetry} />;
   if (!home) {
     return (
-      <Card data-frames-card title={framesTitle(0)} note={failed ? undefined : <ToModel text={kindSentence("shelf", false)} />} aria-busy={!failed || undefined}>
+      <Card data-frames-card title={framesTitle(0)} note={failed ? undefined : <Purpose kind="shelf" training={false} />} aria-busy={!failed || undefined}>
         {problem || (
           <div data-jobs-loading className="space-y-2">
             <Skeleton className="h-4 w-full max-w-[28rem]" />
@@ -68,7 +68,7 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
             <>
               None waiting. New ones come while the camera runs.
               <span className="mt-1 block max-w-[60ch]">
-                <ToModel text={kindSentence("shelf", trainingOn(did))} />
+                <Purpose kind="shelf" training={trainingOn(did)} />
               </span>
             </>
           }
@@ -120,7 +120,7 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
           <div className="min-w-0 space-y-1">
             <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{framesTitle(jobs.reduce((n, j) => n + j.frames, 0))}</h2>
             <p data-kind-sentence className={WORDS}>
-              <ToModel text={kindSentence(job.kind, training)} />
+              <Purpose kind={job.kind} training={training} />
             </p>
             {half && <p className={WORDS}>{half}</p>}
             {towards && <p className={WORDS}>{towards}</p>}
@@ -146,17 +146,19 @@ export function FramesCard({ home, failed, busy, old, onRetry, photo, onStart }:
   );
 }
 
-/** A sentence in which "Model" leads to the page of that name: there the labels turn into numbers. */
-function ToModel({ text }: { text: string }) {
-  const [before, after] = text.split(" on Model");
-  if (after === undefined) return <>{text}</>;
+/** What a job is for. After a shelf day's, the way to where its labels turn into numbers. */
+function Purpose({ kind, training }: { kind: ApiLabelJob["kind"]; training: boolean }) {
   return (
     <>
-      {before} on{" "}
-      <Link href="/model/" className={`rounded-[3px] font-medium text-[var(--text-primary)] underline decoration-[var(--line)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] ${FOCUS}`}>
-        Model
-      </Link>
-      {after}
+      {kindSentence(kind, training)}
+      {kind === "shelf" && (
+        <>
+          {" "}
+          <Link href="/model/" className={`whitespace-nowrap rounded-[3px] font-medium text-[var(--text-primary)] underline decoration-[var(--line)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] ${FOCUS}`}>
+            See the accuracy
+          </Link>
+        </>
+      )}
     </>
   );
 }

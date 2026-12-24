@@ -45,9 +45,9 @@ test("the number the page counted, and why a photo can show another", () => {
   const box = [0, 0, 1, 1] as [number, number, number, number];
   const e = { level_before: 3, level_after: 2 };
   const same = { before_url: "b", after_url: "a", before_boxes: [box, box, box], after_boxes: [box, box] };
-  assert.equal(countedText(e, same), "Counted 3, then 2.");
-  assert.equal(countedText(e, { ...same, before_boxes: [box, box] }), "Counted 3, then 2. A count comes from three photos, so one photo can show more or fewer.");
-  assert.equal(countedText(e, undefined), "Counted 3, then 2.");
+  assert.equal(countedText(e, same), "The camera counted 3, then 2.");
+  assert.equal(countedText(e, { ...same, before_boxes: [box, box] }), "The camera counted 3, then 2. A count comes from three photos, so one photo can show more or fewer.");
+  assert.equal(countedText(e, undefined), "The camera counted 3, then 2.");
   assert.equal(countedText({}, same), null);
 });
 

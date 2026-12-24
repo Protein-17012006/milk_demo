@@ -51,7 +51,7 @@ export function eachText(job: Pick<ApiLabelJob, "frames" | "minutes">): string {
 /** Of a day's two frames each hour, one is for training. Said only where day frames wait. */
 export function halfText(jobs: Pick<ApiLabelJob, "kind">[], training: boolean): string | null {
   if (!jobs.some((j) => j.kind === "shelf")) return null;
-  return training ? "About half teach the next model." : "About half are for training, which is off now; those are only kept.";
+  return training ? "About half teach the next model." : "About half are saved to teach the next model; training is off now.";
 }
 
 /** Work that is no plain day is named before Start. A day is named under the picture; without one (pictured false) it is
@@ -78,7 +78,7 @@ export function kindSentence(kind: ApiLabelJob["kind"], training: boolean): stri
   }
   if (kind === "compare") return "Helps decide sooner whether the new model version can go live.";
   if (kind === "test_day") return "This day joins the fixed test that every new model must pass before it can go live.";
-  return "Naming the products in a shelf photo gives the accuracy on Model.";
+  return "Name the products in each photo. Your answers are compared with the camera's to see how accurate it is.";
 }
 
 /** The due chip, "closes Sat 21:00" in Vietnam time; null without a due time; a time that cannot be read is shown as

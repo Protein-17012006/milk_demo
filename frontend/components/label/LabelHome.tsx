@@ -155,7 +155,7 @@ export function LabelHome() {
       photo={photo}
       onStart={(job, chain) => start(job.audit_ids, chain)}
     />,
-    <AlertsCard key="alerts" alerts={alerts} onTop={!waits} />,
+    <AlertsCard key="alerts" alerts={alerts} onTop={!waits} now={now} />,
   ];
   return (
     <>

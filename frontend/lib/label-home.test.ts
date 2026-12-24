@@ -138,7 +138,7 @@ test("what one frame takes comes from the first job, and is at least a minute", 
 });
 
 test("about half of the day frames are for training, true to the training loop", () => {
-  assert.equal(halfText([job({})], false), "About half are for training, which is off now; those are only kept.");
+  assert.equal(halfText([job({})], false), "About half are saved to teach the next model; training is off now.");
   assert.equal(halfText([job({ kind: "run", day: null }), job({})], true), "About half teach the next model.");
   // the other kinds of work are not split in two
   assert.equal(halfText([job({ kind: "run", day: null }), job({ kind: "compare", day: null })], false), null);
@@ -177,7 +177,7 @@ test("the training loop is on when it sends the number of labels it waits for", 
 
 test("each kind of job says what it does, true to the training loop", () => {
   for (const on of [true, false]) {
-    assert.equal(kindSentence("shelf", on), "Naming the products in a shelf photo gives the accuracy on Model.");
+    assert.equal(kindSentence("shelf", on), "Name the products in each photo. Your answers are compared with the camera's to see how accurate it is.");
   }
   assert.equal(
     kindSentence("run", false),

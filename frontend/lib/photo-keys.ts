@@ -1,11 +1,11 @@
-// The keys of the window of photos: R, W, U answer, C held lays the photo after over the one before. Never the space bar:
+// The keys of the window of photos: Y, N, U answer, C held lays the photo after over the one before. Never the space bar:
 // it presses the button that has the focus, too, and would save an answer nobody meant.
 
 import type { ShelfVerdict } from "./api-types";
 
 export const ANSWERS: { id: ShelfVerdict; label: string; key: string }[] = [
-  { id: "right", label: "Right", key: "R" },
-  { id: "wrong", label: "Wrong", key: "W" },
+  { id: "right", label: "Yes", key: "Y" },
+  { id: "wrong", label: "No", key: "N" },
   { id: "unsure", label: "Unsure", key: "U" },
 ];
 
@@ -27,10 +27,9 @@ export interface KeyPress {
   metaKey: boolean;
 }
 
-/** The letter on the key, whatever the keyboard types with it: a Vietnamese keyboard program turns W into "ư". */
+/** The letter on the key; its place on the keyboard where a keyboard program types no letter with it. */
 export function letterOf({ key, code }: Pick<KeyPress, "key" | "code">): string {
   if (/^[a-z]$/i.test(key)) return key.toUpperCase();
-  if (key.toLowerCase() === "ư") return "W";
   return /^Key([A-Z])$/.exec(code)?.[1] ?? "";
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 // The window of one change: the shelf before and after it on two sheets of paper and the number the page counted. Where the
-// team checks alerts (Label) it also asks "is this alert right?" (`ask`); everywhere else it is only for looking.
+// team reviews alerts (Label) it also asks about it (`ask`); everywhere else it is only for looking.
 
 import React, { useEffect, useRef, useState } from "react";
 import type { ApiEventPhotos, ApiShelfEvent, ShelfVerdict } from "@/lib/api";
@@ -36,8 +36,8 @@ export interface Ask {
   verdict: ShelfVerdict | undefined;
   /** "Saved. 7 left.", after an answer. */
   said: string;
-  /** Under the buttons: what Right means for this one. */
-  note: string;
+  /** What is asked about this one: "Were only 1 or 2 left?". */
+  question: string;
   /** The alert after this one: its photos are read while this one is looked at. loadPhotos must then do nothing but
    * read, because it is called for an alert that is not open; what a failure means goes into onPhotosFailed. */
   next: ApiShelfEvent | null;
@@ -280,8 +280,8 @@ function Content({ event, now, loadPhotos, ask, ahead }: ContentProps) {
       )}
 
       {ask && (
-        <AnswerBar onBack={ask.onBack} said={ask.said} problem={asks && notSaved ? "Not saved. Try again." : null} note={asks && ask.note}>
-          {asks && <Answers question="Is this alert right?" pressed={tried ?? ask.verdict} busy={saving} open={answers} keys onAnswer={(v) => void answer(v)} />}
+        <AnswerBar onBack={ask.onBack} said={ask.said} problem={asks && notSaved ? "Not saved. Try again." : null}>
+          {asks && <Answers question={ask.question} pressed={tried ?? ask.verdict} busy={saving} open={answers} keys onAnswer={(v) => void answer(v)} />}
         </AnswerBar>
       )}
 

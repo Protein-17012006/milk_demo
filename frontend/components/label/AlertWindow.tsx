@@ -4,7 +4,7 @@
 // three answers under it, and the result once the ten are in. The walk through the alerts is held by useAlerts.
 
 import React, { useEffect, useRef } from "react";
-import { countText, endWords, rightMeans, type AlertGoal } from "@/lib/alert-goal";
+import { alertQuestion, countText, endWords, type AlertGoal } from "@/lib/alert-goal";
 import type { ApiEventPhotos, ApiShelfEvent, ShelfVerdict } from "@/lib/api";
 import { savedText } from "@/lib/reading-answer";
 import { useJustShown } from "@/lib/use-just-shown";
@@ -58,7 +58,7 @@ export function AlertWindow({ walk, goal, verdict, total, older, more, broken, b
   const atStart = walk.index === 0 && !walk.back && !walk.free;
   const none = (!current && !older) || (atStart && goal?.state === "few");
   const end = goal && (result || none) ? (result ? "result" : "end") : null;
-  // at the end nothing more is counted: "10 left" would contradict "No more alerts to check."
+  // at the end nothing more is counted: "10 left" would contradict "No more alerts to review."
   const said = walk.saved ? savedText(end || walk.free || !goal?.left ? undefined : goal.left) : "";
 
   // the answers are gone with their buttons: Close takes the keyboard, and a press in that moment was meant for them
@@ -85,7 +85,7 @@ export function AlertWindow({ walk, goal, verdict, total, older, more, broken, b
               Back
             </Button>
           )}
-          {end === "result" && more && <Button onClick={() => !justEnded() && onMore()}>Check more</Button>}
+          {end === "result" && more && <Button onClick={() => !justEnded() && onMore()}>Review more</Button>}
           <Button ref={closeButton} onClick={() => !justEnded() && onClose()}>
             Close
           </Button>
@@ -97,7 +97,7 @@ export function AlertWindow({ walk, goal, verdict, total, older, more, broken, b
       place: countText(goal, walk.free),
       verdict,
       said,
-      note: rightMeans(current.type),
+      question: alertQuestion(current.type),
       next: walk.queue[walk.index + 1] ?? null,
       onBack: walk.index > 0 ? onBack : null,
       onAnswer,
@@ -105,7 +105,7 @@ export function AlertWindow({ walk, goal, verdict, total, older, more, broken, b
     };
   } else {
     over = {
-      title: "Alerts to check",
+      title: "Alerts to review",
       about: "loading",
       size: 680,
       said,

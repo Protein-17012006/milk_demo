@@ -20,7 +20,7 @@ export function waitingRows(c: { frames: number | null; alerts: AlertGoal | null
     n === 0 ? [] : [{ key, n: n === null ? "—" : n.toLocaleString("en-US"), text: n === 1 ? one : many, why, href }];
   const missing = c.alerts && (c.alerts.state === "ask" ? c.alerts.left : 0);
   return [
-    ...row("frames", c.frames, "frame to label", "frames to label", "to measure the model", LABEL_HREF),
-    ...row("alerts", missing, "alert to check", "alerts to check", "to see how often alerts are right", ALERTS_HREF),
+    ...row("frames", c.frames, "frame to label", "frames to label", "to see how well the camera reads the shelf", LABEL_HREF),
+    ...row("alerts", missing, "past alert to review", "past alerts to review", "to see how often alerts are right", ALERTS_HREF),
   ];
 }

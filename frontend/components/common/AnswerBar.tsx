@@ -1,6 +1,6 @@
 "use client";
 
-// How the team answers about an alert: a bar that stays in sight, the question with its three buttons and their keys R, W
+// How the team answers about an alert: a bar that stays in sight, the question with its three buttons and their keys Y, N
 // and U, the way back to the one before, and what became of the last answer.
 
 import React, { useEffect, useRef } from "react";
@@ -8,7 +8,7 @@ import type { ShelfVerdict } from "@/lib/api-types";
 import { ANSWERS, askedBy, COMPARE_KEY, letterOf } from "@/lib/photo-keys";
 import { Button } from "@/components/ui/Button";
 
-/** The key's letter on its button. It is drawn, not written: the button is still called "Right". A phone has no keys. */
+/** The key's letter on its button. It is drawn, not written: the button is still called "Yes". A phone has no keys. */
 export const KEY =
   "after:ml-0.5 after:flex after:h-5 after:min-w-5 after:items-center after:justify-center after:rounded-[5px] after:border after:border-[var(--line)] after:text-note after:leading-none after:text-[var(--text-secondary)] after:content-[attr(data-key)] [@media(hover:none)]:after:hidden";
 
@@ -82,16 +82,14 @@ export function Answers({ question, pressed, busy = null, open, keys = false, on
 interface AnswerBarProps {
   /** Goes back to the one answered before; without it there is none. */
   onBack?: (() => void) | null;
-  /** "Saved. 153 left." The window itself says it aloud. */
+  /** "Saved. 7 left." The window itself says it aloud. */
   said?: string;
   problem?: string | null;
-  /** What the answers are for. */
-  note?: React.ReactNode;
   children?: React.ReactNode;
 }
 
 /** For a <Dialog bar>: it sticks to the foot of the window. */
-export function AnswerBar({ onBack, said, problem, note, children }: AnswerBarProps) {
+export function AnswerBar({ onBack, said, problem, children }: AnswerBarProps) {
   return (
     <div data-answer-bar className="sticky bottom-0 z-20 -mx-4 mt-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3 sm:-mx-5 sm:px-5">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5">
@@ -107,15 +105,10 @@ export function AnswerBar({ onBack, said, problem, note, children }: AnswerBarPr
           {problem}
         </p>
       )}
-      {(said || note) && (
-        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5">
-          {said && (
-            <p data-saved className="text-body font-semibold">
-              {said}
-            </p>
-          )}
-          {note && <p className="ml-auto text-note text-[var(--text-muted)] max-sm:ml-0">{note}</p>}
-        </div>
+      {said && (
+        <p data-saved className="mt-2 text-body font-semibold">
+          {said}
+        </p>
       )}
     </div>
   );

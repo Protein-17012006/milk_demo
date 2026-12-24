@@ -1,7 +1,7 @@
 // Which alerts the team is asked about, in which order, and when the answers are enough: one rule for Label, where they are
 // answered, and for Home, which says how many are missing. The aim is a handful of answers, never an empty list.
 
-import { isAlert } from "./changes.ts";
+import { changeTime, isAlert } from "./changes.ts";
 import { ictDay } from "./time.ts";
 import type { ApiShelfEvent, ApiShelfEventsResponse } from "./api-types";
 
@@ -74,11 +74,19 @@ export function alertGoal(items: Pick<ApiShelfEvent, "type" | "verdict">[], more
   return { state, answered, right, left };
 }
 
-/** What the answer Right says, in the words of the rules that raise an alert (backend/shelf.py: LOW_MAX, DEPLETED_DROP). */
-export function rightMeans(type: ApiShelfEvent["type"]): string {
-  if (type === "OOS") return "Right means none was left.";
-  if (type === "DEPLETED") return "Right means it really fell by 3 or more.";
-  return "Right means only 1 or 2 were left.";
+/** What the window asks about an alert, something the two photos can tell: the rule that raised it (backend/shelf.py:
+ * LOW_MAX, DEPLETED_DROP). Yes is saved as right, No as wrong. */
+export function alertQuestion(type: ApiShelfEvent["type"]): string {
+  if (type === "OOS") return "Was none left?";
+  if (type === "DEPLETED") return "Did it fall by 3 or more?";
+  return "Were only 1 or 2 left?";
+}
+
+/** The line under the two photos of the card: what happened, to which product, and when. */
+export function alertLine(alert: Pick<ApiShelfEvent, "type" | "sku_name" | "at">, now: Date): string {
+  const name = alert.sku_name;
+  const happened = alert.type === "OOS" ? `${name} ran out` : alert.type === "DEPLETED" ? `The count of ${name} fell` : `${name} ran low`;
+  return `${happened}, ${changeTime(alert, now)}`;
 }
 
 /** How far the answers are, on the card and in the window. free: asked for more after the ten, no goal to count towards. */
@@ -93,7 +101,7 @@ export const TOO_FEW = `Too few alerts in the camera's last 14 days to say. It t
  * total: how many alerts the window of time holds. atStart: nothing was answered or walked past in this window yet. */
 export function endWords(goal: AlertGoal, total: number, atStart = false): { title: string; note: string | null } {
   if (goal.state === "done") return { title: `${goal.right} of ${goal.answered} alerts were right.`, note: "From the camera's last 14 days." };
-  if (total === 0) return { title: "No alerts to check.", note: null };
+  if (total === 0) return { title: "No alerts to review.", note: null };
   if (atStart && goal.state === "few") return { title: ALERTS_TITLE, note: TOO_FEW };
-  return { title: "No more alerts to check.", note: `${goal.answered} of ${GOAL} answers so far.` };
+  return { title: "No more alerts to review.", note: `${goal.answered} of ${GOAL} answers so far.` };
 }

@@ -55,10 +55,10 @@ export function photoTimes(e: Pick<ApiShelfEvent, "at" | "after_gap" | "gap_from
 /** Said where a photo and the number of the page can differ. */
 export const PHOTO_DIFFERS = "A count comes from three photos, so one photo can show more or fewer.";
 
-/** "Counted 3, then 2.", and why a photo above it says something else; null when an older backend gives no numbers. */
+/** "The camera counted 3, then 2.", and why a photo above it says something else; null when an older backend gives no numbers. */
 export function countedText(e: Partial<Pick<ApiShelfEvent, "level_before" | "level_after">>, p: ApiEventPhotos | undefined): string | null {
   if (e.level_before === undefined || e.level_after === undefined) return null;
-  const counted = `Counted ${e.level_before}, then ${e.level_after}.`;
+  const counted = `The camera counted ${e.level_before}, then ${e.level_after}.`;
   return photosDiffer(e, p) ? `${counted} ${PHOTO_DIFFERS}` : counted;
 }
 
@@ -68,5 +68,5 @@ export function photosDiffer(e: Partial<Pick<ApiShelfEvent, "level_before" | "le
   return differs(p?.before_url, p?.before_boxes, e.level_before) || differs(p?.after_url, p?.after_boxes, e.level_after);
 }
 
-/** Under a photo: "In this photo: 2". */
-export const IN_PHOTO = "In this photo:";
+/** Under a photo: "Camera found: 2". The number is the camera's, not the answer. */
+export const IN_PHOTO = "Camera found:";

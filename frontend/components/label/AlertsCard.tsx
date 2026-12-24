@@ -5,9 +5,8 @@
 // (useAlerts).
 
 import React, { useEffect, useRef } from "react";
-import { ALERTS_TITLE, GOAL, TOO_FEW, countText, type AlertGoal } from "@/lib/alert-goal";
+import { ALERTS_TITLE, GOAL, TOO_FEW, alertLine, countText, type AlertGoal } from "@/lib/alert-goal";
 import type { ApiShelfEvent } from "@/lib/api";
-import { changeTitle } from "@/lib/change-words";
 import { levels } from "@/lib/changes";
 import { BoxedPhoto, oneLayer, usePhoto } from "@/components/common/BoxedPhoto";
 import { Button } from "@/components/ui/Button";
@@ -16,19 +15,19 @@ import { LoadFailed } from "@/components/ui/Notice";
 import { Skeleton } from "@/components/ui/Skeleton";
 import type { Alerts } from "./useAlerts";
 
-const WHAT = "An alert says a product ran low or out. Ten answers show how often that is right.";
+const WHAT = "An alert says a product ran low or out. Answer ten, and this page says how often alerts are right.";
 const WORDS = "max-w-[60ch] text-pretty text-body text-[var(--text-secondary)]";
 /** Both photos, or their places while they are on the way. */
 const PAIR = "grid grid-cols-2 gap-3";
 const FRAME = "aspect-[4/3] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]";
 
 /** onTop: no frames wait, so this is the page's work: the photos and the orange button. */
-export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }) {
+export function AlertsCard({ alerts, onTop, now }: { alerts: Alerts; onTop: boolean; now: Date }) {
   const { goal, first, photos, more, check } = alerts;
   const before = usePhoto(photos.data?.before_url, photos.at);
   const after = usePhoto(photos.data?.after_url, photos.at);
 
-  // Closing the window after the last answer finds another card: the button that opened it is gone, or is now Check more,
+  // Closing the window after the last answer finds another card: the button that opened it is gone, or is now Review more,
   // where a second Enter would ask again. The heading takes the focus then; else it goes back to the button by itself.
   const openedAs = useRef<{ state: AlertGoal["state"] | undefined } | null>(null);
   useEffect(() => {
@@ -65,7 +64,7 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
         action={
           more && (
             <Button onClick={check} className="max-[359px]:hidden">
-              Check more
+              Review more
             </Button>
           )
         }
@@ -78,7 +77,7 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
         </p>
         {more && (
           <Button block onClick={check} className="mt-3 min-[360px]:hidden">
-            Check more
+            Review more
           </Button>
         )}
       </Card>
@@ -87,7 +86,7 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
 
   const button = goal ? (
     <Button kind={onTop ? "main" : "neutral"} data-alerts-waiting onClick={check} className={onTop ? "max-md:w-full" : ""}>
-      Check alerts
+      Review alerts
     </Button>
   ) : (
     <Skeleton className="h-9 w-28 rounded-full max-md:h-10" />
@@ -107,7 +106,7 @@ export function AlertsCard({ alerts, onTop }: { alerts: Alerts; onTop: boolean }
   return (
     <Card data-alerts-card="ask">
       <div className={pictured ? "grid gap-x-6 gap-y-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-center" : ""}>
-        {pictured && <Pictures event={first} alerts={alerts} />}
+        {pictured && <Pictures event={first} alerts={alerts} now={now} />}
         <div className="min-w-0">
           <h2 className="text-title font-medium tracking-[-0.01em] text-[var(--text-primary)]">{ALERTS_TITLE}</h2>
           <p className={`mt-1 ${WORDS}`}>{WHAT}</p>
@@ -137,7 +136,7 @@ function Progress({ goal, className = "" }: { goal: AlertGoal | null; className?
 }
 
 /** The shelf before and after, both cut to where the product is in either, as in the window. */
-function Pictures({ event, alerts }: { event: ApiShelfEvent | null; alerts: Alerts }) {
+function Pictures({ event, alerts, now }: { event: ApiShelfEvent | null; alerts: Alerts; now: Date }) {
   const { photos, check } = alerts;
   const boxes = { Before: photos.data?.before_boxes ?? [], After: photos.data?.after_boxes ?? [] };
   const focus = [...boxes.Before, ...boxes.After];
@@ -175,8 +174,8 @@ function Pictures({ event, alerts }: { event: ApiShelfEvent | null; alerts: Aler
         ))}
       </div>
       {event ? (
-        <p className="text-note text-[var(--text-secondary)]">
-          {event.sku_name} · {changeTitle(event)}
+        <p data-alert-line className="text-note text-[var(--text-secondary)]">
+          {alertLine(event, now)}
         </p>
       ) : (
         <Skeleton className="mt-1 h-3 w-48" />

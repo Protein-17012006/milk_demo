@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiShelfEvent, ApiShelfEventsResponse, ShelfVerdict } from "./api-types.ts";
-import { alertDays, alertGoal, alertsQuery, askOrder, countText, endWords, GOAL, readAlerts, rightMeans, TOO_FEW } from "./alert-goal.ts";
+import { alertDays, alertGoal, alertsQuery, askOrder, countText, endWords, GOAL, readAlerts, alertLine, alertQuestion, TOO_FEW } from "./alert-goal.ts";
 
 const READ = "2026-12-18T16:40:12+07:00"; // the camera's last reading before it was taken down
 const at = (moment: string) => new Date(moment);
@@ -71,10 +71,20 @@ test("a restock is no alert", () => {
   assert.deepEqual(alertGoal([{ type: "RESTOCKED" }, { type: "RESTOCKED", verdict: "right" }], false), { state: "few", answered: 0, right: 0, left: 10 });
 });
 
-test("what Right means, by the rules the backend raises an alert with", () => {
-  assert.equal(rightMeans("LOW_STOCK"), "Right means only 1 or 2 were left.");
-  assert.equal(rightMeans("OOS"), "Right means none was left.");
-  assert.equal(rightMeans("DEPLETED"), "Right means it really fell by 3 or more.");
+test("what an alert asks, by the rule the backend raises it with", () => {
+  assert.equal(alertQuestion("LOW_STOCK"), "Were only 1 or 2 left?");
+  assert.equal(alertQuestion("OOS"), "Was none left?");
+  assert.equal(alertQuestion("DEPLETED"), "Did it fall by 3 or more?");
+});
+
+test("the line under the two photos of the card says what happened, to which product and when", () => {
+  const now = new Date("2026-12-25T02:20:00+07:00");
+  const alert = { sku_name: "Slide Original 145g", at: "20261218-1515" };
+  assert.equal(alertLine({ ...alert, type: "LOW_STOCK" }, now), "Slide Original 145g ran low, 15:15, 18 Dec");
+  assert.equal(alertLine({ ...alert, type: "OOS" }, now), "Slide Original 145g ran out, 15:15, 18 Dec");
+  assert.equal(alertLine({ ...alert, type: "DEPLETED" }, now), "The count of Slide Original 145g fell, 15:15, 18 Dec");
+  // the same day: the time alone
+  assert.equal(alertLine({ ...alert, type: "OOS" }, new Date("2026-12-18T16:42:00+07:00")), "Slide Original 145g ran out, 15:15");
 });
 
 test("how far the answers are, as said on the card and in the window", () => {
@@ -90,10 +100,10 @@ test("what the window says when it has no alert to show", () => {
   assert.equal(endWords({ state: "done", answered: 14, right: 12, left: 0 }, 76).title, "12 of 14 alerts were right.");
   // they ran out before the ten: never "all confirmed", never "0 left"
   assert.deepEqual(endWords({ state: "few", answered: 6, right: 5, left: 4 }, 76), {
-    title: "No more alerts to check.",
+    title: "No more alerts to review.",
     note: "6 of 10 answers so far.",
   });
-  assert.deepEqual(endWords({ state: "few", answered: 0, right: 0, left: 10 }, 0), { title: "No alerts to check.", note: null });
+  assert.deepEqual(endWords({ state: "few", answered: 0, right: 0, left: 10 }, 0), { title: "No alerts to review.", note: null });
 });
 
 /** A list of alerts in pages, the first under "", each with the answers given; says which pages were asked for. */
@@ -134,7 +144,7 @@ test("the window opened with too few alerts to ever reach the answers says what 
   assert.equal(few.state, "few");
   assert.equal(TOO_FEW, "Too few alerts in the camera's last 14 days to say. It takes 10.");
   assert.deepEqual(endWords(few, 3, true), { title: "Are the alerts right?", note: TOO_FEW });
-  assert.equal(endWords(few, 3).title, "No more alerts to check."); // they ran out on the way
-  assert.equal(endWords(few, 0, true).title, "No alerts to check.");
+  assert.equal(endWords(few, 3).title, "No more alerts to review."); // they ran out on the way
+  assert.equal(endWords(few, 0, true).title, "No alerts to review.");
   assert.equal(endWords(alertGoal(alerts(Array(10).fill("right"), 0), false), 10, true).title, "10 of 10 alerts were right.");
 });

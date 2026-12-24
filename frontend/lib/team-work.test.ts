@@ -6,8 +6,8 @@ import { waitingRows } from "./team-work.ts";
 
 const goal = (state: AlertGoal["state"], left: number): AlertGoal => ({ state, left, answered: 10 - left, right: 0 });
 
-const FRAMES = { key: "frames", text: "frames to label", why: "to measure the model", href: "/label/" };
-const ALERTS = { key: "alerts", text: "alerts to check", why: "to see how often alerts are right", href: "/label/?alerts=1" };
+const FRAMES = { key: "frames", text: "frames to label", why: "to see how well the camera reads the shelf", href: "/label/" };
+const ALERTS = { key: "alerts", text: "past alerts to review", why: "to see how often alerts are right", href: "/label/?alerts=1" };
 
 test("Home has two lines of work: the frames, then the answers still missing about alerts", () => {
   assert.deepEqual(waitingRows({ frames: 411, alerts: goal("ask", 10) }), [
@@ -22,7 +22,7 @@ test("one frame and one alert are said in the singular", () => {
     waitingRows({ frames: 1, alerts: goal("ask", 1) }).map((r) => [r.n, r.text]),
     [
       ["1", "frame to label"],
-      ["1", "alert to check"],
+      ["1", "past alert to review"],
     ]
   );
 });
