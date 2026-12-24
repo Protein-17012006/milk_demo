@@ -30,7 +30,7 @@ export function CodeField({ value, onChange, showLabel = false }: CodeFieldProps
       inputMode="numeric"
       autoComplete="one-time-code"
       placeholder="000000"
-      className="[&_input]:text-center [&_input]:font-mono [&_input]:tracking-[0.3em]"
+      className="field code"
     />
   );
 }

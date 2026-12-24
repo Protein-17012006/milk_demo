@@ -6,8 +6,7 @@ import React, { useState } from "react";
 import { wrongCode } from "@/lib/auth-ui";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/Button";
-import { Notice } from "@/components/ui/Notice";
-import { AuthCard } from "./AuthShell";
+import { AuthCard, Under } from "./AuthShell";
 import { CodeField, isCode, NOT_A_CODE } from "./CodeField";
 import { useAct, useCooldown } from "./use-act";
 
@@ -58,17 +57,19 @@ export function EmailCodeStep({ email, sent, firstProblem = null, onConfirmed, f
   const problem = confirm.problem ?? resend.problem ?? before;
 
   return (
-    <AuthCard title="Confirm your email" lead={fresh ? `We sent a 6-digit code to ${address}.` : `Enter the 6-digit code we emailed to ${address}.`} foot={foot}>
-      <form onSubmit={submit} noValidate className="space-y-4">
+    <AuthCard title="Confirm your email" lead={fresh ? `We sent a 6-digit code to ${address}.` : `Enter the 6-digit code we emailed to ${address}.`}>
+      <form onSubmit={submit} noValidate>
         <CodeField value={code} onChange={setCode} />
-        {problem && <Notice tone="problem">{problem}</Notice>}
-        {news && <Notice>{news}</Notice>}
-        <Button kind="main" type="submit" block busy={confirm.busy}>
-          {confirm.busy ? "Confirming..." : "Confirm"}
-        </Button>
-        <Button kind="quiet" block busy={resend.busy} disabled={cooling} onClick={again}>
-          {resend.busy ? "Sending..." : "Send a new code"}
-        </Button>
+        <Under problem={problem} news={news} />
+        <div className="acts">
+          <Button kind="main" type="submit" className="button" busy={confirm.busy}>
+            {confirm.busy ? "Confirming..." : "Confirm"}
+          </Button>
+          <button type="button" className="link" disabled={cooling || resend.busy} aria-busy={resend.busy || undefined} onClick={again}>
+            {resend.busy ? "Sending..." : "Send a new code"}
+          </button>
+          {foot}
+        </div>
       </form>
     </AuthCard>
   );

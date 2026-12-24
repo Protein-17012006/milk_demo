@@ -1,0 +1,46 @@
+/* The door: the words of the real log in page (components/auth), drawn in their places while the picture goes there (src/route.js, src/door-way.js). One column, where the words of the first screen stood; everything else of the page is
+   away meanwhile (.at-door). All rules stand under .door: the page has names of its own for other things (.lead, .level, .how, .rows).
+   Colours, sizes and places are those of components/auth/door.css: whoever changes them there changes them here, or the words jump when the real page opens. */
+.door { display: none; }
+.at-door .door { display: block; min-height: 100svh; padding: clamp(84px, 11.4svh, 122px) var(--edge) 40px; }
+.at-door :is(.hint, .intro, .hero, .changed, .how, .people, .closing, .hand, .login-again, .skip) { display: none; }
+.at-door .first { min-height: 0; }
+.door {
+  --ticket: color-mix(in srgb, #1a2842 var(--n), #f8faf9); /* the paper one writes on */
+  --line: color-mix(in srgb, #6b7c94 var(--n), #6f7c7a); /* the rail under it */
+  --gap: 18px;
+  font-size: calc(18px * var(--read, 1)); line-height: 1.56;
+}
+.door i { font-style: normal; }
+.door h1 { width: max-content; max-width: 88vw; }
+.at-door .door .say { margin-top: 14px; font-size: calc(18px * var(--read, 1)); line-height: 1.56; text-wrap: pretty; }
+.door .form { margin-top: calc(clamp(18px, 3.4svh, 30px) - var(--gap)); display: grid; grid-template-columns: minmax(0, 1fr); } .door .field { margin-top: var(--gap); }
+.door .label { font-weight: 600; font-size: calc(16px * var(--read, 1)); line-height: 1.375; margin-bottom: 6px; }
+/* a paper ticket in a rail: one writes on it as the shop writes a name under its goods */
+.door .box { display: flex; justify-content: flex-end; align-items: center; height: calc(48px * var(--read, 1)); background: var(--ticket); border-bottom: 2px solid var(--line); border-radius: 2px 2px 0 0; }
+.door .show { padding: 0 13px; min-width: 62px; text-align: center; font-size: calc(16px * var(--read, 1)); font-weight: 600; color: var(--soft); }
+.door .rules { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 4px 12px; margin-top: 10px; color: var(--soft); font-size: calc(16px * var(--read, 1)); font-stretch: 94%; line-height: 1.5; } .door .rules li { display: flex; align-items: center; gap: 9px; }
+.door .fill { flex: none; width: 10px; height: 18px; border: 1.5px solid currentColor; border-radius: 2.5px; }
+.door .under { display: flex; justify-content: flex-end; align-items: flex-start; min-height: calc(54px * var(--read, 1)); padding-top: 9px; font-size: calc(16px * var(--read, 1)); line-height: 1.375; }
+.door .link { font-weight: 600; font-size: calc(16px * var(--read, 1)); line-height: 1.375; text-decoration: underline 1.5px var(--steel); text-underline-offset: 5px; } .door .foot .link { display: inline-block; padding: 9px 0; color: var(--ink); }
+.door .acts { display: flex; align-items: center; gap: 4px 28px; flex-wrap: wrap; } .door .foot { font-size: calc(16px * var(--read, 1)); color: var(--soft); }
+.door .button { justify-content: center; margin-top: 0; height: calc(48px * var(--read, 1)); padding: 0 calc(26px * var(--read, 1)); white-space: nowrap; }
+
+/* the pressed button on its way to its place in the form, and the words that fade */
+.carry { position: fixed; z-index: 7; display: grid; place-items: center; overflow: hidden; pointer-events: none; background: var(--button); color: #fff; font: 600 18px/1 "Mona Sans", sans-serif; white-space: nowrap; }
+.ghosts { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+
+/* a low window on a computer; a phone on its side */
+@media (min-width: 761px) and (max-height: 640px) { .door { --gap: 12px; } .at-door .door { padding-top: 78px; } .door .form { margin-top: 2px; } }
+@media (min-width: 761px) and (max-height: 430px) { .door { --gap: 6px; } .at-door .door { padding-top: 60px; padding-bottom: 14px; } .door h1 { font-size: 28px; } .door .label { margin-bottom: 2px; } .door .box { height: 44px; } .door .under { min-height: 42px; padding-top: 6px; } }
+/* telephones and tablets held upright: the form is at the top, within reach over the keyboard; the picture stands under it, the canvas as high as the window behind the form (src/tall.js, places/door.js) */
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+  .door { --gap: 12px; } .at-door .door { padding: 64px 20px 24px; min-height: 0; } .door .step { max-width: 440px; }
+  .door h1 { width: auto; font-size: clamp(34px, 10.4vw, 52px); }
+  .door .form { margin-top: 2px; } .door .label { margin-bottom: 4px; } .door .box { height: 50px; } .door .under { min-height: 61px; }
+  .door .button { width: 100%; height: 50px; } .door .acts { gap: 6px 22px; }
+  .at-door main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 100svh; } .at-door .door { order: -1; z-index: 4; } .at-door .strip { display: none; }
+  .at-door .stage { margin: 0; background: none; } .at-door .stage::after { content: none; }
+  .at-door.awake .stage { position: absolute; inset: 0 0 auto; height: var(--stage); overflow: clip visible; } .at-door .stage canvas.long { mask: none; }
+}
+@media (max-width: 760px) and (max-height: 700px) { .door { --gap: 9px; } .at-door .door { padding-top: 60px; } .door .under { min-height: 56px; } }

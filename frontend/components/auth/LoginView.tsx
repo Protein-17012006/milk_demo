@@ -7,10 +7,9 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { authProblem, endsSignIn, wrongCode, type AuthStep } from "@/lib/auth-ui";
 import { PASSWORD_SAVED, useAuth, type SignInResult } from "@/lib/auth";
-import { Button, FOCUS } from "@/components/ui/Button";
+import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
-import { Notice } from "@/components/ui/Notice";
-import { AuthCard, FOOT_LINK, TAP } from "./AuthShell";
+import { AuthCard, Under } from "./AuthShell";
 import { CodeField, isCode, NOT_A_CODE } from "./CodeField";
 import { EmailCodeStep } from "./EmailCodeStep";
 import { PasswordField } from "./PasswordField";
@@ -107,16 +106,19 @@ export function LoginView() {
     else act();
   };
   const sixDigits = () => (isCode(code) ? null : NOT_A_CODE);
-  const notice = problem && <Notice tone="problem">{problem}</Notice>;
-  const main = (idle: string, waiting: string) => (
-    <Button kind="main" type="submit" block busy={busy}>
-      {busy ? waiting : idle}
-    </Button>
-  );
+  const notice = <Under problem={problem} />;
   const back = (
-    <button type="button" onClick={backToLogin} className={`${FOOT_LINK} ${TAP} cursor-pointer max-md:-my-0.5`}>
+    <button type="button" onClick={backToLogin} className="link">
       Back to log in
     </button>
+  );
+  const acts = (idle: string, waiting: string, foot: React.ReactNode = back) => (
+    <div className="acts">
+      <Button kind="main" type="submit" className="button" busy={busy}>
+        {busy ? waiting : idle}
+      </Button>
+      {foot}
+    </div>
   );
 
   if (step === "email-code") {
@@ -148,23 +150,23 @@ export function LoginView() {
   }
   if (step === "code") {
     return (
-      <AuthCard key={step} title="Enter your code" lead="6-digit code from your authenticator app" foot={back}>
-        <form onSubmit={submit(sixDigits, () => answer("code", () => submitTotpCode(code)))} noValidate className="space-y-4">
+      <AuthCard key={step} title="Enter your code" lead="6-digit code from your authenticator app">
+        <form onSubmit={submit(sixDigits, () => answer("code", () => submitTotpCode(code)))} noValidate>
           <CodeField value={code} onChange={setCode} />
           {notice}
-          {main("Log in", "Logging in...")}
+          {acts("Log in", "Logging in...")}
         </form>
       </AuthCard>
     );
   }
   if (step === "setup" && setup) {
     return (
-      <AuthCard key={step} title="Set up your authenticator app" foot={back}>
-        <form onSubmit={submit(sixDigits, () => answer("setup", () => verifyTotpSetup(code)))} noValidate className="space-y-4">
+      <AuthCard key={step} title="Set up your authenticator app">
+        <form onSubmit={submit(sixDigits, () => answer("setup", () => verifyTotpSetup(code)))} noValidate>
           <SetupStep secretCode={setup.secretCode} otpauthUri={setup.otpauthUri} />
           <CodeField value={code} onChange={setCode} showLabel />
           {notice}
-          {main("Finish", "Finishing...")}
+          {acts("Finish", "Finishing...")}
         </form>
       </AuthCard>
     );
@@ -178,11 +180,11 @@ export function LoginView() {
         arrived(next);
       });
     return (
-      <AuthCard key={step} title="Choose a new password" lead="Your password was temporary. Choose your own." foot={back} arrived={moved}>
-        <form onSubmit={submit(empty, keepNewPassword)} noValidate className="space-y-4">
+      <AuthCard key={step} title="Choose a new password" lead="Your password was temporary. Choose your own." arrived={moved}>
+        <form onSubmit={submit(empty, keepNewPassword)} noValidate>
           <PasswordField label="New password" value={newPassword} onChange={setNewPassword} rules account={email} />
           {notice}
-          {main("Save new password", "Saving...")}
+          {acts("Save new password", "Saving...")}
         </form>
       </AuthCard>
     );
@@ -191,11 +193,11 @@ export function LoginView() {
     const empty = () => (email.trim() ? null : "Enter your email.");
     const send = () => run("forgot", () => forgotPassword(email), () => goTo("reset"));
     return (
-      <AuthCard key={step} title="Reset your password" lead={news ?? "We email you a code to set a new password."} foot={back} arrived={moved}>
-        <form onSubmit={submit(empty, send)} noValidate className="space-y-4">
-          <TextField label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <AuthCard key={step} title="Reset your password" lead={news ?? "We email you a code to set a new password."} arrived={moved}>
+        <form onSubmit={submit(empty, send)} noValidate>
+          <TextField className="field" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           {notice}
-          {main("Send code", "Sending...")}
+          {acts("Send code", "Sending...")}
         </form>
       </AuthCard>
     );
@@ -206,31 +208,28 @@ export function LoginView() {
     <AuthCard
       key={step}
       title="Log in"
+      large
       arrived={moved}
       lead={news ?? undefined}
-      foot={
-        <>
-          No account yet?
-          <Link href="/register/" className={`${FOOT_LINK} ${TAP} max-md:-my-2.5`}>
-            Sign up
-          </Link>
-        </>
-      }
     >
-      <form onSubmit={submit(both, tryPassword)} noValidate className="space-y-4">
-        <TextField id="login-email" name="email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <form onSubmit={submit(both, tryPassword)} noValidate>
+        <TextField id="login-email" name="email" className="field" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <PasswordField id="login-password" name="password" label="Password" value={password} onChange={setPassword} />
-        <div className="-mt-2 flex justify-end">
-          <button
-            type="button"
-            onClick={() => goTo("forgot")}
-            className={`cursor-pointer rounded text-note text-[var(--text-secondary)] underline-offset-4 hover:underline ${TAP} max-md:-my-1 ${FOCUS}`}
-          >
+        <Under problem={problem}>
+          <button type="button" onClick={() => goTo("forgot")} className="link">
             Forgot your password?
           </button>
-        </div>
-        {notice}
-        {main("Log in", "Logging in...")}
+        </Under>
+        {acts(
+          "Log in",
+          "Logging in...",
+          <p>
+            No account yet?{" "}
+            <Link href="/register/" className="link">
+              Sign up
+            </Link>
+          </p>,
+        )}
       </form>
     </AuthCard>
   );

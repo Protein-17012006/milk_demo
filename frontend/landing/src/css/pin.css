@@ -1,0 +1,13 @@
+/* What the sections further down share: a pin that holds the words while the picture changes, and the column they stand in.
+   As high as the window, or as its words when they are higher (a low window, larger letters): then what does not fit comes into sight as the section leaves, and never lies on the next one */
+.pin { position: sticky; top: 0; min-height: 100svh; display: flex; align-items: center; padding: 0 var(--edge); }
+.step { width: var(--column); }
+.step h2 + p { margin-top: 16px; }
+
+@media (max-width: 760px), (max-width: 1000px) and (orientation: portrait) {
+  .pin { top: var(--stage); min-height: calc(100svh - var(--stage)); align-items: flex-start; padding-top: 20px; }
+  .step p { font-size: 17px; line-height: 25px; }
+  .step h2 + p { margin-top: 10px; }
+}
+:is(.still, :root:not(.js)) .pin { position: static; min-height: 0; padding-top: 12svh; padding-bottom: 12svh; }
+:where(.low) .pin { padding-top: 14px; }

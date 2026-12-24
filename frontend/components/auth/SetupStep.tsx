@@ -6,7 +6,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import QRCode from "qrcode";
 import { groupSecret } from "@/lib/auth-ui";
-import { FOCUS, LinkButton } from "@/components/ui/Button";
+import { LinkButton } from "@/components/ui/Button";
 
 const PHONE = "(max-width: 767px)";
 const watch = (changed: () => void) => {
@@ -34,31 +34,29 @@ export function SetupStep({ secretCode, otpauthUri }: { secretCode: string; otpa
 
   return (
     <>
-      <ol className="list-decimal space-y-1 pl-5 text-body text-[var(--text-secondary)]">
+      <ol className="do-this">
         <li>Open an authenticator app, such as Google or Microsoft Authenticator.</li>
         <li>{phone ? "Add this account with the button or the key below." : "Add an account and scan this picture."}</li>
         <li>Type the 6-digit code the app shows.</li>
       </ol>
-      {phone ? (
-        <LinkButton href={otpauthUri} block>
-          Open in my authenticator app
-        </LinkButton>
-      ) : (
-        <div className="mx-auto h-44 w-44 overflow-hidden rounded-xl bg-white">
-          {drawn?.url && (
-            // eslint-disable-next-line @next/next/no-img-element -- a data URL drawn here
-            <img src={drawn.url} alt="QR code that adds this account to an authenticator app" width={176} height={176} />
-          )}
-        </div>
-      )}
-      <details open={phone || drawn?.url === null}>
-        <summary className={`w-fit cursor-pointer rounded text-body text-[var(--text-secondary)] max-md:-my-[2.5px] max-md:py-[10.5px] ${FOCUS}`}>
-          Can&apos;t scan it? Type this key
-        </summary>
-        <p className="mt-2 select-all break-all rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-body">
-          {groupSecret(secretCode)}
-        </p>
-      </details>
+      <div className="scan">
+        {phone ? (
+          <LinkButton href={otpauthUri} className="button second">
+            Open in my authenticator app
+          </LinkButton>
+        ) : (
+          <div className="qr">
+            {drawn?.url && (
+              // eslint-disable-next-line @next/next/no-img-element -- a data URL drawn here
+              <img src={drawn.url} alt="QR code that adds this account to an authenticator app" width={176} height={176} />
+            )}
+          </div>
+        )}
+        <details open={phone || drawn?.url === null}>
+          <summary>Can&apos;t scan it? Type this key</summary>
+          <p className="key">{groupSecret(secretCode)}</p>
+        </details>
+      </div>
     </>
   );
 }
