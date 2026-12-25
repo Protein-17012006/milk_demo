@@ -29,7 +29,7 @@ from boto3.dynamodb.conditions import Key
 from common import from_dynamodb, query_all, scan_all
 
 MOST_PHOTO_DAYS = 31  # a wider range is refused, unless it lies within the days of the score
-STATUS_FIELDS = "audit_id, capture_timestamp, #s, purpose"  # what model_photos.closed_days reads
+STATUS_FIELDS = "audit_id, capture_timestamp, #s, answer_key"  # what model_photos.closed_days reads
 
 
 def _compact(day: str) -> str:
@@ -120,7 +120,7 @@ def _labelled(ddb, camera_id: str, cameras: list[str], versions: dict) -> tuple[
     first, today = model_page.first_day(newest), now.astimezone(shelf.ICT).date().isoformat()
     health = _health(ddb, camera_id, first, today)
     spans = [(first, today)]
-    earlier = model_page.earlier_range(first, newest, model_page.live_since_of(versions, health))
+    earlier = model_page.earlier_range(first, newest, model_page.read_since_of(versions, health))
     if earlier:
         health = _health(ddb, camera_id, *earlier) + health
         spans.insert(0, earlier)

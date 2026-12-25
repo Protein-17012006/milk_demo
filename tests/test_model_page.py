@@ -310,6 +310,37 @@ def test_a_version_labelled_on_a_day_of_another_versions_hours_has_its_row():
     assert row_of(page, DAYS[3])["photos"] == 11
 
 
+def test_a_fall_of_today_belongs_to_the_version_that_ran_then():
+    # 12/03: live-1 from 06:00, new-1 from 08:00 on counts half as many, back to live-1 at 10:05; now 10:40
+    ran = {6: [VERSION], 7: [VERSION], 8: ["new-1"], 9: ["new-1"]}
+    today = [{"camera_id": CAMERA, "hour": f"20260312-{h:02d}", "model_versions": v} for h, v in ran.items()]
+    checks = {}
+    for i in range(55):
+        bucket = f"20260312-{6 + i // 12:02d}{i % 12 * 5:02d}"
+        checks[bucket] = {"open": True, "measurable": True, "counts": {"Product 1": 5 if 24 <= i < 49 else 12}}
+    state = {
+        **STATE,
+        "previous": "new-1",
+        "request": {"id": "r1", "action": "rollback"},
+        "last_result": {"request_id": "r1", "ok": True, "at": "2026-03-12T10:05:20+07:00"},
+    }
+    page = model_page.build(
+        tables(
+            now=datetime.fromisoformat("2026-03-12T10:40:00+07:00"),
+            versions={"#state": state, VERSION: dict(LIVE_ROW)},
+            health=[*health(), *({**r, "units_median": 12} for r in today)],
+            checks=checks,
+        )
+    )
+    back, gone = page["days"][:2]
+    assert (page["live_since"], back["version"], gone["version"]) == (state["last_result"]["at"], VERSION, "new-1")
+    assert (back["last_units"], back["today"], gone["today"]) == (12, True, True) and "last_units" not in gone
+    assert back["stood_out"] == []
+    signs = [("new_version", "2026-03-12T08:00:00+07:00"), ("fell", "08:00")]
+    assert [(s["kind"], s["at"]) for s in gone["stood_out"]] == signs
+    assert page["questions"] == [] and all("ran" not in row for row in page["days"])
+
+
 def test_checks_that_add_up_two_cameras_ask_nothing_of_one():
     checks = {}
     for i in range(24):  # another camera's shelf empties at 07:00

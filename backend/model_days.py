@@ -78,15 +78,14 @@ def live_since(version: str, spans: list[dict], row: dict | None) -> str | None:
 
 def running_since(version: str, health: list[dict], row: dict | None) -> str | None:
     """live_since of the version that is live now. Right after a roll-back no whole hour of it is in yet and its last
-    span is the one before the roll-back: it then runs since the hour it was seen again, or else the next one."""
+    span is the one before the roll-back: it then runs since the newest hour, when it was seen in it, or the next."""
     found = spans(health)
     last = found[-1] if found else None
     if not last or last["version"] == version or all(s["version"] != version for s in found):
         return live_since(version, found, row)
-    during = set(last["hours"])
-    again = [r["hour"] for r in health if r["hour"] in during and version in r["model_versions"]]
-    began = _hour_start(max(again)) if again else _hour_start(max(during)) + timedelta(hours=1)
-    return began.isoformat()
+    newest = max(health, key=lambda r: r["hour"])
+    began = _hour_start(newest["hour"])
+    return (began if version in newest["model_versions"] else began + timedelta(hours=1)).isoformat()
 
 
 # ---- units and readings -------------------------------------------------------------------------------------------
@@ -213,11 +212,14 @@ def _minutes(at: str) -> int:
     return int(at[:2]) * 60 + int(at[3:5])
 
 
-def _version_at(hour: str, found: list[dict]) -> str:
-    """The version of an hour; one without a health row goes with the span before it."""
+def _version_at(hour: str, found: list[dict], live: str | None, switched: str | None) -> str:
+    """The version of an hour. One without a health row (it comes about an hour late) is the live version's when it is
+    after the hour the version went live in, and else goes with the span before it."""
     for span in found:
         if hour in span["hours"]:
             return span["version"]
+    if live and switched and hour > max(switched, found[-1]["hours"][-1]):
+        return live
     return next((s["version"] for s in reversed(found) if s["hours"][0] <= hour), found[0]["version"])
 
 
@@ -236,9 +238,15 @@ def rows(
     open_time: str | None,
     close_time: str | None,
     today_checks: list[dict],
+    live: str | None = None,
+    since: str | None = None,
 ) -> list[dict]:
     """One row a day and version, newest first. Hours are those the store is open; today has only the hours that are
-    over, and the units of the last check that saw the shelf. A day without a health row is no row."""
+    over, and the units of the last check that saw the shelf. A day without a health row is no row.
+
+    `live` is the version that is live now and `since` the time it went live. The last check is its reading, so on the
+    day of a switch its row comes first, also before a whole hour of it is in. `ran` of a row of today: the hours that
+    version ran, the one that is not over included."""
     found = spans(health)
     if not found:
         return []
@@ -247,6 +255,7 @@ def rows(
     first = _minutes(open_time or OPEN) // 60
     last = (_minutes(close_time or CLOSE) - 1) // 60
     by_health = {r["hour"]: r for r in health if r.get("model_versions")}
+    switched = _hour_of_time(since) if since else None
     checks_by_hour: dict[str, list[dict]] = {}
     for check in sorted(today_checks, key=lambda c: c["bucket"]):
         if _day(check["bucket"]) == today and check.get("open", True):
@@ -265,11 +274,17 @@ def rows(
         day, hour = _day(key), int(key[9:11])
         if day not in days or day > today or not first <= hour <= last or (day == today and hour >= local.hour):
             continue
-        grouped.setdefault((day, _version_at(key, found)), []).append(key)
+        grouped.setdefault((day, _version_at(key, found, live, switched)), []).append(key)
+
+    ran_today = [version for day, version in grouped if day == today]
+    current = live or (found[-1]["version"] if ran_today else None)
+    if ran_today and current not in ran_today:
+        grouped[today, current] = []
 
     out = []
-    # newest first; on a day with two versions the one that ran last, so that after a roll-back it is the one running
-    for (day, version), mine in sorted(grouped.items(), key=lambda g: g[1][-1], reverse=True):
+    # newest first; on a day with two versions the one that ran last, and today the one that runs now
+    order = sorted(grouped.items(), key=lambda g: (g[0][0], g[0] == (today, current), g[1][-1:]), reverse=True)
+    for (day, version), mine in order:
         units, readings, seen = {}, 0, 0
         for key in mine:
             row, totals = hours.get(key), None
@@ -297,6 +312,11 @@ def rows(
         latest = max(seeing, key=lambda c: c["bucket"], default=None)
         out[0]["last_units"] = _total(latest) if latest else None
         out[0]["last_units_at"] = _time(latest) if latest else None
+        others = {int(h) for row in out[1:] if row["today"] for h in row["units_by_hour"]}
+        for row in out:
+            if row["today"]:
+                row["ran"] = {int(h) for h in row["units_by_hour"]}
+        out[0]["ran"] |= {h for h in range(local.hour + 1) if h not in others}
     return out
 
 

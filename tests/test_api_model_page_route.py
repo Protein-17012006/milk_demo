@@ -352,6 +352,36 @@ def test_a_day_with_an_answer_key_is_closed_to_those_the_key_checks(monkeypatch:
     assert {p["day"] for p in _photos(api, "team_admin")[1]["photos"]} == set(DAYS)
 
 
+@pytest.mark.parametrize("kind", ["TRN", "REV"])
+@mock_aws
+def test_an_answer_key_that_is_no_scoring_frame_closes_its_day_too(monkeypatch: pytest.MonkeyPatch, kind: str):
+    api = _start(monkeypatch)
+    _seed()
+    name = f"TRN-{CAMERA}-20260306-09" if kind == "TRN" else f"REV-{CAMERA}-seg-20260306-0"
+    key = {"store_id": STORE, "audit_id": name, "status": "done", "answer_key": True}
+    _put("test-audits", {**key, "capture_timestamp": "2026-03-06T09:20:00+07:00"})
+    assert DAYS[1] not in {p["day"] for p in _photos(api)[1]["photos"]}
+    assert DAYS[1] in {p["day"] for p in _photos(api, "team_admin")[1]["photos"]}
+
+
+@mock_aws
+def test_rolled_back_to_a_version_whose_labels_are_old_the_page_still_has_its_score(monkeypatch: pytest.MonkeyPatch):
+    # live-1 is labelled in March; new-2 runs 22 to 30 June and is rolled back that day at 09:05
+    api = _start(monkeypatch, "2026-06-30T11:30:00+07:00")
+    _seed(updated_at="2026-06-30T11:25:00+07:00")
+    ran = [f"2026-06-{d}" for d in range(22, 30)]
+    _runs(ran, 9)
+    _put("test-model-health", *({**r, "model_versions": ["new-2"]} for d in ran for r in _hours(d, 9)[1]))
+    request = {"id": "r1", "action": "rollback", "at": "2026-06-30T09:04:10+07:00"}
+    done = {"request_id": "r1", "ok": True, "message": "", "at": "2026-06-30T09:05:20+07:00"}
+    state = {"camera_id": CAMERA, "version_id": "#state", "live": VERSION, "previous": "new-2"}
+    _put("test-model-versions", {**state, "request": request, "last_result": done})
+    page = _page(api)
+    assert page["live_since"] == done["at"]
+    assert (page["score"]["of"], page["score"]["to"]) == (739, DAYS[-1])
+    assert len(_photos(api)[1]["photos"]) > 0
+
+
 @mock_aws
 def test_a_camera_that_moved_to_another_store_is_read_where_it_is_now(monkeypatch: pytest.MonkeyPatch):
     api = _start(monkeypatch)

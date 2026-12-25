@@ -77,8 +77,21 @@ def earlier_range(first: str, last: str, since: str | None) -> tuple[str, str] |
 
 
 def live_since_of(versions: dict, health: list[dict]) -> str | None:
+    """Since when the live version runs: to the second when the last request put it there, else from the hours."""
+    state = versions.get(model_versions.STATE_ID) or {}
+    live = state.get("live")
+    if not live:
+        return None
+    since, asked = model_days.running_since(live, health, versions.get(live)), model_versions.switched_at(state)
+    return asked if asked and (not since or _ict(asked) >= _ict(since)) else since
+
+
+def read_since_of(versions: dict, health: list[dict]) -> str | None:
+    """From when the live version's labels may be: after a roll-back also from the time it was live before."""
     live = (versions.get(model_versions.STATE_ID) or {}).get("live")
-    return model_days.running_since(live, health, versions.get(live)) if live else None
+    row = versions.get(live) or {}
+    times = [t for t in (live_since_of(versions, health), row.get("live_from"), row.get("created_at")) if t]
+    return min(times, key=_ict, default=None)
 
 
 # ---- the labelled photos ------------------------------------------------------------------------------------------
@@ -151,15 +164,13 @@ def _on_the_shelf(photos: list[dict], fall: dict) -> list | None:
     return [statistics.median(side) for side in sides] if all(sides) else None
 
 
-def _falls(t: Tables, row: dict, today_checks: list[dict], newest_today: bool) -> list[dict]:
+def _falls(t: Tables, row: dict, today_checks: list[dict]) -> list[dict]:
+    """The falls of a row; of today's, those that began while its version ran."""
     if not row["today"]:
         return model_days.falls_by_hour(row["units_by_hour"])
-    hours = {int(h) for h in row["units_by_hour"]}
-    if newest_today:  # the hour that is not over yet is in no row
-        hours |= set(range(max(hours, default=0) + 1, 24))
-    mine = [c for c in today_checks if int(c["bucket"][9:11]) in hours]
     store = t.store or {}
-    return model_days.falls_today(mine, store.get("open_time"), store.get("close_time"))
+    found = model_days.falls_today(today_checks, store.get("open_time"), store.get("close_time"))
+    return [fall for fall in found if int(fall["at"][:2]) in row["ran"]]
 
 
 def _with_labelled_days(rows: list[dict], views: dict[str, list[dict]], today: str) -> list[dict]:
@@ -171,13 +182,18 @@ def _with_labelled_days(rows: list[dict], views: dict[str, list[dict]], today: s
         for view in mine:
             key = (_day_of(view), version)
             newest[key] = max(newest.get(key, ""), view["capture_timestamp"])
-    bare = [key for key in sorted(newest, key=newest.get, reverse=True) if key not in known and key[0] < today]
     blank = {"today": False, "units_by_hour": {}, "units_middle_hour": None, "readings": 0, "shelf_in_view": 0}
-    return sorted(
-        rows + [{"day": day, "version": version, **blank} for day, version in bare],
-        key=lambda r: r["day"],
-        reverse=True,
-    )
+    bare = [
+        {"day": key[0], "version": key[1], **blank} for key in sorted(newest) if key not in known and key[0] < today
+    ]
+
+    def last_hour(row: dict) -> int:
+        hours = [int(h) for h in row["units_by_hour"]]
+        return max(hours) if hours else _ict(newest[row["day"], row["version"]]).hour
+
+    # today's rows are in their order already
+    past = sorted([r for r in rows if not r["today"]] + bare, key=lambda r: (r["day"], last_hour(r)), reverse=True)
+    return [r for r in rows if r["today"]] + past
 
 
 def _new_versions(t: Tables, spans: list[dict], rows: list[dict]) -> dict[int, list[dict]]:
@@ -196,7 +212,10 @@ def _new_versions(t: Tables, spans: list[dict], rows: list[dict]) -> dict[int, l
 
 def _days(t: Tables, views: dict, spans: list[dict], today_checks: list, plan: set, label_of: dict) -> list[dict]:
     store = t.store or {}
-    rows = model_days.rows(t.health, t.hours, t.now, store.get("open_time"), store.get("close_time"), today_checks)
+    live = (t.versions.get(model_versions.STATE_ID) or {}).get("live")
+    hours = store.get("open_time"), store.get("close_time")
+    since = live_since_of(t.versions, t.health)
+    rows = model_days.rows(t.health, t.hours, t.now, *hours, today_checks, live=live, since=since)
     rows = _with_labelled_days(rows, views, t.now.astimezone(shelf.ICT).date().isoformat())
     new_versions = _new_versions(t, spans, rows)
     out, seen_days = [], set()
@@ -211,13 +230,13 @@ def _days(t: Tables, views: dict, spans: list[dict], today_checks: list, plan: s
             stood += [{"kind": "product_gone", **g} for g in _gone(t, plan, label_of, row["day"])]
         stood += [
             {"kind": "fell", **fall, "on_the_shelf": _on_the_shelf(counted, fall)}
-            for fall in _falls(t, row, today_checks, row["today"] and newest_of_day)
+            for fall in _falls(t, row, today_checks)
         ]
         if labelled["state"] == "scored":
             pulls = model_score.product_that_pulls(model_score.real_units(counted))
             if pulls:
                 stood.append({"kind": "product_pulls", **pulls})
-        out.append({**row, **labelled, "stood_out": stood})
+        out.append({**{k: v for k, v in row.items() if k != "ran"}, **labelled, "stood_out": stood})
     return out
 
 

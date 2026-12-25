@@ -235,6 +235,10 @@ def test_right_after_a_roll_back_the_version_runs_since_then_and_not_since_its_f
     # a version put live a moment ago has no hour yet: the row says when it was asked for
     assert running_since("new", hh, {"decided_at": "2026-12-25T11:20:00+07:00"}) == "2026-12-25T11:20:00+07:00"
     assert running_since("v3", [], row) == row["live_from"]
+    # an old trial of half an hour is not the hour it came back
+    tried = [health("20261201-06", "v3"), health("20261202-06", "r1"), health("20261202-07", "r1", "v3")]
+    tried += [health("20261203-06", "r1")]
+    assert running_since("v3", tried, row) == "2026-12-03T07:00:00+07:00"
 
 
 def test_rows_newest_first_and_the_later_version_of_a_day_first():
@@ -269,6 +273,45 @@ def test_after_a_roll_back_the_version_that_runs_now_is_first():
     assert (got[0]["last_units"], got[0]["last_units_at"]) == (12, "13:15") and "last_units" not in got[1]
     sign = signs(got, hours)
     assert (sign["until"], sign["units_per_photo"]) == ("13:00", {"value": 12.0, "usual": [12.0, 12.0]})
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize(("clock_now", "health_until"), [("10:40", 8), ("11:40", 9), ("12:40", 10)])
+def test_in_the_first_hours_after_a_roll_back_now_is_the_version_that_is_back(known, clock_now, health_until):
+    # A until 08:00, B from then on, back to A at 10:05. The health row of an hour comes about an hour later
+    ran = {6: ("A",), 7: ("A",), 8: ("B",), 9: ("B",), 10: ("A", "B")}
+    hh = [health(f"20261225-{h:02d}", *v, median=2 if v == ("B",) else 12) for h, v in ran.items() if h <= health_until]
+    now = datetime.fromisoformat(f"2026-12-25T{clock_now}:00+07:00")
+    slots = (now.hour - 6) * 12 + now.minute // 5 - 1
+    checks = [check(i, 2 if 24 <= i < 49 else 12) for i in range(slots)]
+    hours = {f"20261225-{h:02d}": hour_row(12) for h in range(6, now.hour)}
+    since = "2026-12-25T10:05:20+07:00" if known else running_since("A", hh, None)
+    got = rows(hh, hours, now, "06:00", "22:00", checks, live="A", since=since)
+    assert [r["version"] for r in got] == ["A", "B"]
+    assert got[0]["last_units"] == 12 and "last_units" not in got[1]
+    assert set(got[0]["units_by_hour"]) >= {"6", "7"} and set(got[1]["units_by_hour"]) >= {"8", "9"}
+    if known:
+        assert set(got[0]["units_by_hour"]) == {"6", "7", *(["11"] if now.hour > 11 else [])}
+
+
+def test_a_version_put_live_a_moment_ago_has_a_row_for_what_it_counts_now():
+    hh = [health(f"20261225-{h:02d}", "old", median=12) for h in range(6, 9)]
+    checks = [check(i, 12 if i < 49 else 15) for i in range(56)]  # new since 10:05, now 10:40
+    hours = {f"20261225-{h:02d}": hour_row(12) for h in range(6, 10)}
+    now = datetime(2026, 12, 25, 10, 40, tzinfo=ICT)
+    got = rows(hh, hours, now, "06:00", "22:00", checks, live="new", since="2026-12-25T10:05:20+07:00")
+    assert [(r["version"], r.get("last_units")) for r in got] == [("new", 15), ("old", None)]
+    assert (got[0]["units_by_hour"], got[0]["readings"], got[0]["units_middle_hour"]) == ({}, 0, None)
+    assert set(got[1]["units_by_hour"]) == {"6", "7", "8", "9"}
+
+
+def test_rows_keep_to_the_opening_hours():
+    hh = [health(f"20261224-{h:02d}", "r1") for h in range(5, 23)]
+    hours = {row["hour"]: hour_row(12) for row in hh}
+    now = datetime(2026, 12, 25, 5, 0, tzinfo=ICT)
+    for opens, closes, first, last in (("06:00", "22:00", 6, 21), ("07:00", "21:30", 7, 21), (None, None, 6, 21)):
+        (row,) = rows(hh, hours, now, opens, closes, [])
+        assert [int(h) for h in row["units_by_hour"]] == list(range(first, last + 1))
 
 
 def test_after_midnight_with_no_reading_there_is_no_row_for_today():
@@ -351,6 +394,15 @@ def test_a_fall_that_is_over_or_comes_at_closing_time_asks_nothing():
     assert len(questions(once, [], set(), None, None, "06:00", "22:00")) == 1
     evening = [check(i, 10 if i < 186 else 2) for i in range(170, 192)]  # 21:30, the shelf is put away
     assert questions(evening, [], set(), None, None, "06:00", "22:00") == []
+    before_that = [check(i, 10 if i < 174 else 2) for i in range(160, 185)]  # 20:30 is no closing time
+    assert len(questions(before_that, [], set(), None, None, "06:00", "22:00")) == 1
+    early = [check(i, 10 if i < 6 else 2) for i in range(14)]  # down at 06:30, when the store opens
+    assert len(questions(early, [], set(), None, None, "06:15", "22:00")) == 1
+    assert questions(early, [], set(), None, None, "06:30", "22:00") == []
+
+
+def test_one_unit_left_is_not_nothing_on_the_shelf():
+    assert questions(day_checks([1, 1, 1]), [], set(), None, None, None, None) == []
 
 
 @pytest.mark.parametrize(
@@ -367,6 +419,12 @@ def test_a_fall_that_is_over_or_comes_at_closing_time_asks_nothing():
 )
 def test_the_limits_of_a_fall(values, asked):
     assert bool(falls(series(values), "06:00", "21:30")) is asked
+
+
+def test_a_fall_ends_above_half_of_the_old_level_and_not_at_half():
+    (still,) = falls(series([10] * 6 + [2] * 6 + [5, 5, 5]), "06:00", "21:30")
+    (over,) = falls(series([10] * 6 + [2] * 6 + [6, 6, 6]), "06:00", "21:30")
+    assert (still["back"], over["back"]) == (None, "07:00")
 
 
 @pytest.mark.parametrize(

@@ -28,6 +28,16 @@ def request_running(state: dict) -> bool:
     return bool(request) and (state.get("last_result") or {}).get("request_id") != request.get("id")
 
 
+def switched_at(state: dict) -> str | None:
+    """When the counting machine carried out the last request, if that request changed the live version. None for any
+    other request, one it refused or has not answered, and when live.json was changed by hand."""
+    request, result = state.get("request") or {}, state.get("last_result") or {}
+    changed = (
+        request.get("action") in ("put_live", "rollback") and bool(result.get("ok")) and not request_running(state)
+    )
+    return result.get("at") if changed else None
+
+
 def machine_off(last_photo: str | None, now: datetime) -> bool:
     """Whether the counting machine counts as off: no photo at all, or none for more than MACHINE_OFF_AFTER."""
     return not last_photo or now - datetime.fromisoformat(last_photo) > MACHINE_OFF_AFTER

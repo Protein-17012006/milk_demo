@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from functools import partial
 
-from model_versions import MACHINE_OFF, STATE_ID, STATUSES, can, machine_off
+from model_versions import MACHINE_OFF, STATE_ID, STATUSES, can, machine_off, switched_at
 
 NOW = datetime.fromisoformat("2026-11-21T14:00:00+07:00")
 PHOTO = "2026-11-21T13:55:00+07:00"
@@ -43,6 +43,16 @@ def test_one_request_at_a_time():
 
 def test_an_unknown_action_is_refused():
     assert ask("retrain", {"live": "v1"}, None, None) is not None
+
+
+def test_when_a_request_changed_the_live_version():
+    done = {"at": "2026-12-10T10:05:20+07:00", "ok": True, "request_id": "r1"}
+    for action, at in (("rollback", done["at"]), ("put_live", done["at"]), ("discard", None)):
+        assert switched_at({"request": {"id": "r1", "action": action}, "last_result": done}) == at
+    asked = {"id": "r1", "action": "rollback"}
+    assert switched_at({"request": asked, "last_result": {**done, "ok": False}}) is None
+    assert switched_at({"request": {**asked, "id": "r2"}, "last_result": done}) is None  # not carried out yet
+    assert switched_at({"request": asked}) is None and switched_at({}) is None
 
 
 def test_names_the_runner_and_the_website_share():
