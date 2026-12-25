@@ -101,7 +101,9 @@ def problems(facts, known_versions) -> list[str]:
     found = [f"unknown part {name!r}" for name in sorted(set(facts) - {"camera_id", "store_id", "lines", "versions"})]
     found += [f"{n} is missing" for n in ("camera_id", "store_id") if not isinstance(facts.get(n), str) or not facts[n]]
     if "lines" in facts:
-        if isinstance(facts["lines"], list):
+        if facts["lines"] == []:
+            found.append("lines is empty: that would take every line away; leave the part out to keep them")
+        elif isinstance(facts["lines"], list):
             for number, line in enumerate(facts["lines"], start=1):
                 found += _line_problems(f"line {number}", line)
         else:
@@ -234,6 +236,11 @@ def main(argv: list[str] | None = None) -> int:
             _show(facts, tray, versions)
             return 0
         found = problems(facts, set(versions))
+        if not versions:
+            found.append(f"no version of camera {facts['camera_id']} in the table: is its name right?")
+        display = {"store_id": facts["store_id"], "key": f"display#{facts['camera_id']}"}
+        if "Item" not in shelf.get_item(Key=display):
+            found.append(f"store {facts['store_id']} never had a photo of {facts['camera_id']}: are the names right?")
         if found:
             print("\n".join(f"! {problem}" for problem in found))
             return 1

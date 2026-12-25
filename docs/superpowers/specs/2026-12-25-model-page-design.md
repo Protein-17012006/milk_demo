@@ -63,7 +63,7 @@ Chỉ hiện khi một luật kêu, tối đa hai câu, viền cam, **luôn là 
 2. *Món biến mất:* món trong kế hoạch kệ hôm qua có ở từ 50% số lần kiểm, hôm nay tới 15%, sau ít nhất 24 lần kiểm.
 3. *Kệ mà không có gì:* lần đọc gần nhất thấy kệ mà đếm 0.
 
-Trái: hai ảnh, trước lúc tụt và mới nhất, khung trắng mảnh quanh cái máy đếm, không ghi tên. Phải: câu chữ và đường số đơn vị của hôm qua và hôm nay, có tên đại lượng, giờ ở hai đầu
+Trái: hai ảnh, trước lúc tụt và mới nhất, khung trắng mảnh quanh cái máy đếm, không ghi tên; số dưới ảnh là số khung vẽ trên đúng ảnh đó. Món biến mất thì ảnh trước là ảnh hôm qua gần giờ này nhất mà máy còn đếm được món đó. Phải: câu chữ và đường số đơn vị của hôm qua và hôm nay, có tên đại lượng, giờ ở hai đầu
 và số ở đầu, ở cuối. Đường vẽ từ từng lần đọc chứ không từ trung bình giờ, để số trên đường khớp số trong câu.
 "Units per photo fell from 13 to 2 at 06:55 and have stayed there. The shelf is still in the photo." · "Slide Original 145g was there in 125 of 151 checks yesterday, and in 4 of 52 today." · "Sold out, or not seen? Only the photos can tell."
 
@@ -73,7 +73,8 @@ và số ở đầu, ở cuối. Đường vẽ từ từng lần đọc chứ k
 - Ảnh nào người gán không đánh dấu cái sót thì không vào phép đếm sót, và dưới ảnh đó ghi "Missed units were not marked in this photo." Luật tự nhận ra: trong ảnh của một người gán, một ngày, không
   ảnh có hàng nào có dấu sót, và có từ 3 ảnh như vậy hoặc ngày đó người gán khác có đánh dấu. Bản đang chạy có hai ảnh như vậy (06:40 và 07:05 ngày 18/12). Mọi số trong tài liệu này đã bỏ hai ảnh đó.
 - **Đợt gán.** Điểm của một bản chỉ tính trên đợt gán gần nhất: đoạn dài nhất các ngày có nhãn gần đây, tối đa 14 ngày, mà một người gán từ 85% số ảnh.
-  Hai người đánh dấu cái sót khác nhau thì ra hai điểm khác nhau.
+  Hai người đánh dấu cái sót khác nhau thì ra hai điểm khác nhau. Ngày mới nhất hai người chia nhau gán thì đứng chờ ngoài đợt, điểm giữ nguyên; ngày nào cũng chia đôi thì lấy 14 ngày
+  mới nhất và ghi rõ mấy người.
 
 | Trạng thái | Khi nào | Vẽ |
 |---|---|---|
@@ -130,13 +131,37 @@ Mở từ mọi con số lỗi, mọi nhóm, mọi ngày. Trái là ảnh có d�
 
 ## 5. Dữ liệu
 ### 5.1 `GET /model/page?camera_id=`
-Một route cho cả trang, thay năm lượt gọi. Trả: `now`, `last_reading`, `live_since`, `score` (đúng, sót, nhầm, quá khuất, khoảng, ngày, số ảnh, ai gán, trạng thái), `groups[]`, `days[]` (theo ngày và bản), `products[]`, `trust`,
-`version_before`, `candidate`, `questions[]`, `signs`. Tính trong `backend/model_page.py`, chấm bằng `audit_scoring.py` sẵn có; lọc theo camera.
-### 5.2 `GET /model/photos`
-Dấu và link ảnh của khung đã chấm. Khung chỉ mở khi: là `AUD-` và đã xong; mọi khung cùng ngày của camera đó đã xong, tính cả `TRN-`; không phải đáp án mẫu, trừ khi người hỏi là `team_admin`; không thuộc một lượt chạy song song chưa xong;
-không nằm trong mẫu để dành cho người soát lại nhãn. Khung bị giữ lại thì cửa sổ nói số: "Photos for 38 of these 50."
+Một route cho cả trang, thay năm lượt gọi. `backend/model_page.py` ráp trang từ `model_score.py` (ảnh đã gán), `model_days.py` (từng ngày, ba luật) và `model_photos.py` (khung nào được mở); `api/api_model_page.py` chỉ đọc bảng. Điều chưa biết là null, không bao giờ là 0.
+Món gọi bằng nhãn model, `sku_names` đổi ra tên. Backend trả số và mã ngắn; câu chữ là việc của website.
+```
+now, camera_id, store_id, cameras[], display (như `displays` của GET /products), live_version, live_since
+score          {right, missed, wrong_name, of, per_100, of_100 (ba số nguyên cộng đủ 100), likely_by_day, too_hidden_to_name, photos_with_goods, photos, days, from, to,
+                labelled_by {agent, person}, people, state none|early|full|old, newest_labelled_photo}
+groups[]       {key back|lower|front|something_else|all_day:<món>, sku, lost, per_100, of, places, photos, by_day {ngày: [mất, có]}, too_hidden_here, zero_days, by_time,
+                picture {photo, taken_at, url, x, y, lost_in, there_in}}            null khi có ngày chưa vẽ mép khay
+days[]         {day, today, version, state scored|not_marked|no_goods|not_labelled, các số của score, by_product, photos, photos_not_marked, units_by_hour, units_middle_hour,
+                readings, shelf_in_view, last_units, last_units_at, stood_out[] new_version|product_gone|fell|product_pulls}
+products[]     {sku, on_the_shelf_plan, of, right, missed, called, days, by_day}
+trust          {named_right, weakest, boxes_not_judged, counts_of_one_product_in_one_photo, said_0_but_it_was_there}
+version_before {version, live_from, comparable, các khoá của score}
+candidate      {version, now_status waiting|running|stopped, running_since, stopped_reason, decided_at, shelf_in_view, empty_table, labelled_photos, units, live_right, candidate_right, verdict, criteria}
+questions[]    {rule fell_by_half|nothing_on_the_shelf|product_gone, ..., before, now {taken_at, url, units, boxes}}, kèm readings {hôm qua, hôm nay}
+signs          {day, today, until, shelf_in_view {value, usual}, units_per_photo {value, usual}, usual_from, usual_to}
+versions       {state, items[], actions {put_live, discard, rollback: null khi được bấm, câu lí do khi không}}
+```
+Nhóm `all_day` gom mọi cái sót của món đó trong đợt; số của riêng ngày bằng 0 lấy ở `by_day` của `zero_days`. Trang đọc cả đời của bản đang chạy và 30 ngày trước đó, tối đa 180 ngày: nhãn cũ thì điểm hoá xám chứ không mất dần. Ngày đã qua
+chỉ lấy từ thứ giữ lâu (nhãn, `model-health`, `hour#`, `day#`), không lấy lần kiểm 5 phút (giữ 15 ngày).
+### 5.2 `GET /model/photos?version=&from=&to=`
+Dấu và link ảnh của khung đã chấm; để trống thì là các ngày của điểm. Mỗi dấu có `group` (đúng khoá nhóm của trang) và `place` (một đơn vị đứng yên một nơi trong một ngày). Khung chỉ mở khi:
+1. là `AUD-` và đã xong;
+2. ngày đó đã qua và không còn khung nào chờ gán, tính cả `TRN-`, `CMP-`, `REV-`: ảnh cùng ngày cho thấy cùng những món ở cùng chỗ;
+3. ngày đó không có đáp án mẫu, trừ khi người hỏi là `team_admin`;
+4. không thuộc một lượt chạy song song chưa xong;
+5. không thuộc một phần sáu khung agent gán để dành cho người soát lại (tính từ mã khung, nên không đổi; người gán lại thì khung tự mở). Bản đang chạy: 20 trên 121 khung.
+
+Khung bị giữ lại thì chỉ nói số (`held_back`), không nói vì sao: "Photos for 38 of these 50."
 ### 5.3 Mép khay
-Mỗi góc đặt camera có hai đường vẽ tay (mép khay, vạch hàng sau) và ngày bắt đầu, lưu trong bảng shelf.
+Mỗi góc đặt camera có hai đường vẽ tay (mép khay, vạch hàng sau), ngày bắt đầu và ngày cuối, ở mục `tray#<camera>` của bảng shelf. Người viết bằng `scripts/model_page_facts.py`, cùng chỗ với câu "khác gì" và giờ lên live của mỗi bản.
 ### 5.4 Khoá ba nút
 Nay khi máy đếm tắt, `ops/runner.py` đổi `live.json` trước rồi mới khởi động lại máy đếm. Lệnh khởi động hỏng, lượt sau `ops/decide.py` không xét hạn nữa vì con trỏ đã đổi: yêu cầu treo, và máy đếm bật lại sẽ chạy bản cũ, trong khi trang
 nói "nothing is changed". `model_versions.can()` từ chối khi ảnh cuối quá 24 giờ, và website tắt nút. Không khoá sớm hơn: bản mới làm sập máy đếm thì Roll back là lối thoát.
@@ -150,7 +175,7 @@ Camera đã tắt; camera chạy bình thường; có chuyện (09/12 lúc 12:00
 - Các route `/model/summary` và `/model/health` giữ tới khi tệp tải về và các trang khác thôi dùng.
 
 ## 8. Thứ tự làm
-1. Backend: 5.1 đến 5.4, lên trước. 2. Website. 3. Khi camera về: ba dấu hiệu chưa lưu (một đơn vị hai tên trong 30 giây, hộp trên bàn trống ban đêm, kệ có giống mọi khi), một dòng lưu mỗi ngày vì số theo giờ chỉ giữ 90 ngày, vẽ lại mép khay,
+1. Backend: 5.1 đến 5.4, lên trước (đã dựng 25/12/2026, chưa phát hành). 2. Website. 3. Khi camera về: ba dấu hiệu chưa lưu (một đơn vị hai tên trong 30 giây, hộp trên bàn trống ban đêm, kệ có giống mọi khi), một dòng lưu mỗi ngày vì số theo giờ chỉ giữ 90 ngày, vẽ lại mép khay,
 tính lại ngưỡng sau ba ngày.
 
 ## 9. Kiểm
@@ -164,3 +189,14 @@ tính lại ngưỡng sau ba ngày.
 - Các ngưỡng (30 ảnh, 3 và 7 ngày, 85%, 24 lần kiểm, một nửa, 15%) đặt sau khi đã nhìn dữ liệu của một kệ, một góc camera.
 - Hai bản model được chấm trên những ngày khác nhau, không phải cùng ảnh.
 - Mục 5.4 đọc từ code, chưa thử trên máy thật.
+
+## 11. Đã dựng đợt 1 (25/12/2026): khác bản bấm được ở đâu
+Chạy đúng Lambda trên bản chép 23/12, năm cảnh: mọi số tính từ nhãn khớp bản bấm được đã sửa (điểm, khoảng, năm nhóm, số chỗ, món, từng ngày, ba câu tin được gì, câu hỏi). Phát lại hai ca hỏng thật: 09/12 12:02 và 18/12 09:02 đều hỏi đúng.
+Trang giữ nguyên tới 20/02/2027 khi camera tắt. Khác ở những chỗ bảng thật không giữ đủ:
+- **Số theo giờ:** bảng giờ chỉ có số giữa của mọi ảnh. Giờ mà dưới ba phần tư số lần đọc thấy kệ thì lấy trung bình mỗi lần kiểm. Chừng 27 trên 400 giờ khác, một giờ khác quá 2 đơn vị (06:00 ngày 03/12: 11 so với 16).
+- **"What stood out" của ngày cũ tính theo giờ,** nên ghi "from 11 to 2 at 07:00" cho 09/12 thay vì "from 13 to 2 at 06:55". 12/12 và 27/11 không còn câu nào: theo giờ thì 12/12 xuống từ 15 còn 8, chưa tới nửa; 27/11 chỉ tụt một giờ.
+- **Món làm lệch ngày** chỉ nêu khi nó kéo ngày xuống: TH 18/12, Hot & Spicy 02/12 và 07/12.
+- **Bảng hai chiều của bản ứng viên** chỉ có từ bản phát hành này trở đi: lượt 08/12 không có số.
+- **Bản cũ hơn** có tên thật của nó, mỗi bản một hàng, thay cho "older".
+
+Còn để cho máy GPU, một lần cài riêng: `next_steps` tự trả `live.json` về (5.4); ghi giờ lên live khi Put live và khi Roll back; ghi giờ dừng của bản ứng viên (câu mẫu "Stopped automatically at 22:40" cần nó).

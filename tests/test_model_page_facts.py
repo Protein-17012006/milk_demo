@@ -72,6 +72,7 @@ def test_good_facts_have_no_problem():
         facts(camera_id=""),
         facts(store_id=None),
         facts(line=[]),
+        facts(lines=[]),
         [],
     ],
 )
@@ -107,6 +108,7 @@ def tables(monkeypatch):
         versions = table("model-versions", "camera_id", "version_id")
         for version_id in ("live-1", "live-2", "#state"):
             versions.put_item(Item={"camera_id": CAMERA, "version_id": version_id, "status": "live"})
+        shelf.put_item(Item={"store_id": STORE, "key": f"display#{CAMERA}"})
         monkeypatch.setattr(model_page_facts, "tables_of", lambda profile: (shelf, versions))
         yield shelf, versions
 
@@ -163,7 +165,16 @@ def test_a_part_the_file_does_not_have_is_left_alone(tables, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "content", [facts(versions={"ghost": {"what_changed": "x"}}), line(edge=[[0, 1]]), "not json", "[1]"]
+    "content",
+    [
+        facts(versions={"ghost": {"what_changed": "x"}}),
+        line(edge=[[0, 1]]),
+        "not json",
+        "[1]",
+        {"camera_id": "CAM-TT", "store_id": STORE, "lines": facts()["lines"]},  # no such camera
+        facts(store_id="STORE-TT"),  # the camera is not in that store
+        facts(lines=[]),  # would take every line away
+    ],
 )
 def test_a_problem_is_printed_and_nothing_is_written(tables, tmp_path, capsys, content):
     before = stored(*tables)

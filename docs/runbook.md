@@ -35,16 +35,17 @@ python scripts/backend_release.py execute <sha>     # live: run the change set, 
 ### Facts a person writes for the Model page
 
 ```bash
-python scripts/model_page_facts.py show              # what is stored (reads only)
+python scripts/model_page_facts.py show FILE         # what is stored for the file's camera (reads only)
 python scripts/model_page_facts.py write FILE        # what the file would change (reads only)
 python scripts/model_page_facts.py write FILE --live # live: writes it
 ```
 
-- **A version went live:** one sentence on what it does that the one before did not (`what_changed`), and the time it went
-  live (`live_from`). Without them the page shows the hour only, and no sentence.
+- **A version went live, or was rolled back to:** one sentence on what it does that the one before did not
+  (`what_changed`), and the time it went live (`live_from`). Without them the page shows the hour only, and no sentence.
 - **The camera was put up or moved:** draw two lines on one photo, the tray's lower edge and the line behind which only
-  lids show, with the first day they hold; give the old ones a last day (`to`). Without a line for a day the page says
-  "Not split by place" and shows the rest.
+  lids show, with the first day they hold; give the old ones a last day (`to`). The file holds **all** lines of the
+  camera, old ones too: `lines` replaces the whole list. Without a line for a day the page says "Not split by place" and
+  shows the rest.
 
 ## Website
 
