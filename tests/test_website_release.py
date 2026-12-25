@@ -296,10 +296,10 @@ def test_a_missing_zip_is_built_and_the_checks_run_again(commits, uploads, tmp_p
 
 
 def test_compare_counts_files_that_differ_or_are_missing(tmp_path):
-    files = {"index.html": b"a", "dashboard/index.html": b"b", "x.js": b"c", "__next.!KGR.txt": b"d"}
+    files = {"index.html": b"a", "dashboard/index.html": b"b", "x.js": b"c", "login/__next.!KGF.login.txt": b"d"}
     path = _zip(tmp_path, "e" * 40, files)
-    fetch = _site_at("e" * 40, {"/": b"a", "/dashboard/": b"changed"})
-    assert website_release.compare(path, SITE, fetch) == {"identical": 2, "differ": 1, "missing": 1}
+    fetch = _site_at("e" * 40, {"/": b"a", "/dashboard/": b"changed", "/login/__next.%21KGF.login.txt": b"d"})
+    assert website_release.compare(path, SITE, fetch) == {"identical": 3, "differ": 1, "missing": 1}
 
 
 def _urlopen(monkeypatch, *answers):

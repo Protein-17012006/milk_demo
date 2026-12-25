@@ -200,8 +200,7 @@ def compare(path: Path, site: str, fetch: Callable[[str], bytes]) -> Counter:
             raise
 
     with zipfile.ZipFile(path) as archive:
-        # Next.js writes files named __next.!<hash>.txt that Amplify answers with 404 in every release
-        files = {n: archive.read(n) for n in archive.namelist() if not n.rsplit("/", 1)[-1].startswith("__next.!")}
+        files = {n: archive.read(n) for n in archive.namelist()}
     with ThreadPoolExecutor(8) as pool:
         return Counter(pool.map(one, files.items()))
 
