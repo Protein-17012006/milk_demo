@@ -97,14 +97,13 @@ function firstLabelling(): boolean {
 }
 
 /** The keyboard goes back to the button that opened the studio. When that one is gone it goes to the first Start button
- * (the Label page), or to what the page marks with data-focus-back (the Model page, where the last relabelled frame
- * takes the Relabel button away). The page reads its list again as the studio closes, and its buttons wait until then. */
+ * (the Label page). The page reads its list again as the studio closes, and its buttons wait until then. */
 function giveFocusBack(opener: Element | null) {
   const until = Date.now() + 10_000;
   const attempt = () => {
     const at = document.activeElement;
     if (document.querySelector(STUDIO) || (at && at !== document.body)) return; // another studio, or the person moved on
-    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start], [data-focus-back]");
+    const to = opener !== document.body && opener?.isConnected ? opener : document.querySelector("[data-start]");
     if (to instanceof HTMLElement && !to.matches(":disabled")) to.focus();
     else if (Date.now() < until) window.setTimeout(attempt, 100);
   };
@@ -139,7 +138,7 @@ interface LabelStudioProps {
   onChanged(): void;
   /** A team admin may vouch for a frame's answers (answer key). */
   isAdmin: boolean;
-  /** The list is of finished frames opened to relabel them (the Model page's "Relabel"): it is walked as given.
+  /** The list is of finished frames opened to relabel them ("Relabel", for a team admin): it is walked as given.
    * Without it the list is a worklist job, whose walk passes over the frames a day strip reports finished. */
   relabel?: boolean;
 }

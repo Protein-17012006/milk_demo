@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { measuredText } from "./model-measured.ts";
+
+const score = (over = {}) => ({
+  state: "full", right: 70, of: 100, too_hidden_to_name: 25, photos: 40, photos_with_goods: 37,
+  from: "2026-12-10", to: "2026-12-18", likely_by_day: [0.6, 0.8], ...over,
+});
+const day = (over = {}) => ({ day: "2026-12-11", version: "v2", photos_not_marked: 2, ...over });
+const page = (over = {}) => ({
+  live_version: "v2", score: score(), trust: { boxes_not_judged: 12 },
+  days: [day(), day({ day: "2026-12-09", photos_not_marked: 9 }), day({ version: "v1", photos_not_marked: 9 })],
+  ...over,
+}) as never;
+
+test("the sentences carry the score's own numbers and the rules of the count", () => {
+  assert.deepEqual(measuredText(page()), [
+    "A person or an AI agent names every unit in a photo, then the names are compared with what the model counted.",
+    "40 photos were labelled, 10–18 Dec, 3 of them with no goods.",
+    "The score is counted on the newest stretch of labelling, at most 14 days, in which one labeller did at least 85% of the photos: two people mark missed units differently.",
+    "2 photos in which missed units were not marked are left out of the count of missed units.",
+    "25 more units were too hidden for anyone to name. All were missed. Counting them, it is 56 of 100.",
+    "12 boxes could not be judged and are left out.",
+    "The likely range is worked out over days, not photos: photos of one day look alike.",
+  ]);
+});
+
+test("one of a thing is said as one", () => {
+  const lines = measuredText(page({ score: score({ too_hidden_to_name: 1, photos: 1, photos_with_goods: 1 }), trust: { boxes_not_judged: 1 }, days: [day({ photos_not_marked: 1 })] }));
+  assert.ok(lines.includes("1 photo was labelled, 10–18 Dec."));
+  assert.ok(lines.includes("1 photo in which missed units were not marked is left out of the count of missed units."));
+  assert.ok(lines.includes("1 more unit was too hidden for anyone to name. It was missed. Counting it, it is 69 of 100."));
+  assert.ok(lines.includes("1 box could not be judged and is left out."));
+});
+
+test("without a score only how it is measured is said", () => {
+  const none = [
+    "A person or an AI agent names every unit in a photo, then the names are compared with what the model counted.",
+    "The score is counted on the newest stretch of labelling, at most 14 days, in which one labeller did at least 85% of the photos: two people mark missed units differently.",
+  ];
+  assert.deepEqual(measuredText(page({ score: null, trust: null })), none);
+  const empty = score({ state: "none", photos: 0, photos_with_goods: 0, too_hidden_to_name: 0, likely_by_day: null, from: null, to: null });
+  assert.deepEqual(measuredText(page({ score: empty, trust: null, days: [] })), none);
+});
