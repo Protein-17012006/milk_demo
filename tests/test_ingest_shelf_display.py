@@ -127,6 +127,24 @@ def test_a_late_older_capture_does_not_turn_the_display_status_back(monkeypatch:
 
 
 @mock_aws
+def test_a_photo_dated_ahead_of_the_clock_does_not_hold_the_display_status(monkeypatch: pytest.MonkeyPatch):
+    # one photo from a machine whose clock was wrong: the status must not wait until that hour has come
+    _, ingest = _backend(monkeypatch)
+    _at(ingest, monkeypatch, "2026-11-21T14:00:30+07:00")
+    _ingest(ingest, "CAM-S01-A", "200000", [("cheese145", 5)], display_visible=True)
+    status = _shelf("display#CAM-S01-A")
+    assert (status["updated_at"], status["last_visible_at"]) == ("2026-11-21T14:00:30+07:00",) * 2
+    _at(ingest, monkeypatch, "2026-11-21T14:05:10+07:00")
+    _ingest(ingest, "CAM-S01-A", "140500", [], display_visible=False)
+    status = _shelf("display#CAM-S01-A")
+    assert (status["visible"], status["since"], status["updated_at"]) == (
+        False,
+        "2026-11-21T14:05:00+07:00",
+        "2026-11-21T14:05:00+07:00",
+    )
+
+
+@mock_aws
 def test_checks_without_the_display_make_no_out_of_stock(monkeypatch: pytest.MonkeyPatch):
     _, ingest = _backend(monkeypatch)
     _shelf_plan()

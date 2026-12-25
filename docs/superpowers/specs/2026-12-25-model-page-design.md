@@ -169,6 +169,7 @@ Mỗi góc đặt camera có hai đường vẽ tay (mép khay, vạch hàng sau
 ### 5.4 Khoá ba nút
 Nay khi máy đếm tắt, `ops/runner.py` đổi `live.json` trước rồi mới khởi động lại máy đếm. Lệnh khởi động hỏng, lượt sau `ops/decide.py` không xét hạn nữa vì con trỏ đã đổi: yêu cầu treo, và máy đếm bật lại sẽ chạy bản cũ, trong khi trang
 nói "nothing is changed". `model_versions.can()` từ chối khi ảnh cuối quá 24 giờ, và website tắt nút. Không khoá sớm hơn: bản mới làm sập máy đếm thì Roll back là lối thoát.
+Ảnh mang giờ đi trước đồng hồ được tính là chụp lúc nhận: để nguyên giờ đó thì khoá không bật, và ngày đọc của trang vượt quá hôm nay.
 
 ## 6. Năm cảnh phải đúng
 Camera đã tắt; camera chạy bình thường; có chuyện (09/12 lúc 12:00, trang phải báo ngay đầu); bản mới chưa có ảnh nào được chấm; có bản ứng viên. Mỗi cảnh ở máy tính và 390 px, nền tối và sáng. Ở cửa sổ 1536 x 816 thẻ đầu nằm trọn khi không có dải câu hỏi.
@@ -179,7 +180,7 @@ Camera đã tắt; camera chạy bình thường; có chuyện (09/12 lúc 12:00
 - Các route `/model/summary` và `/model/health` giữ tới khi tệp tải về và các trang khác thôi dùng.
 
 ## 8. Thứ tự làm
-1. Backend: 5.1 đến 5.4, lên trước (đã dựng 25/12/2026, chưa phát hành). 2. Website. 3. Khi camera về: ba dấu hiệu chưa lưu (một đơn vị hai tên trong 30 giây, hộp trên bàn trống ban đêm, kệ có giống mọi khi), một dòng lưu mỗi ngày vì số theo giờ chỉ giữ 90 ngày, vẽ lại mép khay,
+1. Backend: 5.1 đến 5.4, lên trước (dựng 25/12/2026, live từ 26/12/2026). 2. Website. 3. Khi camera về: ba dấu hiệu chưa lưu (một đơn vị hai tên trong 30 giây, hộp trên bàn trống ban đêm, kệ có giống mọi khi), một dòng lưu mỗi ngày vì số theo giờ chỉ giữ 90 ngày, vẽ lại mép khay,
 tính lại ngưỡng sau ba ngày.
 
 ## 9. Kiểm

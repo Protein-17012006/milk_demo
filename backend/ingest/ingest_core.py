@@ -103,6 +103,11 @@ def captures_in_hour(ddb_resource, camera_id: str, store_code: str, hour: str) -
 # --- Dashboard shelf metrics (spec docs/superpowers/specs/2026-11-24-dashboard-shelf-metrics-design.md) ---
 
 
+def _now() -> datetime:
+    """Current time in ICT; tests replace it."""
+    return datetime.now(ICT)
+
+
 def _now_of(event: dict[str, Any]) -> datetime:
     raw = event.get("now")
     return datetime.fromisoformat(raw).astimezone(UTC) if raw else datetime.now(UTC)

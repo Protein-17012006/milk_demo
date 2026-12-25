@@ -51,12 +51,14 @@ class Tables:
 
 
 def last_day(now: datetime, display: dict | None, last_health_hour: str | None) -> str:
-    """The newest day with a photo: the display row's, else the last health hour's, else today."""
+    """The newest day with a photo: the display row's, else the last health hour's, else today. Never after today:
+    the tables are read from READ_DAYS before it up to today, and DynamoDB refuses a range that ends before it starts."""
+    newest = today = now.astimezone(shelf.ICT).date().isoformat()
     if display and display.get("updated_at"):
-        return _ict(display["updated_at"]).date().isoformat()
-    if last_health_hour:
-        return f"{last_health_hour[:4]}-{last_health_hour[4:6]}-{last_health_hour[6:8]}"
-    return now.astimezone(shelf.ICT).date().isoformat()
+        newest = _ict(display["updated_at"]).date().isoformat()
+    elif last_health_hour:
+        newest = f"{last_health_hour[:4]}-{last_health_hour[4:6]}-{last_health_hour[6:8]}"
+    return min(newest, today)
 
 
 def first_day(last: str) -> str:

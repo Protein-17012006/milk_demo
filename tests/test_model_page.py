@@ -286,6 +286,13 @@ def test_without_a_saved_plan_the_products_surely_seen_lately_are_the_plan():
     assert [p["sku"] for p in products if p["on_the_shelf_plan"]] == ["p1"]
 
 
+def test_the_days_that_are_read_never_end_after_today():
+    # DynamoDB refuses a range whose first day is after its last one; moto does not
+    ahead = {**DISPLAY, "updated_at": "2026-06-01T09:00:00+07:00"}
+    assert model_page.last_day(NOW, ahead, None) == "2026-03-12"
+    assert model_page.last_day(NOW, None, "20260601-09") == "2026-03-12"
+
+
 def test_the_days_that_are_read_end_at_the_newest_photo():
     assert model_page.last_day(NOW, DISPLAY, None) == "2026-03-08"
     assert model_page.last_day(NOW, None, "20260305-09") == "2026-03-05"

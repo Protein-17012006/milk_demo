@@ -31,6 +31,7 @@ from ingest_core import (
     SHELF_TABLE,
     SKU_MASTER_TABLE,
     _aws_clients,
+    _now,
 )
 
 EXTRA_KEPT_FOR = timedelta(minutes=30)  # SAM 3's last number stands this long without a new answer
@@ -371,7 +372,10 @@ def _record_display(table, store_id: str, camera_id: str, capture_ts: str, visib
     (since), the newest capture that saw it (last_visible_at) and the newest capture applied (updated_at).
 
     SQS and hub re-sends can deliver an older capture after a newer one, so every update is conditional on
-    updated_at: an older capture never moves the status back, it can only move last_visible_at on."""
+    updated_at: an older capture never moves the status back, it can only move last_visible_at on. For the same
+    reason a capture dated ahead of the clock counts as taken now: its own time would hold this item, and with it the
+    quiet-camera e-mail and the lock of the Model page's buttons, until that hour has come."""
+    capture_ts = min(capture_ts, _now().isoformat(timespec="seconds"))  # both ISO in UTC+7, so they compare as text
     key = {"store_id": store_id, "key": f"display#{camera_id}"}
     seen = ", last_visible_at = :ts" if visible else ""
     newer = {":ts": capture_ts, ":v": visible}
