@@ -52,6 +52,7 @@ from api_model import (
     _handle_model_version_request,
     _handle_model_versions,
 )
+from api_model_page import _handle_model_page, _handle_model_photos
 from api_products import (
     _handle_get_product_detail,
     _handle_get_products,
@@ -79,6 +80,10 @@ def _route_model(method: str, route_path: str, event: dict[str, Any], user: dict
         return _handle_model_versions(event, ddb)
     if method == "POST" and route_path == "/model/versions/request":
         return _handle_model_version_request(event, user, ddb)
+    if method == "GET" and route_path == "/model/page":
+        return _handle_model_page(event, user, s3, ddb)
+    if method == "GET" and route_path == "/model/photos":
+        return _handle_model_photos(event, user, s3, ddb)
     if method == "GET" and route_path == "/model/labellers":
         return _handle_model_labellers(event, user, ddb)
     if method == "GET" and route_path == "/model/my-labels":

@@ -342,6 +342,53 @@ paths:
           description: >-
             kpis and their samples; avg_processing_time_ms comes from the hourly health rows that hold the chosen
             model version (all: every row)
+  /model/page:
+    get:
+      summary: The Model page of one camera
+      description: >-
+        Groups allowed — field_team, team_admin. Read by key from the tables; no frame of the audits table is scanned.
+        Without camera_id, the first camera that has a model version.
+      parameters:
+        - name: camera_id
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: >-
+            now, camera_id, store_id, cameras, display, live_version, live_since, score, groups (each with one picture
+            or null), days (newest first), products, trust, version_before, candidate, questions (two at most),
+            readings, signs, versions (with why each action may not be asked, or null), sku_names. What cannot be told
+            yet is null, never 0
+        "404":
+          description: NOT_FOUND, a camera with no model version
+  /model/photos:
+    get:
+      summary: The labelled photos behind the Model page's score
+      description: >-
+        Groups allowed — field_team, team_admin. Without version, the live one; without from and to, the days of its
+        score. A frame is held back (counted in held_back, no reason given) while its day has a frame still to be
+        labelled, while its candidate runs, when it is kept for a second labeller, or when it is an answer key and the
+        caller is not a team admin.
+      parameters:
+        - name: camera_id
+          in: query
+          schema: { type: string }
+        - name: version
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: camera_id, version, from, to, held_back, photos (each with its marks, never who drew a box)
+        "400":
+          description: INVALID_RANGE, or RANGE_TOO_LONG for more than 31 days
+        "404":
+          description: NOT_FOUND, a camera with no model version
   /model/audits:
     get:
       summary: Frames to label and their state
