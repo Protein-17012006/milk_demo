@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  barLabel, barParts, checkPoints, cropRegion, hourPoints, legendCounts, linePaths, lineSummary, markText, nearestMark,
+  barLabel, barParts, checkPoints, cropRegion, hourPoints, legendCounts, linePaths, endLabels, lineSummary, markText, nearestMark,
   pointText, stepPoint,
 } from "./model-picture.ts";
 
@@ -28,6 +28,8 @@ test("the line has the hours 6 to 21 and breaks where the shelf is not in the ph
 test("the line says its ends, and arrows walk the known points", () => {
   const points = hourPoints({ "6": 12, "7": null, "16": 13 });
   assert.equal(lineSummary("Units per photo, 18 Dec", points), "Units per photo, 18 Dec: from 12 at 6:00 to 13 at 16:00. Arrow keys read each hour.");
+  // a line of single readings, minutes apart, does not say "hour"
+  assert.match(lineSummary("Units per photo, 18 Dec", points, "reading"), /Arrow keys read each reading\.$/);
   assert.equal(lineSummary("Units per photo, 18 Dec", hourPoints({})), "Units per photo, 18 Dec: not known for any hour.");
   assert.equal(pointText({ at: "6:00", value: 1 }), "1 unit per photo");
   assert.equal(pointText({ at: "7:00", value: null }), "shelf not in the photo");
@@ -74,4 +76,14 @@ test("a press picks the nearest mark in reach", () => {
   const spots = [{ x: 10, y: 10 }, { x: 40, y: 10 }];
   assert.equal(nearestMark(spots, { x: 30, y: 10 }, 44), 1);
   assert.equal(nearestMark(spots, { x: 200, y: 10 }, 44), null);
+});
+
+test("the two ends of a line carry their number at their own point", () => {
+  const points = [{ at: "06:00", value: null }, { at: "07:00", value: 8 }, { at: "08:00", value: 4 }, { at: "09:00", value: null }];
+  assert.deepEqual(endLabels(points, 10), [
+    { x: 37.5, y: 80, text: "8" },
+    { x: 62.5, y: 40, text: "4" },
+  ]);
+  assert.deepEqual(endLabels([{ at: "06:00", value: 5 }], 10), [{ x: 50, y: 50, text: "5" }]);
+  assert.deepEqual(endLabels([{ at: "06:00", value: null }], 10), []);
 });

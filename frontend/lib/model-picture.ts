@@ -68,15 +68,23 @@ export function linePaths(points: LinePoint[], top: number = UNIT_SCALE): { line
   };
 }
 
+/** Where the numbers of the first and last known point stand, in percent: x from the left, y from the bottom. */
+export function endLabels(points: LinePoint[], top: number): { x: number; y: number; text: string }[] {
+  const known = points.map((p, i) => ({ i, value: p.value })).filter((p) => p.value !== null) as { i: number; value: number }[];
+  if (known.length === 0) return [];
+  const ends = known.length === 1 ? [known[0]] : [known[0], known[known.length - 1]];
+  return ends.map((p) => ({ x: round(((p.i + 0.5) * 100) / points.length), y: round((Math.min(p.value, top) * 100) / top), text: String(p.value) }));
+}
+
 export const pointText = (point: LinePoint, one = "unit per photo", many = "units per photo"): string =>
   point.value === null ? "shelf not in the photo" : `${point.value} ${point.value === 1 ? one : many}`;
 
-/** The line in words, for who cannot see it. name: "Units per photo, 18 Dec". */
-export function lineSummary(name: string, points: LinePoint[]): string {
+/** The line in words, for who cannot see it. name: "Units per photo, 18 Dec"; each: what one point is. */
+export function lineSummary(name: string, points: LinePoint[], each: "hour" | "reading" = "hour"): string {
   const known = points.filter((p) => p.value !== null);
-  if (known.length === 0) return `${name}: not known for any hour.`;
+  if (known.length === 0) return `${name}: not known for any ${each}.`;
   const [first, last] = [known[0], known[known.length - 1]];
-  return `${name}: from ${first.value} at ${first.at} to ${last.value} at ${last.at}. Arrow keys read each hour.`;
+  return `${name}: from ${first.value} at ${first.at} to ${last.value} at ${last.at}. Arrow keys read each ${each}.`;
 }
 
 /** Where an arrow key goes: the next point, or the first or last one when none is picked. */

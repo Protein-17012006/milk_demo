@@ -48,6 +48,7 @@ export function Questions({ page }: { page: ApiModelPage }) {
                 <UnitLine
                   points={day.points}
                   name={`Units per photo, ${day.title}`}
+                  each="reading"
                   top={top}
                   at={day.day === today ? at : undefined}
                   ends
