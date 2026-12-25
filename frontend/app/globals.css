@@ -35,6 +35,8 @@
   --focus: #c2511b;               /* the keyboard's outline */
   --gone: #b91c1c;                /* on a photo: here a product stood, and none is left; a white 0 stands on it */
   --chart: #c2511b;
+  --right-bar: #b9b9c1;           /* Model page: what was right, light grey, never green. Shapes only */
+  --photo-bg: #161618;            /* behind a photo, in both themes */
   --line: #a1a1aa;                /* under words that can be pressed, and the foot of the chart */
 }
 
@@ -66,6 +68,7 @@
   --mark: #ff7a2b;
   --focus: #f08a54;
   --gone: #c81e1e;
+  --right-bar: #8e8e98;
   --line: #52525b;
 }
 

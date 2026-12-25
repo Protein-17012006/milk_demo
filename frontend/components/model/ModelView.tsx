@@ -1,33 +1,32 @@
 "use client";
 
-// The Model page: is the camera sending, which version counts, how right it is on labelled frames, and the daily
-// signs. Each part reads, fails and retries on its own.
+// The Model page's shell (spec 2026-12-25-model-page-design): who may see it, the one read of GET /model/page, the top
+// line, the order of the blocks and the photo window. Every block draws itself from that one answer.
 
-import React, { useMemo, useState } from "react";
-import { useAuth } from "@/lib/auth";
-import { createApiClient } from "@/lib/api";
-import { menuOptions, summaryQuery } from "@/lib/accuracy";
-import { relabelQueue } from "@/lib/audit-labeling";
-import { runStatus, storesStamp, type RunTone } from "@/lib/model-status";
-import { useNow } from "@/lib/use-now";
-import { useRead } from "@/lib/use-read";
-import { LabelStudio } from "@/components/label/LabelStudio";
+import React, { Fragment, useMemo, useState } from "react";
+import { Card } from "@/components/ui/Card";
+import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { Accuracy } from "./Accuracy";
-import { DailySigns } from "./DailySigns";
-import { LabellerAgreement } from "./LabellerAgreement";
-import { ModelVersions } from "./ModelVersions";
-
-// green while photos arrive, amber when they stopped while they should not have
-const DOT: Record<RunTone, string> = {
-  running: "bg-[var(--success-text)]",
-  quiet: "bg-[var(--text-muted)]",
-  stopped: "bg-[var(--cta-bg)]",
-  none: "bg-[var(--text-muted)]",
-};
-const HEALTH_DAYS = 14;
+import { createApiClient } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { blockOrder, topLine, type ModelBlock, type PhotoFilter } from "@/lib/model-page";
+import { storesStamp } from "@/lib/model-status";
+import { useNow } from "@/lib/use-now";
+import { useRead } from "@/lib/use-read";
+import { AllVersions } from "./AllVersions";
+import { ByProduct } from "./ByProduct";
+import { DayByDay } from "./DayByDay";
+import { DownloadNumbers } from "./DownloadNumbers";
+import { HowMeasured } from "./HowMeasured";
+import { PhotoWindow } from "./PhotoWindow";
+import { PhotosContext } from "./photos-context";
+import { Questions } from "./Questions";
+import { RelyOn } from "./RelyOn";
+import { ScoreCard } from "./ScoreCard";
+import { Signs } from "./Signs";
+import { VersionBlock } from "./VersionBlock";
 
 export function ModelView() {
   const { isLoading, isApproved, hasGroup, getIdToken } = useAuth();
@@ -36,118 +35,91 @@ export function ModelView() {
   const api = useMemo(() => createApiClient(getIdToken), [getIdToken]);
   const now = useNow();
 
-  const [choice, setChoice] = useState("live");
-  const [round, setRound] = useState(0); // bumped after a save in the labeller: every part reads again
-  const [seen, setSeen] = useState<string[]>([]); // versions any summary has named
-  const [labelling, setLabelling] = useState<string[] | null>(null);
-  const [finding, setFinding] = useState(false);
-  const [relabelFailed, setRelabelFailed] = useState(false);
-  const stamp = String(round);
+  const [camera, setCamera] = useState(""); // "": the one the API picks
+  const [cameras, setCameras] = useState<string[]>([]); // kept, so the choice stays while another camera is read
+  const [filter, setFilter] = useState<PhotoFilter | null>(null);
 
-  const stores = useRead(allowed ? "stores" : null, storesStamp(round, now), () => api.getStores());
-  const versions = useRead(allowed ? "versions" : null, stamp, () => api.getModelVersions());
-  // one camera counts today; with more, the first one's live version is the one judged
-  const live =
-    versions.data || versions.failed
-      ? (versions.data?.cameras.find((c) => c.state.live)?.state.live ?? null)
-      : undefined;
-  const query = allowed ? summaryQuery(choice, live) : null;
-  // kept by what was asked, so the late answer of an earlier choice never lands under the new one
-  const summary = useRead(query ? `${query.days}|${query.version ?? "all"}` : null, stamp, async () => {
-    const data = await api.getModelSummary(query!.days, query!.version);
-    setSeen((old) => [...new Set([...old, ...data.model_versions])]);
-    return data;
+  // read again every five minutes, as often as the worker sends a photo
+  const read = useRead(allowed ? `model|${camera}` : null, storesStamp(0, now), async () => {
+    const page = await api.getModelPage(camera || undefined);
+    setCameras(page.cameras);
+    return page;
   });
-  const health = useRead(allowed ? "health" : null, stamp, () => api.getModelHealth(HEALTH_DAYS));
+  const page = read.data;
 
-  if (isLoading) {
-    return (
-      <Page title="Model">
-        <Skeleton className="h-[20px] w-[320px] max-w-full" />
-        <Skeleton className="h-[96px] w-full" />
-        <Skeleton className="h-[260px] w-full" />
-      </Page>
-    );
-  }
-  if (!allowed) {
+  if (!isLoading && !allowed) {
     return (
       <Page title="Model">
         <p data-model-denied className="text-body text-[var(--text-secondary)]">
-          The Model page is for the team that runs the model. Log in with a team account to label frames and see how
-          the model scores.
+          The Model page is for the team that runs the model. Log in with a team account to label frames and see how the model
+          scores.
         </p>
       </Page>
     );
   }
 
-  const rows = stores.data?.items ?? [];
-  const newest = rows.map((s) => s.last_capture_timestamp).filter((t): t is string => Boolean(t)).sort().at(-1) ?? null;
-
-  const relabel = () => {
-    setFinding(true);
-    setRelabelFailed(false);
-    api
-      .listAudits("done", query?.days ?? 0, { oldRule: true })
-      .then((res) => {
-        const ids = relabelQueue(res.items);
-        if (ids.length > 0) setLabelling(ids);
-        else setRound((n) => n + 1); // relabelled meanwhile: read again, and the sentence goes
-      })
-      .catch(() => setRelabelFailed(true))
-      .finally(() => setFinding(false));
-  };
-
-  const line = stores.failed && !stores.data ? (
-    <LoadFailed what="The camera status" onRetry={stores.reload} busy={stores.busy} />
-  ) : !stores.data ? (
-    <Skeleton className="h-[18px] w-[320px] max-w-full" />
-  ) : (
-    rows.map((store) => {
-      const status = runStatus(store, now);
-      return (
-        <p key={store.store_id} data-run-status data-tone={status.tone} className="flex items-start gap-2 text-body text-[var(--text-secondary)]">
-          <span aria-hidden="true" className={`mt-[5px] h-2 w-2 shrink-0 rounded-full ${DOT[status.tone]}`} />
-          <span>
-            {rows.length > 1 ? `${store.store_id}: ` : ""}
-            {status.text}
-          </span>
-        </p>
-      );
-    })
-  );
+  const line = page ? topLine(page, now) : null;
+  const blocks: Record<ModelBlock, React.ReactNode> | null = page
+    ? {
+        score: <ScoreCard page={page} />,
+        days: <DayByDay page={page} />,
+        rely: <RelyOn page={page} />,
+        version: <VersionBlock page={page} isAdmin={isAdmin} send={api.requestModelVersion} onSent={read.reload} />,
+      }
+    : null;
 
   return (
-    <Page title="Model" line={line}>
-      <ModelVersions
-        read={versions}
-        send={api.requestModelVersion}
-        isAdmin={isAdmin}
-        names={summary.data?.sku_names ?? {}}
-        lastPhoto={newest}
-        now={now}
-      />
-      <Accuracy
-        summary={summary}
-        choice={query?.choice ?? choice}
-        options={menuOptions(live, seen)}
-        onChoice={setChoice}
-        onRelabel={relabel}
-        finding={finding}
-        relabelFailed={relabelFailed}
-      />
-      <DailySigns health={health} now={now} />
-      {isAdmin && <LabellerAgreement load={api.getLabellers} setKey={api.setAnswerKey} reloadKey={round} />}
-      {labelling && (
-        <LabelStudio
-          auditIds={labelling}
-          relabel // finished frames labelled under an older rule: walked as given
-          onClose={() => {
-            setLabelling(null);
-            setRound((n) => n + 1); // the numbers follow what was saved
-          }}
-          onChanged={() => setRound((n) => n + 1)}
-          isAdmin={isAdmin}
-        />
+    <Page
+      title="Model"
+      action={
+        cameras.length > 1 && (
+          <Select
+            label="Camera"
+            value={camera || page?.camera_id || cameras[0]}
+            onChange={(value) => {
+              setCamera(value);
+              setFilter(null);
+            }}
+            options={cameras.map((id) => ({ value: id, label: id }))}
+          />
+        )
+      }
+      line={
+        line && (
+          <div data-model-line={line.old ? "old" : "fresh"} className="mt-1 flex flex-wrap items-baseline gap-x-4 text-body text-[var(--text-muted)]">
+            <p>
+              <span className={line.old ? "font-medium text-[var(--cta-soft-text)]" : ""}>{line.text}</span>
+              {line.note && ` · ${line.note}`}
+            </p>
+            {line.more && <p>{line.more}</p>}
+          </div>
+        )
+      }
+    >
+      {read.failed && <LoadFailed what="The model's numbers" onRetry={read.reload} busy={read.busy} />}
+      {page && blocks && line ? (
+        // keyed by camera: what stands open belongs to the camera it was opened on
+        <PhotosContext.Provider key={page.camera_id} value={setFilter}>
+          <Questions page={page} />
+          {blockOrder(page.candidate).map((block) => (
+            <Fragment key={block}>{blocks[block]}</Fragment>
+          ))}
+          <Card>
+            <ByProduct page={page} />
+            <Signs page={page} counting={line.counting} />
+            <AllVersions page={page} />
+            <HowMeasured page={page} />
+            <DownloadNumbers page={page} />
+          </Card>
+          {filter && <PhotoWindow filter={filter} page={page} load={api.getModelPhotos} onClose={() => setFilter(null)} />}
+        </PhotosContext.Provider>
+      ) : (
+        !read.failed && (
+          <>
+            <Skeleton className="h-[260px] w-full" />
+            <Skeleton className="h-[260px] w-full" />
+          </>
+        )
       )}
     </Page>
   );
