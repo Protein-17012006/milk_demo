@@ -77,6 +77,8 @@ interface DialogProps {
   addressed?: boolean;
   /** A name for checks: becomes data-dialog. */
   name?: string;
+  /** Other marks for checks, set on the window itself, so that its title stands inside them too. */
+  marks?: Record<`data-${string}`, boolean>;
   /** Said aloud when it changes: "Saved. 153 left." It is not drawn here. */
   said?: string;
   /** Keys pressed anywhere in the window. */
@@ -85,7 +87,7 @@ interface DialogProps {
   about?: string;
 }
 
-export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, height = "", addressed, children, name, said = "", onKeyDown, about }: DialogProps) {
+export function Dialog({ title, note, picture, size = 480, onClose, footer, bar = false, steady = false, height = "", addressed, children, name, said = "", onKeyDown, about, marks }: DialogProps) {
   const modal = useModal(onClose, addressed, about);
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -104,6 +106,7 @@ export function Dialog({ title, note, picture, size = 480, onClose, footer, bar 
     <dialog
       {...modal}
       data-dialog={name}
+      {...marks}
       onKeyDown={(e) => {
         turn(e);
         onKeyDown?.(e);

@@ -148,6 +148,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
       size={1040}
       height="h-[calc(100dvh-16px)] md:h-[min(744px,92dvh)]"
       name="model-photos"
+      marks={{ "data-model-photos": true }}
       said={said}
       onClose={onClose}
       onKeyDown={(e) => {
@@ -168,7 +169,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
         )
       }
     >
-      <div data-model-photos ref={content} className="md:h-full" onFocus={(e) => (focused.current = e.target)}>
+      <div ref={content} className="md:h-full" onFocus={(e) => (focused.current = e.target)}>
         {!data ? (
           read.failed ? (
             <LoadFailed what="The photos" onRetry={read.reload} busy={read.busy} />
