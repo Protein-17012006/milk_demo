@@ -13,9 +13,19 @@ const RESULTS = {
   absent: { words: "not there", dot: "!h-px bg-[var(--border-strong)]" },
 };
 
-export function PlaceStrip({ shots, current, onPick }: { shots: Shot[]; current: number; onPick: (shot: number) => void }) {
+interface PlaceStripProps {
+  /** The key of the place: another place is another strip. */
+  place: string;
+  shots: Shot[];
+  current: number;
+  onPick: (shot: number) => void;
+}
+
+export function PlaceStrip({ place, shots, current, onPick }: PlaceStripProps) {
   const strip = useRef<HTMLDivElement>(null);
-  // the photo looked at stays in sight of a strip longer than the window; the strip alone scrolls
+  const looked = shots[current]?.photo.id;
+  // the photo looked at is brought into sight of a strip longer than the window; the strip alone scrolls. Once: the page
+  // draws itself again every minute, and a strip moved by hand stays where it was put
   useLayoutEffect(() => {
     const box = strip.current;
     const one = box?.querySelector("[aria-pressed=true]");
@@ -23,7 +33,7 @@ export function PlaceStrip({ shots, current, onPick }: { shots: Shot[]; current:
     const [outer, inner] = [box.getBoundingClientRect(), one.getBoundingClientRect()];
     if (inner.left < outer.left) box.scrollLeft -= outer.left - inner.left;
     else if (inner.right > outer.right) box.scrollLeft += inner.right - outer.right;
-  }, [current, shots]);
+  }, [place, looked]);
   return (
     <div ref={strip} role="group" aria-label="This place, photo by photo" data-model-strip className="mt-1.5 flex gap-0.5 overflow-x-auto">
       {shots.map(({ photo, mark }, i) => {

@@ -223,7 +223,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
                   Try again
                 </Button>
               )}
-              {!row.lone && <PlaceStrip shots={row.shots} current={current} onPick={(i) => setChosen({ row: row.key, photo: row.shots[i].photo.id })} />}
+              {!row.lone && <PlaceStrip place={row.key} shots={row.shots} current={current} onPick={(i) => setChosen({ row: row.key, photo: row.shots[i].photo.id })} />}
             </div>
             <div className="flex min-h-0 min-w-0 flex-col gap-2">
               <MarkLegend marks={marks} url={photo.url} around={around} {...CUT} missedMarked={photo.missed_marked} />
