@@ -4,6 +4,7 @@
 import { AWS_CONFIG } from "./config";
 import { retryRead } from "./retry";
 import { dashboardQuery, type DashboardQuery } from "./dashboard-query";
+import { modelPagePath, modelPhotosPath, type PhotosQuery } from "./model-page";
 import type { ExportKind, ExportRange } from "./export-ui";
 import type {
   ApiAuditListResponse,
@@ -14,6 +15,8 @@ import type {
   ApiLabelHome,
   ApiLabellers,
   ApiModelHealthItem,
+  ApiModelPage,
+  ApiModelPhotos,
   ApiModelSummary,
   ApiModelVersions,
   ApiProductDetail,
@@ -233,6 +236,8 @@ export function createApiClient(getIdToken: TokenGetter) {
     },
 
     getModelVersions: () => requestWithAuth("/model/versions", getIdToken) as Promise<ApiModelVersions>,
+    getModelPage: (cameraId?: string) => requestWithAuth(modelPagePath(cameraId), getIdToken) as Promise<ApiModelPage>,
+    getModelPhotos: (query: PhotosQuery) => requestWithAuth(modelPhotosPath(query), getIdToken) as Promise<ApiModelPhotos>,
 
     // team admin only; the counting machine carries the request out and answers in state.last_result
     requestModelVersion: (body: { camera_id: string; action: VersionAction; version_id?: string }) =>

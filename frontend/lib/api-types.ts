@@ -697,3 +697,281 @@ export interface ApiModelHealthItem {
   processing_ms_p90?: number;
   latency_ms_median?: number;
 }
+
+// --- GET /model/page and GET /model/photos (spec 2026-12-25-model-page-design, 5) ----------------------
+// Times are ISO text on the store's clock (UTC+7), days "2026-12-18", shares are [n, of] counts. null: not known,
+// never 0. A product is its model label (sku); ApiModelPage.sku_names has its name.
+
+/** [n, of]. */
+export type ApiPair = [number, number];
+
+/** As ApiDisplayStatus; a camera whose store is not known has store_id null. */
+export type ApiModelDisplay = Omit<ApiDisplayStatus, "store_id" | "updated_at" | "open_time" | "close_time"> & {
+  store_id: string | null;
+  updated_at: string | null;
+  open_time: string | null;
+  close_time: string | null;
+};
+
+export interface ApiLabelledBy {
+  person?: number;
+  agent?: number;
+}
+
+export interface ApiModelScore {
+  right: number;
+  missed: number;
+  wrong_name: number;
+  of: number;
+  /** [right, missed, called something else] in 100; of_100 are whole numbers that add up to 100. */
+  per_100: [number, number, number] | null;
+  of_100: [number, number, number] | null;
+  /** [low, high] as fractions of 1: the range the days give. */
+  likely_by_day: [number, number] | null;
+  too_hidden_to_name: number;
+  photos_with_goods: number;
+  photos: number;
+  days: number;
+  from: string | null;
+  to: string | null;
+  labelled_by: ApiLabelledBy;
+  people: number;
+  newest_labelled_photo: string | null;
+  state: "none" | "early" | "full" | "old";
+}
+
+export interface ApiVersionBefore extends ApiModelScore {
+  version: string;
+  live_from: string | null;
+  /** false: the two scores were labelled in different ways and must not stand side by side. */
+  comparable: boolean;
+}
+
+export interface ApiLostGroup {
+  /** "back", "lower", "front", "something_else" or "all_day:<sku>". */
+  key: string;
+  sku: string | null;
+  lost: number;
+  /** Lost units in 100 units that can be named. */
+  per_100: number;
+  of: number;
+  places: number;
+  photos: number;
+  /** By day: [lost, of]. */
+  by_day: Record<string, ApiPair>;
+  too_hidden_here: number;
+  /** Only on the groups of one product: the days the model found none of it. */
+  zero_days?: string[];
+  /** Only on "something_else". */
+  by_time?: { before_17: ApiPair; from_17: ApiPair };
+  /** null: no photo of the group may be shown to this account. */
+  picture: { photo: string; x: number; y: number; lost_in: number; there_in: number; taken_at: string; url: string | null } | null;
+}
+
+export type ApiStoodOut =
+  | { kind: "new_version"; at: string | null }
+  | { kind: "product_gone"; sku: string; today: ApiPair; yesterday: ApiPair }
+  | { kind: "fell"; at: string; from: number; to: number; back: string | null; on_the_shelf: ApiPair | null }
+  | { kind: "product_pulls"; sku: string; without: number };
+
+export interface ApiProductCounts {
+  of: number;
+  right: number;
+  missed: number;
+  wrong_name: number;
+}
+
+export interface ApiModelDay {
+  day: string;
+  today: boolean;
+  /** A day with two versions has two rows. */
+  version: string;
+  /** "6" to "23": the middle number of units in that hour's photos; null when the shelf was not in the photo. */
+  units_by_hour: Record<string, number | null>;
+  units_middle_hour: number | null;
+  readings: number;
+  shelf_in_view: number;
+  /** Only on today's newest row: the last reading's units, and its time "21:00". */
+  last_units?: number | null;
+  last_units_at?: string | null;
+  state: "scored" | "not_marked" | "no_goods" | "not_labelled";
+  /** The counts are null on a day that has no score. */
+  right: number | null;
+  missed: number | null;
+  wrong_name: number | null;
+  of: number | null;
+  per_100: [number, number, number] | null;
+  of_100: [number, number, number] | null;
+  photos_with_goods: number | null;
+  too_hidden_to_name: number | null;
+  labelled_by: ApiLabelledBy;
+  by_product: Record<string, ApiProductCounts>;
+  photos: number;
+  photos_not_marked: number;
+  stood_out: ApiStoodOut[];
+}
+
+export interface ApiModelProduct {
+  sku: string;
+  on_the_shelf_plan: boolean;
+  of: number;
+  right: number;
+  missed: number;
+  /** What it was called instead: sku -> units. */
+  called: Record<string, number>;
+  days: number;
+  by_day: Record<string, ApiPair>;
+}
+
+export interface ApiModelTrust {
+  named_right: ApiPair;
+  weakest: { sku: string; right: number; of: number } | null;
+  boxes_not_judged: number;
+  counts_of_one_product_in_one_photo: { exact: number; low: number; high: number; all: number };
+  /** sku -> [it was there, of the times the model said 0]. */
+  said_0_but_it_was_there: Record<string, ApiPair>;
+}
+
+export interface ApiCheckView {
+  taken_at: string;
+  url: string | null;
+  /** The number of boxes on this very photo. */
+  units: number;
+  /** [x, y, width, height] in frame pixels. */
+  boxes: [number, number, number, number][];
+}
+
+type ApiQuestionPhotos = { before: ApiCheckView | null; now: ApiCheckView | null };
+
+export type ApiQuestion = ApiQuestionPhotos &
+  (
+    | { rule: "fell_by_half"; at: string; from: number; to: number }
+    | { rule: "nothing_on_the_shelf"; at: string }
+    | { rule: "product_gone"; sku: string; today: ApiPair; yesterday: ApiPair }
+  );
+
+export interface ApiSigns {
+  day: string;
+  today: boolean;
+  /** "14:00": the hours compared end here. */
+  until: string;
+  /** value: [checks that saw the shelf, checks]; usual: [lowest, highest]. */
+  shelf_in_view: { value: ApiPair; usual: ApiPair | null };
+  units_per_photo: { value: number | null; usual: [number, number] | null };
+  usual_from: string | null;
+  usual_to: string | null;
+}
+
+export interface ApiModelCandidate {
+  version: string;
+  now_status: "waiting" | "running" | "stopped";
+  running_since: string | null;
+  stopped_reason: string | null;
+  decided_at: string | null;
+  shelf_in_view: { photos: number; live_boxes: number; candidate_boxes: number } | null;
+  empty_table: { photos: number; live_boxes: number; candidate_boxes: number } | null;
+  labelled_photos: number;
+  units: number;
+  live_right: number;
+  candidate_right: number;
+  verdict: ApiVerdict;
+  criteria: ApiModelCriteria | null;
+}
+
+export interface ApiModelCriteria {
+  alpha: number;
+  max_sku_drop: number;
+  min_days: number;
+  min_diff_boxes: number;
+  min_frames: number;
+}
+
+/** A version's row, as the training runner and the worker left it. */
+export interface ApiModelVersionItem extends ApiModelVersion {
+  camera_id: string;
+  live_from?: string;
+  what_changed?: string;
+  training_run?: string;
+  criteria?: ApiModelCriteria;
+  worker?: { errors: number; late: number; windows: number };
+  quick_numbers?: {
+    first: boolean;
+    flavour: { live: number; new: number };
+    found: { live: number; new: number };
+    notes: string[];
+    s2_known: number;
+  };
+}
+
+export interface ApiPageVersions {
+  state: ApiVersionsState;
+  items: ApiModelVersionItem[];
+  /** For each action: null when it may be asked, else why not, in words. */
+  actions: Record<VersionAction, string | null>;
+}
+
+export interface ApiModelPage {
+  now: string;
+  camera_id: string | null;
+  store_id: string | null;
+  cameras: string[];
+  display: ApiModelDisplay | null;
+  live_version: string | null;
+  live_since: string | null;
+  /** null without a live version. */
+  score: ApiModelScore | null;
+  /** null without a score, or without the shelf lines of its days. */
+  groups: ApiLostGroup[] | null;
+  /** Newest first. */
+  days: ApiModelDay[];
+  products: ApiModelProduct[] | null;
+  trust: ApiModelTrust | null;
+  version_before: ApiVersionBefore | null;
+  candidate: ApiModelCandidate | null;
+  /** Two at most. */
+  questions: ApiQuestion[];
+  /** By day, every check as ["HH:MM", units]; only when there are questions. */
+  readings: Record<string, [string, number | null][]> | null;
+  signs: ApiSigns | null;
+  versions: ApiPageVersions;
+  sku_names: Record<string, string>;
+}
+
+export interface ApiPhotoMark {
+  x: number;
+  y: number;
+  /** hidden: too hidden to name. */
+  result: "right" | "missed" | "wrong_name" | "hidden";
+  sku: string | null;
+  said: string | null;
+  /** The lost group of an error, as ApiLostGroup.key; null on the others. */
+  group: string | null;
+  /** The place the unit stands at, one day each: "20261210-0". */
+  place: string | null;
+}
+
+export interface ApiModelPhoto {
+  id: string;
+  day: string;
+  taken_at: string;
+  url: string | null;
+  labelled_by: "person" | "agent";
+  labelled_on: string | null;
+  /** false: missed units were not marked in this photo. */
+  missed_marked: boolean;
+  marks: ApiPhotoMark[];
+  /** [x, y] of boxes that were not judged. */
+  not_judged: [number, number][];
+  other_goods: [number, number][];
+}
+
+export interface ApiModelPhotos {
+  camera_id: string | null;
+  version: string | null;
+  from: string | null;
+  to: string | null;
+  /** Photos that are not shown to this account yet. */
+  held_back: number;
+  /** Oldest first. */
+  photos: ApiModelPhoto[];
+}
