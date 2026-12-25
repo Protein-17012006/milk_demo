@@ -4,7 +4,6 @@
 // line, the order of the blocks and the photo window. Every block draws itself from that one answer.
 
 import React, { Fragment, useMemo, useState } from "react";
-import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Field";
 import { LoadFailed } from "@/components/ui/Notice";
 import { Page } from "@/components/ui/Page";
@@ -104,13 +103,13 @@ export function ModelView() {
           {blockOrder(page.candidate).map((block) => (
             <Fragment key={block}>{blocks[block]}</Fragment>
           ))}
-          <Card>
+          <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
             <ByProduct page={page} />
             <Signs page={page} counting={line.counting} />
             <AllVersions page={page} />
             <HowMeasured page={page} />
             <DownloadNumbers page={page} />
-          </Card>
+          </div>
           {filter && <PhotoWindow filter={filter} page={page} load={api.getModelPhotos} onClose={() => setFilter(null)} />}
         </PhotosContext.Provider>
       ) : (
