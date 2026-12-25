@@ -19,6 +19,7 @@ npm run build && npx tsc --noEmit    # writes out/: Next.js, the names of its pr
 | `components/common` | What several pages show of a shelf: the reading line, the shelf's list, a product row, a photo with outlines, Export; `news`: how a new reading comes into the list |
 | `components/layout` | The frame: sidebar, the phone's bottom bar, the way past the menu, the panel of an account that waits for approval |
 | `lib/api.ts`, `lib/api-types.ts` | The API client and the shapes it returns |
+| `components/model`, `lib/model-*.ts` | The Model page. `ModelView` reads `GET /model/page` and holds the photo window (`GET /model/photos`); each block has its sentences and sums in a `lib/model-*.ts` of its own. Why: [the design of 25/12/2026](../docs/superpowers/specs/2026-12-25-model-page-design.md) |
 | `lib/*.ts` | What the screens compute and say, without React, each with a test beside it |
 | `lib/time.ts`, `format.ts`, `reading-line.ts`, `team-work.ts` | The one way to write a time, a count, how old a reading is, and what waits for the team |
 | `lib/use-*` | Hooks: the clock, the product list, one read of the API kept by its question |
@@ -29,7 +30,7 @@ npm run build && npx tsc --noEmit    # writes out/: Next.js, the names of its pr
 - A link to `/` is a plain `<a href="/">`: the front page is not part of the app, `next/link` would not load it.
 - No sample data: a page without data says so. A part that cannot be read says so by itself; the others stay.
 - Take the shared parts, do not copy their classes. Text has five sizes (`text-note`, `body`, `title`, `page`, `number`), a page at
-  most one orange button. `lib/look.test.ts` counts the copies left (no text size any more, one orange mark on Model): the numbers only go
+  most one orange button. `lib/look.test.ts` counts the copies left (none of a text size, none of an orange mark): the numbers only go
   down.
 - Log in and sign up look like the end of the front page: `components/auth/door.css` (everything under `.door`, no other page is touched), and
   `lib/door.ts` with the light a visitor brings along from `/`. Their words, sizes and places are drawn once more in `landing/src/door-way.js`.

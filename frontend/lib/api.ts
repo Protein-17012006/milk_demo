@@ -14,11 +14,9 @@ import type {
   ApiKpiResponse,
   ApiLabelHome,
   ApiLabellers,
-  ApiModelHealthItem,
   ApiModelPage,
   ApiModelPhotos,
   ApiModelSummary,
-  ApiModelVersions,
   ApiProductDetail,
   ApiProductsResponse,
   ApiShelfEventsResponse,
@@ -235,7 +233,6 @@ export function createApiClient(getIdToken: TokenGetter) {
       return requestWithAuth(`/model/summary?${sp.toString()}`, getIdToken) as Promise<ApiModelSummary>;
     },
 
-    getModelVersions: () => requestWithAuth("/model/versions", getIdToken) as Promise<ApiModelVersions>,
     getModelPage: (cameraId?: string) => requestWithAuth(modelPagePath(cameraId), getIdToken) as Promise<ApiModelPage>,
     getModelPhotos: (query: PhotosQuery) => requestWithAuth(modelPhotosPath(query), getIdToken) as Promise<ApiModelPhotos>,
 
@@ -245,9 +242,6 @@ export function createApiClient(getIdToken: TokenGetter) {
         method: "POST",
         body: JSON.stringify(body),
       }) as Promise<{ request: ApiVersionRequest }>,
-
-    getModelHealth: (days: number) =>
-      requestWithAuth(`/model/health?days=${days}`, getIdToken) as Promise<{ items: ApiModelHealthItem[] }>,
 
 
     /** Team admins only: the backend answers 403 to anyone else. */

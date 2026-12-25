@@ -331,14 +331,6 @@ export interface ApiVerdict {
   sku_drops: string[]; // model labels of the products the candidate is more than 5 points behind on
 }
 
-export interface ApiVersionTally {
-  frames: number; // judged scoring frames that show both versions
-  days: number;
-  cand_wins: number; // boxes only the candidate had right
-  live_wins: number;
-  per_sku: Record<string, { units: number; live_right: number; cand_right: number }>;
-}
-
 export interface ApiModelVersion {
   version_id: string;
   status: string; // candidate | parallel | live | replaced | discarded | stopped
@@ -400,17 +392,6 @@ export interface ApiVersionsState {
   runner_seen_at?: string;
   /** Written by the training loop; older state rows have none. */
   training?: { enabled?: boolean };
-}
-
-export interface ApiCameraVersions {
-  camera_id: string;
-  state: ApiVersionsState;
-  versions: ApiModelVersion[]; // newest first
-  candidate: { version: string; status: string; tally: ApiVersionTally; verdict: ApiVerdict } | null;
-}
-
-export interface ApiModelVersions {
-  cameras: ApiCameraVersions[];
 }
 
 export interface ApiAuditListItem {
@@ -676,26 +657,6 @@ export interface ApiModelSummary {
   range: { days: number; model_version: string };
   /** Model label -> product name, also for labels the product list no longer shows; older backends leave it out. */
   sku_names?: Record<string, string>;
-}
-
-/** Health of one camera-hour; shares are absent when there was nothing to divide by. */
-export interface ApiModelHealthItem {
-  camera_id: string;
-  hour: string; // YYYYMMDD-HH, UTC+7
-  captures: number;
-  model_versions?: string[];
-  conf_median?: number;
-  conf_mean?: number;
-  flagged_row_pct?: number;
-  unrecognized_box_pct?: number;
-  units_median?: number;
-  units_min?: number;
-  units_max?: number;
-  jitter?: number;
-  duplicate_pairs?: number;
-  processing_ms_median?: number;
-  processing_ms_p90?: number;
-  latency_ms_median?: number;
 }
 
 // --- GET /model/page and GET /model/photos (spec 2026-12-25-model-page-design, 5) ----------------------
