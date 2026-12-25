@@ -3,18 +3,23 @@
 import React from "react";
 import { Card } from "@/components/ui/Card";
 import type { ApiModelPage } from "@/lib/api-types";
+import { trustLines } from "@/lib/model-score";
 import { NoData } from "./NoData";
 
 export function RelyOn({ page }: { page: ApiModelPage }) {
-  const named = page.trust?.named_right;
+  const lines = page.trust ? trustLines(page.trust, page.sku_names) : [];
   return (
     <Card title="What you can rely on" data-model-rely>
-      {named ? (
-        <p className="text-body">
-          When it counts a unit, the name is right {named[0]} times of {named[1]}.
-        </p>
+      {lines.length > 0 ? (
+        <div className="grid gap-x-7 gap-y-3 lg:grid-cols-3">
+          {lines.map((line) => (
+            <p key={line.head} className="text-body text-[var(--text-secondary)]">
+              <strong className="font-medium text-[var(--text-primary)]">{line.head}</strong> {line.text}
+            </p>
+          ))}
+        </div>
       ) : (
-        <NoData>No labelled photos to judge by yet.</NoData>
+        <NoData>Not enough labelled photos yet.</NoData>
       )}
     </Card>
   );
