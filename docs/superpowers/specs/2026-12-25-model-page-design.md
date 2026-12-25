@@ -73,8 +73,9 @@ và số ở đầu, ở cuối. Đường vẽ từ từng lần đọc chứ k
 - Ảnh nào người gán không đánh dấu cái sót thì không vào phép đếm sót, và dưới ảnh đó ghi "Missed units were not marked in this photo." Luật tự nhận ra: trong ảnh của một người gán, một ngày, không
   ảnh có hàng nào có dấu sót, và có từ 3 ảnh như vậy hoặc ngày đó người gán khác có đánh dấu. Bản đang chạy có hai ảnh như vậy (06:40 và 07:05 ngày 18/12). Mọi số trong tài liệu này đã bỏ hai ảnh đó.
 - **Đợt gán.** Điểm của một bản chỉ tính trên đợt gán gần nhất: đoạn dài nhất các ngày có nhãn gần đây, tối đa 14 ngày, mà một người gán từ 85% số ảnh.
-  Hai người đánh dấu cái sót khác nhau thì ra hai điểm khác nhau. Ngày mới nhất hai người chia nhau gán thì đứng chờ ngoài đợt, điểm giữ nguyên; ngày nào cũng chia đôi thì lấy 14 ngày
-  mới nhất và ghi rõ mấy người.
+  Hai người đánh dấu cái sót khác nhau thì ra hai điểm khác nhau. Đợt phải đủ làm điểm (30 ảnh, 3 ngày): ngày mới mà chưa đủ
+  (hai người chia nhau gán, hay một người gán mới bắt đầu) thì đứng chờ, điểm cũ ở lại. Các ngày chờ tự đủ 30 ảnh và 3 ngày mà vẫn không ai gán phần lớn thì lấy 14 ngày mới nhất, ghi rõ mấy người.
+  `newest_labelled_photo` mới hơn `to` là còn nhãn mới chưa vào điểm: trang nên nói ra.
 
 | Trạng thái | Khi nào | Vẽ |
 |---|---|---|
@@ -150,7 +151,10 @@ signs          {day, today, until, shelf_in_view {value, usual}, units_per_photo
 versions       {state, items[], actions {put_live, discard, rollback: null khi được bấm, câu lí do khi không}}
 ```
 Nhóm `all_day` gom mọi cái sót của món đó trong đợt; số của riêng ngày bằng 0 lấy ở `by_day` của `zero_days`. Trang đọc cả đời của bản đang chạy và 30 ngày trước đó, tối đa 180 ngày: nhãn cũ thì điểm hoá xám chứ không mất dần. Ngày đã qua
-chỉ lấy từ thứ giữ lâu (nhãn, `model-health`, `hour#`, `day#`), không lấy lần kiểm 5 phút (giữ 15 ngày).
+chỉ lấy từ thứ giữ lâu (nhãn, `model-health`, `hour#`, `day#`), không lấy lần kiểm 5 phút (giữ 15 ngày). Bảng shelf cộng cả tiệm, nên số theo giờ và theo ngày chỉ đúng khi mỗi tiệm một camera; camera thứ hai
+trong một tiệm cần thiết kế riêng ([bản 23/12](2026-12-23-website-tidy-design.md), mục 13).
+
+Trong ngày đổi bản, hàng của bản đang chạy đứng đầu và mang số hiện tại ngay từ phút đầu, cả khi nó chưa có giờ trọn nào.
 ### 5.2 `GET /model/photos?version=&from=&to=`
 Dấu và link ảnh của khung đã chấm; để trống thì là các ngày của điểm. Mỗi dấu có `group` (đúng khoá nhóm của trang) và `place` (một đơn vị đứng yên một nơi trong một ngày). Khung chỉ mở khi:
 1. là `AUD-` và đã xong;
