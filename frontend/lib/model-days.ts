@@ -71,7 +71,8 @@ export interface UnitsCell {
 
 /** The number beside a day's line; null when it is not known. */
 export function unitsCell(day: ApiModelDay, display: ApiModelDisplay | null, now: string): UnitsCell | null {
-  const value = day.today ? day.last_units : day.units_middle_hour;
+  // today's row of an older version has no last reading of its own
+  const value = day.today && day.last_units !== undefined ? day.last_units : day.units_middle_hour;
   if (value === null || value === undefined) return null;
   const n = Math.round(value);
   const at = day.today ? day.last_units_at : null;
@@ -171,7 +172,7 @@ export function labelledText(day: ApiModelDay): string[] {
   if (person) by.push(`${agent ? person : `${photos(person)}${goods} labelled`} by a person`);
   const out = by.length ? [`${by.join(", ")}.`] : [];
   if (day.photos_not_marked > 0) {
-    const which = by.length ? `${day.photos_not_marked} more ${day.photos_not_marked === 1 ? "photo" : "photos"}` : `these ${photos(day.photos_not_marked)}`;
+    const which = by.length ? `${day.photos_not_marked} more ${day.photos_not_marked === 1 ? "photo" : "photos"}` : day.photos_not_marked === 1 ? "this photo" : `these ${photos(day.photos_not_marked)}`;
     out.push(`Missed units were not marked in ${which}.`);
   }
   if (rest > 0) out.push(`${rest} more ${rest === 1 ? "photo has" : "photos have"} no goods.`);

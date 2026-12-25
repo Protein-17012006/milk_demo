@@ -57,10 +57,10 @@ export function ModelView() {
     );
   }
 
-  const line = page ? topLine(page, now) : null;
+  const line = page ? topLine(page, now, read.failed) : null;
   const blocks: Record<ModelBlock, React.ReactNode> | null = page
     ? {
-        score: <ScoreCard page={page} />,
+        score: <ScoreCard page={page} unread={read.failed} />,
         days: <DayByDay page={page} />,
         rely: <RelyOn page={page} />,
         version: <VersionBlock page={page} isAdmin={isAdmin} send={api.requestModelVersion} onSent={read.reload} />,

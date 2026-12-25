@@ -2,22 +2,27 @@
 // two photos, the part of them to show, and the lines of units of the two days. Spec 2026-12-25-model-page-design, 3.2.
 
 import type { ApiCheckView, ApiModelPage, ApiQuestion } from "./api-types";
-import { productName, type SkuNames } from "./model-page.ts";
+import { productName, topLine, type SkuNames } from "./model-page.ts";
 import type { LinePoint, Spot } from "./model-picture.ts";
 import { dayText, ictDay } from "./time.ts";
 
 export const QUESTION_TAIL = "Sold out, or not seen? Only the photos can tell.";
 
-/** lead: the product's name, set apart at the front of the sentence. */
-export function questionText(question: ApiQuestion, names: SkuNames): { lead: string | null; rest: string } {
+/** Whether the camera is counting with the shelf in its photo, as far as the page knows. */
+export const shelfInSight = (page: Pick<ApiModelPage, "display" | "score" | "days">, now: Date): boolean =>
+  page.display?.visible === true && topLine(page, now).counting;
+
+/** lead: the product's name, set apart at the front of the sentence. inSight: shelfInSight of the page. */
+export function questionText(question: ApiQuestion, names: SkuNames, inSight: boolean): { lead: string | null; rest: string } {
+  const still = inSight ? " The shelf is still in the photo." : "";
   switch (question.rule) {
     case "fell_by_half":
       return {
         lead: null,
-        rest: `Units per photo fell from ${Math.round(question.from)} to ${Math.round(question.to)} at ${question.at} and have stayed there. The shelf is still in the photo.`,
+        rest: `Units per photo fell from ${Math.round(question.from)} to ${Math.round(question.to)} at ${question.at} and have stayed there.${still}`,
       };
     case "nothing_on_the_shelf":
-      return { lead: null, rest: `No unit has been counted since ${question.at}. The shelf is still in the photo.` };
+      return { lead: null, rest: `No unit has been counted since ${question.at}.${still}` };
     case "product_gone":
       return {
         lead: productName(question.sku, names),
@@ -55,10 +60,10 @@ export function lineDays(readings: ApiModelPage["readings"], now: string, open: 
     .sort()
     .map((day) => {
       const read = new Map(readings[day].map(([at, value]) => [minutes(at) - (minutes(at) % 5), value]));
-      const points = Array.from({ length: Math.max(Math.ceil((to - from) / 5), 0) }, (_, i) => ({
-        at: clock(from + i * 5),
-        value: read.get(from + i * 5) ?? null,
-      }));
+      const points = Array.from({ length: Math.max(Math.ceil((to - from) / 5), 0) }, (_, i): LinePoint => {
+        const [at, minute] = [clock(from + i * 5), from + i * 5];
+        return read.has(minute) ? { at, value: read.get(minute) ?? null } : { at, value: null, none: true };
+      });
       const word = day === today ? "Today, " : day === yesterday ? "Yesterday, " : "";
       return { day, title: word + dayText(day), points };
     });

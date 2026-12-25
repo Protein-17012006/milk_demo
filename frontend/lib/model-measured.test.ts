@@ -4,7 +4,7 @@ import { measuredText } from "./model-measured.ts";
 
 const score = (over = {}) => ({
   state: "full", right: 70, of: 100, too_hidden_to_name: 25, photos: 40, photos_with_goods: 37,
-  from: "2026-12-10", to: "2026-12-18", likely_by_day: [0.6, 0.8], ...over,
+  from: "2026-12-10", to: "2026-12-18", likely_by_day: [0.6, 0.8], labelled_by: { agent: 33, person: 4 }, people: 1, ...over,
 });
 const day = (over = {}) => ({ day: "2026-12-11", version: "v2", photos_not_marked: 2, ...over });
 const page = (over = {}) => ({
@@ -16,9 +16,9 @@ const page = (over = {}) => ({
 test("the sentences carry the score's own numbers and the rules of the count", () => {
   assert.deepEqual(measuredText(page()), [
     "A person or an AI agent names every unit in a photo, then the names are compared with what the model counted.",
-    "40 photos were labelled, 10–18 Dec, 3 of them with no goods.",
+    "42 photos were labelled, 10–18 Dec, 3 of them with no goods.",
     "The score is counted on the newest stretch of labelling, at most 14 days, in which one labeller did at least 85% of the photos: two people mark missed units differently.",
-    "2 photos in which missed units were not marked are left out of the count of missed units.",
+    "2 of them are not in the score: their missed units were not marked.",
     "25 more units were too hidden for anyone to name. All were missed. Counting them, it is 56 of 100.",
     "12 boxes could not be judged and are left out.",
     "The likely range is worked out over days, not photos: photos of one day look alike.",
@@ -27,8 +27,8 @@ test("the sentences carry the score's own numbers and the rules of the count", (
 
 test("one of a thing is said as one", () => {
   const lines = measuredText(page({ score: score({ too_hidden_to_name: 1, photos: 1, photos_with_goods: 1 }), trust: { boxes_not_judged: 1 }, days: [day({ photos_not_marked: 1 })] }));
-  assert.ok(lines.includes("1 photo was labelled, 10–18 Dec."));
-  assert.ok(lines.includes("1 photo in which missed units were not marked is left out of the count of missed units."));
+  assert.ok(lines.includes("2 photos were labelled, 10–18 Dec."));
+  assert.ok(lines.includes("1 of them is not in the score: its missed units were not marked."));
   assert.ok(lines.includes("1 more unit was too hidden for anyone to name. It was missed. Counting it, it is 69 of 100."));
   assert.ok(lines.includes("1 box could not be judged and is left out."));
 });
@@ -36,9 +36,20 @@ test("one of a thing is said as one", () => {
 test("without a score only how it is measured is said", () => {
   const none = [
     "A person or an AI agent names every unit in a photo, then the names are compared with what the model counted.",
-    "The score is counted on the newest stretch of labelling, at most 14 days, in which one labeller did at least 85% of the photos: two people mark missed units differently.",
+    "The score is counted on the newest stretch of labelling, at most 14 days.",
   ];
   assert.deepEqual(measuredText(page({ score: null, trust: null })), none);
   const empty = score({ state: "none", photos: 0, photos_with_goods: 0, too_hidden_to_name: 0, likely_by_day: null, from: null, to: null });
   assert.deepEqual(measuredText(page({ score: empty, trust: null, days: [] })), none);
+});
+
+test("one labeller's 85% is said only when the labels show it", () => {
+  const rule = (over: object) => measuredText(page({ score: score(over) }))[2];
+  const one = "The score is counted on the newest stretch of labelling, at most 14 days, in which one labeller did at least 85% of the photos: two people mark missed units differently.";
+  const shared = "The score is counted on the newest labelled days, at most 14. No one labeller did 85% of these photos, so their work is counted together.";
+  assert.equal(rule({ labelled_by: { person: 37 }, people: 1 }), one);
+  assert.equal(rule({ labelled_by: { agent: 33, person: 4 }, people: 2 }), one);
+  assert.equal(rule({ labelled_by: { agent: 20, person: 17 }, people: 1 }), shared);
+  // several people: which one did how many is not sent
+  assert.equal(rule({ labelled_by: { person: 37 }, people: 2 }), "The score is counted on the newest stretch of labelling, at most 14 days.");
 });

@@ -52,6 +52,9 @@ function productTable(page: ApiModelPage): Cell[][] {
 }
 
 function dayTable(page: ApiModelPage): Cell[][] {
+  // photos whose labellers were not sent: not known, not nobody
+  const by = (d: ApiModelPage["days"][number], who: "person" | "agent") =>
+    d.photos > 0 && Object.keys(d.labelled_by).length === 0 ? null : (d.labelled_by[who] ?? 0);
   const rows = page.days.map((d) => [
     d.day,
     d.version,
@@ -63,8 +66,8 @@ function dayTable(page: ApiModelPage): Cell[][] {
     d.units_middle_hour,
     d.photos,
     d.too_hidden_to_name,
-    d.labelled_by.person ?? 0,
-    d.labelled_by.agent ?? 0,
+    by(d, "person"),
+    by(d, "agent"),
   ]);
   return [
     ["day", "version", "state", "units", "right", "missed", "called_something_else", "units_per_photo", "photos",

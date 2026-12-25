@@ -28,12 +28,15 @@ export interface LinePoint {
   at: string;
   /** null: the shelf was not in the photo, or nothing was read. */
   value: number | null;
+  /** Nothing was sent for it: not the same as a photo without the shelf. */
+  none?: boolean;
 }
 
 export function hourPoints(unitsByHour: Record<string, number | null>): LinePoint[] {
   return Array.from({ length: DAY_HOURS[1] - DAY_HOURS[0] + 1 }, (_, i) => {
     const hour = DAY_HOURS[0] + i;
-    return { at: `${hour}:00`, value: unitsByHour[String(hour)] ?? null };
+    const [at, value] = [`${hour}:00`, unitsByHour[String(hour)]];
+    return value === undefined ? { at, value: null, none: true } : { at, value };
   });
 }
 
@@ -77,7 +80,7 @@ export function endLabels(points: LinePoint[], top: number): { x: number; y: num
 }
 
 export const pointText = (point: LinePoint, one = "unit per photo", many = "units per photo"): string =>
-  point.value === null ? "shelf not in the photo" : `${point.value} ${point.value === 1 ? one : many}`;
+  point.value === null ? (point.none ? "no reading" : "shelf not in the photo") : `${point.value} ${point.value === 1 ? one : many}`;
 
 /** The line in words, for who cannot see it. name: "Units per photo, 18 Dec"; each: what one point is. */
 export function lineSummary(name: string, points: LinePoint[], each: "hour" | "reading" = "hour"): string {

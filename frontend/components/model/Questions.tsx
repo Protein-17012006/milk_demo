@@ -5,8 +5,9 @@
 
 import React from "react";
 import type { ApiCheckView, ApiModelPage, ApiQuestion } from "@/lib/api-types";
-import { boxSpots, captionText, lineDays, lineTop, QUESTION_TAIL, questionText } from "@/lib/model-questions";
+import { boxSpots, captionText, lineDays, lineTop, QUESTION_TAIL, questionText, shelfInSight } from "@/lib/model-questions";
 import type { Spot } from "@/lib/model-picture";
+import { useNow } from "@/lib/use-now";
 import { MarkedPhoto } from "./MarkedPhoto";
 import { NoData } from "./NoData";
 import { UnitLine } from "./UnitLine";
@@ -71,7 +72,8 @@ export function Questions({ page }: { page: ApiModelPage }) {
 
 /** The first sentence of the strip is its headline when it says that the shelf's count fell or is nothing. */
 function Sentence({ question, page }: { question: ApiQuestion; page: ApiModelPage }) {
-  const { lead, rest } = questionText(question, page.sku_names);
+  const now = useNow();
+  const { lead, rest } = questionText(question, page.sku_names, shelfInSight(page, now));
   return (
     <p className={question.rule === "product_gone" ? "" : "text-title font-medium text-[var(--text-primary)]"}>
       {lead && <strong className="font-medium text-[var(--text-primary)]">{lead}</strong>}

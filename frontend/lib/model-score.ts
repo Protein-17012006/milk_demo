@@ -49,9 +49,11 @@ export function scoreNote(score: ApiModelScore): string | null {
 }
 
 /** While the camera counts and no rule asks: that is not the same as right. */
-export function quietText(page: Pick<ApiModelPage, "score" | "questions" | "display">, counting: boolean): string | null {
+export function quietText(page: Pick<ApiModelPage, "score" | "questions" | "display" | "days">, counting: boolean): string | null {
   const { score, display } = page;
-  if (!counting || page.questions.length > 0 || !score || score.state === "none" || !score.of_100 || !score.from || !score.to) return null;
+  // a day that stood out is not quiet, whether or not a question is asked about it
+  const fell = page.days?.some((d) => d.today && d.stood_out.some((s) => s.kind === "fell" || s.kind === "product_gone"));
+  if (!counting || fell || page.questions.length > 0 || !score || score.state === "none" || !score.of_100 || !score.from || !score.to) return null;
   return (
     `Nothing unusual since ${display?.open_time ?? "06:00"} today. That does not mean right: on ${dateRange(score.from, score.to)} ` +
     `it missed ${score.of_100[1]} of 100, and nothing here would have shown it.`
@@ -92,7 +94,7 @@ export interface VersionBeforeView {
 
 /** The score of the version before, shown in grey while the live one has none. */
 export function versionBefore(before: ApiVersionBefore | null, liveSince: string | null): VersionBeforeView | null {
-  if (!before?.of_100 || !before.from || !before.to) return null;
+  if (!before?.of_100 || !before.from || !before.to || before.state === "none") return null;
   const [right, missed, wrong] = before.of_100;
   return { right, missed, wrong, dates: dateRange(before.from, before.to), notSplit: liveSince !== null && before.to < liveSince.slice(0, 10) };
 }

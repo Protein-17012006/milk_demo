@@ -69,7 +69,7 @@ test("a product not counted all day: what was seen that day and the day before",
 });
 
 test("the photo's caption says in how many of the photos", () => {
-  assert.equal(captionText(group()), "18 Dec 12:40. Missed in 9 of the 11 photos where it was there.");
+  assert.equal(captionText(group()), "18 Dec 12:40. Missed here in 9 of the 11 photos with it.");
   const all = group({ picture: { ...group().picture!, lost_in: 15, there_in: 15 } });
   assert.equal(captionText(all), "18 Dec 12:40. Missed in all 15 photos where it was there.");
   const one = group({ picture: { ...group().picture!, lost_in: 1, there_in: 1 } });
@@ -91,4 +91,9 @@ test("the button names the places", () => {
   assert.equal(seeText(group()), "See the 12 places");
   assert.equal(seeText(group({ places: 1 })), "See the place");
   assert.equal(seeText(allDay), "See the photos");
+});
+
+test("fewer than all its photos: said of this group, not as if the others counted it", () => {
+  const some = group({ picture: { ...group().picture!, lost_in: 5, there_in: 10 } });
+  assert.equal(captionText(some), "18 Dec 12:40. Missed here in 5 of the 10 photos with it.");
 });

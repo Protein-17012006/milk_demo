@@ -67,8 +67,9 @@ export function captionText(group: ApiLostGroup): string | null {
   const { lost_in: lost, there_in: there } = picture;
   // the longer words get the shorter end: a caption has two lines
   if (group.key === "something_else") return `${when} Called something else in ${lost} of ${there} ${there === 1 ? "photo" : "photos"} with it.`;
-  const how = lost !== there ? `${lost} of the ${there} photos` : there === 1 ? "the 1 photo" : `all ${there} photos`;
-  return `${when} Missed in ${how} where it was there.`;
+  // part of them: said of this group alone, or it reads as if the other photos had counted the unit
+  if (lost !== there) return `${when} Missed here in ${lost} of the ${there} photos with it.`;
+  return `${when} Missed in ${there === 1 ? "the 1 photo" : `all ${there} photos`} where it was there.`;
 }
 
 export interface DayColumn {

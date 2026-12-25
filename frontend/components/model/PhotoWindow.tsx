@@ -56,7 +56,11 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
     kept.put(key, got);
     return got;
   });
-  const data = kept.get(key) ?? read.data;
+  // while the same window asks anew (the page's numbers moved), what it showed stays
+  const fresh = kept.get(key) ?? read.data;
+  const [held, setHeld] = useState(fresh);
+  if (fresh && fresh !== held) setHeld(fresh);
+  const data = fresh ?? held;
 
   const names = page.sku_names;
   const among = Object.keys(names);
@@ -136,7 +140,8 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
   const expected = expectedNumbers(filter, query.version, page);
   const byPhoto = showsPhotos(filter);
   const shown = { units: unitsIn(rows), places: placesIn(rows), photos: data?.photos.length ?? 0 };
-  const short = data ? shortfallText(byPhoto ? shown.photos : shown.units, byPhoto ? expected.photos : expected.units) : null;
+  const atPlaces = byPhoto ? undefined : { shown: shown.places, expected: expected.places };
+  const short = data ? shortfallText(byPhoto ? shown.photos : shown.units, byPhoto ? expected.photos : expected.units, atPlaces) : null;
   const places = shown.places;
   const counter = !row ? "" : row.lone ? `Photo ${at - places + 1} of ${rows.length - places}` : `Place ${at + 1} of ${places}`;
   const step = (by: -1 | 1) => rows.length && select(stepRow(at, by, rows.length));

@@ -92,10 +92,15 @@ export function rowText(row: Row, filter: PhotoFilter, names: SkuNames, among: s
   const found = row.shots.filter((s) => s.matched).map((s) => s.mark as ApiPhotoMark);
   // a day's view holds every mark of a place: what was lost is what the line is about
   const lost = found.filter(isLost);
-  const told = showsPhotos(filter) && lost.length > 0 ? lost : found;
+  const meant = showsPhotos(filter) && lost.length > 0 ? lost : found;
+  // "Right in 2 of 5": the photos where nobody could name the unit are not among the right ones
+  const right = meant.filter((m) => m.result === "right");
+  const told = right.length > 0 && meant.every((m) => m.result !== "missed" && m.result !== "wrong_name") ? right : meant;
+  const hidden = row.shots.filter((s) => s.mark?.result === "hidden").length;
   const there = row.shots.filter((s) => s.mark !== null).length;
   const of = told.length === there ? (there === 1 ? "the 1 photo" : `all ${there} photos`) : `${told.length} of ${there} photos`;
-  const tail = `in ${of}, ${dayText(row.day)}.`;
+  const unnamed = hidden > 0 && told.some((m) => m.result !== "hidden") ? `, too hidden to name in ${hidden}` : "";
+  const tail = `in ${of}${unnamed}, ${dayText(row.day)}.`;
   const many = (skus: (string | null)[]) => {
     const counts = new Map<string, number>();
     for (const sku of skus) if (sku !== null) counts.set(sku, (counts.get(sku) ?? 0) + 1);
@@ -108,7 +113,9 @@ export function rowText(row: Row, filter: PhotoFilter, names: SkuNames, among: s
   if (results.has("wrong_name")) return `${name}. Missed or called something else ${tail}`;
   if (results.has("right")) return `${name}. Right ${tail}`;
   // "missed", and "hidden": a unit the model missed that nobody could name
-  return `${name}. Missed ${tail}`;
+  // a group's line counts this group's photos only: the unit may be lost elsewhere in others
+  const here = filter.group && row.shots.some((s) => !s.matched && s.mark !== null && isLost(s.mark)) ? "here " : "";
+  return `${name}. Missed ${here}${tail}`;
 }
 
 /** Where the window opens: the row and photo that hold the very mark pressed; else the first photo of the first row. */
@@ -175,6 +182,7 @@ export function expectedNumbers(filter: PhotoFilter, version: string | undefined
   return { ...none, units: filter.kind ? ofKind(counts, filter.kind, 0) : product.of };
 }
 
+const num = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
 const GROUPS: Record<string, string> = { back: "Back row", lower: "Lower shelf", front: "Front row", something_else: "Called something else" };
@@ -217,8 +225,11 @@ export function windowTitle(
 }
 
 /** "Photos for 38 of these 50." when the list holds less than the button said. */
-export const shortfallText = (shown: number, expected: number | null): string | null =>
-  expected !== null && shown < expected ? `Photos for ${shown.toLocaleString("en-US")} of these ${expected.toLocaleString("en-US")}.` : null;
+export function shortfallText(shown: number, expected: number | null, places?: { shown: number; expected: number | null }): string | null {
+  if (expected === null || shown >= expected) return null;
+  const at = places && places.expected !== null && places.shown < places.expected ? `, at ${num(places.shown)} of ${num(places.expected)} places` : "";
+  return `Photos for ${num(shown)} of these ${num(expected)}${at === "" ? "" : ` units${at}`}.`;
+}
 
 export function footText(photo: ApiModelPhoto): string {
   const on = photo.labelled_on ? ` on ${dayText(photo.labelled_on)}` : "";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiCheckView, ApiQuestion } from "./api-types";
-import { boxSpots, captionText, lineDays, lineTop, questionText } from "./model-questions.ts";
+import { boxSpots, captionText, lineDays, lineTop, questionText, shelfInSight } from "./model-questions.ts";
 
 const view = (over: Partial<ApiCheckView> = {}): ApiCheckView => ({
   taken_at: "2026-12-09T06:50:00+07:00", url: null, units: 2, boxes: [[10, 20, 30, 40], [100, 200, 10, 10]], ...over,
@@ -11,17 +11,17 @@ const NAMES = { choc: "Slide Choc 145g" };
 
 test("the three rules, each a sentence from its own numbers", () => {
   const fell: ApiQuestion = { rule: "fell_by_half", at: "06:55", from: 13, to: 2, ...none };
-  assert.deepEqual(questionText(fell, NAMES), {
+  assert.deepEqual(questionText(fell, NAMES, true), {
     lead: null,
     rest: "Units per photo fell from 13 to 2 at 06:55 and have stayed there. The shelf is still in the photo.",
   });
   const gone: ApiQuestion = { rule: "product_gone", sku: "choc", today: [4, 52], yesterday: [125, 151], ...none };
-  assert.deepEqual(questionText(gone, NAMES), {
+  assert.deepEqual(questionText(gone, NAMES, true), {
     lead: "Slide Choc 145g",
     rest: " was there in 125 of 151 checks yesterday, and in 4 of 52 today.",
   });
   const empty: ApiQuestion = { rule: "nothing_on_the_shelf", at: "14:05", ...none };
-  assert.deepEqual(questionText(empty, NAMES), {
+  assert.deepEqual(questionText(empty, NAMES, true), {
     lead: null,
     rest: "No unit has been counted since 14:05. The shelf is still in the photo.",
   });
@@ -58,4 +58,20 @@ test("an older day is named by its date; no readings leave a low scale", () => {
   const days = lineDays({ "2026-12-06": [["07:00", null]] }, "2026-12-09T12:02:00+07:00", null, null);
   assert.equal(days[0].title, "6 Dec");
   assert.equal(lineTop(days), 5);
+});
+
+test("the shelf is said to be in the photo only while the latest reading sees it", () => {
+  const fell = { rule: "fell_by_half", from: 17, to: 7, at: "09:40", before: null, now: null } as never;
+  const gone = { rule: "nothing_on_the_shelf", at: "09:40", before: null, now: null } as never;
+  assert.ok(questionText(fell, NAMES, true).rest.endsWith("have stayed there. The shelf is still in the photo."));
+  assert.ok(questionText(fell, NAMES, false).rest.endsWith("have stayed there."));
+  assert.equal(questionText(gone, NAMES, false).rest, "No unit has been counted since 09:40.");
+  const page = (visible: boolean, at = "2026-12-18T09:55:00+07:00") => ({
+    display: { store_id: "s", open_time: "06:00", close_time: "22:00", visible, last_visible_at: at, updated_at: at }, score: null, days: [],
+  }) as never;
+  const now = new Date("2026-12-18T10:00:00+07:00");
+  assert.equal(shelfInSight(page(true), now), true);
+  assert.equal(shelfInSight(page(false), now), false);
+  assert.equal(shelfInSight(page(true, "2026-12-18T08:00:00+07:00"), now), false);
+  assert.equal(shelfInSight(page(true), new Date("2026-12-18T23:00:00+07:00")), false);
 });

@@ -149,6 +149,14 @@ test("an opened day: the readings and who labelled", () => {
   assert.deepEqual(labelledText(day({ state: "not_marked", labelled_by: {}, photos: 6, photos_not_marked: 6 })), [
     "Missed units were not marked in these 6 photos.",
   ]);
+  assert.deepEqual(labelledText(day({ state: "not_marked", labelled_by: {}, photos: 1, photos_not_marked: 1 })), [
+    "Missed units were not marked in this photo.",
+  ]);
   assert.deepEqual(labelledText(day({ state: "no_goods", labelled_by: {}, photos: 3 })), ["No goods in these 3 photos."]);
   assert.deepEqual(labelledText(day({ state: "not_labelled", labelled_by: {}, photos: 0 })), ["No photo of this day is labelled yet."]);
+});
+
+test("today's row of the older version has no last reading of its own: its middle hour stands", () => {
+  assert.deepEqual(unitsCell(day({ today: true }), camera(), "2026-12-18T12:00:00+07:00"), { n: 5, unit: "units", after: "" });
+  assert.equal(unitsCell(day({ today: true, last_units: null, last_units_at: null }), camera(), "2026-12-18T12:00:00+07:00"), null);
 });

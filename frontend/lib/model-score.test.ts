@@ -152,3 +152,15 @@ test("what you can rely on: nothing is claimed without a sample", () => {
   assert.match(even[1].text, /^As often low as high\./);
   assert.equal(even[2].text, "It said 0 units 4 times for a product on the shelf plan, and the labels found none either.");
 });
+
+test("a day that stood out is not quiet", () => {
+  const page = { score: score(), questions: [], display: { open_time: "06:00" } };
+  for (const kind of ["fell", "product_gone"])
+    assert.equal(quietText({ ...page, days: [{ today: true, stood_out: [{ kind }] }] } as never, true), null, kind);
+  assert.match(quietText({ ...page, days: [{ today: true, stood_out: [{ kind: "new_version" }] }, { today: false, stood_out: [{ kind: "fell" }] }] } as never, true)!, /^Nothing unusual/);
+});
+
+test("a version before with too little to score shows no numbers", () => {
+  const before = { ...score({ state: "none" }), version: "v3" };
+  assert.equal(versionBefore(before as never, null), null);
+});

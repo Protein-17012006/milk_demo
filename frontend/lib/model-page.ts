@@ -41,7 +41,10 @@ export function dateRange(from: string, to: string): string {
 }
 
 export function noScoreText(score: { photos_with_goods: number; newest_labelled_photo: string | null }): string {
-  const newest = score.newest_labelled_photo ? `, the newest from ${dayText(score.newest_labelled_photo)}` : "";
+  const from = score.newest_labelled_photo ? dayText(score.newest_labelled_photo) : null;
+  // none of them counts, yet a photo is labelled: "0 photos labelled" would not be true
+  if (score.photos_with_goods === 0 && from) return `No score yet: 0 of ${MODEL_RULES.photos} photos count so far, the newest labelled one from ${from}.`;
+  const newest = from ? `, the newest from ${from}` : "";
   const short =
     score.photos_with_goods < MODEL_RULES.photos
       ? `${score.photos_with_goods} of ${MODEL_RULES.photos} photos labelled`
@@ -98,20 +101,31 @@ export interface TopLine {
 
 /** The line under the page's name (3.1): the one of Home, with what the rest of the page is about. */
 export function topLine(
-  page: { display: ApiModelDisplay | null; score: { from: string | null; to: string | null } | null },
-  now: Date
+  page: {
+    display: ApiModelDisplay | null;
+    score: { from: string | null; to: string | null; state?: string } | null;
+    days?: { day: string }[];
+  },
+  now: Date,
+  /** The page could not be read again: what it last said is not said to be so now. */
+  unread = false
 ): TopLine {
   const display = page.display;
   const reading = readingOf(display ? [{ ...display, store_id: display.store_id ?? "" }] : [], now);
-  const counting = !reading.old && reading.note === null;
-  const lead = reading.at === null ? "" : reading.old ? "Not counting. " : counting ? "Counting. " : "";
-  const { from, to } = page.score ?? { from: null, to: null };
+  const counting = !unread && !reading.old && reading.note === null;
+  const lead = unread || reading.at === null ? "" : reading.old ? "Not counting. " : counting ? "Counting. " : "";
+  const { from, to, state } = page.score ?? { from: null, to: null, state: undefined };
+  // not so while a day after the score's last one is on the page
+  const newer = to !== null && page.days?.[0] !== undefined && page.days[0].day > to;
   return {
     text: lead + reading.text,
     note: reading.note,
     old: reading.old,
     counting,
-    more: reading.old && reading.at !== null && from && to ? `Everything below is about ${dateRange(from, to)}.` : null,
+    more:
+      !unread && reading.old && reading.at !== null && from && to && state !== "none" && !newer
+        ? `Everything below is about ${dateRange(from, to)}.`
+        : null,
   };
 }
 

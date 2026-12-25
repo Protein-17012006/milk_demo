@@ -16,6 +16,8 @@ import { useOpenPhotos } from "./photos-context";
 import { ShareBar } from "./ShareBar";
 
 const NOT_SPLIT = "Not split by place: no shelf line was drawn for these days.";
+// under a live score's place, "these days" would be read as the new version's
+const BEFORE_NOT_SPLIT = "Not split by place for the version before: no shelf line was drawn for its days.";
 
 type Open = (filter: PhotoFilter) => void;
 
@@ -88,13 +90,14 @@ function Scored({ page, score, of100, open }: { page: ApiModelPage; score: ApiMo
   );
 }
 
-export function ScoreCard({ page }: { page: ApiModelPage }) {
+/** unread: the page could not be read again. */
+export function ScoreCard({ page, unread }: { page: ApiModelPage; unread?: boolean }) {
   const open = useOpenPhotos();
   const card = useRef<HTMLDivElement>(null);
   const now = useNow();
   const score = page.score;
   const of100 = score && score.state !== "none" ? score.of_100 : null;
-  const quiet = quietText(page, topLine(page, now).counting);
+  const quiet = quietText(page, topLine(page, now, unread).counting);
   const before = score && !of100 ? versionBefore(page.version_before, page.live_since) : null;
   const hidden = score && of100 ? hiddenText(score, page.groups) : null;
   return (
@@ -115,7 +118,7 @@ export function ScoreCard({ page }: { page: ApiModelPage }) {
         )}
         {of100 && page.groups && <LostGroups page={page} />}
         {of100 && !page.groups && <p className="text-note text-[var(--text-muted)]">{NOT_SPLIT}</p>}
-        {score && !of100 && (before?.notSplit ? <p className="text-note text-[var(--text-muted)]">{NOT_SPLIT}</p> : !before && <NoData>Not enough labelled photos to say where units are lost.</NoData>)}
+        {score && !of100 && (before?.notSplit ? <p className="text-note text-[var(--text-muted)]">{BEFORE_NOT_SPLIT}</p> : !before && <NoData>Not enough labelled photos to say where units are lost.</NoData>)}
         {hidden && <p className="text-note text-[var(--text-muted)]">{hidden}</p>}
       </div>
     </Card>

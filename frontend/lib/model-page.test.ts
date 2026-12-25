@@ -117,3 +117,20 @@ test("the thresholds are the design's", () => {
   assert.deepEqual([MODEL_RULES.photos, MODEL_RULES.days, MODEL_RULES.fullDays, MODEL_RULES.runningDays], [30, 3, 7, 7]);
   assert.equal(MODEL_RULES.offHours, 24);
 });
+
+test("what the page is about is said only when no newer day is on it, and nothing is claimed after a failed read", () => {
+  const page = (day: string) => ({ display: display("2026-12-18T21:55:00+07:00"), score: { from: "2026-12-10", to: "2026-12-18", state: "full" }, days: [{ day }] });
+  const now = new Date("2026-12-23T10:00:00+07:00");
+  assert.equal(topLine(page("2026-12-18") as never, now).more, "Everything below is about 10–18 Dec.");
+  assert.equal(topLine(page("2026-12-21") as never, now).more, null);
+  assert.equal(topLine({ ...page("2026-12-18"), score: { from: "2026-12-10", to: "2026-12-18", state: "none" } } as never, now).more, null);
+  const unread = topLine(page("2026-12-18") as never, now, true);
+  assert.ok(unread.text.startsWith("Last reading"), unread.text);
+  assert.equal(unread.more, null);
+  assert.equal(unread.counting, false);
+});
+
+test("no photo counts yet, though some are labelled", () => {
+  assert.equal(noScoreText(score({ photos_with_goods: 0 })), "No score yet: 0 of 30 photos count so far, the newest labelled one from 4 Dec.");
+  assert.equal(noScoreText(score({ photos_with_goods: 0, newest_labelled_photo: null })), "No score yet: 0 of 30 photos labelled.");
+});

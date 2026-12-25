@@ -33,6 +33,8 @@ test("the line says its ends, and arrows walk the known points", () => {
   assert.equal(lineSummary("Units per photo, 18 Dec", hourPoints({})), "Units per photo, 18 Dec: not known for any hour.");
   assert.equal(pointText({ at: "6:00", value: 1 }), "1 unit per photo");
   assert.equal(pointText({ at: "7:00", value: null }), "shelf not in the photo");
+  // an hour nothing was sent for is not said to be a hidden shelf
+  assert.equal(pointText(hourPoints({ "6": 1 })[1]), "no reading");
   assert.equal(stepPoint(null, 1, 16), 0);
   assert.equal(stepPoint(null, -1, 16), 15);
   assert.equal(stepPoint(15, 1, 16), 15);
@@ -87,3 +89,11 @@ test("the two ends of a line carry their number at their own point", () => {
   assert.deepEqual(endLabels([{ at: "06:00", value: 5 }], 10), [{ x: 50, y: 50, text: "5" }]);
   assert.deepEqual(endLabels([{ at: "06:00", value: null }], 10), []);
 });
+
+test("a step of a question's line without a reading is not said to be a hidden shelf", () => {
+  const [day] = lineDays({ "2026-12-18": [["06:00", null]] }, "2026-12-18T07:00:00+07:00", "06:00", "07:00");
+  assert.equal(pointText(day.points[0]), "shelf not in the photo");
+  assert.equal(pointText(day.points[1]), "no reading");
+});
+
+import { lineDays } from "./model-questions.ts";

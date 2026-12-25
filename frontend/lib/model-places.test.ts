@@ -88,7 +88,7 @@ test("a day's own view counts photos, not units", () => {
 test("rows say who, how often and when", () => {
   const among = Object.keys(NAMES);
   const text = (filter: PhotoFilter, i = 0) => rowText(rows(filter)[i], filter, NAMES, among);
-  assert.equal(text({ group: "back" }), "Hot & Spicy. Missed in 2 of 3 photos, 17 Dec.");
+  assert.equal(text({ group: "back" }), "Hot & Spicy. Missed here in 2 of 3 photos, 17 Dec.");
   assert.equal(text({ kind: "missed" }), "Hot & Spicy and Original. Missed in all 3 photos, 17 Dec.");
   assert.equal(text({ kind: "wrong_name" }), "Really Original. Called Hot & Spicy in 1 of 3 photos, 17 Dec.");
   assert.equal(text({ kind: "right" }), "Original. Right in 2 of 3 photos, 17 Dec.");
@@ -192,4 +192,20 @@ test("an answer is kept for reopening, until its photo links grow old or the pag
   const page = { score: { of: 10, to: D2, newest_labelled_photo: D2 } };
   assert.notEqual(answerKey({ version: "r1" }, page), answerKey({ version: "r1" }, { score: { ...page.score, of: 11 } }));
   assert.notEqual(answerKey({ version: "r1", from: D1 }, page), answerKey({ version: "r1", from: D2 }, page));
+});
+
+test("right counts only the right marks, and the photos where nobody could name it are said", () => {
+  const five = ["06:00", "07:00", "08:00", "09:00", "10:00"].map((t, i) =>
+    photo(`h${i}`, D1, t, [mark(10, i < 2 ? "right" : "hidden", i < 2 ? "orig" : null, "p")]));
+  const [row] = buildRows(five, { day: D1 });
+  assert.equal(rowText(row, { day: D1 }, NAMES, []), "Original. Right in 2 of 5 photos, too hidden to name in 3, 17 Dec.");
+  const missed = five.map((p, i) => ({ ...p, marks: [mark(10, i < 2 ? "missed" : "hidden", i < 2 ? "orig" : null, "p")] }));
+  const [lost] = buildRows(missed, { day: D1 });
+  assert.equal(rowText(lost, { day: D1 }, NAMES, []), "Original. Missed in 2 of 5 photos, too hidden to name in 3, 17 Dec.");
+});
+
+test("fewer places in the list than the page says are said too", () => {
+  assert.equal(shortfallText(10, 18, { shown: 4, expected: 6 }), "Photos for 10 of these 18 units, at 4 of 6 places.");
+  assert.equal(shortfallText(10, 18, { shown: 6, expected: 6 }), "Photos for 10 of these 18.");
+  assert.equal(shortfallText(10, 18, { shown: 4, expected: null }), "Photos for 10 of these 18.");
 });

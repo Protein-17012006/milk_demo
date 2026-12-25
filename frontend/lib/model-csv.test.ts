@@ -60,3 +60,9 @@ test("a product never called anything else says none", () => {
   const one = { ...(page as object), products: [{ sku: "b", on_the_shelf_plan: false, of: 3, right: 3, missed: 0, called: {}, days: 1, by_day: {} }] };
   assert.ok(modelCsv(one as never, summary).includes(',no,3,3,0,0,none,never said 0\r\n'));
 });
+
+test("who labelled the photos of a day is not 0 when it was not sent", () => {
+  const unsaid = { ...(page as object), days: [{ day: "2026-12-18", version: "v2", state: "not_marked", right: null, missed: null,
+    wrong_name: null, of: null, units_middle_hour: null, photos: 6, too_hidden_to_name: null, labelled_by: {} }] };
+  assert.ok(modelCsv(unsaid as never, summary).includes(",6,not known,not known,not known\r\n"));
+});
