@@ -1,0 +1,355 @@
+"""The Model page's days without labels (backend/model_days.py): which version ran which hours, units per photo,
+readings and the three rules. The series are real ones; the answers were worked out by other code."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+from model_days import (
+    falls,
+    falls_by_hour,
+    gone,
+    live_since,
+    questions,
+    readings_of,
+    rows,
+    signs,
+    spans,
+    units_of_hour,
+)
+from shelf import ICT
+
+DEC_9 = (
+    [None] * 8
+    + [int(x) for x in "17 13 13 2 1 2 2".split()]
+    + [None] * 12
+    + [
+        int(x)
+        for x in "2 3 2 3 2 2 2 2 2 2 3 2 2 3 2 2 3 2 2 2 3 2 2 2 2 2 2 2 3 3 2 2 3 2 3 2 2 3 2 3 2 2 2 3 2 2".split()
+    ]
+)
+DEC_12 = [None] * 9 + [
+    int(x)
+    for x in (
+        "14 25 16 16 15 15 9 8 8 8 8 8 8 8 8 7 8 7 8 7 8 7 8 8 8 7 8 8 8 7 7 8 7 7 7 7 8 7 7 8 8 8 8 8 8 "
+        "7 7 7 7 7 8 8 8 8 8 8 8 8 8 8 8 8 8 8"
+    ).split()
+]
+
+
+def clock(i: int) -> str:
+    """The i-th five-minute reading from 06:00."""
+    return f"{6 + i // 12:02d}:{i % 12 * 5:02d}"
+
+
+def series(values: list) -> list[tuple]:
+    return [(clock(i), v) for i, v in enumerate(values)]
+
+
+def check(i: int, total: int | None, day: str = "20261225", **more) -> dict:
+    """A check# row, five-minute slot i from 06:00; None: the shelf is not in the photo."""
+    bucket = f"{day}-{clock(i).replace(':', '')}"
+    return {
+        "bucket": bucket,
+        "open": True,
+        "measurable": total is not None,
+        "counts": {} if total is None else {"a": total},
+        "image_key": f"frames/{bucket}.jpg",
+        **more,
+    }
+
+
+def health(hour: str, *versions: str, median: float = 8) -> dict:
+    return {"hour": hour, "model_versions": list(versions), "units_median": median}
+
+
+def hour_row(seen: int, unmeasured: int = 0, units: int = 0) -> dict:
+    return {
+        "checks": seen,
+        "unmeasured_checks": unmeasured,
+        "skus": {"a": {"units_sum": units, "available": seen, "checks": seen}},
+    }
+
+
+# ---- which version ran which hours --------------------------------------------------------------------------------
+
+
+def test_a_shared_hour_belongs_to_the_version_already_running():
+    got = spans(
+        [health("20261210-09", "v3"), health("20261210-10", "v3"), health("20261210-11", "r1", "v3")]
+        + [health("20261210-12", "r1"), health("20261210-13", "r1")]
+    )
+    assert got == [
+        {"version": "v3", "started": None, "hours": ["20261210-09", "20261210-10", "20261210-11"]},
+        {"version": "r1", "started": "20261210-11", "hours": ["20261210-12", "20261210-13"]},
+    ]
+
+
+def test_a_change_with_no_shared_hour_starts_at_the_new_versions_first_hour():
+    got = spans([health("20261210-10", "v3"), health("20261210-11", "r1")])
+    assert [(s["version"], s["started"]) for s in got] == [("v3", None), ("r1", "20261210-11")]
+
+
+def test_a_half_hour_trial_that_was_rolled_back_does_not_cut_the_span():
+    got = spans([health("20261210-10", "v3"), health("20261210-11", "r1", "v3"), health("20261210-12", "v3")])
+    assert got == [{"version": "v3", "started": None, "hours": ["20261210-10", "20261210-11", "20261210-12"]}]
+
+
+def test_a_rollback_makes_three_spans_and_the_last_one_dates_the_version():
+    got = spans(
+        [health("20261201-10", "v3"), health("20261202-10", "r1", "v3"), health("20261202-11", "r1")]
+        + [health("20261203-10", "r1", "v3"), health("20261203-11", "v3")]
+    )
+    assert [s["version"] for s in got] == ["v3", "r1", "v3"]
+    row = {"live_from": "2026-11-26T09:00:00+07:00"}
+    assert live_since("v3", got, row) == "2026-12-03T10:00:00+07:00"
+
+
+def test_live_since_prefers_live_from_inside_the_started_hour():
+    got = spans([health("20261210-10", "v3"), health("20261210-11", "r1", "v3"), health("20261210-12", "r1")])
+    assert live_since("r1", got, {"live_from": "2026-12-10T04:40:00+00:00"}) == "2026-12-10T04:40:00+00:00"
+    assert live_since("r1", got, {"live_from": "2026-12-09T11:40:00+07:00"}) == "2026-12-10T11:00:00+07:00"
+    assert live_since("v3", got, {"live_from": "2026-11-26T09:00:00+07:00"}) == "2026-11-26T09:00:00+07:00"
+    assert live_since("v3", got, {"decided_at": "d", "created_at": "c"}) == "d"
+    assert live_since("v3", got, {"created_at": "c"}) == "c"
+    assert live_since("v3", got, None) is None
+    assert live_since("new", got, {"decided_at": "d"}) == "d"
+
+
+# ---- units per photo of one hour ----------------------------------------------------------------------------------
+
+
+def test_units_of_an_hour():
+    # 3 of 12 readings saw the shelf: the middle number is mixed with photos of an empty table, so it is not used
+    assert units_of_hour(health("h", "r1", median=0), hour_row(3, 9, units=45)) == 15.0
+    assert units_of_hour(health("h", "r1", median=0), hour_row(3, 9, units=45), [13, 17, 14]) == 14
+    assert units_of_hour(health("h", "r1", median=11.5), hour_row(9, 3, units=45)) == 11.5
+    assert units_of_hour(health("h", "r1", median=11.5), hour_row(2, 10, units=45)) is None
+    assert units_of_hour(None, hour_row(12, units=100)) == 8.3
+    assert units_of_hour(health("h", "r1"), None) is None
+
+
+# ---- the fall rule ------------------------------------------------------------------------------------------------
+
+
+def test_readings_of_checks():
+    checks = [check(1, None), check(0, 3, counts={"a": 3, "b": 2}), check(2, 4, open=False)]
+    assert readings_of(checks) == [("06:00", 5), ("06:05", None), ("06:10", None)]
+
+
+def test_a_real_fall_that_had_not_ended_by_noon():
+    assert falls(series(DEC_9), "06:00", "21:30") == [{"at": "06:55", "from": 13, "to": 2, "back": None}]
+
+
+def test_a_shelf_that_really_emptied_but_not_by_half_is_quiet():
+    assert falls(series(DEC_12), "06:00", "21:30") == []
+
+
+def test_two_falls_back_to_back_are_one():
+    values = [7] * 6 + [4] * 3 + [1] * 7 + [16] * 2
+    assert falls(series(values), "06:00", "21:30") == [{"at": "06:30", "from": 7, "to": 1, "back": "07:20"}]
+
+
+def test_readings_outside_the_hours_given_do_not_count():
+    assert falls(series(DEC_9), "06:00", "06:50") == []
+
+
+@pytest.mark.parametrize(
+    "by_hour, want",
+    [
+        (
+            dict(zip(range(6, 21), [11.2, 1.7, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 5.8], strict=True)),
+            [{"at": "07:00", "from": 11.2, "to": 1.85, "back": "20:00"}],
+        ),
+        (
+            {6: 6.7, **dict.fromkeys(range(7, 13), 8), 13: 7, 14: 8, 15: 7, 16: 7, 17: 1, 18: 1},
+            [{"at": "17:00", "from": 7, "to": 1, "back": None}],
+        ),
+        ({6: 15.0, 7: 9, **dict.fromkeys(range(8, 19), 8), 19: 7, 20: 7, 21: 7.0}, []),
+    ],
+    ids=["9 Dec", "8 Dec", "12 Dec"],
+)
+def test_falls_by_hour(by_hour, want):
+    assert falls_by_hour({str(h): v for h, v in by_hour.items()}) == want
+    assert falls_by_hour({**by_hour, 22: None}) == want
+
+
+# ---- a product that went ------------------------------------------------------------------------------------------
+
+
+def day_row(**skus) -> dict:
+    return {"skus": {name: {"available": a, "checks": n, "units_sum": a} for name, (a, n) in skus.items()}}
+
+
+def test_gone():
+    assert gone({"TH"}, day_row(TH=(136, 171)), day_row(TH=(2, 122))) == [
+        {"sku": "TH", "today": [2, 122], "yesterday": [136, 171]}
+    ]
+    assert gone({"TH"}, day_row(TH=(12, 174)), day_row(TH=(0, 173))) == []  # it was hardly there the day before
+    assert gone({"O"}, day_row(O=(125, 151)), day_row(O=(4, 53))) == [
+        {"sku": "O", "today": [4, 53], "yesterday": [125, 151]}
+    ]
+    assert gone({"O"}, day_row(O=(125, 151)), day_row(O=(0, 23))) == []  # too few checks today to say
+    assert gone({"O"}, None, day_row(O=(4, 53))) == []
+    assert gone({"O"}, day_row(O=(125, 151)), None) == []
+
+
+def test_gone_keeps_to_the_plan_and_puts_the_least_seen_first():
+    yesterday = day_row(a=(30, 30), b=(30, 30), c=(30, 30))
+    today = day_row(a=(3, 30), b=(0, 30), c=(0, 30))
+    assert [g["sku"] for g in gone({"a", "b"}, yesterday, today)] == ["b", "a"]
+
+
+# ---- one row a day ------------------------------------------------------------------------------------------------
+
+
+def two_days():
+    """v3 until 11:00 on the 24th, r1 after it; the 25th has one hour with health and one only with checks."""
+    hh = [health("20261224-10", "v3", median=10), health("20261224-11", "r1", "v3", median=12)]
+    hh += [health("20261224-12", "r1", median=13), health("20261224-23", "r1")]  # 23:00 is past closing
+    hh += [health("20261225-06", "r1", median=14)]
+    hours = {
+        "20261224-10": hour_row(12),
+        "20261224-11": hour_row(10, 2),
+        "20261224-12": hour_row(3, 9, units=45),
+        "20261224-13": hour_row(0, 12),
+        "20261225-06": hour_row(12),
+        "20261226-06": hour_row(12),
+    }
+    checks = [check(i, 14) for i in range(12)]  # 06:00 to 06:55
+    checks += [check(i, t) for i, t in zip(range(12, 18), [9, 9, 9, 9, None, None], strict=True)]  # 07:00 to 07:25
+    checks += [check(24, 5)]  # 08:00, an hour that is not over
+    return hh, hours, checks
+
+
+def test_rows_newest_first_and_the_later_version_of_a_day_first():
+    hh, hours, checks = two_days()
+    now = datetime(2026, 12, 25, 8, 30, tzinfo=ICT)
+    got = rows(hh, hours, now, "06:00", "22:00", checks)
+    assert [(r["day"], r["version"], r["today"]) for r in got] == [
+        ("2026-12-25", "r1", True),
+        ("2026-12-24", "r1", False),
+        ("2026-12-24", "v3", False),
+    ]
+    today, new, old = got
+    assert today["units_by_hour"] == {"6": 14.0, "7": 9.0}
+    assert (today["readings"], today["shelf_in_view"]) == (18, 16)
+    assert (today["last_units"], today["last_units_at"]) == (5, "08:00")
+    assert new["units_by_hour"] == {"12": 15.0, "13": None}
+    assert (new["readings"], new["shelf_in_view"], new["units_middle_hour"]) == (24, 3, 15.0)
+    assert old["units_by_hour"] == {"10": 10.0, "11": 12.0}
+    assert (old["readings"], old["shelf_in_view"], old["units_middle_hour"]) == (24, 22, 11.0)
+    assert "last_units" not in old
+
+
+def test_after_midnight_with_no_reading_there_is_no_row_for_today():
+    hh, hours, _ = two_days()
+    got = rows(hh[:4], hours, datetime(2026, 12, 25, 0, 30, tzinfo=ICT), None, None, [])
+    assert [r["day"] for r in got] == ["2026-12-24", "2026-12-24"]
+
+
+def test_a_day_without_health_is_no_row_and_the_days_stand_still():
+    hh, hours, _ = two_days()
+    idle = {**hours, "20261228-10": hour_row(0, 0)}
+    week = rows(hh, idle, datetime(2027, 1, 1, 12, 0, tzinfo=ICT), "06:00", "22:00", [])
+    month = rows(hh, idle, datetime(2027, 1, 24, 12, 0, tzinfo=ICT), "06:00", "22:00", [])
+    assert week == month
+    assert week[0]["day"] == "2026-12-25"
+
+
+def test_today_before_its_first_health_row_takes_the_last_spans_version():
+    hh, hours, checks = two_days()
+    got = rows(hh[:4], hours, datetime(2026, 12, 25, 7, 5, tzinfo=ICT), "06:00", "22:00", checks[:12])
+    assert (got[0]["day"], got[0]["version"], got[0]["units_by_hour"]) == ("2026-12-25", "r1", {"6": 14.0})
+
+
+# ---- the questions ------------------------------------------------------------------------------------------------
+
+
+def day_checks(values: list, day: str = "20261209") -> list[dict]:
+    return [check(i, v, day) for i, v in enumerate(values)]
+
+
+def test_a_fall_and_a_product_gone_are_two_questions():
+    checks = day_checks(DEC_9)
+    got = questions(checks, {"O"}, day_row(O=(125, 151)), day_row(O=(4, 53)), "06:00", "22:00")
+    assert got == [
+        {
+            "rule": "fell_by_half",
+            "at": "06:55",
+            "from": 13,
+            "to": 2,
+            "before_check": checks[10],
+            "now_check": checks[-1],
+        },
+        {"rule": "product_gone", "sku": "O", "today": [4, 53], "yesterday": [125, 151]},
+    ]
+
+
+def test_an_empty_shelf_is_asked_about_only_when_no_fall_is():
+    quiet = day_checks([1, 1, 1, 0, 0])
+    got = questions(quiet, set(), None, None, None, None)
+    assert got == [{"rule": "nothing_on_the_shelf", "at": "06:15", "now_check": quiet[-1]}]
+    fallen = day_checks([10] * 6 + [0] * 6)
+    assert [q["rule"] for q in questions(fallen, set(), None, None, None, None)] == ["fell_by_half"]
+
+
+def test_at_most_two_questions_and_none_without_a_check_today():
+    yesterday = day_row(a=(30, 30), b=(30, 30))
+    today = day_row(a=(0, 30), b=(0, 30))
+    assert len(questions(day_checks([0]), {"a", "b"}, yesterday, today, "06:00", "22:00")) == 2
+    assert questions([], {"a", "b"}, yesterday, today, "06:00", "22:00") == []
+
+
+# ---- signs that need no labels ------------------------------------------------------------------------------------
+
+
+def signs_case():
+    now = datetime(2026, 12, 25, 23, 0, tzinfo=ICT)
+    hh, hours = [], {}
+    # ten days of r1 and one older day of v3; the last day stops after 07:00
+    for n, day in enumerate(range(8, 19)):
+        version = "v3" if day == 8 else "r1"
+        for h in (6, 7, 8):
+            if day == 18 and h == 8:
+                continue
+            key = f"202612{day:02d}-{h:02d}"
+            hh.append(health(key, version, median=n if h < 8 else 100))
+            hours[key] = hour_row(12) if h == 8 else hour_row(n, 12 - n, units=n * n)
+    return rows(hh, hours, now, "06:00", "22:00", []), hours
+
+
+def test_signs_set_the_newest_day_beside_the_same_hours_of_up_to_eight_days_before():
+    got = signs(*signs_case())  # hours 6 and 7 only: the 8 o'clock of the other days is left out
+    assert got == {
+        "day": "2026-12-18",
+        "today": False,
+        "until": "08:00",
+        "shelf_in_view": {"value": [20, 24], "usual": [4, 18]},
+        "units_per_photo": {"value": 10.0, "usual": [3.0, 9.0]},
+        "usual_from": "2026-12-10",
+        "usual_to": "2026-12-17",
+    }
+
+
+def test_signs_with_no_day_before_and_with_no_row():
+    now = datetime(2026, 12, 18, 23, 0, tzinfo=ICT)
+    hours = {"20261218-06": hour_row(12)}
+    only = rows([health("20261218-06", "r1", median=14)], hours, now, "06:00", "22:00", [])
+    got = signs(only, hours)
+    assert got["shelf_in_view"] == {"value": [12, 12], "usual": None}
+    assert got["units_per_photo"] == {"value": 14.0, "usual": None}
+    assert got["usual_from"] is None and got["usual_to"] is None
+    assert signs([], {}) is None
+
+
+def test_the_shelf_in_view_is_a_sign_of_the_whole_day_whichever_version_ran():
+    # the 17th changed version at 07:00: its row has one hour of r1, the shelf was seen in both
+    now = datetime(2026, 12, 18, 23, 0, tzinfo=ICT)
+    seen_by_hour = {6: 9, 7: 12}  # of 12 readings each
+    hours = {f"202612{day}-{h:02d}": hour_row(n, 12 - n) for day in (17, 18) for h, n in seen_by_hour.items()}
+    versions = [("20261217-06", "v3"), ("20261217-07", "r1"), ("20261218-06", "r1"), ("20261218-07", "r1")]
+    got = signs(rows([health(*v, median=14) for v in versions], hours, now, "06:00", "22:00", []), hours)
+    assert got["shelf_in_view"] == {"value": [21, 24], "usual": [21, 21]}
+    assert (got["usual_from"], got["usual_to"]) == ("2026-12-17", "2026-12-17")
