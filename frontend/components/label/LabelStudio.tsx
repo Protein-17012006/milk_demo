@@ -62,7 +62,7 @@ const PURPOSE_TEXT: Record<string, string> = {
   compare: "Compares two model versions",
   review: "The model was not sure about this one",
   training: "For training the model",
-  scoring: "Counts in the accuracy on Model",
+  scoring: "Counts in the score on Model",
 };
 
 const STUDIO = '[role="dialog"][aria-label="Label studio"]';

@@ -155,7 +155,7 @@ function Purpose({ kind, training }: { kind: ApiLabelJob["kind"]; training: bool
         <>
           {" "}
           <Link href="/model/" className={`whitespace-nowrap rounded-[3px] font-medium text-[var(--text-primary)] underline decoration-[var(--line)] underline-offset-4 transition-colors hover:decoration-[var(--text-primary)] ${FOCUS}`}>
-            See the accuracy
+            See the score
           </Link>
         </>
       )}

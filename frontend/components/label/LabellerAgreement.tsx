@@ -2,7 +2,7 @@
 
 // For team admins, folded at the end of the Label page: how far each labeller agrees with the answer keys.
 
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import type { ApiLabellers } from "@/lib/api";
 import { noKeyLeftText, pct, refusedText, stoppedText } from "@/lib/model-ui";
 import { timeText } from "@/lib/time";
@@ -34,8 +34,20 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
   const now = useNow();
   const read = useRead("labellers", `${reloadKey}|${removed}`, load);
   const data = read.data;
+  const root = useRef<HTMLDivElement>(null);
+  /** The Remove button with the focus: its row goes once the key is off. */
+  const focused = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (!focused.current || focused.current.isConnected) return;
+    focused.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    // the fold of the answer keys, or the card's own when no key is left
+    const folds = root.current?.querySelectorAll<HTMLElement>("button[aria-expanded]");
+    folds?.[folds.length - 1]?.focus();
+  });
 
   const remove = async (auditId: string) => {
+    if (removing !== null) return;
     setRemoving(auditId);
     setError(null);
     try {
@@ -56,7 +68,7 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
   const when = (at?: string) => (at && at.length >= 16 ? timeText(at, now) : "—");
 
   return (
-    <Card data-labeller-agreement>
+    <Card ref={root} data-labeller-agreement>
       <Fold title="Labeller agreement" note={stoppedText(without) && `: ${stoppedText(without)}`}>
         <div className="space-y-3 text-body text-[var(--text-secondary)]">
           <p className="max-w-[80ch]">
@@ -111,7 +123,15 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
                       Frame of {when(k.capture_timestamp)}, marked by {k.answer_key_by ?? "—"} on {when(k.answer_key_at)} ·{" "}
                       {k.sheets_done} answered, {k.sheets_pending} waiting
                     </span>
-                    <Button size={32} disabled={removing !== null} busy={removing === k.audit_id} onClick={() => void remove(k.audit_id)}>
+                    {/* not `disabled`: a disabled button loses the keyboard's focus */}
+                    <Button
+                      size={32}
+                      aria-disabled={removing !== null || undefined}
+                      aria-busy={removing === k.audit_id || undefined}
+                      className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                      onFocus={(e) => (focused.current = e.currentTarget)}
+                      onClick={() => void remove(k.audit_id)}
+                    >
                       Remove
                     </Button>
                   </li>
