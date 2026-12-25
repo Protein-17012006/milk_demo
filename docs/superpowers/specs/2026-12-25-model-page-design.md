@@ -180,7 +180,7 @@ Camera đã tắt; camera chạy bình thường; có chuyện (09/12 lúc 12:00
 - Các route `/model/summary` và `/model/health` giữ tới khi tệp tải về và các trang khác thôi dùng.
 
 ## 8. Thứ tự làm
-1. Backend: 5.1 đến 5.4, lên trước (dựng 25/12/2026, live từ 26/12/2026). 2. Website. 3. Khi camera về: ba dấu hiệu chưa lưu (một đơn vị hai tên trong 30 giây, hộp trên bàn trống ban đêm, kệ có giống mọi khi), một dòng lưu mỗi ngày vì số theo giờ chỉ giữ 90 ngày, vẽ lại mép khay,
+1. Backend: 5.1 đến 5.4, lên trước (dựng 25/12/2026, live từ 26/12/2026). 2. Website (dựng 26/12/2026, chưa phát hành). 3. Khi camera về: ba dấu hiệu chưa lưu (một đơn vị hai tên trong 30 giây, hộp trên bàn trống ban đêm, kệ có giống mọi khi), một dòng lưu mỗi ngày vì số theo giờ chỉ giữ 90 ngày, vẽ lại mép khay,
 tính lại ngưỡng sau ba ngày.
 
 ## 9. Kiểm
@@ -205,3 +205,17 @@ Trang giữ nguyên tới 20/02/2027 khi camera tắt. Khác ở những chỗ b
 - **Bản cũ hơn** có tên thật của nó, mỗi bản một hàng, thay cho "older".
 
 Còn để cho máy GPU, một lần cài riêng: `next_steps` tự trả `live.json` về (5.4); ghi giờ lên live khi Put live và khi Roll back; ghi giờ dừng của bản ứng viên (câu mẫu "Stopped automatically at 22:40" cần nó).
+
+## 12. Đã dựng đợt 2 (26/12/2026): khác bản thiết kế ở đâu
+Website đã dựng, chưa phát hành. Đã xem trên sân khấu dữ liệu ở năm cảnh, chưa chạy với API thật. Chỗ khác mục 3 đến 7 và bản bấm được:
+- **Ảnh cắt** lấy vùng quanh các dấu của dữ liệu, không theo toạ độ viết sẵn của một camera; không có dấu thì hiện nguyên khung.
+- **Câu chữ** chỉ sinh từ dữ liệu: bỏ các câu tả vùng viết tay ("Usually only the lid shows"), chú thích giữ tối đa hai dòng. Tên ngắn của món do website suy ra.
+- **Câu thêm:** "No score yet" khi đủ 30 ảnh mà chưa đủ 3 ngày; "Newer labelled photos, up to <ngày>, are not in this score yet."; câu "fell" kèm giờ về lại và số của nhãn; chữ cho các chỗ chưa biết.
+- **Dòng đầu trang** xét "Counting" theo cùng luật với Home (`lib/reading-line.ts`): lần thấy kệ cuối đã quá 30 phút giờ mở cửa thì là "Not counting".
+- **Dải câu hỏi** là một khối; hai ảnh chỉ của câu đầu; đường đơn vị vẽ từng lần đọc.
+- **Nút số trên thẻ** ghi số trên 100, tiêu đề cửa sổ ảnh ghi số đơn vị (như bản bấm được). Khi có ảnh bị giữ lại, tiêu đề của một loại lỗi bỏ số chỗ. Ảnh không có chỗ nào thành một dòng cuối danh sách. Cửa sổ dùng `Dialog` chung.
+- **Khối bản model:** không có vế "never got right (0 of 27)"; API chỉ gửi hai dấu hiệu không cần nhãn; chỉ tự đọc lại khi có yêu cầu đang chờ. "All versions" còn hiện nguyên văn ghi chú kĩ thuật lấy từ dữ liệu.
+- **By product:** nhóm cả ngày ghi từng ngày; "never said 0" hoặc "not known" thay cho ô trống.
+- **Tệp tải về** không gọi `/model/health`; 12 chỉ số tính cho bản đang chạy trên mọi ảnh đã gán.
+- **Trên Label**, quản trị mở trang là đọc `/model/summary?days=0` (lượt đọc nặng) và `/model/labellers`.
+- **Phần gập** là các dòng kẻ, không phải thẻ.

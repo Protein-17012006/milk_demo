@@ -114,7 +114,7 @@ flowchart TD
 flowchart TD
   live["Live release counts"] --> pick["ingest_frames.py, each camera-hour:<br/>1 scoring frame AUD, 1 teaching frame TRN;<br/>CMP frames while a candidate runs"]
   pick --> lab["People label in the label studio<br/>names of look-alike flavours hidden"]
-  lab --> score["audit_scoring.py: the Model page's numbers<br/>AUD frames are never trained on"]
+  lab --> score["model_score.py: the Model page's numbers<br/>AUD frames are never trained on"]
   lab --> start{"14 days since the last run,<br/>or 300 new clean labels"}
   start -->|ops.runner| s1["Stage 1: gather frames, propose cans at night,<br/>decide them with the colour gallery"]
   s1 --> g1{"Gate 1: are the machine's<br/>own labels right?"}
@@ -189,7 +189,8 @@ The Model page is one call, `GET /model/page`: labelled frames say how many of 1
 rest is lost, hourly health and the rollups say how each day went. Past days are read only from what is kept 90 days or
 for good, never from the 5-minute checks, so the page stays as it is when the camera is off. `GET /model/photos` gives
 the marks and the pictures behind the numbers, and keeps back every frame that would tell a labeller an answer
-(`backend/model_photos.py`). Why: [the design](superpowers/specs/2026-12-25-model-page-design.md).
+(`backend/model_photos.py`). The 12 measures are a file the page makes when asked, from `GET /model/summary`; who labels
+like whom is on Label, for team admins. Why: [the design](superpowers/specs/2026-12-25-model-page-design.md).
 
 Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).
 The backend's first design, with table contracts and reasons, is [NHAT-P01.md](NHAT-P01.md) (21/11/2026).
