@@ -168,6 +168,19 @@ def _store_item(ddb, store_id: str) -> dict[str, Any] | None:
     return from_dynamodb(ddb.Table(STORE_LIST_TABLE).get_item(Key={"store_id": store_id}).get("Item"))
 
 
+def _display_of(ddb, camera_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(store, display) of a camera: the store that has a display#<camera> item in the shelf table, and that item.
+    Without one (or without a shelf table), the store whose row names the camera, and None."""
+    stores = _stores_for(ddb, {})
+    if SHELF_TABLE:
+        for store in stores:
+            key = {"store_id": store["store_id"], "key": f"display#{camera_id}"}
+            item = ddb.Table(SHELF_TABLE).get_item(Key=key).get("Item")
+            if item:
+                return from_dynamodb(store), from_dynamodb(item)
+    return next((from_dynamodb(s) for s in stores if s.get("camera_id") == camera_id), None), None
+
+
 # --- Model page (spec docs/superpowers/specs/2026-11-23-model-quality-page-design.md) -------------------------
 
 

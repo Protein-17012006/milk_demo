@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
+import boto3
 import common
 import pytest
-from backend_support import PRIVATE, _audits, _backend, _both_read, _call, _table
+from backend_support import PRIVATE, _at, _audits, _backend, _both_read, _call, _put_shelf, _table
 from moto import mock_aws
 
 # --- model versions on the Model page: the verdict of a parallel run and the requests a team admin may make --------
@@ -18,6 +20,15 @@ EASY_CRITERIA = {**DETECTOR_CRITERIA, "min_days": 1, "min_frames": 1}
 
 
 REQUEST = "/v1/model/versions/request"
+
+
+NOW = "2026-11-21T14:00:00+07:00"  # after the frames of the run below
+
+
+def _machine_on(api, monkeypatch: pytest.MonkeyPatch, photo: str = "2026-11-21T13:55:00+07:00") -> None:
+    """The clock at NOW and the newest photo of CAM-S01-A at `photo`."""
+    _at(api, monkeypatch, NOW)
+    _put_shelf("display#CAM-S01-A", camera_id="CAM-S01-A", updated_at=photo)
 
 
 def _versions_seed(criteria: dict = DETECTOR_CRITERIA, previous: str | None = None) -> None:
@@ -111,6 +122,7 @@ def test_only_a_team_admin_may_request_and_only_what_is_allowed(monkeypatch: pyt
     api, ingest = _backend(monkeypatch)
     _versions_seed(EASY_CRITERIA)
     put_live = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v2"}
+    _machine_on(api, monkeypatch)
     assert _call(api, "POST", REQUEST, groups="field_team", body=put_live)[0] == 403
     status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=put_live)
     assert status == 409 and "not reached a result" in answer["message"]  # no frame judged yet: waiting
@@ -135,6 +147,7 @@ def test_a_worse_candidate_cannot_be_put_live_but_can_be_discarded(monkeypatch: 
         _judge_hour(api, ingest, hour, third=None)
     _, body = _call(api, "GET", "/v1/model/versions")
     assert body["cameras"][0]["candidate"]["verdict"]["state"] == "worse"
+    _machine_on(api, monkeypatch)
     put_live = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v2"}
     assert _call(api, "POST", REQUEST, groups="team_admin", body=put_live)[0] == 409
     discard = {"camera_id": "CAM-S01-A", "action": "discard", "version_id": "v2"}
@@ -146,6 +159,7 @@ def test_a_worse_candidate_cannot_be_put_live_but_can_be_discarded(monkeypatch: 
 def test_roll_back_needs_an_earlier_version(monkeypatch: pytest.MonkeyPatch):
     api, _ingest_module = _backend(monkeypatch)
     _versions_seed()
+    _machine_on(api, monkeypatch)
     rollback = {"camera_id": "CAM-S01-A", "action": "rollback"}
     status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=rollback)
     assert (status, answer["message"]) == (409, "There is no earlier version to roll back to.")
@@ -159,6 +173,7 @@ def test_roll_back_needs_an_earlier_version(monkeypatch: pytest.MonkeyPatch):
 def test_a_new_request_is_taken_once_the_runner_has_answered_the_last(monkeypatch: pytest.MonkeyPatch):
     api, _ingest_module = _backend(monkeypatch)
     _versions_seed(previous="v0")
+    _machine_on(api, monkeypatch)
     rollback = {"camera_id": "CAM-S01-A", "action": "rollback"}
     assert _call(api, "POST", REQUEST, groups="team_admin", body=rollback)[0] == 202
     first = _state_row()["request"]["id"]
@@ -177,6 +192,7 @@ def test_a_new_request_is_taken_once_the_runner_has_answered_the_last(monkeypatc
 def test_a_request_about_something_unknown_is_refused(monkeypatch: pytest.MonkeyPatch):
     api, _ingest_module = _backend(monkeypatch)
     _versions_seed()
+    _machine_on(api, monkeypatch)
     admin = {"groups": "team_admin"}
     assert _call(api, "POST", REQUEST, body={"camera_id": "CAM-S01-A", "action": "retrain"}, **admin)[0] == 400
     assert _call(api, "POST", REQUEST, body={"camera_id": "CAM-S99-Z", "action": "rollback"}, **admin)[0] == 404
@@ -215,6 +231,7 @@ def test_the_versions_route_reads_the_frames_of_the_run_by_key_and_only_those(mo
 def test_a_request_to_put_live_a_row_left_behind_is_refused(monkeypatch: pytest.MonkeyPatch):
     api, _ingest_module = _backend(monkeypatch)
     _versions_seed(EASY_CRITERIA)
+    _machine_on(api, monkeypatch)
     left = {
         "camera_id": "CAM-S01-A",
         "version_id": "v3",
@@ -226,3 +243,66 @@ def test_a_request_to_put_live_a_row_left_behind_is_refused(monkeypatch: pytest.
     body = {"camera_id": "CAM-S01-A", "action": "put_live", "version_id": "v3"}
     status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=body)
     assert (status, answer["message"]) == (409, "Only the candidate that is running now can be put live.")
+
+
+# --- the buttons are off while the counting machine is off --------------------------------------------------------
+
+
+def _ago(**ago) -> str:
+    return (datetime.fromisoformat(NOW) - timedelta(**ago)).isoformat(timespec="seconds")
+
+
+def _ask(api, action: str) -> tuple[int, dict]:
+    version = {} if action == "rollback" else {"version_id": "v2"}
+    return _call(
+        api, "POST", REQUEST, groups="team_admin", body={"camera_id": "CAM-S01-A", "action": action, **version}
+    )
+
+
+@mock_aws
+def test_a_photo_of_23_hours_59_still_takes_a_request_stamped_with_the_clock(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(previous="v0")
+    _machine_on(api, monkeypatch, photo=_ago(hours=23, minutes=59))
+    status, answer = _ask(api, "rollback")
+    assert status == 202
+    assert answer["request"]["at"] == NOW and answer["request"]["id"].startswith("REQ-20261121140000-")
+
+
+@mock_aws
+def test_after_24_hours_without_a_photo_all_three_are_refused_and_nothing_is_written(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _versions_seed(EASY_CRITERIA, previous="v0")
+    for hour in range(8, 14):
+        _judge_hour(api, ingest, hour)
+    _machine_on(api, monkeypatch, photo=_ago(hours=24, minutes=1))
+    for action in ("put_live", "discard", "rollback"):
+        status, answer = _ask(api, action)
+        assert (status, answer["message"]) == (409, "Off while the counting machine is off."), action
+    assert "request" not in _state_row()
+
+
+@mock_aws
+def test_a_camera_that_never_sent_a_photo_is_locked(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(previous="v0")
+    _at(api, monkeypatch, NOW)
+    status, answer = _ask(api, "rollback")
+    assert (status, answer["message"]) == (409, "Off while the counting machine is off.")
+    assert "request" not in _state_row()
+
+
+@mock_aws
+def test_the_display_of_a_camera_and_its_store(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+    store, display = api._display_of(ddb, "CAM-S01-A")  # no capture yet: the store that names the camera
+    assert (store["store_id"], display) == ("DEMO-S01", None)
+    assert api._display_of(ddb, "CAM-S99-Z") == (None, None)
+    # a second camera the store row does not name is found by its display item
+    _put_shelf("display#CAM-S01-B", camera_id="CAM-S01-B", updated_at=NOW)
+    store, display = api._display_of(ddb, "CAM-S01-B")
+    assert (store["store_id"], display["updated_at"]) == ("DEMO-S01", NOW)
+    monkeypatch.setattr(api, "SHELF_TABLE", "")
+    store, display = api._display_of(ddb, "CAM-S01-A")
+    assert (store["store_id"], display) == ("DEMO-S01", None)

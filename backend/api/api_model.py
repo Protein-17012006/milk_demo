@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from datetime import datetime
 from typing import Any
 
 import blind_labels
@@ -20,18 +19,18 @@ from api_core import (
     ADMIN_GROUPS,
     AUDITS_TABLE,
     CAPTURES_TABLE,
-    ICT,
     MODEL_HEALTH_TABLE,
     MODEL_VERSIONS_TABLE,
     SHELF_TABLE,
     SKU_MASTER_TABLE,
     _hour_within_days,
     _json_response,
+    _now,
     _parse_body,
     _require_groups,
     _within_days,
 )
-from api_reads import _is_scoring, _purpose, _scored_view, _store_item, _whole_audit
+from api_reads import _display_of, _is_scoring, _purpose, _scored_view, _store_item, _whole_audit
 from api_shelf_plan import _suggested_skus
 from audit_scoring import check_level, display_agreement, summarize
 from boto3.dynamodb.conditions import Key
@@ -333,7 +332,8 @@ def _handle_model_versions(event: dict[str, Any], ddb) -> dict[str, Any]:
 def _handle_model_version_request(event: dict[str, Any], user: dict[str, Any], ddb) -> dict[str, Any]:
     """A team admin asks for a candidate to be put live or discarded, or for a roll-back. The request is written on
     the camera's state row; the job runner on the counting machine carries it out and writes last_result. Whether
-    it may be asked is model_versions.can's call, and one request is in hand at a time."""
+    it may be asked is model_versions.can's call (nothing while the counting machine is off: no photo of the camera
+    for a day), and one request is in hand at a time."""
     denied = _require_groups(user, ADMIN_GROUPS, event)
     if denied:
         return denied
@@ -354,10 +354,12 @@ def _handle_model_version_request(event: dict[str, Any], user: dict[str, Any], d
             return _json_response(404, {"error": "NOT_FOUND", "message": "No such version on this camera."}, event)
         if action == "put_live":
             verdict_state = _candidate_report(ddb, camera_id, version)["verdict"]["state"]
-    reason = model_versions.can(action, state, version, verdict_state)
+    display = _display_of(ddb, camera_id)[1]
+    now = _now()
+    last_photo = (display or {}).get("updated_at")
+    reason = model_versions.can(action, state, version, verdict_state, last_photo=last_photo, now=now)
     if reason:
         return _json_response(409, {"error": "NOT_ALLOWED", "message": reason}, event)
-    now = datetime.now(ICT)
     request = {
         "id": f"REQ-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6]}",
         "action": action,

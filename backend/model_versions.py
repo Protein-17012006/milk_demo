@@ -11,11 +11,15 @@ give a verdict, and a team admin asks for it. The runner does the switch; this m
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 STATE_ID = "#state"
 STATUSES = ("candidate", "parallel", "live", "replaced", "discarded", "stopped")
 ACTIONS = ("put_live", "discard", "rollback")
 # Verdicts of a parallel run that let a team admin put the candidate live
 MAY_GO_LIVE = ("better", "no_difference")
+MACHINE_OFF = "Off while the counting machine is off."
+MACHINE_OFF_AFTER = timedelta(hours=24)  # the last photo older than this: the counting machine is off
 
 
 def request_running(state: dict) -> bool:
@@ -24,10 +28,30 @@ def request_running(state: dict) -> bool:
     return bool(request) and (state.get("last_result") or {}).get("request_id") != request.get("id")
 
 
-def can(action: str, state: dict, version: dict | None, verdict_state: str | None) -> str | None:
-    """Why `action` may not be asked now, in words for the Model page, or None when it may."""
+def machine_off(last_photo: str | None, now: datetime) -> bool:
+    """Whether the counting machine counts as off: no photo at all, or none for more than MACHINE_OFF_AFTER."""
+    return not last_photo or now - datetime.fromisoformat(last_photo) > MACHINE_OFF_AFTER
+
+
+def can(
+    action: str,
+    state: dict,
+    version: dict | None,
+    verdict_state: str | None,
+    *,
+    last_photo: str | None,
+    now: datetime,
+) -> str | None:
+    """Why `action` may not be asked now, in words for the Model page, or None when it may.
+
+    Nothing may be asked of a counting machine that is off: the runner switches the release pointer before it
+    restarts the worker, so a request it cannot finish would hang and the old release would run once the machine is
+    back, while the page says nothing is changed. The lock comes only after a day without photos and no sooner: when
+    a new release stops the machine from counting, rolling back is the way out."""
     if action not in ACTIONS:
         return f"Unknown action: {action}."
+    if machine_off(last_photo, now):
+        return MACHINE_OFF
     if request_running(state):
         return "Another request is still running."
     if action == "rollback":
