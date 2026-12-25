@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+import compare
 import model_score as ms
 from model_page_sample import AGENT, DAYS, PLAN, lines, photos
 
@@ -190,6 +191,40 @@ def test_a_day_without_goods_does_not_cut_the_round_and_14_days_at_most():
     assert ms.one_round([]) == []
 
 
+def shared(day, **by):
+    """A day of photos with goods: how many each labeller did (a=7, b=6)."""
+    who = [f"{name}@example.com" for name, n in by.items() for _ in range(n)]
+    return [photo(day, hour, by=email, boxes=ONE) for hour, email in enumerate(who)]
+
+
+def test_a_newest_day_that_two_people_shared_waits_outside_the_round():
+    # as on 13 December: 44 photos of 52 by one labeller, and the newest day shared
+    old = [p for d in (1, 2, 3) for p in shared(f"2026-03-0{d}", a=13)]
+    split = shared("2026-03-04", a=5, b=8)
+    assert ms.one_round([*old, *split]) == old
+    assert ms.score(ms.one_round([*old, *split]))["photos_with_goods"] == 39
+
+
+def test_85_percent_is_one_labeller_and_less_is_not():
+    first = shared("2026-03-01", a=10)
+    assert ms.one_round([*first, *shared("2026-03-02", a=7, b=3)]) != first  # 17 of 20
+    assert ms.one_round([*first, *shared("2026-03-02", a=6, b=4)]) == first  # 16 of 20
+    hundred = [p for d in range(1, 5) for p in shared(f"2026-03-0{d}", a=21, b=4)]  # 84 of 100
+    assert not ms.same_labeller(hundred, hundred)
+
+
+def test_a_round_may_reach_back_over_a_newest_day_that_is_not_one_labellers():
+    old, new = shared("2026-03-01", a=16), shared("2026-03-02", a=3, b=1)  # 3 of 4, then 19 of 20
+    assert ms.one_round([*old, *new]) == [*old, *new]
+
+
+def test_days_that_are_always_shared_still_have_a_score():
+    days = [p for d in range(1, 17) for p in shared(f"2026-03-{d:02d}", a=2, b=2)]
+    got = ms.one_round(days)
+    assert {day_of(p) for p in got} == {f"2026-03-{d:02d}" for d in range(3, 17)}  # the latest 14
+    assert ms.score(got)["people"] == 2 and not ms.same_labeller(got, got)
+
+
 def test_same_labeller():
     a = [photo("2026-03-01", h, boxes=ONE) for h in range(7, 17)]
     b = [photo("2026-03-02", h, by="b@example.com", boxes=ONE) for h in range(7, 17)]
@@ -197,6 +232,58 @@ def test_same_labeller():
     assert not ms.same_labeller(a, b)
     assert not ms.same_labeller(a, [*a[:8], *b[:2]])
     assert not ms.same_labeller(a, [])
+
+
+def test_a_unit_only_the_candidate_drew_is_no_mark_of_the_labeller():
+    # three photos, not one missed unit marked by hand; on one the person named a box that only the candidate drew
+    frames = [photo("2026-03-01", hour, boxes=ONE) for hour in (7, 8, 9)]
+    alone, answer = box("p2", 500, 500, "wrong_sku", "p2", i=2)
+    both = {"needs_flavour": False, "src": "both"}
+    frames[0].update(
+        candidate_version="cand-1",
+        ai_boxes=[
+            {**frames[0]["ai_boxes"][0], **both},
+            {**alone, "needs_flavour": True, "src": "cand", "sku_id": None},
+        ],
+        verdicts=[*frames[0]["verdicts"], answer],
+    )
+    views = [compare.split_audit(f)[0] for f in frames]
+    assert [len(v["missed"]) for v in views] == [1, 0, 0]
+    assert ms.looked_for_missed(views) == ([], views)
+    # and it does not make another labeller's photos of that day look unmarked
+    other = photo("2026-03-01", 12, by="b@example.com", boxes=ONE)
+    assert ms.looked_for_missed([*views[:2], other])[0] == [*views[:2], other]
+    # once a unit is marked by hand on that day, the candidate's unit counts as missed
+    frames[1]["missed"] = [{"sku_id": "p1", "x": 9, "y": 9}]
+    views = [compare.split_audit(f)[0] for f in frames]
+    assert ms.score(ms.looked_for_missed(views)[0])["missed"] == 2
+
+
+def test_the_three_numbers_out_of_100_add_up():
+    assert ms.of_100(1456, 315, 48) == [80, 17, 3]
+    assert ms.of_100(117, 56, 5) == [66, 31, 3]  # 65.7, 31.5, 2.8: rounded one by one they make 101
+    assert ms.of_100(180, 27, 14) == [81, 12, 7]  # and here 99
+    assert ms.of_100(5, 0, 0) == [100, 0, 0] and ms.of_100(0, 3, 0) == [0, 100, 0]
+    assert ms.of_100(0, 0, 0) is None
+    assert ms.score([])["of_100"] is None
+
+
+def test_a_day_whose_units_nobody_could_name_is_no_day_without_goods(counted):
+    hidden = [photo("2026-03-03", hour, by=AGENT, missed=((None, 1, 1), (None, 90, 90))) for hour in (7, 8, 9)]
+    row = ms.labelled_day(hidden)
+    assert (row["state"], row["too_hidden_to_name"], row["right"]) == ("no_goods", 6, None)
+    groups = ms.groups(
+        ms.locate([*counted, *hidden], [*lines(), {**lines()[0], "from": "2026-03-03", "to": "2026-03-03"}])
+    )
+    assert list(groups[0]["by_day"]) == list(DAYS)  # no empty column for it
+
+
+@pytest.mark.parametrize(("units", "hours", "whole_day"), [(10, 3, True), (9, 3, False), (10, 2, False)])
+def test_a_product_at_0_all_day_needs_ten_units_in_three_photos(units, hours, whole_day):
+    marks = [tuple(("p1", 100 * i, 100) for i in range(units) if i % hours == h) for h in range(hours)]
+    day = [photo("2026-03-02", 7 + h, missed=marks[h]) for h in range(hours)]
+    keys = {u["group"] for u in ms.locate(day, lines())}
+    assert (keys == {"all_day:p1"}) is whole_day
 
 
 # --- places on the picture --------------------------------------------------------------------------------------

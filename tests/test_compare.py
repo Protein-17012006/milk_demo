@@ -146,6 +146,15 @@ def test_split_audit_gives_each_side_its_own_verdicts():
     assert (live["model_version"], cand["model_version"]) == ("v1", "v2")
 
 
+def test_split_audit_says_whether_a_person_marked_a_missed_unit_by_hand():
+    answers = {1: ("correct", None), 2: ("wrong_sku", "hot160"), 3: ("wrong_sku", "cheese145")}
+    live, cand = compare.split_audit(merged_audit(LIVE, CAND, verdicts=answers))
+    assert live["missed"] and (live["marked_missed"], cand["marked_missed"]) == (False, False)
+    mark = [{"sku_id": "hot160", "x": 5, "y": 5}]
+    live, cand = compare.split_audit(merged_audit(LIVE, CAND, verdicts=answers, missed=mark))
+    assert (live["marked_missed"], cand["marked_missed"]) == (True, True)
+
+
 def test_split_audit_keeps_not_product_and_out_of_scope_for_the_side_that_drew_the_box():
     audit = merged_audit(
         LIVE, CAND, verdicts={1: ("correct", None), 2: ("not_product", None), 3: ("out_of_scope", None)}

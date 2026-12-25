@@ -105,7 +105,8 @@ def frame_boxes(item: dict, candidate: str | None) -> list[dict]:
 
 def _side(audit: dict, own: str, version: Any) -> dict:
     """One release's frame out of a merged one: its boxes under its own names, the person's answers as they apply to
-    it, and as misses the real units it drew no box for. `own` is "live_sku" or "cand_sku"."""
+    it, and as misses the real units it drew no box for. `own` is "live_sku" or "cand_sku". marked_missed: whether the
+    person marked a missed unit by hand; a unit only the other release drew does not say that anybody looked."""
     mine = "live" if own == "live_sku" else "cand"
     answers = {v["box_id"]: v for v in audit.get("verdicts", [])}
     boxes, verdicts, missed = [], [], list(audit.get("missed", []))
@@ -120,7 +121,14 @@ def _side(audit: dict, own: str, version: Any) -> dict:
         elif answer and answer.get("verdict") == "wrong_sku" and answer.get("true_sku_id"):
             x, y, w, h = b["box"]
             missed.append({"sku_id": answer["true_sku_id"], "x": x + w // 2, "y": y + h // 2})
-    return {**audit, "model_version": version, "ai_boxes": boxes, "verdicts": verdicts, "missed": missed}
+    return {
+        **audit,
+        "model_version": version,
+        "ai_boxes": boxes,
+        "verdicts": verdicts,
+        "missed": missed,
+        "marked_missed": bool(audit.get("missed")),
+    }
 
 
 def _own_answer(box: dict, answer: dict, name: str | None) -> dict:

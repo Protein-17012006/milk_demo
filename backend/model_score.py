@@ -52,6 +52,12 @@ def _in_time(audits: list[dict]) -> list[dict]:
     return sorted(audits, key=lambda a: (_ict(a["capture_timestamp"]), a.get("audit_id", "")))
 
 
+def _marked(audit: dict) -> bool:
+    """Whether the labeller marked a missed unit by hand (compare.split_audit keeps that apart from the units that only
+    a candidate drew)."""
+    return bool(audit.get("marked_missed", audit.get("missed")))
+
+
 def looked_for_missed(audits: list[dict]) -> tuple[list[dict], list[dict]]:
     """(the photos that can say how many units were missed, those that cannot), of one release, both in time order.
 
@@ -63,12 +69,12 @@ def looked_for_missed(audits: list[dict]) -> tuple[list[dict], list[dict]]:
     for audit in audits:
         day, who = _day_of(audit), audit.get("labeled_by")
         groups[day, who].append(audit)
-        if audit.get("missed"):
+        if _marked(audit):
             marked[day].add(who)
     counted, not_marked = [], []
     for (day, who), group in groups.items():
         goods = sum(map(has_goods, group))
-        unmarked = goods > 0 and not any(a.get("missed") for a in group)
+        unmarked = goods > 0 and not any(map(_marked, group))
         blind = any(nobody_opened(a) or not a.get("misses_checked") for a in group) or (
             unmarked and (goods >= UNMARKED_PHOTOS or bool(marked[day] - {who}))
         )
@@ -76,27 +82,47 @@ def looked_for_missed(audits: list[dict]) -> tuple[list[dict], list[dict]]:
     return _in_time(counted), _in_time(not_marked)
 
 
-def _main_labellers(audits: list[dict]) -> set:
-    """The labellers who did at least ONE_LABELLER percent of the photos with goods: one at most."""
-    done = Counter(a.get("labeled_by") for a in audits if has_goods(a))
+def _labellers(audits: list[dict]) -> Counter:
+    """How many of the photos with goods each labeller did."""
+    return Counter(a.get("labeled_by") for a in audits if has_goods(a))
+
+
+def _main(done: Counter) -> set:
+    """The labellers who did at least ONE_LABELLER percent: one at most."""
     return {who for who, n in done.items() if 100 * n >= ONE_LABELLER * done.total()}
+
+
+def _round_days(done: dict[str, Counter]) -> list[str]:
+    """Of the days with goods (day -> who did how many photos), those of the round, newest first."""
+    days = sorted(done, reverse=True)
+    for start in range(len(days)):
+        together, best = Counter(), 0
+        for n, day in enumerate(days[start : start + ROUND_DAYS], start=1):
+            together += done[day]
+            if _main(together):
+                best = n
+        if best:
+            return days[start : start + best]
+    return days[:ROUND_DAYS]
 
 
 def one_round(audits: list[dict]) -> list[dict]:
     """The photos a release is scored on: those of the longest run of its latest labelled days, ROUND_DAYS at most,
-    of which one labeller did most. Two labellers who mark missed units differently make two different scores."""
-    held = [a for a in audits if has_goods(a)]
-    days = sorted({_day_of(a) for a in held}, reverse=True)[:ROUND_DAYS]
-    best: list[str] = []
-    for n in range(1, len(days) + 1):
-        if _main_labellers([a for a in held if _day_of(a) in days[:n]]):
-            best = days[:n]
-    return [a for a in audits if best and best[-1] <= _day_of(a) <= best[0]]
+    of which one labeller did most. Two labellers who mark missed units differently make two different scores.
+
+    A newest day that two people shared waits outside until a run holds it: the score must not vanish for a day. When
+    the days are always shared there is no such run, and the latest days count together (score says how many people)."""
+    done: dict[str, Counter] = defaultdict(Counter)
+    for audit in audits:
+        if has_goods(audit):
+            done[_day_of(audit)][audit.get("labeled_by")] += 1
+    days = _round_days(done)
+    return [a for a in audits if days and days[-1] <= _day_of(a) <= days[0]]
 
 
 def same_labeller(a: list[dict], b: list[dict]) -> bool:
     """Whether one labeller did most of both lists, so that their two scores can be put side by side."""
-    return bool(_main_labellers(a) & _main_labellers(b))
+    return bool(_main(_labellers(a)) & _main(_labellers(b)))
 
 
 # --- the score --------------------------------------------------------------------------------------------------
@@ -115,6 +141,18 @@ def _outcomes(audit: dict) -> tuple[int, int, int]:
 
 def _per_100(right: int, missed: int, wrong_name: int, of: int) -> list[float] | None:
     return [round(100 * n / of, 1) for n in (right, missed, wrong_name)] if of else None
+
+
+def of_100(right: int, missed: int, wrong_name: int) -> list[int] | None:
+    """The three as whole numbers that add up to 100. `right` is rounded as it is anywhere else; the two losses share
+    what is left of 100, the larger remainder first."""
+    of = right + missed + wrong_name
+    if not of:
+        return None
+    whole = [math.floor(100 * right / of + 0.5), 100 * missed // of, 100 * wrong_name // of]
+    for i in sorted((1, 2), key=lambda i: -(100 * (missed, wrong_name)[i - 1] % of))[: 100 - sum(whole)]:
+        whole[i] += 1
+    return whole
 
 
 def score(audits: list[dict]) -> dict:
@@ -137,6 +175,7 @@ def score(audits: list[dict]) -> dict:
         "wrong_name": wrong_name,
         "of": of,
         "per_100": _per_100(right, missed, wrong_name, of),
+        "of_100": of_100(right, missed, wrong_name),
         "likely_by_day": ratio_ci([(r, n) for r, n in by_day.values()]),
         "too_hidden_to_name": sum(m["sku_id"] is None for a in audits for m in a.get("missed", [])),
         "photos_with_goods": len(held),
@@ -160,7 +199,8 @@ def state_of(score: dict, days_without_label: int = 0, asked: bool = False) -> s
 
 
 def labelled_day(audits: list[dict]) -> dict:
-    """The labelled photos of one day and release as a row of the page's days. Without a score its numbers are None."""
+    """The labelled photos of one day and release as a row of the page's days. Without a score its numbers are None,
+    but for the units too hidden to name: they tell a day nobody could read from a day without goods."""
     counted, not_marked = looked_for_missed(audits)
     total = score(counted)
     if total["of"]:
@@ -170,7 +210,7 @@ def labelled_day(audits: list[dict]) -> dict:
     else:
         state = "no_goods" if audits else "not_labelled"
     scored = state == "scored"
-    keys = ("right", "missed", "wrong_name", "of", "per_100", "too_hidden_to_name", "photos_with_goods")
+    keys = ("right", "missed", "wrong_name", "of", "per_100", "of_100", "photos_with_goods")
     by_product: dict[str, dict] = {}
     if scored:
         for unit in real_units(counted):
@@ -181,6 +221,7 @@ def labelled_day(audits: list[dict]) -> dict:
     return {
         "state": state,
         **{key: total[key] if scored else None for key in keys},
+        "too_hidden_to_name": total["too_hidden_to_name"] if counted else None,
         "labelled_by": total["labelled_by"] if scored else {},
         "by_product": by_product,
         "photos": len(audits),
@@ -322,7 +363,7 @@ def groups(located: list[dict]) -> list[dict] | None:
     known = [u for u in located if u["sku"] is not None]
     zero_days = _zero_days(located)
     gone = {sku for _, sku in zero_days}
-    days = sorted({u["day"] for u in located})
+    days = sorted({u["day"] for u in known})
     lost: dict[str, list[dict]] = defaultdict(list)
     for unit in known:
         if unit["group"]:
