@@ -386,3 +386,46 @@ def test_a_merged_box_keeps_a_look_and_the_public_boxes_have_none():
     assert merged[0]["look"] == "TElWRQ=="  # the live release's when both drew the box
     assert compare.merge_boxes([], cand)[0]["look"] == "Q0FORA=="
     assert all("look" not in b for b in compare.public_boxes(merged))
+
+
+# --- the boxes of both releases, photo by photo, for the Model page ----------------------------------------------
+
+
+def capture(live, cand, version="v2", **fields):
+    """A capture row: `live` and `cand` are the names of the boxes each release drew (None: a box with no name)."""
+
+    def boxes(names):
+        return json.dumps([{"sku_id": n, "conf": 0.9, "box": [10 + 60 * i, 20, 50, 80]} for i, n in enumerate(names)])
+
+    read = {} if cand is None else {"candidate_version": version, "candidate_detections_json": boxes(cand)}
+    return {"detections_json": boxes(live), **read, **fields}
+
+
+def test_box_tally_counts_named_boxes_with_the_shelf_in_view_and_on_the_empty_table():
+    captures = [
+        capture(["hot160", "hot160"], ["hot160", "cheese145", None]),
+        capture(["hot160", None], ["hot160"]),
+        capture([], ["hot160"], display_visible=False),
+        capture(["hot160"], None),  # the new release has not read it
+        capture(["hot160"], [], version="v3"),
+    ]
+    assert compare.box_tally(captures) == {
+        "v2": {"shelf": [2, 3, 3], "empty": [1, 0, 1]},
+        "v3": {"shelf": [1, 1, 0], "empty": [0, 0, 0]},
+    }
+    assert compare.box_tally([capture(["hot160"], None)]) == {}
+
+
+def test_total_boxes_adds_the_hours_of_one_release():
+    rows = [
+        {"hour": "20261121-14", "candidates": {"v2": {"shelf": [2, 3, 3], "empty": [1, 0, 1]}}},
+        {"hour": "20261121-15", "candidates": {"v2": {"shelf": [1, 2, 4], "empty": [0, 0, 0]}}},
+        {"hour": "20261121-16"},  # no new release then
+        {"hour": "20261121-17", "candidates": {"v3": {"shelf": [9, 9, 9], "empty": [9, 9, 9]}}},
+    ]
+    assert compare.total_boxes(rows, "v2") == {
+        "shelf_in_view": {"photos": 3, "live_boxes": 5, "candidate_boxes": 7},
+        "empty_table": {"photos": 1, "live_boxes": 0, "candidate_boxes": 1},
+    }
+    assert compare.total_boxes(rows[1:2], "v2")["empty_table"] is None  # no photo of the empty table: no zeros
+    assert compare.total_boxes(rows, "v4") is None

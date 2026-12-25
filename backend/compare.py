@@ -18,6 +18,7 @@ import json
 import math
 from typing import Any
 
+import shelf
 from model_health import capture_boxes
 
 SAME_PLACE = 0.5  # two boxes are one object when they share this much of the smaller one (as MILK_LONG_TH_OVERLAP)
@@ -139,6 +140,39 @@ def split_audit(audit: dict) -> tuple[dict, dict | None]:
         _side(audit, "live_sku", audit.get("model_version")),
         _side(audit, "cand_sku", audit["candidate_version"]),
     )
+
+
+# --- the boxes of both releases, photo by photo, with no person needed --------------------------------------------
+
+
+def box_tally(captures: list[dict]) -> dict[str, dict[str, list[int]]]:
+    """Per candidate release, over the captures it has read: [photos, named boxes of the live release, named boxes of
+    the candidate], apart for photos that have the shelf in view ("shelf") and of the empty table ("empty")."""
+    out: dict[str, dict[str, list[int]]] = {}
+    for item in captures:
+        version, raw = item.get("candidate_version"), item.get("candidate_detections_json")
+        if not version or raw is None:
+            continue
+        cand = json.loads(raw) if isinstance(raw, str) else list(raw)
+        row = out.setdefault(str(version), {"shelf": [0, 0, 0], "empty": [0, 0, 0]})
+        place = row["shelf" if shelf.sees_shelf(item) else "empty"]
+        place[0] += 1
+        place[1] += sum(bool(b.get("sku_id")) for b in capture_boxes(item))
+        place[2] += sum(bool(b.get("sku_id")) for b in cand)
+    return out
+
+
+def total_boxes(health_rows: list[dict], version: str) -> dict[str, dict[str, int] | None] | None:
+    """The box_tally that the hourly health rows kept for `version`, added up; None when no row has it, and None for
+    the kind of photo (shelf in view, empty table) there was none of."""
+    found = [row["candidates"][version] for row in health_rows if version in (row.get("candidates") or {})]
+    if not found:
+        return None
+    out: dict[str, dict[str, int] | None] = {}
+    for name, kind in (("shelf_in_view", "shelf"), ("empty_table", "empty")):
+        photos, live, cand = (sum(int(hour[kind][i]) for hour in found) for i in range(3))
+        out[name] = {"photos": photos, "live_boxes": live, "candidate_boxes": cand} if photos else None
+    return out
 
 
 # --- the verdict of a parallel run ------------------------------------------------------------------------------

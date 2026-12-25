@@ -251,3 +251,23 @@ def test_no_compare_frame_without_a_candidate_in_parallel(monkeypatch: pytest.Mo
     _, ingest = _backend(monkeypatch)
     _day_of_differing_captures(ingest)
     assert not [i for i in _audits() if i.startswith("CMP-")]
+
+
+@mock_aws
+def test_the_hourly_health_keeps_the_boxes_of_both_versions(monkeypatch: pytest.MonkeyPatch):
+    _, ingest = _backend(monkeypatch)
+    _parallel_candidate()
+    _both_read(ingest, "140700")
+    _both_read(ingest, "141200")
+    _ingest(ingest, "CAM-S01-A", "141700", [], display_visible=False)  # the display is away
+    ddb = boto3.resource("dynamodb", region_name="ap-southeast-1")
+    assert ingest.ingest_candidate(_candidate("141700", boxes=1), ddb)["status"] == "stored"
+    _ingest(ingest, "CAM-S01-A", "150700", [("hot160", 2)])  # an hour the candidate did not read
+    key = {"camera_id": "CAM-S01-A", "hour": "20261121-14"}
+    for _ in range(2):  # the same hour again gives the same numbers
+        for hour in ("20261121-14", "20261121-15"):
+            ingest.lambda_handler({"action": "sample_audits", "hour": hour})
+        row = _table("test-model-health").get_item(Key=key)["Item"]
+        assert row["candidates"] == {"v2": {"shelf": [2, 4, 6], "empty": [1, 0, 1]}}
+    other = _table("test-model-health").get_item(Key={**key, "hour": "20261121-15"})["Item"]
+    assert other["captures"] == 1 and "candidates" not in other

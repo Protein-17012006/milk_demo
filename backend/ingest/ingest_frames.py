@@ -365,15 +365,19 @@ def sample_frames(
 
 
 def record_health(ddb_resource, camera_id: str, hour: str, items: list[dict[str, Any]]) -> None:
+    """The camera-hour's health row. While a candidate reads the hour too, "candidates" keeps both releases' box counts:
+    the captures expire, this row stays."""
     stats = hour_stats(items)
     if not stats["captures"]:
         return
+    tally = compare.box_tally(items)
     ddb_resource.Table(MODEL_HEALTH_TABLE).put_item(
         Item=to_dynamodb_safe(
             {
                 "camera_id": camera_id,
                 "hour": hour,
                 **stats,
+                **({"candidates": tally} if tally else {}),
                 "expires_at": int(time.time()) + HEALTH_TTL_DAYS * 86400,
             }
         )
