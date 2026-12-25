@@ -178,8 +178,10 @@ def test_days_without_a_score():
 
 def test_only_the_newest_round_of_two_labellers():
     old = [photo(f"2026-03-0{d}", h, by="a@example.com", boxes=ONE) for d in (1, 2) for h in range(7, 17)]
-    new = [photo(f"2026-03-0{d}", h, by="b@example.com", boxes=ONE) for d in (5, 6) for h in range(7, 17)]
+    new = [photo(f"2026-03-0{d}", h, by="b@example.com", boxes=ONE) for d in (5, 6, 7) for h in range(7, 17)]
     assert ms.one_round([*old, *new]) == new
+    # two rounds that are both too small for a score count together: 4 days, 40 photos, two people
+    assert ms.one_round([*old, *new[:20]]) == [*old, *new[:20]]
 
 
 def test_a_day_without_goods_does_not_cut_the_round_and_14_days_at_most():
@@ -216,6 +218,30 @@ def test_85_percent_is_one_labeller_and_less_is_not():
 def test_a_round_may_reach_back_over_a_newest_day_that_is_not_one_labellers():
     old, new = shared("2026-03-01", a=16), shared("2026-03-02", a=3, b=1)  # 3 of 4, then 19 of 20
     assert ms.one_round([*old, *new]) == [*old, *new]
+
+
+def test_an_old_round_does_not_stand_in_for_newer_days_for_ever():
+    old = [p for d in range(1, 5) for p in shared(f"2026-03-{d:02d}", a=14)]
+    new = [p for d in range(10, 26) for p in shared(f"2026-03-{d:02d}", b=8, c=8)]  # two others share every day
+    used = [{day_of(p) for p in ms.one_round([*old, *new[: 16 * n]])} for n in (1, 2, 3, 16)]
+    assert used[0] == used[1] == {f"2026-03-0{d}" for d in range(1, 5)}  # one or two such days wait
+    assert used[2] == used[0] | {"2026-03-10", "2026-03-11", "2026-03-12"}  # three of them and 30 photos count
+    assert used[3] == {f"2026-03-{d}" for d in range(12, 26)}  # the latest 14
+    # one day that one person did alone is no round of its own
+    alone = shared("2026-03-26", b=15)
+    assert len({day_of(p) for p in ms.one_round([*old, *new, *alone])}) == 14
+
+
+def test_a_new_labellers_round_takes_over_when_it_is_enough_for_a_score():
+    old = [p for d in range(1, 5) for p in shared(f"2026-03-0{d}", a=14)]
+    new = [p for d in range(5, 8) for p in shared(f"2026-03-0{d}", b=14)]
+    assert ms.one_round([*old, *new[:28]]) == old  # two days
+    assert ms.one_round([*old, *new]) == new  # three days, 42 photos
+
+
+def test_two_people_who_take_turns_by_the_day_have_a_score_together():
+    days = [p for d in range(1, 9) for p in shared(f"2026-03-0{d}", **{"ab"[d % 2]: 14})]
+    assert ms.one_round(days) == days
 
 
 def test_days_that_are_always_shared_still_have_a_score():
@@ -284,6 +310,35 @@ def test_a_product_at_0_all_day_needs_ten_units_in_three_photos(units, hours, wh
     day = [photo("2026-03-02", 7 + h, missed=marks[h]) for h in range(hours)]
     keys = {u["group"] for u in ms.locate(day, lines())}
     assert (keys == {"all_day:p1"}) is whole_day
+
+
+def test_the_weakest_product_needs_thirty_boxes():
+    boxes = [("p1", 60 * i, 100, *(("wrong_sku", "p2") if i < 5 else ())) for i in range(30)]
+    good = [("p2", 60 * i, 400) for i in range(30)]
+    weak = ms.trust([photo("2026-03-01", 7, boxes=[*boxes, *good])], set())["weakest"]
+    assert weak == {"sku": "p1", "right": 25, "of": 30}
+    assert ms.trust([photo("2026-03-01", 7, boxes=[*boxes[:29], *good])], set())["weakest"]["sku"] == "p2"
+
+
+@pytest.mark.parametrize(
+    ("p1_right", "p2_missed", "without"),
+    [
+        (30, 4, 100.0),  # 30 of 34 is 88.2: the day would be 11.8 points higher, and 30 units are left
+        (29, 4, None),  # 29 are too few to speak of
+        (30, 3, None),  # 90.9: less than 10 points
+    ],
+)
+def test_the_limits_of_a_product_that_pulls_a_day_down(p1_right, p2_missed, without):
+    boxes = [("p1", 60 * i, 100) for i in range(p1_right)]
+    day = [photo("2026-03-01", 7, boxes=boxes, missed=[("p2", 60 * i, 400) for i in range(p2_missed)])]
+    got = ms.product_that_pulls(ms.locate(day, []))
+    assert got == ({"sku": "p2", "without": without} if without else None)
+
+
+@pytest.mark.parametrize(("moved", "one_place"), [(45, True), (46, False)])
+def test_a_unit_stands_in_one_place_when_it_moves_45_pixels_at_most(moved, one_place):
+    day = [photo("2026-03-01", 7, boxes=ONE), photo("2026-03-01", 8, boxes=(("p1", 100 + moved, 100),))]
+    assert (len({u["place"] for u in ms.locate(day, [])}) == 1) is one_place
 
 
 # --- places on the picture --------------------------------------------------------------------------------------

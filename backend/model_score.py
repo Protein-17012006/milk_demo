@@ -92,26 +92,42 @@ def _main(done: Counter) -> set:
     return {who for who, n in done.items() if 100 * n >= ONE_LABELLER * done.total()}
 
 
+def _longest_run(done: dict[str, Counter], days: list[str]) -> list[str]:
+    """The longest run from the first of these days on of which one labeller did most."""
+    together, best = Counter(), 0
+    for n, day in enumerate(days, start=1):
+        together += done[day]
+        if _main(together):
+            best = n
+    return days[:best]
+
+
 def _round_days(done: dict[str, Counter]) -> list[str]:
     """Of the days with goods (day -> who did how many photos), those of the round, newest first."""
     days = sorted(done, reverse=True)
-    for start in range(len(days)):
-        together, best = Counter(), 0
-        for n, day in enumerate(days[start : start + ROUND_DAYS], start=1):
-            together += done[day]
-            if _main(together):
-                best = n
-        if best:
-            return days[start : start + best]
-    return days[:ROUND_DAYS]
+
+    def enough(some: list[str]) -> bool:
+        return len(some) >= EARLY_DAYS and sum(done[day].total() for day in some) >= MIN_PHOTOS
+
+    small: list[str] = []
+    for start in range(len(days) + 1):
+        if enough(days[:start]):  # the days passed over would make a score by themselves: they are no exception
+            return days[:ROUND_DAYS]
+        run = _longest_run(done, days[start : start + ROUND_DAYS])
+        if enough(run):
+            return run
+        small = small or run
+    return small or days[:ROUND_DAYS]
 
 
 def one_round(audits: list[dict]) -> list[dict]:
     """The photos a release is scored on: those of the longest run of its latest labelled days, ROUND_DAYS at most,
     of which one labeller did most. Two labellers who mark missed units differently make two different scores.
 
-    A newest day that two people shared waits outside until a run holds it: the score must not vanish for a day. When
-    the days are always shared there is no such run, and the latest days count together (score says how many people)."""
+    A score must neither vanish for a day nor stand still for ever. So the last round that is enough for a score stays
+    while newer days are not: a day two people shared, the first days of a new labeller. Once those newer days would be
+    enough by themselves and still are no round, people share the work, and the latest days count together (`people`
+    says how many)."""
     done: dict[str, Counter] = defaultdict(Counter)
     for audit in audits:
         if has_goods(audit):
