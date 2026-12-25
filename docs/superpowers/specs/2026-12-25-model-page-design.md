@@ -36,17 +36,17 @@ Not counting. Last reading 16:40, 18 Dec (7 days ago)   Everything below is abou
 +- Of 100 units you can see on the shelf -------------------------------------------------------------+
 |  80 right      17 missed >      3 called something else >                                           |
 |  [########################################################################][            ][##]        |
-|  Likely between 77 and 84. Single days: 69 to 88. The labels can be wrong too; ...                  |
-|  121 photos, 10–18 Dec. An AI agent labelled 111, two people 10. Nobody has rechecked ...           |
+|  Likely between 76 and 84. Single days: 66 to 88. The labels can be wrong too; ...                  |
+|  119 photos, 10–18 Dec. An AI agent labelled 111, two people 8. Nobody has rechecked ...            |
 |  [ảnh]            [ảnh]            [ảnh]              [ảnh]               [ảnh]                      |
 |  8 Back row       6 Lower shelf    3 Called something 2 TH true MILK,     1 Front row                |
-|  147 of 657 ...   114 of 199 ...   else  50 of 1,531  18 Dec  0 of 36     18 of 910 ...              |
+|  147 of 647 ...   114 of 197 ...   else  48 of 1,504  18 Dec  0 of 36     18 of 895 ...              |
 |  [chín cột ngày]  [chín cột]       [chín cột]         [chín cột]          [chín cột]                 |
 |  See the 34 places > ...                                                                            |
 +-----------------------------------------------------------------------------------------------------+
 +- Day by day ----------------------------------------------------------------------- [Earlier days] -+
 |  Day       Units per photo, 06:00 to 21:00        Of 100 units, right        What stood out          |
-|  18 Dec >  ____________________            14     [###########][     ][#] 69  TH true MILK: seen ... |
+|  18 Dec >  ____________________            14     [##########][      ][#] 66  TH true MILK: seen ... |
 |  17 Dec >  ______________________________  15     [##############][  ]    85                         |
 +-----------------------------------------------------------------------------------------------------+
 +- What you can rely on: The name. / The count. / Zero. -----------------------------------------------+
@@ -70,7 +70,8 @@ và số ở đầu, ở cuối. Đường vẽ từ từng lần đọc chứ k
 ### 3.3 Thẻ 100 đơn vị
 - Ba số cộng đủ 100, tính trên đơn vị mà người đọc được vị. Bấm "missed" hay "called something else" thì mở cửa sổ ảnh.
 - **Khoảng "Likely between"** tính theo ngày, vì ảnh cùng một ngày giống nhau. Kèm câu "The labels can be wrong too; this range does not include that."
-- Ảnh nào người gán không đánh dấu cái sót thì không vào phép đếm sót, và dưới ảnh đó ghi "Missed units were not marked in this photo." Nay có hai ảnh như vậy (06:40 và 07:05 ngày 18/12): số của mục 3 sẽ đổi nhẹ.
+- Ảnh nào người gán không đánh dấu cái sót thì không vào phép đếm sót, và dưới ảnh đó ghi "Missed units were not marked in this photo." Luật tự nhận ra: trong ảnh của một người gán, một ngày, không
+  ảnh có hàng nào có dấu sót, và có từ 3 ảnh như vậy hoặc ngày đó người gán khác có đánh dấu. Bản đang chạy có hai ảnh như vậy (06:40 và 07:05 ngày 18/12). Mọi số trong tài liệu này đã bỏ hai ảnh đó.
 - **Đợt gán.** Điểm của một bản chỉ tính trên đợt gán gần nhất: đoạn dài nhất các ngày có nhãn gần đây, tối đa 14 ngày, mà một người gán từ 85% số ảnh.
   Hai người đánh dấu cái sót khác nhau thì ra hai điểm khác nhau.
 
@@ -98,8 +99,8 @@ và số ở đầu, ở cuối. Đường vẽ từ từng lần đọc chứ k
 - Bấm một hàng thì mở ngay dưới nó: sót và gọi nhầm theo món, bao nhiêu lần đọc thấy kệ, ai gán, "Open the 11 photos". Hàng đang mở không tự đóng khi bấm "Earlier days".
 
 ### 3.5 What you can rely on
-"The name. When it counts a unit, the name is right 1,481 times of 1,538. Weakest: Slide Barbecue 150g. Of 62 units it called Barbecue, 48 were." · "The count. More often low than high. Of 556 counts of one product in one photo: 283 exact, 241 low, 32 high." ·
-"Zero. When it says 0 units, the product may still be there: Hot & Spicy was, 11 of 13 times; Barbecue 6 of 62; TH true MILK 9 of 109." Số "0" chỉ tính trên ảnh có hàng,
+"The name. When it counts a unit, the name is right 1,456 times of 1,511. Weakest: Slide Barbecue 150g. Of 62 units it called Barbecue, 48 were." · "The count. More often low than high. Of 547 counts of one product in one photo: 277 exact, 239 low, 31 high." ·
+"Zero. When it says 0 units, the product may still be there: Hot & Spicy was, 11 of 13 times; Barbecue 6 of 61; TH true MILK 9 of 107." Số "0" chỉ tính trên ảnh có hàng,
 luôn chia theo món, và một ảnh chỉ tính là "nói 0" khi không có hộp nào mang tên món đó, kể cả hộp không chấm được.
 
 ### 3.6 Bản model
@@ -158,8 +159,8 @@ tính lại ngưỡng sau ba ngày.
 - Phát lại 18 lần hỏng: ghi số ca thấy ngay, phải bấm, không thấy. Một người mới nhìn mười giây rồi kể lại.
 
 ## 10. Chưa chắc
-- 111 trên 121 ảnh do agent gán, chưa ai soát: con số 80 có thể còn cao hơn thật.
-- Khoảng tính lại độc lập ra 76,2–83,9 so với 76,7–83,8: khớp khi làm tròn. Mọi số khác của cảnh hôm nay được tính lại bằng mã riêng từ dữ liệu gốc và khớp.
+- 111 trên 119 ảnh do agent gán, chưa ai soát: con số 80 có thể còn cao hơn thật.
+- Khoảng 76–84 rút lại theo ngày nên xê dịch chừng nửa điểm tuỳ lượt rút. Các số khác của cảnh hôm nay được tính bằng hai bộ mã riêng từ dữ liệu gốc và khớp.
 - Các ngưỡng (30 ảnh, 3 và 7 ngày, 85%, 24 lần kiểm, một nửa, 15%) đặt sau khi đã nhìn dữ liệu của một kệ, một góc camera.
 - Hai bản model được chấm trên những ngày khác nhau, không phải cùng ảnh.
 - Mục 5.4 đọc từ code, chưa thử trên máy thật.

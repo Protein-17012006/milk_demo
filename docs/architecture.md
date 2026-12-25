@@ -172,9 +172,9 @@ flowchart LR
 |---|---|---|
 | S3 hub bucket | `frames/` (blurred), `results/` (one JSON per capture) | kept since 23/12/2026 (the two expiry rules of `infra/base.yaml` are off) |
 | DynamoDB `captures`, `latest-stock`, `review-queue`, `corrections` | Readings, stock now, flagged readings, people's corrections (one per reading; a withdrawn one stays) | captures expire |
-| DynamoDB `shelf`, `shelf-events` | 5-minute checks, hour and day rollups, the shelf plan; events with people's verdicts | expire |
+| DynamoDB `shelf`, `shelf-events` | 5-minute checks (15 days), hour and day rollups (90 days), events with people's verdicts; the state of the shelf, and where the tray's edge runs in the photo (`tray#<camera>`), which stay | expire |
 | DynamoDB `audits` | Frames to label and their answers (`AUD-`, `TRN-`, `CMP-`, `REV-`) | kept |
-| DynamoDB `model-versions`, `model-health` | Releases and requests (row `#state`), hourly health | health expires |
+| DynamoDB `model-versions`, `model-health` | Releases, what each one changed and since when it is live, requests (row `#state`); hourly health, with both releases' boxes while a candidate runs | health expires |
 | DynamoDB `sku-master`, `store-list`, `user-prefs` | Catalogue, stores and cameras, settings | kept |
 | S3 analytics bucket | CV Output and Capture Log (one official capture an hour), event photos, frames to label | photos 90 days |
 | S3 analytics bucket, `releases/` | Lambda packages (stack parameter `CodeBucket`) | kept |
@@ -184,6 +184,12 @@ flowchart LR
 What an answer carries depends on who asks. Team accounts get the model's alias, confidence and flags, the review queue
 (no page of the website shows it since the design of 25/12/2026) and what was answered; other accounts get named fields only (`api/api_products.py`, `openapi.yaml`). What a person said
 about a reading is in `api/api_answers.py`: it belongs to that reading, and the last answer counts.
+
+The Model page is one call, `GET /model/page`: labelled frames say how many of 100 units are counted right and where the
+rest is lost, hourly health and the rollups say how each day went. Past days are read only from what is kept 90 days or
+for good, never from the 5-minute checks, so the page stays as it is when the camera is off. `GET /model/photos` gives
+the marks and the pictures behind the numbers, and keeps back every frame that would tell a labeller an answer
+(`backend/model_photos.py`). Why: [the design](superpowers/specs/2026-12-25-model-page-design.md).
 
 Formats: CV Output and Capture Log follow Datagent's Data Dictionary (`server/milk/cvoutput.py`, `backend/common.py`).
 The backend's first design, with table contracts and reasons, is [NHAT-P01.md](NHAT-P01.md) (21/11/2026).
