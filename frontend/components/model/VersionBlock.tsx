@@ -9,7 +9,6 @@ import { Card, focusHeading } from "@/components/ui/Card";
 import { Notice } from "@/components/ui/Notice";
 import type { ApiModelPage, VersionAction } from "@/lib/api-types";
 import { liveTitle } from "@/lib/model-page";
-import { refusedText } from "@/lib/model-ui";
 import {
   beforeText,
   buttonsView,
@@ -17,6 +16,7 @@ import {
   liveWords,
   pollDelay,
   quietText,
+  requestErrorText,
   requestStatus,
   runnerQuiet,
 } from "@/lib/model-versions";
@@ -35,14 +35,18 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   const { state, actions } = page.versions;
   const [asking, setAsking] = useState<VersionAction | null>(null);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** A request that was not answered with a yes, and how the page stood then: said while it still stands so. */
+  const [error, setError] = useState<{ text: string; stamp: string } | null>(null);
+  /** page.now when a request was taken: until the page is read again it waits for the counting machine. */
+  const [sentAt, setSentAt] = useState<string | null>(null);
   const card = useRef<HTMLElement>(null);
   /** The button the keyboard goes back to after Cancel. */
   const returnTo = useRef<VersionAction | null>(null);
   const reasonsId = useId();
 
   const request = requestStatus(state);
-  const waiting = request.kind === "waiting";
+  const waiting = request.kind === "waiting" || sentAt === page.now;
+  const stamp = `${state.request?.id}|${state.last_result?.request_id}|${page.live_version}`;
   const readAt = new Date(page.now);
   const quiet = runnerQuiet(state.runner_seen_at, readAt.getTime());
   const silent = quietText(state, actions, waiting, readAt);
@@ -51,6 +55,8 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   const before = beforeText(page);
   // a confirm step goes when its action is no longer allowed
   const ask = asking && !waiting && actions[asking] === null ? asking : null;
+  // and does not come back when the action is allowed again
+  if (asking && !ask) setAsking(null);
 
   // while a request waits, look again: every few seconds for two minutes at most while the counting machine gives signs of
   // life, otherwise once a minute. A read that fails leaves the page as it was, so the next look is already set.
@@ -80,8 +86,9 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
     try {
       const version_id = ask === "rollback" ? undefined : page.candidate?.version;
       await send({ camera_id: page.camera_id, action: ask, version_id });
+      setSentAt(page.now);
     } catch (err) {
-      setError(refusedText(err, "The request could not be sent. Try again."));
+      setError({ text: requestErrorText(err), stamp });
     } finally {
       setSending(false);
       setAsking(null);
@@ -89,11 +96,11 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
       if (heading) focusHeading(heading);
       onSent();
     }
-  }, [ask, page, send, onSent]);
+  }, [ask, page, stamp, send, onSent]);
 
   return (
     <Card ref={card} title={liveTitle(page.live_since)} data-model-versions>
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-6">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
         <div className="min-w-0 space-y-1.5 text-body text-[var(--text-secondary)]">
           {changed.changed && <p className="text-[var(--text-primary)] [overflow-wrap:anywhere]">{changed.changed}</p>}
           {before && <p>{before}</p>}
@@ -101,8 +108,8 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
         </div>
 
         {isAdmin && !ask && (
-          <div className="shrink-0 md:max-w-[440px] md:text-right">
-            <div className="flex flex-wrap gap-2 md:justify-end">
+          <div className="shrink-0 lg:max-w-[440px] lg:text-right">
+            <div className="flex flex-wrap gap-2 lg:justify-end">
               {buttons.map((b) => (
                 <Button
                   key={b.action}
@@ -144,13 +151,15 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
           className="mt-3"
           action={
             <div className="flex gap-2">
-              <Button size={32} busy={sending} onClick={confirm} autoFocus>
+              <Button size={32} busy={sending} onClick={confirm}>
                 Confirm
               </Button>
               <Button
                 kind="quiet"
                 size={32}
                 disabled={sending}
+                // a second Enter must not send what the first one only asked about
+                autoFocus
                 onClick={() => {
                   returnTo.current = ask;
                   setAsking(null);
@@ -180,9 +189,9 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
           {request.message}
         </p>
       )}
-      {error && (
+      {error && error.stamp === stamp && !waiting && (
         <p role="alert" className="mt-3 text-body text-[var(--danger-text)]">
-          {error}
+          {error.text}
         </p>
       )}
 

@@ -12,6 +12,7 @@ import type {
   VersionAction,
 } from "./api-types";
 import { count } from "./format.ts";
+import { refusedText } from "./model-ui.ts";
 import { dateRange, noScoreText, versionName, type SkuNames } from "./model-page.ts";
 import { dayText, ictDay, timeText } from "./time.ts";
 
@@ -46,10 +47,10 @@ const STOPPED_BY_HAND = /^Training \S+ stopped at stopped by hand\b/;
 /** What the counting machine and the training loop write when they stop a version (server/milk/candidate.py,
  * ops/decide.py, ops/runner.py, ops/cycle_result.py), and the few words the page says for it. The first match counts. */
 const REASONS: [RegExp, string][] = [
-  [/^night boxes: .* than the live version$/, "it drew more boxes than the live version on the empty table at night"],
+  [/^night boxes: .* than the live version$/, "on some photos of the empty table it drew more boxes than the live version"],
   [/^night boxes\b/, "it drew boxes on the empty table at night"],
   [/^too_slow$/, "it took too long to read a photo"],
-  [/^error: /, "it hit an error while reading photos"],
+  [/^error: /, "it hit an error"],
   [/^worker restarts$/, "the counting worker kept restarting"],
   [/^the worker did not start with it$/, "the counting worker did not start with it"],
   [/^label-free check: /, "it failed a check that needs no labels"],
@@ -78,6 +79,8 @@ export interface VersionsPage {
   score: ApiModelScore | null;
   version_before: ApiVersionBefore | null;
   candidate: ApiModelCandidate | null;
+  /** When the live version was last switched to. */
+  live_since?: string | null;
   versions: {
     state: ApiVersionsState;
     items: ApiModelVersionItem[];
@@ -89,7 +92,8 @@ export interface VersionsPage {
 export function liveWords(page: VersionsPage): { changed: string | null; waiting: string | null } {
   const row = page.versions.items.find((v) => v.version_id === page.live_version);
   const off = page.versions.state.training?.enabled === false ? " Training is off." : "";
-  return { changed: row?.what_changed || null, waiting: page.candidate ? null : `No new version is waiting.${off}` };
+  const waits = page.candidate !== null || page.versions.items.some((v) => v.status === "candidate" || v.status === "parallel");
+  return { changed: row?.what_changed || null, waiting: waits ? null : `No new version is waiting.${off}` };
 }
 
 const CANNOT_COMPARE = "Cannot compare yet: the two were labelled in different ways.";
@@ -134,7 +138,7 @@ export function stoppedWords(candidate: ApiModelCandidate): string {
     if (table) {
       const { live_boxes: live, candidate_boxes: next } = table;
       const way = next < live ? "fewer" : next > live ? "more" : "the same number";
-      all = ` Over all night photos it drew ${way}, ${next} against ${live}.`;
+      all = ` Over all photos where the shelf was not seen it drew ${way}, ${next} against ${live}.`;
     }
     return auto("on some night photos of the empty table it drew more boxes than the live version") + all + unknown;
   }
@@ -180,11 +184,12 @@ export function candidateView(candidate: ApiModelCandidate, names: SkuNames): Ca
         : unknown("Shelf in the photo"),
       table
         ? {
-            label: `Empty table at night, ${count(table.photos, "photo")}`,
-            live: table.live_boxes.toLocaleString("en-US"),
-            next: `${table.candidate_boxes.toLocaleString("en-US")} (right is 0)`,
+            // every photo without the shelf is counted here, not only those of the empty table at night
+            label: `Shelf not seen in the photo, ${count(table.photos, "photo")}`,
+            live: count(table.live_boxes, "box", "boxes"),
+            next: count(table.candidate_boxes, "box", "boxes"),
           }
-        : unknown("Empty table at night"),
+        : unknown("Shelf not seen in the photo"),
       candidate.labelled_photos
         ? {
             label: `${count(candidate.labelled_photos, "labelled photo")}, ${count(candidate.units, "unit")}`,
@@ -254,6 +259,16 @@ export function requestStatus(state: ApiVersionsState): RequestStatus {
   return result.ok ? { kind: "idle" } : { kind: "failed", message: result.message };
 }
 
+const UNANSWERED = "No answer came back. The request may have been sent: look before you try again.";
+
+/** What is said when Put live, Discard or Roll back was not answered with a yes. Without an answer of the server's own
+ * it may have arrived all the same. */
+export function requestErrorText(err: unknown): string {
+  const e = err as { name?: string; status?: number } | null;
+  const answered = e?.name === "ApiError" && (e.status ?? 500) < 500;
+  return refusedText(err, answered ? "The request could not be sent. Try again." : UNANSWERED);
+}
+
 const QUIET_AFTER_MS = 3 * 60 * 1000; // the counting machine writes a sign of life every minute
 const QUICK_FOR_MS = 2 * 60 * 1000; // a request is done within about a minute; after that, look less often
 
@@ -294,6 +309,7 @@ export function quietText(
 
 /** Whether a version was trained with people's labels: the training run writes label_frames and labellers on it. */
 export function versionLabelsText(v: { label_frames?: number; labellers?: number }): string {
+  if (v.label_frames === undefined) return "Labels not recorded.";
   if (!v.label_frames) return "No people's labels in this version.";
   const photos = count(v.label_frames, "labelled photo");
   if (!v.labellers) return `Trained with ${photos}.`;
@@ -320,7 +336,9 @@ export function allVersionRows(page: VersionsPage): VersionRow[] {
   return page.versions.items.map((v) => {
     const id = v.version_id;
     const name = versionName(id, page);
-    const from = v.live_from ?? (id === before?.version ? before.live_from : null);
+    const own = v.live_from ?? (id === before?.version ? before.live_from : null);
+    // after a roll back the live version's own date is that of its first time
+    const from = id === live ? (page.live_since ?? own) : own;
     const date = from
       ? `Live ${id === live ? "since" : "from"} ${dateOf(from)}`
       : v.created_at

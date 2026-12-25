@@ -17,6 +17,7 @@ import {
   stoppedWords,
   verdictText,
   versionLabelsText,
+  requestErrorText,
 } from "./model-versions.ts";
 import type { ApiModelCandidate, ApiModelScore, ApiModelVersionItem, ApiVerdict, ApiVersionBefore, ApiVersionsState } from "./api-types.ts";
 
@@ -150,7 +151,7 @@ test("the candidate's table has both ways, the shelf and the empty table", () =>
   assert.equal(view.heading, "The new version, running since 18:38, 8 Dec, on the same photos");
   assert.deepEqual(view.rows, [
     { label: "Shelf in the photo, 7 photos", live: "30 boxes", next: "50 boxes" },
-    { label: "Empty table at night, 9 photos", live: "25", next: "8 (right is 0)" },
+    { label: "Shelf not seen in the photo, 9 photos", live: "25 boxes", next: "8 boxes" },
     { label: "2 labelled photos, 44 units", live: "11 right", next: "23 right" },
   ]);
   assert.equal(view.note, "More boxes is not better by itself. Needs 2 more days and 28 more judged photos before a decision.");
@@ -162,7 +163,7 @@ test("what the API does not know is said, never drawn as 0", () => {
   const view = candidateView(candidate({ shelf_in_view: null, empty_table: null, labelled_photos: 0, units: 0, live_right: 0, candidate_right: 0 }), {});
   assert.deepEqual(view.rows, [
     { label: "Shelf in the photo", live: "not known yet", next: "not known yet" },
-    { label: "Empty table at night", live: "not known yet", next: "not known yet" },
+    { label: "Shelf not seen in the photo", live: "not known yet", next: "not known yet" },
     { label: "Labelled photos", live: "none yet", next: "none yet" },
   ]);
   const ended = candidateView(candidate({ now_status: "stopped", shelf_in_view: null }), {});
@@ -186,7 +187,7 @@ test("a stopped candidate keeps its table and says why in plain words", () => {
   assert.equal(
     view.stopped,
     "Stopped automatically at 22:40, 8 Dec: on some night photos of the empty table it drew more boxes than the live version. " +
-      "Over all night photos it drew fewer, 8 against 25."
+      "Over all photos where the shelf was not seen it drew fewer, 8 against 25."
   );
 });
 
@@ -218,9 +219,9 @@ test("all versions: each with its name, date, status, score and labelled photos"
   ];
   const rows = allVersionRows(page({ versions: { ...page().versions, items } }));
   assert.deepEqual(rows, [
-    { id: "train-1", name: "train-1", raw: true, about: "Made 13 Dec. Stopped: the automatic labels did not pass their check.", score: null, labels: "No people's labels in this version." },
+    { id: "train-1", name: "train-1", raw: true, about: "Made 13 Dec. Stopped: the automatic labels did not pass their check.", score: null, labels: "Labels not recorded." },
     { id: "v2", name: "Live version", raw: false, about: "Live since 10 Dec.", score: "80 right, 10 missed, 10 called something else, on 10–18 Dec.", labels: "Trained with 60 labelled photos from 3 people." },
-    { id: "v1", name: "Version before", raw: false, about: "Live from 26 Nov. Replaced.", score: "54 right, 42 missed, 4 called something else, on 4–9 Dec.", labels: "No people's labels in this version." },
+    { id: "v1", name: "Version before", raw: false, about: "Live from 26 Nov. Replaced.", score: "54 right, 42 missed, 4 called something else, on 4–9 Dec.", labels: "Labels not recorded." },
   ]);
 });
 
@@ -290,7 +291,8 @@ test("the block looks again quickly only while a live machine is working on a fr
 });
 
 test("a version says whether people's labels are in it", () => {
-  assert.equal(versionLabelsText({}), "No people's labels in this version.");
+  assert.equal(versionLabelsText({}), "Labels not recorded.");
+  assert.equal(versionLabelsText({ label_frames: 0 }), "No people's labels in this version.");
   assert.equal(versionLabelsText({ label_frames: 60, labellers: 3 }), "Trained with 60 labelled photos from 3 people.");
   assert.equal(versionLabelsText({ label_frames: 1, labellers: 1 }), "Trained with 1 labelled photo from 1 person.");
   assert.equal(versionLabelsText({ label_frames: 60 }), "Trained with 60 labelled photos.");
@@ -299,11 +301,11 @@ test("a version says whether people's labels are in it", () => {
 test("a reason the counting machine wrote as a code is said in plain words in the list", () => {
   assert.equal(
     reasonWords("night boxes: 17.5 more per 100 frames than the live version"),
-    "it drew more boxes than the live version on the empty table at night",
+    "on some photos of the empty table it drew more boxes than the live version",
   );
   assert.equal(reasonWords("night boxes: 10.0917 per 100 frames"), "it drew boxes on the empty table at night");
   assert.equal(reasonWords("too_slow"), "it took too long to read a photo");
-  assert.equal(reasonWords("error: RuntimeError"), "it hit an error while reading photos");
+  assert.equal(reasonWords("error: RuntimeError"), "it hit an error");
   assert.equal(reasonWords("worker restarts"), "the counting worker kept restarting");
   assert.equal(reasonWords("the worker did not start with it"), "the counting worker did not start with it");
   assert.equal(reasonWords("label-free check: X"), "it failed a check that needs no labels");
@@ -324,4 +326,22 @@ test("the list says why a version stopped without codes, run names or people", (
   assert.equal(about({ stopped_reason: "Training train-1: extras 0.4 per frame, needs at most 0.3" }), "Made 2 Dec. Stopped: its training did not finish.");
   assert.equal(about({ stopped_reason: "KeyError: 'weights'" }), "Made 2 Dec. Stopped.");
   assert.equal(about({}), "Made 2 Dec. Stopped.");
+});
+
+test("no new version is said to wait only when none waits in the list either", () => {
+  for (const status of ["candidate", "parallel"]) {
+    const p = page();
+    p.versions.items = [...p.versions.items, item("v9", { status })];
+    assert.equal(liveWords(p).waiting, null, status);
+  }
+});
+
+test("after a roll back the live version's date is that of the switch, not of its first time", () => {
+  const p = { ...page(), live_since: "2026-12-20T09:00:00+07:00" };
+  assert.match(allVersionRows(p).find((row) => row.id === p.live_version)!.about, /^Live since 20 Dec\./);
+});
+
+test("an answer that never came is not said to be a request that was not sent", () => {
+  assert.equal(requestErrorText(new TypeError("Failed to fetch")), "No answer came back. The request may have been sent: look before you try again.");
+  assert.equal(requestErrorText(Object.assign(new Error("Another request is waiting."), { name: "ApiError", status: 409 })), "Another request is waiting.");
 });
