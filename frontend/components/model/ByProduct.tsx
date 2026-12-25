@@ -15,13 +15,13 @@ const HEADS = ["Product", "On the shelf", "Right", "Missed", "Called something e
 const ROW = "grid gap-x-3 lg:grid-cols-[minmax(0,1.5fr)_5.5rem_minmax(0,1.1fr)_4rem_minmax(0,1.5fr)_minmax(0,1fr)]";
 const CELL = "flex items-baseline justify-between gap-x-4 py-0.5 tabular-nums max-lg:text-right lg:block lg:py-0";
 /** A number or a list where the model was wrong: orange, and it opens those photos. */
-const WRONG = `cursor-pointer rounded-[3px] text-left font-medium text-[var(--cta-soft-text)] underline decoration-[var(--mark)] underline-offset-4 max-lg:min-h-8 max-lg:text-right ${FOCUS}`;
+const WRONG = `cursor-pointer rounded-[3px] text-left font-medium text-[var(--cta-soft-text)] underline decoration-[var(--mark)] underline-offset-4 max-lg:py-1.5 max-lg:text-right ${FOCUS}`;
 
 function Cell({ head, children }: { head: string; children: React.ReactNode }) {
   return (
     <div role="cell" className={CELL}>
       {/* on a wide screen the column says this */}
-      <span aria-hidden="true" className="text-left text-note text-[var(--text-muted)] lg:hidden">
+      <span aria-hidden="true" className="shrink-0 text-left text-note text-[var(--text-muted)] lg:hidden">
         {head}
       </span>
       <span className="min-w-0">{children}</span>
@@ -39,7 +39,13 @@ function Product({ row }: { row: ProductRow }) {
       </div>
       <Cell head={HEADS[1]}>{row.units}</Cell>
       <Cell head={HEADS[2]}>
-        {row.right.text}
+        {/* a day is not broken over two lines */}
+        {row.right.text.split(" · ").map((part, i) => (
+          <React.Fragment key={part}>
+            {i > 0 && " · "}
+            <span className="whitespace-nowrap">{part}</span>
+          </React.Fragment>
+        ))}
         {row.right.share && <strong className="ml-2 font-medium text-[var(--text-primary)]">{row.right.share}</strong>}
       </Cell>
       <Cell head={HEADS[3]}>
