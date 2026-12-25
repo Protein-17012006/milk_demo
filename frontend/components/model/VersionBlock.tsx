@@ -1,12 +1,25 @@
 "use client";
 
-// The live version, what it changed, the version before, the new one, and Put live, Discard, Roll back (3.6).
+// The live version, what it changed, the version before, the new one, and Put live, Discard, Roll back (3.6). It reads the
+// page again while a request waits for the counting machine.
 
-import React from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
+import { Card, focusHeading } from "@/components/ui/Card";
+import { Notice } from "@/components/ui/Notice";
 import type { ApiModelPage, VersionAction } from "@/lib/api-types";
 import { liveTitle } from "@/lib/model-page";
+import { refusedText } from "@/lib/model-ui";
+import {
+  beforeText,
+  buttonsView,
+  confirmQuestion,
+  liveWords,
+  pollDelay,
+  quietText,
+  requestStatus,
+  runnerQuiet,
+} from "@/lib/model-versions";
 import { CandidateTable } from "./CandidateTable";
 
 export interface VersionBlockProps {
@@ -14,23 +27,168 @@ export interface VersionBlockProps {
   /** Only team_admin may act. */
   isAdmin: boolean;
   send: (body: { camera_id: string; action: VersionAction; version_id?: string }) => Promise<unknown>;
-  /** Reads the page again after a request. */
+  /** Reads the page again. */
   onSent: () => void;
 }
 
-const ACTIONS: [VersionAction, string][] = [["put_live", "Put live"], ["discard", "Discard"], ["rollback", "Roll back"]];
+export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps) {
+  const { state, actions } = page.versions;
+  const [asking, setAsking] = useState<VersionAction | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const card = useRef<HTMLElement>(null);
+  /** The button the keyboard goes back to after Cancel. */
+  const returnTo = useRef<VersionAction | null>(null);
+  const reasonsId = useId();
 
-export function VersionBlock({ page, isAdmin }: VersionBlockProps) {
+  const request = requestStatus(state);
+  const waiting = request.kind === "waiting";
+  const readAt = new Date(page.now);
+  const quiet = runnerQuiet(state.runner_seen_at, readAt.getTime());
+  const silent = quietText(state, actions, waiting, readAt);
+  const { buttons, reasons } = buttonsView(page, sending || waiting);
+  const changed = liveWords(page);
+  const before = beforeText(page);
+  // a confirm step goes when its action is no longer allowed
+  const ask = asking && !waiting && actions[asking] === null ? asking : null;
+
+  // while a request waits, look again: every few seconds for two minutes at most while the counting machine gives signs of
+  // life, otherwise once a minute. A read that fails leaves the page as it was, so the next look is already set.
+  const waitingSince = useRef<number | null>(null);
+  useEffect(() => {
+    if (!waiting) {
+      waitingSince.current = null;
+      return;
+    }
+    const at = Date.now();
+    waitingSince.current ??= at;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = (delay: number) => {
+      timer = setTimeout(() => {
+        onSent();
+        look(60000);
+      }, delay);
+    };
+    look(pollDelay({ waiting, quiet, waitedMs: at - waitingSince.current }));
+    return () => clearTimeout(timer);
+  }, [page, waiting, quiet, onSent]);
+
+  const confirm = useCallback(async () => {
+    if (!ask || !page.camera_id) return;
+    setSending(true);
+    setError(null);
+    try {
+      const version_id = ask === "rollback" ? undefined : page.candidate?.version;
+      await send({ camera_id: page.camera_id, action: ask, version_id });
+    } catch (err) {
+      setError(refusedText(err, "The request could not be sent. Try again."));
+    } finally {
+      setSending(false);
+      setAsking(null);
+      const heading = card.current?.querySelector("h2");
+      if (heading) focusHeading(heading);
+      onSent();
+    }
+  }, [ask, page, send, onSent]);
+
   return (
-    <Card title={liveTitle(page.live_since)} data-model-versions>
-      {page.candidate && <CandidateTable candidate={page.candidate} />}
-      {isAdmin && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {ACTIONS.map(([action, words]) => (
-            <Button key={action} size={32} data-model-action={action} disabled title={page.versions.actions[action] ?? undefined}>
-              {words}
-            </Button>
-          ))}
+    <Card ref={card} title={liveTitle(page.live_since)} data-model-versions>
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between md:gap-6">
+        <div className="min-w-0 space-y-1.5 text-body text-[var(--text-secondary)]">
+          {changed.changed && <p className="text-[var(--text-primary)] [overflow-wrap:anywhere]">{changed.changed}</p>}
+          {before && <p>{before}</p>}
+          {changed.waiting && <p>{changed.waiting}</p>}
+        </div>
+
+        {isAdmin && !ask && (
+          <div className="shrink-0 md:max-w-[440px] md:text-right">
+            <div className="flex flex-wrap gap-2 md:justify-end">
+              {buttons.map((b) => (
+                <Button
+                  key={b.action}
+                  kind={b.action === "put_live" ? "main" : "neutral"}
+                  size={32}
+                  data-model-action={b.action}
+                  disabled={b.off}
+                  aria-describedby={b.why ? reasonsId : undefined}
+                  ref={(button) => {
+                    if (button && returnTo.current === b.action) {
+                      returnTo.current = null;
+                      button.focus();
+                    }
+                  }}
+                  onClick={() => {
+                    setError(null);
+                    setAsking(b.action);
+                  }}
+                >
+                  {b.words}
+                </Button>
+              ))}
+            </div>
+            {reasons.length > 0 && (
+              <ul id={reasonsId} className="mt-1.5 text-note text-[var(--text-muted)]">
+                {reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
+      {ask && (
+        <Notice
+          tone="attention"
+          data-version-confirm
+          className="mt-3"
+          action={
+            <div className="flex gap-2">
+              <Button size={32} busy={sending} onClick={confirm} autoFocus>
+                Confirm
+              </Button>
+              <Button
+                kind="quiet"
+                size={32}
+                disabled={sending}
+                onClick={() => {
+                  returnTo.current = ask;
+                  setAsking(null);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          }
+        >
+          {confirmQuestion(ask, page.candidate)}
+        </Notice>
+      )}
+
+      {silent && (
+        <p data-runner-quiet className="mt-3 text-body text-[var(--danger-text)]">
+          {silent}
+        </p>
+      )}
+      {waiting && !quiet && (
+        <p role="status" data-version-request="waiting" className="mt-3 text-body text-[var(--cta-soft-text)]">
+          Waiting for the counting machine…
+        </p>
+      )}
+      {request.kind === "failed" && (
+        <p data-version-request="failed" className="mt-3 text-body text-[var(--danger-text)] [overflow-wrap:anywhere]">
+          {request.message}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-body text-[var(--danger-text)]">
+          {error}
+        </p>
+      )}
+
+      {page.candidate && (
+        <div className="mt-4 border-t border-[var(--border-subtle)] pt-4">
+          <CandidateTable candidate={page.candidate} names={page.sku_names} />
         </div>
       )}
     </Card>

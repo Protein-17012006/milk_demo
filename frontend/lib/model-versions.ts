@@ -1,10 +1,18 @@
-/**
- * Words and small rules for the Model page's "Model versions" block: the live version, the candidate that runs in
- * parallel with it, and what a team admin may ask for. The backend decides what is allowed (model_versions.can);
- * these only say what to show.
- */
+// What the Model page says about its versions (spec 2026-12-25-model-page-design, 3.6 and 3.7): the live one beside the
+// one before, the new one's table, Put live, Discard and Roll back, the request in hand, and every version in one list.
+// The backend decides what may be asked (model_versions.can); these only say what to show.
 // Imports are relative so Node can run the unit tests without the Next.js path aliases.
-import type { ApiVerdict, ApiVersionTally, ApiVersionsState } from "./api-types";
+import type {
+  ApiModelCandidate,
+  ApiModelScore,
+  ApiModelVersionItem,
+  ApiVerdict,
+  ApiVersionBefore,
+  ApiVersionsState,
+  VersionAction,
+} from "./api-types";
+import { count } from "./format.ts";
+import { dateRange, noScoreText, versionName, type SkuNames } from "./model-page.ts";
 import { dayText, ictDay, timeText } from "./time.ts";
 
 const STATUS: Record<string, string> = {
@@ -22,28 +30,9 @@ export function statusText(status: string, reason?: string | null): string {
   return STATUS[status] ?? status;
 }
 
-const RESTART_NOTE = "The counting worker restarts; counting pauses for about a minute.";
-
-/** The question of a confirm step. A release that runs in parallel stops with a discard and with a roll back, and the
- * worker restarts for it (ops/decide.py). */
-export function confirmQuestion(
-  action: "put_live" | "discard" | "rollback",
-  camera: { candidate: { version: string; status: string } | null; previous?: string | null }
-): string {
-  const { candidate, previous } = camera;
-  const running = candidate?.status === "parallel";
-  if (action === "put_live") return `Put ${candidate?.version} live? ${RESTART_NOTE}`;
-  if (action === "rollback") {
-    const ends = running ? ` The parallel run of ${candidate.version} ends too.` : "";
-    return `Roll back to ${previous}?${ends} ${RESTART_NOTE}`;
-  }
-  const what = running ? "It stops running in parallel; the live version" : "The live version";
-  return `Discard ${candidate?.version}? ${what} is not touched.${running ? ` ${RESTART_NOTE}` : ""}`;
-}
-
 /** How the parallel run stands, as one sentence. `names` gives product names for model labels. */
-export function verdictText(v: ApiVerdict, names: Record<string, string> = {}): string {
-  if (v.state === "waiting") return `Needs ${v.missing.join(" and ")} before a decision.`;
+export function verdictText(v: ApiVerdict, names: SkuNames = {}): string {
+  if (v.state === "waiting") return `Needs ${v.missing.join(" and ").replace(/frame/g, "photo")} before a decision.`;
   if (v.state === "better") return "Better than the live version";
   if (v.state === "no_difference") return "No difference seen";
   const fell = v.sku_drops.map((sku) => names[sku] ?? sku);
@@ -52,64 +41,188 @@ export function verdictText(v: ApiVerdict, names: Record<string, string> = {}): 
     : "Worse than the live version";
 }
 
-/** Whether the "Put live" button is enabled. */
-export function canPutLive(v: ApiVerdict | null, isAdmin: boolean, busy: boolean): boolean {
-  return isAdmin && !busy && v !== null && (v.state === "better" || v.state === "no_difference");
+/** A stopped version's reason as the list says it: the counting machine writes some as codes, people write the rest. */
+export function reasonWords(reason: string | null | undefined): string | undefined {
+  if (!reason) return undefined;
+  if (reason.startsWith("night boxes")) return "it drew more boxes than the live version on the empty table at night";
+  if (reason === "too_slow") return "it took too long to read a photo";
+  if (reason.startsWith("label-free check: ")) {
+    return `it failed a check that needs no labels (${reason.slice("label-free check: ".length)})`;
+  }
+  return reason;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+// ---- the live version ----------------------------------------------------------------------------------------------
 
-/** "3 days, 31 frames judged". */
-export function runLine(tally: Pick<ApiVersionTally, "days" | "frames">): string {
-  return `${plural(tally.days, "day", "days")}, ${plural(tally.frames, "frame", "frames")} judged`;
+/** What these sentences read of GET /model/page. */
+export interface VersionsPage {
+  live_version: string | null;
+  score: ApiModelScore | null;
+  version_before: ApiVersionBefore | null;
+  candidate: ApiModelCandidate | null;
+  versions: {
+    state: ApiVersionsState;
+    items: ApiModelVersionItem[];
+    actions: Record<VersionAction, string | null>;
+  };
 }
 
-const ICT_OFFSET_MS = 7 * 3_600_000;
-
-/** A moment as "09:05" today or "09:05, 28 Nov", on the store's clock, whatever offset it was written with. */
-export function sinceText(iso: string | null | undefined, now: Date): string {
-  const ms = iso ? Date.parse(iso) : NaN;
-  if (Number.isNaN(ms)) return "—";
-  return timeText(new Date(ms + ICT_OFFSET_MS).toISOString(), now);
+/** What the live version changed, as a person wrote it (nothing when nobody did), and that no new one waits. */
+export function liveWords(page: VersionsPage): { changed: string | null; waiting: string | null } {
+  const row = page.versions.items.find((v) => v.version_id === page.live_version);
+  const off = page.versions.state.training?.enabled === false ? " Training is off." : "";
+  return { changed: row?.what_changed || null, waiting: page.candidate ? null : `No new version is waiting.${off}` };
 }
 
-const DAY_MS = 24 * 3_600_000;
+const CANNOT_COMPARE = "Cannot compare yet: the two were labelled in different ways.";
 
-/** Added to the confirm step when the last photo is over a day old: the counter is not running to answer. */
-export function noPhotoNote(lastPhoto: string | null | undefined, now: Date): string | null {
-  const taken = lastPhoto ? Date.parse(lastPhoto) : NaN;
-  if (Number.isNaN(taken) || now.getTime() - taken <= DAY_MS) return null;
-  // the machine refuses a request it gets to late (ops/decide.py), and the backend takes no other one before its answer
-  return (
-    `No photo since ${timeText(lastPhoto!, now)}. If the counting machine does not get to this within 30 minutes, ` +
-    "nothing is changed; until it answers, this blocks other requests."
-  );
+/** "80 right, 17 missed, 3 called something else, on 10–18 Dec"; null when there is no score. */
+function scoreWords(score: ApiModelScore, range = false): string | null {
+  if (score.state === "none" || !score.of_100 || !score.from || !score.to) return null;
+  const [right, missed, wrong] = score.of_100;
+  const likely =
+    range && score.likely_by_day
+      ? ` (likely ${Math.round(score.likely_by_day[0] * 100)} to ${Math.round(score.likely_by_day[1] * 100)})`
+      : "";
+  return `${right} right, ${missed} missed, ${wrong} called something else, on ${dateRange(score.from, score.to)}${likely}`;
 }
 
-/** The candidate, on the closed line: a decision is asked for only once the parallel run has a verdict. */
-export function candidateText(candidate: { status: string; verdict: Pick<ApiVerdict, "state"> } | null): string {
-  if (!candidate) return "no candidate";
-  if (candidate.verdict.state !== "waiting") return "a candidate is waiting for a decision";
-  if (candidate.status === "parallel") return "a candidate is running in parallel";
-  return `a candidate is ${statusText(candidate.status).toLowerCase()}`;
+const hasScore = (score: ApiModelScore | null): boolean => score !== null && score.state !== "none";
+
+/** The score of the version before, under the live one. Null without a score of the live one: the first card then
+ * shows the one before by itself. */
+export function beforeText(page: VersionsPage): string | null {
+  const before = page.version_before;
+  if (!before || !hasScore(page.score)) return null;
+  const words = scoreWords(before, true);
+  if (!words) return null;
+  if (!before.comparable) return CANNOT_COMPARE;
+  return `Version before: ${words}. Other days and another shelf: part of the gap is the shelf.`;
 }
 
-/** What a person last chose for the folded block, and the situation it was chosen in. */
-export interface Choice {
-  open: boolean;
-  situation: string;
+// ---- the new version -----------------------------------------------------------------------------------------------
+
+const momentText = (iso: string): string => `${iso.slice(11, 16)}, ${dayText(iso)}`;
+
+/** Why a new version no longer runs, in plain words; what the API does not say is said to be unknown. */
+export function stoppedWords(candidate: ApiModelCandidate): string {
+  const { stopped_reason: reason, decided_at: at, empty_table: table } = candidate;
+  const when = at ? ` at ${momentText(at)}` : "";
+  if (!reason) return at ? `Ended${when}.` : "Why it stopped was not recorded.";
+  const unknown = at ? "" : " When it stopped was not recorded.";
+  const auto = (why: string) => `Stopped automatically${when}: ${why}.`;
+  if (reason.startsWith("night boxes")) {
+    let all = "";
+    if (table) {
+      const { live_boxes: live, candidate_boxes: next } = table;
+      const way = next < live ? "fewer" : next > live ? "more" : "the same number";
+      all = ` Over all night photos it drew ${way}, ${next} against ${live}.`;
+    }
+    return auto("on some night photos of the empty table it drew more boxes than the live version") + all + unknown;
+  }
+  if (reason === "too_slow" || reason.startsWith("label-free check: ")) return auto(reasonWords(reason) as string) + unknown;
+  if (reason === "the worker did not start with it") return auto("the counting worker did not start with it") + unknown;
+  return `Stopped${when}: ${reason.replace(/\.$/, "")}.${unknown}`;
 }
 
-/** Closing by hand holds only while the situation stays: a request that fails or a machine that goes silent later
- * must show. Opening by hand holds. */
-export function keptChoice(choice: Choice | null, situation: string): Choice | null {
-  return choice && (choice.open || choice.situation === situation) ? choice : null;
+export interface CandidateRow {
+  label: string;
+  live: string;
+  next: string;
 }
 
-/** "Made 10 Dec" from a version's created_at; null without one. */
-export function madeText(createdAt?: string | null): string | null {
-  const ms = createdAt ? Date.parse(createdAt) : NaN;
-  return Number.isNaN(ms) ? null : `Made ${dayText(ictDay(new Date(ms)))}`;
+export interface CandidateView {
+  heading: string;
+  /** The shelf in the photo, the empty table, the labelled photos: the same photos read by both versions. */
+  rows: CandidateRow[];
+  note: string;
+  /** Only once the run has decided. */
+  verdict: string | null;
+  stopped: string | null;
+}
+
+export function candidateView(candidate: ApiModelCandidate, names: SkuNames): CandidateView {
+  const { now_status: status, running_since: since, shelf_in_view: shelf, empty_table: table, verdict } = candidate;
+  const stopped = status === "stopped";
+  const missing = stopped ? "not recorded" : "not known yet";
+  const unknown = (label: string): CandidateRow => ({ label, live: missing, next: missing });
+  const none = stopped ? "none" : "none yet";
+  const run =
+    status === "running" ? `running${since ? ` since ${momentText(since)}` : ""}` : stopped ? "stopped" : "waiting to start";
+  const waiting = verdict.state === "waiting";
+  return {
+    heading: `The new version, ${run}, on the same photos`,
+    rows: [
+      shelf
+        ? {
+            label: `Shelf in the photo, ${count(shelf.photos, "photo")}`,
+            live: count(shelf.live_boxes, "box", "boxes"),
+            next: count(shelf.candidate_boxes, "box", "boxes"),
+          }
+        : unknown("Shelf in the photo"),
+      table
+        ? {
+            label: `Empty table at night, ${count(table.photos, "photo")}`,
+            live: table.live_boxes.toLocaleString("en-US"),
+            next: `${table.candidate_boxes.toLocaleString("en-US")} (right is 0)`,
+          }
+        : unknown("Empty table at night"),
+      candidate.labelled_photos
+        ? {
+            label: `${count(candidate.labelled_photos, "labelled photo")}, ${count(candidate.units, "unit")}`,
+            live: `${candidate.live_right.toLocaleString("en-US")} right`,
+            next: `${candidate.candidate_right.toLocaleString("en-US")} right`,
+          }
+        : { label: "Labelled photos", live: none, next: none },
+    ],
+    note: `More boxes is not better by itself.${!stopped && waiting && verdict.missing.length ? ` ${verdictText(verdict)}` : ""}`,
+    verdict: waiting ? null : verdictText(verdict, names),
+    stopped: stopped ? stoppedWords(candidate) : null,
+  };
+}
+
+// ---- Put live, Discard, Roll back ------------------------------------------------------------------------------------
+
+export const ACTION_WORDS: Record<VersionAction, string> = { put_live: "Put live", discard: "Discard", rollback: "Roll back" };
+
+export interface ActionButton {
+  action: VersionAction;
+  words: string;
+  off: boolean;
+  /** The API's sentence for why it may not be asked. */
+  why: string | null;
+}
+
+/** The buttons an admin has and, under them, why any is off: one sentence when it is the same for all.
+ * busy: a request is on its way or waits for the counting machine. */
+export function buttonsView(page: VersionsPage, busy: boolean): { buttons: ActionButton[]; reasons: string[] } {
+  const runs = page.candidate !== null && page.candidate.now_status !== "stopped";
+  const shown: VersionAction[] = runs ? ["put_live", "discard", "rollback"] : ["rollback"];
+  const buttons = shown.map((action) => {
+    const why = page.versions.actions[action];
+    return { action, words: ACTION_WORDS[action], off: busy || why !== null, why };
+  });
+  const first = buttons[0].why;
+  const reasons =
+    first !== null && buttons.every((b) => b.why === first)
+      ? [first]
+      : buttons.filter((b) => b.why !== null).map((b) => (buttons.length > 1 ? `${b.words}: ${b.why}` : (b.why as string)));
+  return { buttons, reasons };
+}
+
+const RESTART_NOTE = "The counting worker restarts; counting pauses for about a minute.";
+
+/** The question of a confirm step. A version that runs in parallel stops with a discard and with a roll back, and the
+ * worker restarts for it (ops/decide.py). */
+export function confirmQuestion(action: VersionAction, candidate: Pick<ApiModelCandidate, "now_status"> | null): string {
+  const running = candidate?.now_status === "running";
+  if (action === "put_live") return `Put the new version live? ${RESTART_NOTE}`;
+  if (action === "rollback") {
+    const ends = running ? " The parallel run of the new version ends too." : "";
+    return `Roll back to the version before?${ends} ${RESTART_NOTE}`;
+  }
+  const what = running ? "It stops running in parallel; the live version" : "The live version";
+  return `Discard the new version? ${what} is not touched.${running ? ` ${RESTART_NOTE}` : ""}`;
 }
 
 export type RequestStatus = { kind: "idle" } | { kind: "waiting" } | { kind: "failed"; message: string };
@@ -137,31 +250,85 @@ export function pollDelay(p: { waiting: boolean; quiet: boolean; waitedMs: numbe
   return p.waiting && !p.quiet && p.waitedMs < QUICK_FOR_MS ? 5000 : 60000;
 }
 
-export interface SkuRow {
-  key: string;
-  name: string;
-  units: number;
-  liveRight: number;
-  candRight: number;
+const ICT_OFFSET_MS = 7 * 3_600_000;
+
+/** A moment as "09:05" today or "09:05, 28 Nov", on the store's clock, whatever offset it was written with. */
+export function sinceText(iso: string | null | undefined, now: Date): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(ms)) return "—";
+  return timeText(new Date(ms + ICT_OFFSET_MS).toISOString(), now);
 }
 
-/** The comparison per product, most judged units first. */
-export function skuRows(perSku: ApiVersionTally["per_sku"], names: Record<string, string>): SkuRow[] {
-  return Object.entries(perSku)
-    .map(([key, row]) => ({
-      key,
-      name: names[key] ?? key,
-      units: row.units,
-      liveRight: row.live_right,
-      candRight: row.cand_right,
-    }))
-    .sort((a, b) => b.units - a.units || a.name.localeCompare(b.name));
+/** That the counting machine is silent; nothing while no button can be pressed and no request waits. */
+export function quietText(
+  state: ApiVersionsState,
+  actions: Record<VersionAction, string | null>,
+  waiting: boolean,
+  now: Date
+): string | null {
+  if (!runnerQuiet(state.runner_seen_at, now.getTime())) return null;
+  if (!waiting && Object.values(actions).every((why) => why !== null)) return null;
+  const since = state.runner_seen_at ? `since ${sinceText(state.runner_seen_at, now)}` : "yet";
+  return `The counting machine has not answered ${since}. A request waits until it is back, and is dropped if that takes more than 30 minutes.`;
 }
+
+// ---- every version ---------------------------------------------------------------------------------------------------
 
 /** Whether a version was trained with people's labels: the training run writes label_frames and labellers on it. */
 export function versionLabelsText(v: { label_frames?: number; labellers?: number }): string {
   if (!v.label_frames) return "No people's labels in this version.";
-  const frames = `${v.label_frames} labelled ${v.label_frames === 1 ? "frame" : "frames"}`;
-  if (!v.labellers) return `Trained with ${frames}.`;
-  return `Trained with ${frames} from ${v.labellers} ${v.labellers === 1 ? "person" : "people"}.`;
+  const photos = count(v.label_frames, "labelled photo");
+  if (!v.labellers) return `Trained with ${photos}.`;
+  return `Trained with ${photos} from ${count(v.labellers, "person", "people")}.`;
+}
+
+export interface VersionRow {
+  id: string;
+  name: string;
+  /** The name is the version's own id. */
+  raw: boolean;
+  /** Its dates and status. */
+  about: string;
+  score: string | null;
+  labels: string;
+}
+
+const dateOf = (iso: string): string => dayText(ictDay(new Date(iso)));
+const sentence = (words: string): string => `${words.replace(/\.$/, "")}.`;
+
+/** Every version of the camera, newest first as the API sends them. */
+export function allVersionRows(page: VersionsPage): VersionRow[] {
+  const { live_version: live, score, version_before: before } = page;
+  return page.versions.items.map((v) => {
+    const id = v.version_id;
+    const name = versionName(id, page);
+    const from = v.live_from ?? (id === before?.version ? before.live_from : null);
+    const date = from
+      ? `Live ${id === live ? "since" : "from"} ${dateOf(from)}`
+      : v.created_at
+        ? `Made ${dateOf(v.created_at)}`
+        : null;
+    const status =
+      id === live && from
+        ? null
+        : v.status === "discarded" && v.decided_at
+          ? `Discarded ${dateOf(v.decided_at)}`
+          : statusText(v.status, reasonWords(v.stopped_reason));
+    let words: string | null = null;
+    if (id === live && score) {
+      const own = scoreWords(score);
+      words = own ? `${own}.` : score.state === "none" ? noScoreText(score) : null;
+    } else if (id === before?.version) {
+      const own = scoreWords(before);
+      words = own ? (hasScore(score) && !before.comparable ? CANNOT_COMPARE : `${own}.`) : null;
+    }
+    return {
+      id,
+      name,
+      raw: name === id,
+      about: [date, status].filter((part): part is string => part !== null).map(sentence).join(" "),
+      score: words,
+      labels: versionLabelsText(v),
+    };
+  });
 }
