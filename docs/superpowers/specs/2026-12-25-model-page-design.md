@@ -219,3 +219,11 @@ Website đã dựng, chưa phát hành. Đã xem trên sân khấu dữ liệu �
 - **Tệp tải về** không gọi `/model/health`; 12 chỉ số tính cho bản đang chạy trên mọi ảnh đã gán.
 - **Trên Label**, quản trị mở trang là đọc `/model/summary?days=0` (lượt đọc nặng) và `/model/labellers`.
 - **Phần gập** là các dòng kẻ, không phải thẻ.
+
+Sửa sau lượt soát trước khi phát hành (26/12/2026), khác bản thiết kế ở các chỗ sau:
+- **Ảnh của một nhóm:** khi món chỉ mất ở một phần số ảnh, chú thích ghi "Missed here in X of the Y photos with it."; dòng trong danh sách ảnh cũng ghi "Missed here". Dòng danh sách ghi thêm số ảnh bị che không đọc được ("too hidden to name in N"), và câu thiếu ảnh ghi cả số chỗ.
+- **Bảng bản mới:** hàng thứ hai là "Shelf not seen in the photo" với số hộp của hai bản, bỏ "Empty table at night" và "(right is 0)": backend đếm mọi ảnh không thấy kệ, không chỉ ảnh bàn trống ban đêm.
+- **Chỉ nói khi biết:** câu "The shelf is still in the photo." chỉ hiện khi camera đang đếm và thấy kệ; "Everything below is about ..." chỉ hiện khi không có ngày nào mới hơn điểm số; đọc trang hỏng thì không ghi "Counting" hay "Not counting"; giờ không có lần đọc là "no reading"; người gán không được gửi là "not known"; bản không ghi nhãn là "Labels not recorded.".
+- **Câu về 85%** ở "How this is measured" chỉ nói khi số ảnh theo người gán cho thấy đúng vậy.
+- **Chưa có điểm** mà đã có ảnh gán nhưng chưa ảnh nào được tính: "0 of 30 photos count so far, the newest labelled one from <ngày>."
+- **Bước xác nhận** đặt con trỏ bàn phím ở Cancel, không ở Confirm, để hai lần Enter không gửi yêu cầu. Gửi xong, trang chờ tới lần đọc lại. Không có trả lời từ máy chủ thì ghi là yêu cầu có thể đã tới.

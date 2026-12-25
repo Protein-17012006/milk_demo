@@ -76,7 +76,7 @@ The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop
   commit as a git bundle, check that the live release's settings are known to the new code, restart the task
   `milk-worker` just after a window (second 40 to 100 of the 5 minutes).
 - Run `tests/test_torch_first.py` there after any change of torch or pyarrow. Never upgrade torch in `.venv`.
-- A new model is a release folder (`python -m ops.make_release`), then the Model page. Back: `History and roll back` on that page.
+- A new model is a release folder (`python -m ops.make_release`), then the Model page. Back: `Roll back` in the card `Live version` on that page (team admins).
 - Going back with both a release and the clone: the release first, then the clone.
 - **AWS key.** The machine uses the user of `infra/gpu-access.yaml`, not a person's. New key (**live**): make it with
   `aws iam create-access-key` and write it straight into the `[milk]` section of the machine's credentials file, never
@@ -97,7 +97,7 @@ The guide is [worker/README.md](../worker/README.md): set-up, releases, the loop
     ..\_sam3\sam3` run in the clone's folder must print `{"ready": true}` (end it with Ctrl+Z, Enter).
   - After: `SAM 3 is ready` in the worker's log, and `extra_cans` in a new `results/.../<capture>.json`: `units` a number, or
     `why` there is none. With a backend that knows the field, `scripts/live_check.py` has a line for it.
-  - Back: `History and roll back` on the Model page. The number leaves the website within three captures.
+  - Back: `Roll back` in the card `Live version` on the Model page (team admins). The number leaves the website within three captures.
 - **Backup.** The task `milk-backup` runs at 23:30 (`worker/windows/register-backup-task.ps1`) and sends
   only between 23:00 and 05:30 (by hand at another hour: `run-backup.ps1 -AnyTime`); its log is
   `logs\backup-<month>.log`. The machine's key cannot read the backup: get files back with a person's own key.
