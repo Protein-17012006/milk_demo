@@ -41,7 +41,7 @@ function productTable(page: ApiModelPage): Cell[][] {
       p.right,
       p.missed,
       called.reduce((n, [, units]) => n + units, 0),
-      called.map(([sku, units]) => `${productName(sku, names)} ${units}`).join("; "),
+      called.map(([sku, units]) => `${productName(sku, names)} ${units}`).join("; ") || "none",
       !page.trust ? null : said ? `${said[0]} of ${said[1]} ${said[1] === 1 ? "time" : "times"}` : "never said 0",
     ];
   });

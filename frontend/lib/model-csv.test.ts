@@ -55,3 +55,8 @@ test("then the products and the days, unknown where nothing is known", () => {
 test("the name of the file carries the camera and the day", () => {
   assert.equal(csvFileName(page), "model-CAM-1-2026-12-25.csv");
 });
+
+test("a product never called anything else says none", () => {
+  const one = { ...(page as object), products: [{ sku: "b", on_the_shelf_plan: false, of: 3, right: 3, missed: 0, called: {}, days: 1, by_day: {} }] };
+  assert.ok(modelCsv(one as never, summary).includes(',no,3,3,0,0,none,never said 0\r\n'));
+});
