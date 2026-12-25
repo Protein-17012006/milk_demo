@@ -10,7 +10,9 @@
       "Bash(*amplify*start-deployment*)",
       "PowerShell(*amplify*start-deployment*)",
       "Bash(*execute-change-set*)",
-      "PowerShell(*execute-change-set*)"
+      "PowerShell(*execute-change-set*)",
+      "Bash(*model_page_facts* --live*)",
+      "PowerShell(*model_page_facts* --live*)"
     ]
   }
 }

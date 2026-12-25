@@ -24,6 +24,7 @@ LIVE_COMMANDS = (
     "aws amplify start-deployment --job-id 30",
     "aws --profile default amplify --region ap-southeast-1 start-deployment --job-id 30",
     "aws cloudformation execute-change-set --change-set-name rel-1",
+    "python scripts/model_page_facts.py write facts.json --live",
 )
 SAFE_COMMANDS = (
     "python scripts/website_release.py verify",
@@ -32,6 +33,7 @@ SAFE_COMMANDS = (
     "python scripts/backend_release.py create ab414c9",
     "python scripts/backend_release.py show ab414c9",
     "python scripts/live_check.py",
+    "python scripts/model_page_facts.py show facts.json",
     "python -m pytest -q tests/test_website_release.py",
 )
 
