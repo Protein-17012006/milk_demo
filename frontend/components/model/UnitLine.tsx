@@ -66,7 +66,7 @@ export function UnitLine({ points, name, top = UNIT_SCALE, each, at, ends = fals
           <span
             key={i}
             aria-hidden="true"
-            className={`pointer-events-none absolute mb-0.5 text-note tabular-nums text-[var(--text-primary)] ${i === 0 ? "-translate-x-full" : ""}`}
+            className={`pointer-events-none absolute mb-0.5 rounded bg-[var(--canvas-bg)] px-0.5 text-note tabular-nums text-[var(--text-primary)] ${i === 0 ? "-translate-x-full" : ""}`}
             style={{ left: i === 0 ? `max(1.25em, ${label.x}%)` : `min(${label.x}%, calc(100% - 1.5em))`, bottom: `${label.y}%` }}
           >
             {label.text}

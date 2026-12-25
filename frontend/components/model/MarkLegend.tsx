@@ -17,12 +17,21 @@ interface MarkLegendProps {
   missedMarked?: boolean;
 }
 
-const KINDS: { result: MarkResult; words: string; dot: string }[] = [
-  { result: "right", words: "right", dot: "rounded-full bg-white ring-1 ring-[var(--text-muted)]" },
-  { result: "missed", words: "missed", dot: "rounded-full border-2 border-[var(--mark)]" },
-  { result: "wrong_name", words: "called something else", dot: "bg-[var(--mark)]" },
-  { result: "hidden", words: "too hidden to name", dot: "rounded-full bg-[var(--text-muted)]" },
-  { result: "not_judged", words: "not judged", dot: "rounded-full bg-[var(--text-muted)]" },
+/** The shape of each mark, the same in the legend and in the place's strip. */
+export const MARK_SHAPES: Record<MarkResult, string> = {
+  right: "rounded-full bg-white ring-1 ring-[var(--text-muted)]",
+  missed: "rounded-full border-2 border-[var(--mark)]",
+  wrong_name: "bg-[var(--mark)]",
+  hidden: "rounded-full bg-[var(--text-muted)]",
+  not_judged: "rounded-full bg-[var(--text-muted)]",
+};
+
+const KINDS: { result: MarkResult; words: string }[] = [
+  { result: "right", words: "right" },
+  { result: "missed", words: "missed" },
+  { result: "wrong_name", words: "called something else" },
+  { result: "hidden", words: "too hidden to name" },
+  { result: "not_judged", words: "not judged" },
 ];
 
 export function MarkLegend({ marks, url, around, size, ratio, missedMarked = true }: MarkLegendProps) {
@@ -34,7 +43,7 @@ export function MarkLegend({ marks, url, around, size, ratio, missedMarked = tru
       <ul className="flex flex-wrap gap-x-4 gap-y-1">
         {KINDS.filter((k) => counts[k.result] > 0).map((k) => (
           <li key={k.result} data-legend={k.result} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className={`h-2.5 w-2.5 ${k.dot}`} />
+            <span aria-hidden="true" className={`h-2.5 w-2.5 ${MARK_SHAPES[k.result]}`} />
             {counts[k.result]} {k.words}
           </li>
         ))}

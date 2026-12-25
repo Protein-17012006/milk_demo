@@ -21,7 +21,7 @@ interface ShareBarProps {
 const PARTS: Record<BarPart["kind"], { colour: string; grey: string }> = {
   right: { colour: "bg-[var(--right-bar)]", grey: "bg-[var(--right-bar)]" },
   missed: { colour: "border-2 border-[var(--mark)]", grey: "border-2 border-[var(--text-muted)]" },
-  wrong: { colour: "bg-[var(--mark)]", grey: "bg-[var(--text-muted)]" },
+  wrong: { colour: "bg-[var(--mark)]", grey: "bg-[var(--text-secondary)]" },
 };
 
 export function ShareBar({ right, missed, wrong, label, pale = false, grey = false, height = 24, className = "" }: ShareBarProps) {

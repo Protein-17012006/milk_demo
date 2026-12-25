@@ -90,3 +90,9 @@ test("typed text sizes and hand-made orange buttons only become fewer", () => {
   assert.equal(copies(/text-\[[\d.]+px\]/g), TYPED_SIZES);
   assert.equal(copies(/\bbg-\[var\(--cta-bg\)\](?!\/)/g), ORANGE_BUTTONS);
 });
+
+test("in a score without colour, right and called something else are still told apart", () => {
+  const bar = readFileSync(join(ROOT, "components", "model", "ShareBar.tsx"), "utf8");
+  const grey = (kind: string) => bar.match(new RegExp(`${kind}: \\{ colour: "[^"]*", grey: "[^"]*var\\(--([\\w-]+)\\)`))![1];
+  for (const theme of [tokens(":root"), tokens(".dark")]) assert.notEqual(theme[grey("right")], theme[grey("wrong")]);
+});

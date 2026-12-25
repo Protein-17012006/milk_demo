@@ -23,7 +23,7 @@ export function DayDetails({ day, page }: { day: ApiModelDay; page: ApiModelPage
     const filter: PhotoFilter = { day: day.day, version: day.version, kind, sku };
     const what = kind === "missed" ? "missed" : "called something else";
     return (
-      <Button kind="words" aria-label={`${n} ${what}, ${product}, ${dayText(day.day)}. See the photos`} onClick={() => open(filter)}>
+      <Button kind="words" className="max-md:min-w-10" aria-label={`${n} ${what}, ${product}, ${dayText(day.day)}. See the photos`} onClick={() => open(filter)}>
         {n}
       </Button>
     );

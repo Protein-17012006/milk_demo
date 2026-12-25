@@ -75,7 +75,7 @@ export function DayByDay({ page }: { page: ApiModelPage }) {
           </div>
           <ol className="divide-y divide-[var(--border-subtle)]">
             {gap && (
-              <li data-model-gap className="grid min-h-10 grid-cols-[70px_minmax(0,1fr)] items-center gap-x-2 py-1 md:grid-cols-[72px_minmax(0,1fr)] md:gap-x-4">
+              <li data-model-gap className="grid min-h-10 grid-cols-[70px_minmax(0,1fr)] items-center gap-x-2 py-1 md:grid-cols-[64px_minmax(0,1fr)] md:gap-x-4 lg:grid-cols-[72px_minmax(0,1fr)]">
                 <span className="text-body text-[var(--text-muted)]">{gap.label}</span>
                 <p className="rounded-lg border border-dashed border-[var(--border-strong)] px-3 py-1 text-note text-[var(--text-muted)]">{gap.text}</p>
               </li>
