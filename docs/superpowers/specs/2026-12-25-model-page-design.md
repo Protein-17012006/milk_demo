@@ -214,7 +214,7 @@ Website đã dựng, chưa phát hành. Đã xem trên sân khấu dữ liệu �
 - **Dòng đầu trang** xét "Counting" theo cùng luật với Home (`lib/reading-line.ts`): lần thấy kệ cuối đã quá 30 phút giờ mở cửa thì là "Not counting".
 - **Dải câu hỏi** là một khối; hai ảnh chỉ của câu đầu; đường đơn vị vẽ từng lần đọc.
 - **Nút số trên thẻ** ghi số trên 100, tiêu đề cửa sổ ảnh ghi số đơn vị (như bản bấm được). Khi có ảnh bị giữ lại, tiêu đề của một loại lỗi bỏ số chỗ. Ảnh không có chỗ nào thành một dòng cuối danh sách. Cửa sổ dùng `Dialog` chung.
-- **Khối bản model:** không có vế "never got right (0 of 27)"; API chỉ gửi hai dấu hiệu không cần nhãn; chỉ tự đọc lại khi có yêu cầu đang chờ. "All versions" còn hiện nguyên văn ghi chú kĩ thuật lấy từ dữ liệu.
+- **Khối bản model:** không có vế "never got right (0 of 27)"; API chỉ gửi hai dấu hiệu không cần nhãn; chỉ tự đọc lại khi có yêu cầu đang chờ. Lí do dừng của một bản là câu ngắn (`reasonWords`), không có mã, số hay tên người trong ghi chú của máy; khuôn lạ thì chỉ "Stopped." (hoang, 26/12/2026).
 - **By product:** nhóm cả ngày ghi từng ngày; "never said 0" hoặc "not known" thay cho ô trống.
 - **Tệp tải về** không gọi `/model/health`; 12 chỉ số tính cho bản đang chạy trên mọi ảnh đã gán.
 - **Trên Label**, quản trị mở trang là đọc `/model/summary?days=0` (lượt đọc nặng) và `/model/labellers`.

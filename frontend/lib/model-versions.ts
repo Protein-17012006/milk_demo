@@ -41,15 +41,33 @@ export function verdictText(v: ApiVerdict, names: SkuNames = {}): string {
     : "Worse than the live version";
 }
 
-/** A stopped version's reason as the list says it: the counting machine writes some as codes, people write the rest. */
-export function reasonWords(reason: string | null | undefined): string | undefined {
-  if (!reason) return undefined;
-  if (reason.startsWith("night boxes")) return "it drew more boxes than the live version on the empty table at night";
-  if (reason === "too_slow") return "it took too long to read a photo";
-  if (reason.startsWith("label-free check: ")) {
-    return `it failed a check that needs no labels (${reason.slice("label-free check: ".length)})`;
-  }
-  return reason;
+const STOPPED_BY_HAND = /^Training \S+ stopped at stopped by hand\b/;
+
+/** What the counting machine and the training loop write when they stop a version (server/milk/candidate.py,
+ * ops/decide.py, ops/runner.py, ops/cycle_result.py), and the few words the page says for it. The first match counts. */
+const REASONS: [RegExp, string][] = [
+  [/^night boxes: .* than the live version$/, "it drew more boxes than the live version on the empty table at night"],
+  [/^night boxes\b/, "it drew boxes on the empty table at night"],
+  [/^too_slow$/, "it took too long to read a photo"],
+  [/^error: /, "it hit an error while reading photos"],
+  [/^worker restarts$/, "the counting worker kept restarting"],
+  [/^the worker did not start with it$/, "the counting worker did not start with it"],
+  [/^label-free check: /, "it failed a check that needs no labels"],
+  [/^taken out when .+ went live$/, "another version went live"],
+  [/^Training \S+: gate 1: /, "the automatic labels did not pass their check"],
+  [/^Training \S+(:| stopped at) /, "its training did not finish"],
+];
+
+/** Why a version stopped, without the machine's codes and numbers; undefined for anything it does not write, so that
+ * the page says no more than it knows. */
+export const reasonWords = (reason: string | null | undefined): string | undefined =>
+  reason ? REASONS.find(([form]) => form.test(reason))?.[1] : undefined;
+
+/** A stopped version in the list. One with the numbers of the test beside the live version was trained and fell there. */
+function stoppedText({ stopped_reason: reason, quick_numbers: tested }: ApiModelVersionItem): string {
+  if (reason && STOPPED_BY_HAND.test(reason)) return "Stopped by hand";
+  const training = reason?.startsWith("Training ") && !/^Training \S+: gate 1: /.test(reason);
+  return statusText("stopped", training && tested ? "the new model did not pass its test" : reasonWords(reason));
 }
 
 // ---- the live version ----------------------------------------------------------------------------------------------
@@ -120,9 +138,9 @@ export function stoppedWords(candidate: ApiModelCandidate): string {
     }
     return auto("on some night photos of the empty table it drew more boxes than the live version") + all + unknown;
   }
-  if (reason === "too_slow" || reason.startsWith("label-free check: ")) return auto(reasonWords(reason) as string) + unknown;
-  if (reason === "the worker did not start with it") return auto("the counting worker did not start with it") + unknown;
-  return `Stopped${when}: ${reason.replace(/\.$/, "")}.${unknown}`;
+  const why = reasonWords(reason);
+  if (why && !reason.startsWith("taken out when ")) return auto(why) + unknown;
+  return `Stopped${when}${why ? `: ${why}` : ""}.${unknown}`;
 }
 
 export interface CandidateRow {
@@ -313,7 +331,9 @@ export function allVersionRows(page: VersionsPage): VersionRow[] {
         ? null
         : v.status === "discarded" && v.decided_at
           ? `Discarded ${dateOf(v.decided_at)}`
-          : statusText(v.status, reasonWords(v.stopped_reason));
+          : v.status === "stopped"
+            ? stoppedText(v)
+            : statusText(v.status);
     let words: string | null = null;
     if (id === live && score) {
       const own = scoreWords(score);

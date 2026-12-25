@@ -200,22 +200,25 @@ test("each reason for a stop has its words; what is not recorded is not made up"
   assert.equal(stopped("too_slow", { decided_at: "2026-12-08T22:40:00+07:00" }), "Stopped automatically at 22:40, 8 Dec: it took too long to read a photo.");
   assert.equal(
     stopped("label-free check: two names for one unit", { decided_at: "2026-12-08T22:40:00+07:00" }),
-    "Stopped automatically at 22:40, 8 Dec: it failed a check that needs no labels (two names for one unit)."
+    "Stopped automatically at 22:40, 8 Dec: it failed a check that needs no labels."
   );
-  assert.equal(stopped("taken out when v4 went live", { decided_at: "2026-12-08T22:40:00+07:00" }), "Stopped at 22:40, 8 Dec: taken out when v4 went live.");
+  assert.equal(stopped("taken out when v4 went live", { decided_at: "2026-12-08T22:40:00+07:00" }), "Stopped at 22:40, 8 Dec: another version went live.");
+  assert.equal(stopped("worker restarts", { decided_at: "2026-12-08T22:40:00+07:00" }), "Stopped automatically at 22:40, 8 Dec: the counting worker kept restarting.");
+  assert.equal(stopped("no weights in v4/slide.pt", { decided_at: "2026-12-08T22:40:00+07:00" }), "Stopped at 22:40, 8 Dec.");
+  assert.equal(stopped("no weights in v4/slide.pt"), "Stopped. When it stopped was not recorded.");
   assert.equal(stopped(null, { decided_at: "2026-12-08T22:40:00+07:00" }), "Ended at 22:40, 8 Dec.");
   assert.equal(stopped(null), "Why it stopped was not recorded.");
 });
 
 test("all versions: each with its name, date, status, score and labelled photos", () => {
   const items = [
-    item("train-1", { status: "stopped", stopped_reason: "gate 1: no", created_at: "2026-12-13T10:00:00+07:00" }),
+    item("train-1", { status: "stopped", stopped_reason: "Training train-1: gate 1: reuse_right 0.9 < 0.99", created_at: "2026-12-13T10:00:00+07:00" }),
     item("v2", { status: "live", live_from: "2026-12-10T11:40:00+07:00", label_frames: 60, labellers: 3 }),
     item("v1", { created_at: "2026-11-26T10:00:00+07:00" }),
   ];
   const rows = allVersionRows(page({ versions: { ...page().versions, items } }));
   assert.deepEqual(rows, [
-    { id: "train-1", name: "train-1", raw: true, about: "Made 13 Dec. Stopped: gate 1: no.", score: null, labels: "No people's labels in this version." },
+    { id: "train-1", name: "train-1", raw: true, about: "Made 13 Dec. Stopped: the automatic labels did not pass their check.", score: null, labels: "No people's labels in this version." },
     { id: "v2", name: "Live version", raw: false, about: "Live since 10 Dec.", score: "80 right, 10 missed, 10 called something else, on 10–18 Dec.", labels: "Trained with 60 labelled photos from 3 people." },
     { id: "v1", name: "Version before", raw: false, about: "Live from 26 Nov. Replaced.", score: "54 right, 42 missed, 4 called something else, on 4–9 Dec.", labels: "No people's labels in this version." },
   ]);
@@ -295,11 +298,30 @@ test("a version says whether people's labels are in it", () => {
 
 test("a reason the counting machine wrote as a code is said in plain words in the list", () => {
   assert.equal(
-    reasonWords("night boxes: 10.0917 per 100 frames"),
+    reasonWords("night boxes: 17.5 more per 100 frames than the live version"),
     "it drew more boxes than the live version on the empty table at night",
   );
+  assert.equal(reasonWords("night boxes: 10.0917 per 100 frames"), "it drew boxes on the empty table at night");
   assert.equal(reasonWords("too_slow"), "it took too long to read a photo");
-  assert.equal(reasonWords("label-free check: X"), "it failed a check that needs no labels (X)");
-  assert.equal(reasonWords("gate 1: no."), "gate 1: no.");
+  assert.equal(reasonWords("error: RuntimeError"), "it hit an error while reading photos");
+  assert.equal(reasonWords("worker restarts"), "the counting worker kept restarting");
+  assert.equal(reasonWords("the worker did not start with it"), "the counting worker did not start with it");
+  assert.equal(reasonWords("label-free check: X"), "it failed a check that needs no labels");
+  assert.equal(reasonWords("taken out when v4 went live"), "another version went live");
+  assert.equal(reasonWords("Training train-1: gate 1: reuse_right 0.9 < 0.99"), "the automatic labels did not pass their check");
+  assert.equal(reasonWords("Training train-1 stopped at train: CUDA out of memory"), "its training did not finish");
+  assert.equal(reasonWords("Training train-1: no usable day"), "its training did not finish");
+  assert.equal(reasonWords("gate 1: no."), undefined); // not a form the machine writes: the page says no more than it knows
   assert.equal(reasonWords(undefined), undefined);
+});
+
+test("the list says why a version stopped without codes, run names or people", () => {
+  const about = (over: Partial<ApiModelVersionItem>) =>
+    allVersionRows(page({ versions: { ...page().versions, items: [item("train-1", { status: "stopped", created_at: "2026-12-02T15:04:00+07:00", ...over })] } }))[0].about;
+  assert.equal(about({ stopped_reason: "Training train-1 stopped at stopped by hand: replaced by another run (someone 30/11)" }), "Made 2 Dec. Stopped by hand.");
+  const quick_numbers = { first: true, flavour: { live: 0.8, new: 0.9 }, found: { live: 0.8, new: 0.9 }, notes: [], s2_known: 40 };
+  assert.equal(about({ stopped_reason: "Training train-1: extras 0.4 per frame, needs at most 0.3", quick_numbers }), "Made 2 Dec. Stopped: the new model did not pass its test.");
+  assert.equal(about({ stopped_reason: "Training train-1: extras 0.4 per frame, needs at most 0.3" }), "Made 2 Dec. Stopped: its training did not finish.");
+  assert.equal(about({ stopped_reason: "KeyError: 'weights'" }), "Made 2 Dec. Stopped.");
+  assert.equal(about({}), "Made 2 Dec. Stopped.");
 });
