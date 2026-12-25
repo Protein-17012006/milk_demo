@@ -169,15 +169,18 @@ def _store_item(ddb, store_id: str) -> dict[str, Any] | None:
 
 
 def _display_of(ddb, camera_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """(store, display) of a camera: the store that has a display#<camera> item in the shelf table, and that item.
-    Without one (or without a shelf table), the store whose row names the camera, and None."""
+    """(store, display) of a camera: the store whose display#<camera> item in the shelf table is the newest, and that
+    item (a camera that moved leaves its old one behind). Without one (or without a shelf table), the store whose row
+    names the camera, and None."""
     stores = _stores_for(ddb, {})
-    if SHELF_TABLE:
-        for store in stores:
-            key = {"store_id": store["store_id"], "key": f"display#{camera_id}"}
-            item = ddb.Table(SHELF_TABLE).get_item(Key=key).get("Item")
-            if item:
-                return from_dynamodb(store), from_dynamodb(item)
+    found = []
+    for store in stores if SHELF_TABLE else []:
+        key = {"store_id": store["store_id"], "key": f"display#{camera_id}"}
+        item = ddb.Table(SHELF_TABLE).get_item(Key=key).get("Item")
+        if item:
+            found.append((from_dynamodb(store), from_dynamodb(item)))
+    if found:
+        return max(found, key=lambda pair: str(pair[1].get("updated_at") or ""))
     return next((from_dynamodb(s) for s in stores if s.get("camera_id") == camera_id), None), None
 
 

@@ -21,6 +21,7 @@ from audit_scoring import _day_of, _ict
 
 READ_DAYS = 60  # days read up to the newest one with a photo
 PREVIOUS_DAYS = 30  # days before the live version went live that are read for the version before it
+MOST_DAYS = 180  # days read at most, however long the live version has run
 
 
 @dataclass
@@ -62,20 +63,22 @@ def first_day(last: str) -> str:
     return (date.fromisoformat(last) - timedelta(days=READ_DAYS - 1)).isoformat()
 
 
-def earlier_range(first: str, since: str | None) -> tuple[str, str] | None:
-    """The days before `first` that the version before the live one needs: (from, to), or None."""
+def earlier_range(first: str, last: str, since: str | None) -> tuple[str, str] | None:
+    """The days right before `first` that are read as well: (from, to), or None. The whole life of the live version, so
+    that a score nobody renewed turns old but does not crumble day by day, and what the version before it needs."""
     if not since:
         return None
-    live = _ict(since).date()
-    start = live - timedelta(days=PREVIOUS_DAYS)
-    if start >= date.fromisoformat(first):
-        return None
-    return start.isoformat(), min(live, date.fromisoformat(first) - timedelta(days=1)).isoformat()
+    start = max(
+        _ict(since).date() - timedelta(days=PREVIOUS_DAYS),
+        date.fromisoformat(last) - timedelta(days=MOST_DAYS - 1),
+    )
+    end = date.fromisoformat(first) - timedelta(days=1)
+    return (start.isoformat(), end.isoformat()) if start <= end else None
 
 
 def live_since_of(versions: dict, health: list[dict]) -> str | None:
     live = (versions.get(model_versions.STATE_ID) or {}).get("live")
-    return model_days.live_since(live, model_days.spans(health), versions.get(live)) if live else None
+    return model_days.running_since(live, health, versions.get(live)) if live else None
 
 
 # ---- the labelled photos ------------------------------------------------------------------------------------------
@@ -160,15 +163,15 @@ def _falls(t: Tables, row: dict, today_checks: list[dict], newest_today: bool) -
 
 
 def _with_labelled_days(rows: list[dict], views: dict[str, list[dict]], today: str) -> list[dict]:
-    """The rows, and rows without hours for the past days that have labels but no hourly row any more: health and
+    """The rows, and one without hours for every past day and version that has labels but no hourly row: health and
     rollups are kept 90 days, labels for good."""
-    known = {r["day"] for r in rows}
+    known = {(r["day"], r["version"]) for r in rows}
     newest: dict[tuple[str, str], str] = {}
     for version, mine in views.items():
         for view in mine:
             key = (_day_of(view), version)
             newest[key] = max(newest.get(key, ""), view["capture_timestamp"])
-    bare = [key for key in sorted(newest, key=newest.get, reverse=True) if key[0] not in known and key[0] < today]
+    bare = [key for key in sorted(newest, key=newest.get, reverse=True) if key not in known and key[0] < today]
     blank = {"today": False, "units_by_hour": {}, "units_middle_hour": None, "readings": 0, "shelf_in_view": 0}
     return sorted(
         rows + [{"day": day, "version": version, **blank} for day, version in bare],
@@ -349,11 +352,13 @@ def build(tables: Tables) -> dict:
     by_date: dict[str, list[dict]] = {yesterday: [], today: []}
     for bucket, check in sorted(t.checks.items()):
         day = f"{bucket[:4]}-{bucket[4:6]}-{bucket[6:8]}"
-        if day in by_date:
+        # a check adds up the cameras of a store: one that holds another camera says nothing of this one
+        if day in by_date and set(check.get("cameras") or [t.camera_id]) == {t.camera_id}:
             by_date[day].append({"bucket": bucket, **check})
 
     asked = model_days.questions(
         by_date[today],
+        by_date[yesterday],
         plan,
         t.days.get(yesterday.replace("-", "")),
         t.days.get(today.replace("-", "")),

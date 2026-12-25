@@ -14,6 +14,7 @@ from model_days import (
     questions,
     readings_of,
     rows,
+    running_since,
     signs,
     spans,
     units_of_hour,
@@ -223,6 +224,19 @@ def two_days():
     return hh, hours, checks
 
 
+def test_right_after_a_roll_back_the_version_runs_since_then_and_not_since_its_first_time():
+    row = {"live_from": "2026-11-26T15:30:00+07:00", "created_at": "2026-11-26T09:00:00+07:00"}
+    hh = [health("20261225-06", "v3"), health("20261225-07", "r1"), health("20261225-08", "r1")]
+    since = []
+    for more in (None, health("20261225-09", "r1", "v3"), health("20261225-10", "v3")):  # rolled back at 09:05
+        hh += [more] if more else []
+        since.append(running_since("v3", hh, row))
+    assert since == ["2026-12-25T09:00:00+07:00"] * 3
+    # a version put live a moment ago has no hour yet: the row says when it was asked for
+    assert running_since("new", hh, {"decided_at": "2026-12-25T11:20:00+07:00"}) == "2026-12-25T11:20:00+07:00"
+    assert running_since("v3", [], row) == row["live_from"]
+
+
 def test_rows_newest_first_and_the_later_version_of_a_day_first():
     hh, hours, checks = two_days()
     now = datetime(2026, 12, 25, 8, 30, tzinfo=ICT)
@@ -241,6 +255,20 @@ def test_rows_newest_first_and_the_later_version_of_a_day_first():
     assert old["units_by_hour"] == {"10": 10.0, "11": 12.0}
     assert (old["readings"], old["shelf_in_view"], old["units_middle_hour"]) == (24, 22, 11.0)
     assert "last_units" not in old
+
+
+def test_after_a_roll_back_the_version_that_runs_now_is_first():
+    # A until 08:00, B from then on, back to A at 10:00
+    ran = {6: "A", 7: "A", 8: "B", 9: "B", 10: "A", 11: "A", 12: "A"}
+    hh = [health(f"20261225-{h:02d}", v, median=2 if v == "B" else 12) for h, v in ran.items()]
+    hh += [health(f"20261224-{h:02d}", "A", median=12) for h in range(6, 21)]
+    hours = {row["hour"]: hour_row(12) for row in hh}
+    checks = [check(i, 12) for i in range(88)]  # up to 13:15
+    got = rows(hh, hours, datetime(2026, 12, 25, 13, 20, tzinfo=ICT), "06:00", "22:00", checks)
+    assert [(r["day"][-2:], r["version"]) for r in got] == [("25", "A"), ("25", "B"), ("24", "A")]
+    assert (got[0]["last_units"], got[0]["last_units_at"]) == (12, "13:15") and "last_units" not in got[1]
+    sign = signs(got, hours)
+    assert (sign["until"], sign["units_per_photo"]) == ("13:00", {"value": 12.0, "usual": [12.0, 12.0]})
 
 
 def test_after_midnight_with_no_reading_there_is_no_row_for_today():
@@ -273,7 +301,9 @@ def day_checks(values: list, day: str = "20261209") -> list[dict]:
 
 def test_a_fall_and_a_product_gone_are_two_questions():
     checks = day_checks(DEC_9)
-    got = questions(checks, {"O"}, day_row(O=(125, 151)), day_row(O=(4, 53)), "06:00", "22:00")
+    # yesterday the product was counted from 11:30 to 12:05 but for 12:00, the time of the last reading today
+    before = [check(i, 9, "20261208", counts={"a": 6} if i == 72 else {"O": 3, "a": 6}) for i in range(66, 74)]
+    got = questions(checks, before, {"O"}, day_row(O=(125, 151)), day_row(O=(4, 53)), "06:00", "22:00")
     assert got == [
         {
             "rule": "fell_by_half",
@@ -283,23 +313,82 @@ def test_a_fall_and_a_product_gone_are_two_questions():
             "before_check": checks[10],
             "now_check": checks[-1],
         },
-        {"rule": "product_gone", "sku": "O", "today": [4, 53], "yesterday": [125, 151]},
+        {
+            "rule": "product_gone",
+            "sku": "O",
+            "today": [4, 53],
+            "yesterday": [125, 151],
+            "before_check": before[5],  # 11:55: the same light as now
+            "now_check": checks[-1],
+        },
     ]
 
 
 def test_an_empty_shelf_is_asked_about_only_when_no_fall_is():
     quiet = day_checks([1, 1, 1, 0, 0])
-    got = questions(quiet, set(), None, None, None, None)
-    assert got == [{"rule": "nothing_on_the_shelf", "at": "06:15", "now_check": quiet[-1]}]
+    got = questions(quiet, [], set(), None, None, None, None)
+    pictures = {"before_check": quiet[2], "now_check": quiet[-1]}
+    assert got == [{"rule": "nothing_on_the_shelf", "at": "06:15", **pictures}]
+    # nothing since opening: the last photo with goods is yesterday's
+    before = [check(5, 7, "20261224"), check(6, None, "20261224")]
+    assert questions(day_checks([0, 0]), before, set(), None, None, None, None)[0]["before_check"] == before[0]
     fallen = day_checks([10] * 6 + [0] * 6)
-    assert [q["rule"] for q in questions(fallen, set(), None, None, None, None)] == ["fell_by_half"]
+    assert [q["rule"] for q in questions(fallen, [], set(), None, None, None, None)] == ["fell_by_half"]
+
+
+def test_a_picture_is_of_a_check_that_kept_its_photo():
+    checks = day_checks([10] * 6 + [2] * 6)
+    for i in (5, 11):
+        checks[i]["image_key"] = None
+    (got,) = questions(checks, [], set(), None, None, None, None)
+    assert (got["before_check"], got["now_check"]) == (checks[4], checks[10])
+
+
+def test_a_fall_that_is_over_or_comes_at_closing_time_asks_nothing():
+    back = day_checks([10] * 6 + [2] * 6 + [9, 9])
+    assert questions(back, [], set(), None, None, "06:00", "22:00") == []
+    once = day_checks([10] * 6 + [2] * 6 + [9, 2, 2])  # one reading above half the old level is not back
+    assert len(questions(once, [], set(), None, None, "06:00", "22:00")) == 1
+    evening = [check(i, 10 if i < 186 else 2) for i in range(170, 192)]  # 21:30, the shelf is put away
+    assert questions(evening, [], set(), None, None, "06:00", "22:00") == []
+
+
+@pytest.mark.parametrize(
+    ("values", "asked"),
+    [
+        ([10] * 6 + [5] * 6, True),  # down to exactly half
+        ([10] * 6 + [6] * 6, False),
+        ([4] * 6 + [2] * 6, True),  # from four units on
+        ([3] * 6 + [1] * 6, False),
+        ([10] * 6 + [2] * 5, False),  # five readings are not six
+        ([10] * 3 + [2] * 6, True),  # three before are enough
+        ([10] * 2 + [2] * 6, False),
+    ],
+)
+def test_the_limits_of_a_fall(values, asked):
+    assert bool(falls(series(values), "06:00", "21:30")) is asked
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "asked"),
+    [
+        ((12, 24), (3, 24), True),  # exactly half the checks, and 24 of them
+        ((11, 24), (3, 24), False),
+        ((15, 20), (0, 24), False),
+        ((90, 100), (15, 100), True),  # exactly 15 of 100
+        ((90, 100), (16, 100), False),
+        ((90, 100), (0, 23), False),
+    ],
+)
+def test_the_limits_of_a_product_gone(was, now, asked):
+    assert bool(gone({"a"}, day_row(a=was), day_row(a=now))) is asked
 
 
 def test_at_most_two_questions_and_none_without_a_check_today():
     yesterday = day_row(a=(30, 30), b=(30, 30))
     today = day_row(a=(0, 30), b=(0, 30))
-    assert len(questions(day_checks([0]), {"a", "b"}, yesterday, today, "06:00", "22:00")) == 2
-    assert questions([], {"a", "b"}, yesterday, today, "06:00", "22:00") == []
+    assert len(questions(day_checks([0]), [], {"a", "b"}, yesterday, today, "06:00", "22:00")) == 2
+    assert questions([], day_checks([5]), {"a", "b"}, yesterday, today, "06:00", "22:00") == []
 
 
 # ---- signs that need no labels ------------------------------------------------------------------------------------
@@ -342,6 +431,15 @@ def test_signs_with_no_day_before_and_with_no_row():
     assert got["units_per_photo"] == {"value": 14.0, "usual": None}
     assert got["usual_from"] is None and got["usual_to"] is None
     assert signs([], {}) is None
+
+
+def test_a_day_the_machine_hardly_read_is_no_usual_day():
+    # the 16th: two readings all morning; the 17th: nine tenths of today's
+    read = {"16": hour_row(2), "17": hour_row(10, 1), "18": hour_row(11, 1)}
+    hours = {f"202612{day}-{h:02d}": row for day, row in read.items() for h in (6, 7)}
+    hh = [health(key, "r1") for key in hours]
+    got = signs(rows(hh, hours, datetime(2026, 12, 18, 23, 0, tzinfo=ICT), "06:00", "22:00", []), hours)
+    assert got["shelf_in_view"] == {"value": [22, 24], "usual": [20, 20]}
 
 
 def test_the_shelf_in_view_is_a_sign_of_the_whole_day_whichever_version_ran():

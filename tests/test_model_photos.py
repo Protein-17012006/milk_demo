@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -99,7 +100,10 @@ def test_a_frame_of_a_running_candidate_does_not_open():
     assert opens(audit, running=["cand-3"])
 
 
-def test_waiting_days_are_the_days_in_ict_with_a_pending_frame_of_any_kind():
+NOW = datetime.fromisoformat("2026-03-20T00:30:00+07:00")  # still the 19th in UTC
+
+
+def test_a_day_in_ict_with_a_pending_frame_of_any_kind_is_closed_and_so_is_today():
     pending = [
         frame(audit_id="TRN-1", status="pending", capture_timestamp="2026-03-02T08:00:00+07:00"),
         frame(audit_id="AUD-2", status="pending", capture_timestamp="2026-03-06T23:30:00+00:00"),
@@ -107,12 +111,21 @@ def test_waiting_days_are_the_days_in_ict_with_a_pending_frame_of_any_kind():
     ]
     sheet = frame(audit_id="CHK-1", status="pending", capture_timestamp="2026-03-09T09:00:00+07:00")
     done = frame(capture_timestamp="2026-03-10T09:00:00+07:00")
-    assert model_photos.waiting_days([*pending, sheet, done]) == {"2026-03-02", "2026-03-07", "2026-03-08"}
-    assert model_photos.waiting_days([]) == set()
+    today = {"2026-03-20"}
+    for is_admin in (True, False):
+        closed = model_photos.closed_days([*pending, sheet, done], NOW, is_admin)
+        assert closed == today | {"2026-03-02", "2026-03-07", "2026-03-08"}
+        assert model_photos.closed_days([], NOW, is_admin) == today
 
 
-def test_the_sample_rows_leave_no_day_waiting():
-    assert model_photos.waiting_days(rows()) == set()
+def test_a_day_with_an_answer_key_is_closed_but_for_team_admins():
+    key = frame(answer_key=True, capture_timestamp="2026-03-02T08:00:00+07:00")
+    assert "2026-03-02" in model_photos.closed_days([key], NOW, False)
+    assert "2026-03-02" not in model_photos.closed_days([key], NOW, True)
+
+
+def test_the_sample_rows_close_no_day_but_today():
+    assert model_photos.closed_days(rows(), NOW, False) == {"2026-03-20"}
 
 
 def labelled(**changes) -> dict:

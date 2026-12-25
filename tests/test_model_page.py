@@ -83,7 +83,7 @@ def test_the_score_and_the_five_groups_of_the_sample():
     page = model_page.build(tables())
     score = page["score"]
     assert [score[k] for k in ("right", "missed", "wrong_name", "of")] == [597, 128, 14, 739]
-    assert score["per_100"] == [80.8, 17.3, 1.9]
+    assert score["per_100"] == [80.8, 17.3, 1.9] and score["of_100"] == [81, 17, 2]
     assert score["state"] == "early"
     assert score["newest_labelled_photo"] == "2026-03-08"
     assert [g["key"] for g in page["groups"]] == ["back", "all_day:p6", "lower", "something_else", "front"]
@@ -291,7 +291,33 @@ def test_the_days_that_are_read_end_at_the_newest_photo():
     assert model_page.last_day(NOW, None, "20260305-09") == "2026-03-05"
     assert model_page.last_day(NOW, None, None) == "2026-03-12"
     assert model_page.first_day("2026-03-08") == "2026-01-08"
-    assert model_page.earlier_range("2026-01-08", "2026-03-01T09:00:00+07:00") is None
-    assert model_page.earlier_range("2026-01-08", None) is None
-    assert model_page.earlier_range("2026-01-08", "2026-01-20T09:00:00+07:00") == ("2025-12-21", "2026-01-07")
-    assert model_page.earlier_range("2026-01-08", "2025-10-31T09:00:00+07:00") == ("2025-10-01", "2025-10-31")
+    first, last = "2026-01-08", "2026-03-08"
+    assert model_page.earlier_range(first, last, "2026-03-01T09:00:00+07:00") is None
+    assert model_page.earlier_range(first, last, None) is None
+    assert model_page.earlier_range(first, last, "2026-01-20T09:00:00+07:00") == ("2025-12-21", "2026-01-07")
+    # the whole life of the live version, without a gap before the days that are always read
+    assert model_page.earlier_range(first, last, "2025-10-31T09:00:00+07:00") == ("2025-10-01", "2026-01-07")
+    # but 180 days at most
+    assert model_page.earlier_range(first, last, "2025-01-31T09:00:00+07:00") == ("2025-09-10", "2026-01-07")
+
+
+def test_a_version_labelled_on_a_day_of_another_versions_hours_has_its_row():
+    # new-1 went live in the last open hour of 08/03: that hour's row still belongs to live-1
+    late = {**photos()[-1], "audit_id": "AUD-CAM-T-20260308-21", "capture_timestamp": "2026-03-08T21:40:00+07:00"}
+    page = model_page.build(tables(frames=[*photos(), {**late, "model_version": "new-1"}]))
+    new = row_of(page, DAYS[3], "new-1")
+    assert (new["state"], new["photos"], new["units_by_hour"]) == ("scored", 1, {})
+    assert row_of(page, DAYS[3])["photos"] == 11
+
+
+def test_checks_that_add_up_two_cameras_ask_nothing_of_one():
+    checks = {}
+    for i in range(24):  # another camera's shelf empties at 07:00
+        bucket = f"20260312-{6 + i // 12:02d}{i % 12 * 5:02d}"
+        checks[bucket] = {"open": True, "measurable": True, "counts": {"Product 1": 32 if i < 12 else 12}}
+    now = datetime.fromisoformat("2026-03-12T08:02:00+07:00")
+    asked = [
+        model_page.build(tables(now=now, checks={k: {**c, "cameras": cameras} for k, c in checks.items()}))["questions"]
+        for cameras in ([CAMERA], [CAMERA, "CAM-U"])
+    ]
+    assert [len(q) for q in asked] == [1, 0]

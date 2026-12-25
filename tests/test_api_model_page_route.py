@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 
 import common
 import pytest
@@ -13,28 +14,37 @@ from moto import mock_aws
 PAGE, PHOTOS = "/v1/model/page", "/v1/model/photos"
 
 
-def _put(table: str, item: dict) -> None:
-    _table(table).put_item(Item=common.to_dynamodb_safe(item))
+def _put(table: str, *items: dict) -> None:
+    with _table(table).batch_writer() as batch:
+        for item in items:
+            batch.put_item(Item=common.to_dynamodb_safe(item))
+
+
+def _hours(day: str, units: int) -> tuple[list[dict], list[dict]]:
+    """(hour# rows, health rows) of one day of the live version, 06:00 to 20:59, the shelf always in view."""
+    keys = [f"{day.replace('-', '')}-{hour:02d}" for hour in range(6, 21)]
+    seen = {"store_id": STORE, "checks": 12, "unmeasured_checks": 0, "skus": {}}
+    ran = {"camera_id": CAMERA, "model_versions": [VERSION], "units_median": units}
+    return [{**seen, "key": f"hour#{key}"} for key in keys], [{**ran, "hour": key} for key in keys]
 
 
 def _seed(frames: list[dict] | None = None, updated_at: str = "2026-03-08T16:50:00+07:00") -> None:
     _put("test-store-list", {"store_id": STORE, "camera_id": CAMERA, "open_time": "06:00", "close_time": "22:00"})
-    shelf = {"store_id": STORE}
     display = {"camera_id": CAMERA, "visible": True, "last_visible_at": updated_at, "updated_at": updated_at}
-    _put("test-shelf", {**shelf, "key": f"display#{CAMERA}", **display})
-    _put("test-shelf", {**shelf, "key": f"tray#{CAMERA}", "lines": lines()})
-    for day in (d.replace("-", "") for d in DAYS):
-        _put("test-shelf", {**shelf, "key": f"day#{day}", "skus": {}, "confident_skus": []})
-        for hour in range(6, 21):
-            key = f"{day}-{hour:02d}"
-            _put("test-shelf", {**shelf, "key": f"hour#{key}", "checks": 12, "unmeasured_checks": 0, "skus": {}})
-            health = {"camera_id": CAMERA, "hour": key, "model_versions": [VERSION], "units_median": 12}
-            _put("test-model-health", health)
-    _put("test-model-versions", {"camera_id": CAMERA, "version_id": "#state", "live": VERSION})
+    shelf = [{"key": f"display#{CAMERA}", **display}, {"key": f"tray#{CAMERA}", "lines": lines()}]
+    shelf += [{"key": f"day#{d.replace('-', '')}", "skus": {}, "confident_skus": []} for d in DAYS]
+    _put("test-shelf", *({"store_id": STORE, **row} for row in shelf))
+    _runs(DAYS, 12)
     live = {"camera_id": CAMERA, "version_id": VERSION, "status": "live", "created_at": "2026-02-20T09:00:00+07:00"}
-    _put("test-model-versions", {**live, "decided_by": "boss@example.com"})
-    for row in rows() if frames is None else frames:
-        _put("test-audits", row)
+    state = {"camera_id": CAMERA, "version_id": "#state", "live": VERSION}
+    _put("test-model-versions", state, {**live, "decided_by": "boss@example.com"})
+    _put("test-audits", *(rows() if frames is None else frames))
+
+
+def _runs(days, units: int) -> None:
+    found = [_hours(day, units) for day in days]
+    _put("test-shelf", *(row for hours, _ in found for row in hours))
+    _put("test-model-health", *(row for _, health in found for row in health))
 
 
 def _start(monkeypatch: pytest.MonkeyPatch, now: str = "2026-03-09T02:00:00+07:00"):
@@ -123,10 +133,9 @@ def _without_urls(value):
 @mock_aws
 def test_after_a_rollback_the_earlier_version_is_the_live_one_again(monkeypatch: pytest.MonkeyPatch):
     api = _start(monkeypatch)
-    _seed()
-    for hour in range(6, 21):  # 07/03: another version; 08/03: back
-        row = {"camera_id": CAMERA, "hour": f"20260307-{hour:02d}", "model_versions": ["new-1"], "units_median": 12}
-        _put("test-model-health", row)
+    _seed([{**r, "model_version": "new-1"} if r["capture_timestamp"][:10] == DAYS[2] else r for r in rows()])
+    # 07/03: another version; 08/03: back
+    _put("test-model-health", *({**row, "model_versions": ["new-1"]} for row in _hours(DAYS[2], 12)[1]))
     state = {"camera_id": CAMERA, "version_id": "#state", "live": VERSION, "previous": "new-1"}
     _put("test-model-versions", state)
     page = _page(api)
@@ -252,9 +261,105 @@ def test_the_photos_read_no_hours_no_days_and_no_checks(monkeypatch: pytest.Monk
 
 
 @mock_aws
+def test_a_score_nobody_renewed_turns_old_and_stays(monkeypatch: pytest.MonkeyPatch):
+    api = _start(monkeypatch, "2026-07-01T05:00:00+07:00")
+    _seed(updated_at="2026-06-30T21:00:00+07:00")
+    _runs([f"2026-06-{d}" for d in range(22, 31)], 9)  # the camera went on and nobody labelled anything
+    page = _page(api)
+    assert [page["score"][k] for k in ("state", "of", "from", "to")] == ["old", 739, DAYS[0], DAYS[-1]]
+    assert [g["lost"] for g in page["groups"]] == [51, 36, 33, 14, 8]
+    assert [d["day"] for d in page["days"]][-4:] == sorted(DAYS, reverse=True)
+    assert len(_photos(api)[1]["photos"]) > 0
+
+
+@mock_aws
+def test_a_candidates_frames_are_counted_however_long_ago_they_were_labelled(monkeypatch: pytest.MonkeyPatch):
+    api = _start(monkeypatch, "2026-07-01T05:00:00+07:00")
+    _seed(updated_at="2026-06-30T21:00:00+07:00")
+    alone = {"box_id": 1, "sku_id": None, "conf": 0.9, "box": [10, 10, 50, 50], "needs_flavour": True, "src": "cand"}
+    frame = {"store_id": STORE, "audit_id": f"CMP-{CAMERA}-20260305-1", "camera_id": CAMERA, "status": "done"}
+    answers = [{"box_id": 1, "verdict": "wrong_sku", "true_sku_id": "p1"}]
+    boxes = {"ai_boxes_json": json.dumps([{**alone, "live_sku": None, "cand_sku": "p1"}])}
+    labels = {"verdicts_json": json.dumps(answers), "missed_json": "[]", "candidate_version": "cand-1"}
+    _put("test-audits", {**frame, **boxes, **labels, "capture_timestamp": "2026-03-05T09:00:00+07:00"})
+    criteria = {"min_days": 0, "min_frames": 0, "min_diff_boxes": 1, "alpha": 0.05, "max_sku_drop": 0.05}
+    cand = {"camera_id": CAMERA, "version_id": "cand-1", "status": "stopped", "criteria": criteria}
+    _put("test-model-versions", {**cand, "parallel_started_at": "2026-03-02T05:00:00+07:00"})
+    assert _page(api)["candidate"]["verdict"]["missing"] == []
+
+
+@mock_aws
+def test_the_photos_cover_the_days_of_the_score_however_far_apart(monkeypatch: pytest.MonkeyPatch):
+    api = _start(monkeypatch, "2026-05-01T05:00:00+07:00")
+    later = []
+    for row in rows():  # the same four days again, 45 days on
+        day = (date.fromisoformat(row["capture_timestamp"][:10]) + timedelta(days=45)).isoformat()
+        name = row["audit_id"].replace(row["capture_timestamp"][:10].replace("-", ""), day.replace("-", ""))
+        later.append({**row, "audit_id": name, "capture_timestamp": day + row["capture_timestamp"][10:]})
+    _seed([*rows(), *later], updated_at="2026-04-22T16:50:00+07:00")
+    score = _page(api)["score"]
+    assert (score["from"], score["to"], score["of"]) == ("2026-03-02", "2026-04-22", 2 * 739)
+    for query in ({}, {"from": score["from"], "to": score["to"]}):
+        code, body = _photos(api, **query)
+        assert (code, body.get("from"), body.get("to")) == (200, score["from"], score["to"])
+        assert len(body["photos"]) + body["held_back"] == 118
+    assert _photos(api, **{"from": "2026-03-01", "to": score["to"]})[0] == 400  # wider than the score, and than 31 days
+
+
+@mock_aws
 def test_days_the_page_does_not_read_can_still_be_asked_for(monkeypatch: pytest.MonkeyPatch):
     api = _start(monkeypatch, "2026-07-01T12:00:00+07:00")
     _seed(updated_at="2026-06-30T16:00:00+07:00")
-    assert _page(api)["score"]["of"] == 0
-    body = _photos(api, **{"from": DAYS[0], "to": DAYS[-1]})[1]
+    _put("test-model-versions", {"camera_id": CAMERA, "version_id": "#state", "live": "new-2", "previous": VERSION})
+    new = {"camera_id": CAMERA, "version_id": "new-2", "status": "live", "created_at": "2026-06-20T09:00:00+07:00"}
+    _put("test-model-versions", new)
+    assert _page(api)["days"] == []
+    body = _photos(api, **{"version": VERSION, "from": DAYS[0], "to": DAYS[-1]})[1]
     assert len(body["photos"]) + body["held_back"] == 59
+
+
+@mock_aws
+def test_a_corrected_readings_frame_closes_the_day_of_its_picture(monkeypatch: pytest.MonkeyPatch):
+    # corrected in the evening of the 8th, served as the training frame of the 9th: its id says the 9th
+    api = _start(monkeypatch, "2026-03-09T09:30:00+07:00")
+    _seed()
+    assert DAYS[-1] in {p["day"] for p in _photos(api)[1]["photos"]}
+    waiting = {"store_id": STORE, "audit_id": f"TRN-{CAMERA}-20260309-06", "status": "pending"}
+    _put("test-audits", {**waiting, "capture_timestamp": "2026-03-08T19:40:00+07:00"})
+    for groups in ("field_team", "team_admin"):
+        assert DAYS[-1] not in {p["day"] for p in _photos(api, groups)[1]["photos"]}
+        shown = [g["picture"]["photo"] for g in _page(api, groups)["groups"] if g["picture"]]
+        assert shown and not [p for p in shown if DAYS[-1].replace("-", "") in p]
+
+
+@mock_aws
+def test_a_day_that_is_not_over_stays_closed(monkeypatch: pytest.MonkeyPatch):
+    # 12:30, every frame drawn so far is labelled; the next hours draw more frames of the same shelf
+    api = _start(monkeypatch, "2026-03-08T12:30:00+07:00")
+    _seed([r for r in rows() if r["capture_timestamp"] < "2026-03-08T12"], updated_at="2026-03-08T12:25:00+07:00")
+    days = {p["day"] for p in _photos(api, "team_admin")[1]["photos"]}
+    assert days == set(DAYS[:3])
+
+
+@mock_aws
+def test_a_day_with_an_answer_key_is_closed_to_those_the_key_checks(monkeypatch: pytest.MonkeyPatch):
+    # the frames beside a key show the same cans in the same places, and what is missing would name the key
+    api = _start(monkeypatch)
+    frames = rows()
+    next(f for f in frames if f["capture_timestamp"][:10] == DAYS[1]).update(answer_key=True)
+    _seed(frames)
+    assert {p["day"] for p in _photos(api)[1]["photos"]} == {DAYS[0], DAYS[2], DAYS[3]}
+    assert {p["day"] for p in _photos(api, "team_admin")[1]["photos"]} == set(DAYS)
+
+
+@mock_aws
+def test_a_camera_that_moved_to_another_store_is_read_where_it_is_now(monkeypatch: pytest.MonkeyPatch):
+    api = _start(monkeypatch)
+    _seed()
+    for store_id in ("A-OLD", "Z-OLD"):
+        _put("test-store-list", {"store_id": store_id})
+        old = {"store_id": store_id, "key": f"display#{CAMERA}", "camera_id": CAMERA}
+        _put("test-shelf", {**old, "updated_at": "2026-02-10T09:00:00+07:00"})
+    page = _page(api)
+    assert (page["store_id"], page["score"]["of"]) == (STORE, 739)
+    assert page["versions"]["actions"]["rollback"] == "There is no earlier version to roll back to."

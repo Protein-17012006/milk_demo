@@ -366,9 +366,9 @@ paths:
       summary: The labelled photos behind the Model page's score
       description: >-
         Groups allowed — field_team, team_admin. Without version, the live one; without from and to, the days of its
-        score. A frame is held back (counted in held_back, no reason given) while its day has a frame still to be
-        labelled, while its candidate runs, when it is kept for a second labeller, or when it is an answer key and the
-        caller is not a team admin.
+        score. A frame is held back (counted in held_back, no reason given) while its day is not over or has a frame
+        still to be labelled, while its candidate runs, when it is kept for a second labeller, or when its day has an
+        answer key and the caller is not a team admin.
       parameters:
         - name: camera_id
           in: query
@@ -386,7 +386,7 @@ paths:
         "200":
           description: camera_id, version, from, to, held_back, photos (each with its marks, never who drew a box)
         "400":
-          description: INVALID_RANGE, or RANGE_TOO_LONG for more than 31 days
+          description: INVALID_RANGE, or RANGE_TOO_LONG for more than 31 days that are not all within the score's
         "404":
           description: NOT_FOUND, a camera with no model version
   /model/audits:

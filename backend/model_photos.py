@@ -1,8 +1,9 @@
 """Which labelled frames the Model page may open, and what it is told about each (model-page design 5.2).
 
-A frame opens when it is a scoring frame (AUD-) that is labelled and nothing holds it back: a day with a frame still
-to be labelled, an answer key (team admins excepted), a candidate still running on the frame, or the share of the
-agent's labels kept unseen for a person to check again.
+A frame opens when it is a scoring frame (AUD-) that is labelled and nothing holds it back: a day that is not over or
+has a frame still to be labelled, an answer key or a day that has one (team admins excepted), a candidate still running
+on the frame, or the share of the agent's labels kept unseen for a person to check again. The photos of one day show
+the same cans in the same places, so one of them answers for all.
 
 Nothing here touches AWS.
 """
@@ -10,9 +11,10 @@ Nothing here touches AWS.
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 
 import label_checks
-from audit_scoring import _day_of, _ict, _verdicts_by_box
+from audit_scoring import ICT, _day_of, _ict, _verdicts_by_box
 from model_score import AGENT, labeller_kind, real_units
 
 RECHECK_ONE_IN = 6
@@ -26,17 +28,22 @@ def kept_for_recheck(audit: dict) -> bool:
     return int(hashlib.sha1(str(audit["audit_id"]).encode()).hexdigest()[:8], 16) % RECHECK_ONE_IN == 0
 
 
-def waiting_days(rows: list[dict]) -> set[str]:
-    """The days (ICT) with a frame of any kind still to be labelled. Check sheets are not frames."""
-    return {_day_of(row) for row in rows if row.get("status") == "pending" and not label_checks.is_sheet(row)}
+def closed_days(rows: list[dict], now: datetime, is_admin: bool) -> set[str]:
+    """The days (ICT) whose photos would give an answer away: with a frame of any kind still to be labelled (check
+    sheets are not frames), today, since every hour draws more frames of the same shelf, and for everyone but team
+    admins the days with an answer key."""
+    closed = {_day_of(row) for row in rows if row.get("status") == "pending" and not label_checks.is_sheet(row)}
+    if not is_admin:
+        closed |= {_day_of(row) for row in rows if row.get("answer_key")}
+    return closed | {now.astimezone(ICT).date().isoformat()}
 
 
-def may_open(audit: dict, waiting: set[str], running: set[str], is_admin: bool) -> bool:
-    """`waiting` is waiting_days of the camera's rows; `running` the candidate versions that run now."""
+def may_open(audit: dict, closed: set[str], running: set[str], is_admin: bool) -> bool:
+    """`closed` is closed_days of the camera's rows; `running` the candidate versions that run now."""
     return (
         str(audit.get("audit_id", "")).startswith("AUD-")
         and audit.get("status") == "done"
-        and _day_of(audit) not in waiting
+        and _day_of(audit) not in closed
         and (is_admin or not audit.get("answer_key"))
         and audit.get("candidate_version") not in running
         and not kept_for_recheck(audit)

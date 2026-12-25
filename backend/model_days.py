@@ -8,7 +8,7 @@ while the camera is off; only today reads the five-minute checks."""
 from __future__ import annotations
 
 import statistics
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from shelf import ICT
 
@@ -20,6 +20,7 @@ QUIET_BEFORE_CLOSE = 30  # minutes before closing in which a fall is not asked a
 GONE_BEFORE, GONE_NOW, GONE_CHECKS = 0.5, 0.15, 24
 MOST_QUESTIONS = 2
 USUAL_DAYS = 8
+USUAL_SHARE = 0.75  # of the readings of the day shown: a day read less than that is no usual day
 
 
 # ---- which version ran which hours --------------------------------------------------------------------------------
@@ -54,6 +55,10 @@ def spans(health: list[dict]) -> list[dict]:
     return out
 
 
+def _hour_start(hour: str) -> datetime:
+    return datetime.strptime(hour, "%Y%m%d-%H").replace(tzinfo=ICT)
+
+
 def _hour_of_time(at: str) -> str:
     return datetime.fromisoformat(at).astimezone(ICT).strftime("%Y%m%d-%H")
 
@@ -67,8 +72,21 @@ def live_since(version: str, spans: list[dict], row: dict | None) -> str | None:
     if live_from and (started is None or _hour_of_time(live_from) == started):
         return live_from
     if started:
-        return datetime.strptime(started, "%Y%m%d-%H").replace(tzinfo=ICT).isoformat()
+        return _hour_start(started).isoformat()
     return row.get("decided_at") or row.get("created_at")
+
+
+def running_since(version: str, health: list[dict], row: dict | None) -> str | None:
+    """live_since of the version that is live now. Right after a roll-back no whole hour of it is in yet and its last
+    span is the one before the roll-back: it then runs since the hour it was seen again, or else the next one."""
+    found = spans(health)
+    last = found[-1] if found else None
+    if not last or last["version"] == version or all(s["version"] != version for s in found):
+        return live_since(version, found, row)
+    during = set(last["hours"])
+    again = [r["hour"] for r in health if r["hour"] in during and version in r["model_versions"]]
+    began = _hour_start(max(again)) if again else _hour_start(max(during)) + timedelta(hours=1)
+    return began.isoformat()
 
 
 # ---- units and readings -------------------------------------------------------------------------------------------
@@ -250,8 +268,8 @@ def rows(
         grouped.setdefault((day, _version_at(key, found)), []).append(key)
 
     out = []
-    # newest first, and on a day with two versions the later one first
-    for (day, version), mine in sorted(grouped.items(), key=lambda g: g[1][0], reverse=True):
+    # newest first; on a day with two versions the one that ran last, so that after a roll-back it is the one running
+    for (day, version), mine in sorted(grouped.items(), key=lambda g: g[1][-1], reverse=True):
         units, readings, seen = {}, 0, 0
         for key in mine:
             row, totals = hours.get(key), None
@@ -285,8 +303,14 @@ def rows(
 # ---- the questions ------------------------------------------------------------------------------------------------
 
 
+def _newest(checks: list[dict]) -> dict | None:
+    """The last of these checks that kept its photo."""
+    return next((c for c in reversed(checks) if c.get("image_key")), None)
+
+
 def questions(
     today_checks: list[dict],
+    yesterday_checks: list[dict],
     plan,
     yesterday: dict | None,
     today: dict | None,
@@ -294,13 +318,17 @@ def questions(
     close_time: str | None,
 ) -> list[dict]:
     """What the page asks a person to look at, two at most: units that fell by half and have not come back, or else a
-    last reading with nothing on the shelf, then products that went. `before_check` and `now_check` are check rows, from
-    which the API makes the pictures. `yesterday`, `today` and `plan` are as in `gone`."""
+    last reading with nothing on the shelf, then products that went. `yesterday`, `today` and `plan` are as in `gone`.
+
+    Every question has two check rows that saw the shelf, from which the API makes its pictures. `now_check` is the
+    newest; `before_check` is one from before the fall, the last one with units, or, for a product that went, the one
+    of yesterday nearest to this time of day that counted it."""
     checks = sorted(today_checks, key=lambda c: c["bucket"])
     if not checks:
         return []
     seeing = [c for c in checks if _sees(c)]
-    latest = seeing[-1] if seeing else None
+    past = [c for c in sorted(yesterday_checks, key=lambda c: c["bucket"]) if _sees(c)]
+    latest, now = seeing[-1] if seeing else None, _newest(seeing)
     out: list[dict] = []
     open_fall = next((f for f in falls_today(checks, open_time, close_time) if f["back"] is None), None)
     if open_fall:
@@ -312,8 +340,8 @@ def questions(
                 "at": open_fall["at"],
                 "from": open_fall["from"],
                 "to": open_fall["to"],
-                "before_check": (full or earlier or [None])[-1],
-                "now_check": latest,
+                "before_check": _newest(full) or _newest(earlier),
+                "now_check": now,
             }
         )
     elif latest and _total(latest) == 0:
@@ -322,8 +350,12 @@ def questions(
             if _total(check):
                 break
             since = check
-        out.append({"rule": "nothing_on_the_shelf", "at": _time(since), "now_check": latest})
-    out += [{"rule": "product_gone", **g} for g in gone(plan, yesterday, today)]
+        held = _newest([c for c in past + seeing if _total(c)])
+        out.append({"rule": "nothing_on_the_shelf", "at": _time(since), "before_check": held, "now_check": now})
+    for product in gone(plan, yesterday, today):
+        counted = [c for c in past if c.get("image_key") and (c.get("counts") or {}).get(product["sku"], 0) > 0]
+        there = min(counted, key=lambda c: abs(_minutes(_time(c)) - _minutes(_time(now or c))), default=None)
+        out.append({"rule": "product_gone", **product, "before_check": there, "now_check": now})
     return out[:MOST_QUESTIONS]
 
 
@@ -364,12 +396,14 @@ def signs(rows: list[dict], hours: dict[str, dict]) -> dict | None:
         return statistics.median(known) if known else None
 
     before = [r for r in rows[1:] if r["version"] == latest["version"] and r["day"] < latest["day"]][:USUAL_DAYS]
-    seen = [found[0] for r in before if (found := seen_and_read(r["day"], same_hours))[1]]
+    value = seen_and_read(latest["day"], same_hours)
+    usual = [seen_and_read(r["day"], same_hours) for r in before]
+    seen = [found[0] for found in usual if found[1] and found[1] >= USUAL_SHARE * value[1]]
     return {
         "day": latest["day"],
         "today": latest["today"],
         "until": f"{end + 1:02d}:00",
-        "shelf_in_view": {"value": seen_and_read(latest["day"], same_hours), "usual": _usual(seen)},
+        "shelf_in_view": {"value": value, "usual": _usual(seen)},
         "units_per_photo": {
             "value": units(latest),
             "usual": _usual([u for r in before if (u := units(r)) is not None]),

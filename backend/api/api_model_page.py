@@ -28,8 +28,8 @@ from api_reads import _display_of, _whole_audit
 from boto3.dynamodb.conditions import Key
 from common import from_dynamodb, query_all, scan_all
 
-MOST_PHOTO_DAYS = 31
-STATUS_FIELDS = "audit_id, capture_timestamp, #s, purpose"  # what model_photos.waiting_days reads
+MOST_PHOTO_DAYS = 31  # a wider range is refused, unless it lies within the days of the score
+STATUS_FIELDS = "audit_id, capture_timestamp, #s, purpose"  # what model_photos.closed_days reads
 
 
 def _compact(day: str) -> str:
@@ -88,9 +88,9 @@ def _frames(ddb, store_id: str | None, camera_id: str, spans: list[tuple[str, st
 def _status_rows(ddb, store_id: str, camera_id: str, first: str, last: str) -> list[dict]:
     """The training, comparison and review frames of the days, only as far as "is one still to be labelled"."""
     wanted = {"ProjectionExpression": STATUS_FIELDS, "ExpressionAttributeNames": {"#s": "status"}}
-    rows = [
-        r for kind in ("TRN", "CMP") for r in _audit_rows(ddb, store_id, f"{kind}-{camera_id}-", first, last, **wanted)
-    ]
+    rows = _audit_rows(ddb, store_id, f"CMP-{camera_id}-", first, last, **wanted)
+    # the frame of a corrected reading has the day it was served in its id, never one before the day of its picture
+    rows += _audit_rows(ddb, store_id, f"TRN-{camera_id}-", first, "9999-12-31", **wanted)
     # a review frame's id has no day in it
     cond = Key("store_id").eq(store_id) & Key("audit_id").begins_with(f"REV-{camera_id}-")
     review = query_all(ddb.Table(AUDITS_TABLE), KeyConditionExpression=cond, **wanted)
@@ -101,13 +101,13 @@ def _may_open(ddb, tables: model_page.Tables, user: dict, first: str, last: str)
     """The test a frame of these days passes before its picture is linked."""
     store_id = (tables.store or {}).get("store_id")
     others = _status_rows(ddb, store_id, tables.camera_id, first, last) if AUDITS_TABLE and store_id else []
-    waiting = model_photos.waiting_days(tables.frames + others)
-    running = {v for v, row in tables.versions.items() if row.get("status") == "parallel"}
     is_admin = bool(ADMIN_GROUPS & set(user["groups"]))
-    return lambda frame: model_photos.may_open(frame, waiting, running, is_admin)
+    closed = model_photos.closed_days(tables.frames + others, tables.now, is_admin)
+    running = {v for v, row in tables.versions.items() if row.get("status") == "parallel"}
+    return lambda frame: model_photos.may_open(frame, closed, running, is_admin)
 
 
-Ranges = list[tuple[str, str]]  # ranges of days, oldest first; there may be a gap between two
+Ranges = list[tuple[str, str]]  # ranges of days, oldest first
 
 
 def _labelled(ddb, camera_id: str, cameras: list[str], versions: dict) -> tuple[model_page.Tables, Ranges]:
@@ -120,7 +120,7 @@ def _labelled(ddb, camera_id: str, cameras: list[str], versions: dict) -> tuple[
     first, today = model_page.first_day(newest), now.astimezone(shelf.ICT).date().isoformat()
     health = _health(ddb, camera_id, first, today)
     spans = [(first, today)]
-    earlier = model_page.earlier_range(first, model_page.live_since_of(versions, health))
+    earlier = model_page.earlier_range(first, newest, model_page.live_since_of(versions, health))
     if earlier:
         health = _health(ddb, camera_id, *earlier) + health
         spans.insert(0, earlier)
@@ -156,8 +156,8 @@ def _add_the_days(ddb, tables: model_page.Tables, spans: Ranges) -> None:
     tables.plan = list(store.get("expected_skus") or [])
     tables.names = _sku_choices(ddb)
     if AUDITS_TABLE and store_id:
-        found = _audit_rows(ddb, store_id, f"CMP-{tables.camera_id}-", *spans[-1])
-        tables.compared = [_whole_audit(r) for r in found]
+        prefix = f"CMP-{tables.camera_id}-"
+        tables.compared = [_whole_audit(r) for a, b in spans for r in _audit_rows(ddb, store_id, prefix, a, b)]
 
 
 def _unknown(camera_id: str, event: dict) -> dict:
@@ -235,16 +235,16 @@ def _handle_model_photos(event: dict[str, Any], user: dict[str, Any], s3, ddb) -
     days = model_page.photo_days(views)
     if days:
         end = end or date.fromisoformat(days[1])
-        start = start or max(date.fromisoformat(days[0]), end - timedelta(days=MOST_PHOTO_DAYS - 1))
+        start = start or date.fromisoformat(days[0])
     if not (start and end):
         return _json_response(200, answer, event)
     if start > end:
         return _json_response(400, {"error": "INVALID_RANGE", "message": "from is after to."}, event)
-    if (end - start).days >= MOST_PHOTO_DAYS:
+    first, last = start.isoformat(), end.isoformat()
+    of_the_score = bool(days) and days[0] <= first and last <= days[1]
+    if (end - start).days >= MOST_PHOTO_DAYS and not of_the_score:
         message = f"Ask for {MOST_PHOTO_DAYS} days at most."
         return _json_response(400, {"error": "RANGE_TOO_LONG", "message": message}, event)
-
-    first, last = start.isoformat(), end.isoformat()
     answer.update({"from": first, "to": last})
     if not any(a <= first and last <= b for a, b in spans):  # days the page does not read
         known = {f["audit_id"] for f in tables.frames}
