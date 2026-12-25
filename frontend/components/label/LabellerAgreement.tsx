@@ -1,6 +1,6 @@
 "use client";
 
-// For team admins, folded at the end of the Model page: how far each labeller agrees with the answer keys.
+// For team admins, folded at the end of the Label page: how far each labeller agrees with the answer keys.
 
 import React, { useState } from "react";
 import type { ApiLabellers } from "@/lib/api";
@@ -11,7 +11,7 @@ import { useRead } from "@/lib/use-read";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
-import { Fold } from "./Fold";
+import { Fold } from "@/components/model/Fold";
 
 interface LabellerAgreementProps {
   /** GET /model/labellers: the backend answers team admins only. */

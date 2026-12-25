@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { AlertsCard } from "./AlertsCard";
 import { FramesCard, type NextPhoto } from "./FramesCard";
 import { LabelStudio } from "./LabelStudio";
+import { TeamAdmin } from "./TeamAdmin";
 import { useAlerts } from "./useAlerts";
 
 /** Narrower than this there is no studio: no button (CSS md:), no Enter and no photo of the next frame. */
@@ -32,7 +33,7 @@ function watchNarrow(changed: () => void) {
  * right, answered in a window. Work that waits stands on top and has the orange button. Start (and Enter) runs the jobs one
  * after another: when the studio closes after a job's last frame, the list is read again and the next job with a frame not
  * yet opened starts; opening the window of the alerts meanwhile ends the run. A day chosen by its own button runs only
- * that day.
+ * that day. A team admin has, under the two, "Relabel" and Labeller agreement (TeamAdmin).
  */
 export function LabelHome() {
   const { isLoading, isApproved, hasGroup, getIdToken } = useAuth();
@@ -47,7 +48,7 @@ export function LabelHome() {
   const [readKey, setReadKey] = useState<string | null>(null);
   const reading = readKey !== want;
   // the studio's frames; run counts the opened lists, so each one mounts a fresh studio
-  const [open, setOpen] = useState<{ ids: string[]; chain: boolean; run: number } | null>(null);
+  const [open, setOpen] = useState<{ ids: string[]; chain: boolean; run: number; relabel?: boolean } | null>(null);
   const [run] = useState(jobRun); // which frames this run of jobs opened, and whether the next read opens the next job
 
   useEffect(() => {
@@ -119,6 +120,19 @@ export function LabelHome() {
     run.start(ids);
     setOpen((prev) => ({ ids, chain, run: (prev?.run ?? 0) + 1 }));
   };
+
+  /** Opens the studio on finished frames to label them again. It is called when their list has arrived, so what the
+   * page looks like then decides: the ref holds the last drawn one. */
+  const relabel = (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!mayStart({ reading, failed: false, open: !!open, alerts: alerts.open, narrow: window.matchMedia(NARROW).matches })) return;
+    run.stop();
+    setOpen((prev) => ({ ids, chain: false, relabel: true, run: (prev?.run ?? 0) + 1 }));
+  };
+  const relabelRef = useRef(relabel);
+  useEffect(() => {
+    relabelRef.current = relabel;
+  });
 
   /** The studio closed: after the last frame of a chained run the next job opens once the worklist is read again. */
   const closeStudio = (finished: boolean) => {
@@ -207,6 +221,10 @@ export function LabelHome() {
           ) : (
             [cards[1], cards[0]]
           )}
+          {/* after both cards: it is not work that waits, and has no orange */}
+          {hasGroup("team_admin") && top !== null && (alerts.goal !== null || alerts.failed) && (
+            <TeamAdmin api={api} reloadKey={reloadKey} waiting={reading || !!open} onRelabel={(ids) => relabelRef.current(ids)} />
+          )}
         </Page>
       </div>
 
@@ -215,6 +233,7 @@ export function LabelHome() {
         <LabelStudio
           key={open.run}
           auditIds={open.ids}
+          relabel={open.relabel}
           onClose={closeStudio}
           onChanged={() => undefined} // the list is read again when the studio closes
           isAdmin={hasGroup("team_admin")}
