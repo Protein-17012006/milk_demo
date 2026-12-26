@@ -353,8 +353,8 @@ test("a no of the server is quoted, with what it was said to", () => {
   const no = Object.assign(new Error("Another request is still running."), { name: "ApiError", status: 409, code: "NOT_ALLOWED" });
   assert.deepEqual(requestError(no, "discard"), { text: 'Discard was refused: "Another request is still running."', sure: true });
   assert.equal(requestError(no, "rollback").text, 'Roll back was refused: "Another request is still running."');
-  const bare = Object.assign(new Error("HTTP 403"), { name: "ApiError", status: 403, code: "HTTP_403" });
-  assert.deepEqual(requestError(bare, "put_live"), { text: "The request could not be sent. Try again.", sure: true });
+  const bare = Object.assign(new Error("HTTP 429"), { name: "ApiError", status: 429, code: "HTTP_429" });
+  assert.deepEqual(requestError(bare, "put_live"), { text: "Put live could not be sent.", sure: true });
 });
 
 test("a request the server took is waited for until the page shows it", () => {

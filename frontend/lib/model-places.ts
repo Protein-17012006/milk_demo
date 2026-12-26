@@ -258,12 +258,17 @@ export function keptAnswers<T>(freshMs: number = LINKS_FRESH_MS, now: () => numb
   };
 }
 
-/** What an answer is kept by: what was asked, and the page's numbers, so that new labels are read anew. */
-export function answerKey(
-  query: PhotosQuery,
-  page: { score: { of: number; to: string | null; newest_labelled_photo: string | null } | null }
-): string {
-  const asked = [query.cameraId, query.version, query.from, query.to];
-  const numbers = [page.score?.of, page.score?.to, page.score?.newest_labelled_photo];
-  return [...asked, ...numbers].map((v) => v ?? "").join("|");
+/** What an answer is kept by: what was asked, and every number of the page that its photos make up, so that new or
+ * corrected labels are read anew. */
+export function answerKey(query: PhotosQuery, page: Pick<ApiModelPage, "live_version" | "score" | "version_before" | "groups" | "days">): string {
+  const { cameraId, version, from, to } = query;
+  const live = version === page.live_version;
+  const score = live ? page.score : version === page.version_before?.version ? page.version_before : null;
+  const days = page.days.filter((d) => d.version === version && (!from || d.day >= from) && (!to || d.day <= to));
+  return JSON.stringify([
+    [cameraId, version, from, to],
+    score && [score.right, score.missed, score.wrong_name, score.too_hidden_to_name, score.photos],
+    live && page.groups?.map((g) => [g.key, g.lost, g.places]),
+    days.map((d) => [d.day, d.right, d.missed, d.wrong_name, d.too_hidden_to_name, d.photos, d.photos_not_marked, d.by_product]),
+  ]);
 }

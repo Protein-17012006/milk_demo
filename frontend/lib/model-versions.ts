@@ -267,9 +267,8 @@ const UNANSWERED = "No answer came back. The request may have been sent: look be
 export function requestError(err: unknown, action: VersionAction): { text: string; sure: boolean } {
   const e = err as { name?: string; status?: number } | null;
   if (e?.name !== "ApiError" || (e.status ?? 500) >= 500) return { text: UNANSWERED, sure: false };
-  // quoted: it stays on the page until something else is asked, and what it says may be over by then
   const said = refusedText(err, "");
-  return { text: said ? `${ACTION_WORDS[action]} was refused: "${said}"` : "The request could not be sent. Try again.", sure: true };
+  return { text: ACTION_WORDS[action] + (said ? ` was refused: "${said}"` : " could not be sent."), sure: true };
 }
 
 const SHOWN_WITHIN_MS = 60 * 1000;

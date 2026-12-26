@@ -60,7 +60,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
   const asked = { data: kept.get(key) ?? read.data, version: query.version, expected: expectedNumbers(filter, query.version, page) };
   const [held, setHeld] = useState(asked);
   if (asked.data && asked.data !== held.data) setHeld(asked);
-  const { data, version, expected } = asked.data ? asked : held;
+  const { data, version, expected } = asked.data || !held.data ? asked : held;
 
   const names = page.sku_names;
   const among = Object.keys(names);
@@ -144,7 +144,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
   const places = shown.places;
   const counter = !row ? "" : row.lone ? `Photo ${at - places + 1} of ${rows.length - places}` : `Place ${at + 1} of ${places}`;
   const step = (by: -1 | 1) => rows.length && select(stepRow(at, by, rows.length));
-  const stale = data && read.failed && <LoadFailed what="The newest photos" onRetry={read.reload} busy={read.busy} />;
+  const stale = !asked.data && data && read.failed && <LoadFailed what="The newest photos" onRetry={read.reload} busy={read.busy} />;
 
   return (
     <Dialog

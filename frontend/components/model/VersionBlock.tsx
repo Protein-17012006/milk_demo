@@ -36,9 +36,8 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   const { state, actions } = page.versions;
   const [asking, setAsking] = useState<VersionAction | null>(null);
   const [sending, setSending] = useState(false);
-  /** A request that was not answered with a yes. stamp: how the page stood when no answer came, said while it still
-   * stands so. Without a stamp the server said no: said until something else is asked, or it would look done. */
-  const [error, setError] = useState<{ text: string; stamp: string | null } | null>(null);
+  /** A request that was not answered with a yes, and how the page stood then. sure: the server itself said no. */
+  const [error, setError] = useState<{ text: string; sure: boolean; stamp: string } | null>(null);
   /** The request the server took last. */
   const [sent, setSent] = useState<ApiVersionRequest | null>(null);
   const card = useRef<HTMLElement>(null);
@@ -59,6 +58,10 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   const ask = asking && !waiting && actions[asking] === null ? asking : null;
   // and does not come back when the action is allowed again
   if (asking && !ask) setAsking(null);
+  // the error is said while the page stands as it did; a no also while another request runs, or it would look taken.
+  // After that the page itself shows what came of it, and the line does not come back
+  const told = error !== null && (error.stamp === stamp || (error.sure && waiting));
+  if (error && !told) setError(null);
 
   // while a request waits, look again: every few seconds for two minutes at most while the counting machine gives signs of
   // life, otherwise once a minute. A read that fails leaves the page as it was, so the next look is already set.
@@ -87,10 +90,9 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
     setError(null);
     try {
       const version_id = ask === "rollback" ? undefined : page.candidate?.version;
-      setSent((await send({ camera_id: page.camera_id, action: ask, version_id })).request);
+      setSent((await send({ camera_id: page.camera_id, action: ask, version_id })).request ?? null);
     } catch (err) {
-      const { text, sure } = requestError(err, ask);
-      setError({ text, stamp: sure ? null : stamp });
+      setError({ ...requestError(err, ask), stamp });
     } finally {
       setSending(false);
       setAsking(null);
@@ -191,7 +193,7 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
           {request.message}
         </p>
       )}
-      {error && (error.stamp === null || (error.stamp === stamp && !waiting)) && (
+      {error && told && (
         <p role="alert" className="mt-3 text-body text-[var(--danger-text)]">
           {error.text}
         </p>

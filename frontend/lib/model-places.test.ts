@@ -189,9 +189,36 @@ test("an answer is kept for reopening, until its photo links grow old or the pag
   kept.put("a", 2);
   kept.drop("a");
   assert.equal(kept.get("a"), undefined);
-  const page = { score: { of: 10, to: D2, newest_labelled_photo: D2 } };
-  assert.notEqual(answerKey({ version: "r1" }, page), answerKey({ version: "r1" }, { score: { ...page.score, of: 11 } }));
+  const page = answersPage();
   assert.notEqual(answerKey({ version: "r1", from: D1 }, page), answerKey({ version: "r1", from: D2 }, page));
+});
+
+const answersPage = () => ({
+  live_version: "r1",
+  score: { right: 8, missed: 1, wrong_name: 1, too_hidden_to_name: 0, photos: 4 },
+  version_before: { version: "v3", right: 5, missed: 4, wrong_name: 1, too_hidden_to_name: 0, photos: 3 },
+  groups: [{ key: "back", lost: 1, places: 1 }],
+  days: [
+    { day: D2, version: "r1", right: 4, missed: 1, wrong_name: 0, too_hidden_to_name: 0, photos: 2, photos_not_marked: 0, by_product: { hot: { of: 5, right: 4, missed: 1, wrong_name: 0 } } },
+    { day: D1, version: "r1", right: 4, missed: 0, wrong_name: 1, too_hidden_to_name: 0, photos: 2, photos_not_marked: 0, by_product: {} },
+    { day: D1, version: "v3", right: 5, missed: 4, wrong_name: 1, too_hidden_to_name: 0, photos: 3, photos_not_marked: 0, by_product: {} },
+  ],
+}) as never as Parameters<typeof answerKey>[1];
+
+test("photos are read anew when any number they make up has moved, and only then", () => {
+  const all = { version: "r1", from: D1, to: D2 }, before = answerKey(all, answersPage());
+  assert.equal(answerKey(all, answersPage()), before);
+  const moved = (change: (page: ReturnType<typeof answersPage>) => void) => { const page = answersPage(); change(page); return page; };
+  // one unit is given another name: none of the sums moves
+  assert.notEqual(answerKey(all, moved((p) => { p.days[0].by_product = { orig: p.days[0].by_product.hot }; })), before);
+  // a right one is now called something else: as many units as before
+  assert.notEqual(answerKey(all, moved((p) => { p.days[1].right = 3; p.days[1].wrong_name = 2; })), before);
+  // a photo without marks on a day that has a score
+  assert.notEqual(answerKey(all, moved((p) => { p.days[0].photos = 3; p.days[0].photos_not_marked = 1; })), before);
+  // another version's day, a day that was not asked for, and the units of the last photo are not these photos' business
+  assert.equal(answerKey(all, moved((p) => { p.days[2].right = 6; })), before);
+  assert.equal(answerKey({ ...all, from: D2 }, moved((p) => { p.days[1].photos = 9; })), answerKey({ ...all, from: D2 }, answersPage()));
+  assert.equal(answerKey(all, moved((p) => { p.days[0].last_units = 7; p.days[0].units_by_hour = { "9": 7 }; })), before);
 });
 
 test("right counts only the right marks, and the photos where nobody could name it are said", () => {

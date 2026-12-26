@@ -27,25 +27,28 @@ export function measuredText(page: Pick<ApiModelPage, "score" | "trust" | "days"
   const { score, trust } = page;
   const out = ["A person or an AI agent names every unit in a photo, then the names are compared with what the model counted."];
   const scored = score && score.state !== "none" ? score : null;
-  const { from, to } = score ?? { from: null, to: null };
-  const unmarked =
-    from && to
-      ? page.days
-          .filter((d) => d.version === page.live_version && d.day >= from && d.day <= to)
-          .reduce((n, d) => n + d.photos_not_marked, 0)
-      : 0;
-  // score.photos are those that count: the ones without marks are labelled too
-  const labelled = score ? score.photos + unmarked : 0;
-  if (score && labelled > 0) {
-    const bare = score.photos - score.photos_with_goods;
-    const when = score.from && score.to ? `, ${dateRange(score.from, score.to)}` : "";
-    out.push(`${some(labelled, "photo was", "photos were")} labelled${when}${bare ? `, ${num(bare)} of them with no goods` : ""}.`);
+  const { from, to } = scored ?? { from: null, to: null };
+  // the days of the score; before there is one, every day of the version
+  const unmarked = page.days
+    .filter((d) => d.version === page.live_version && (!from || d.day >= from) && (!to || d.day <= to))
+    .reduce((n, d) => n + d.photos_not_marked, 0);
+  if (score && score.photos + unmarked > 0) {
+    // score.photos have their missed units marked; those with goods are the ones that count
+    const counted = score.photos_with_goods;
+    const bare = score.photos - counted;
+    const which = (n: number) => (scored ? num(n) : some(n, "labelled photo", "labelled photos"));
+    const head =
+      from && to
+        ? `${some(score.photos + unmarked, "photo was", "photos were")} labelled, ${dateRange(from, to)}` +
+          (bare || unmarked ? `, and ${num(counted)} of them ${counted === 1 ? "counts" : "count"}.` : ".")
+        : `${some(counted, "photo counts", "photos count")} so far.`;
+    out.push(
+      head +
+        (bare ? ` ${which(bare)} ${bare === 1 ? "shows" : "show"} no goods.` : "") +
+        (unmarked ? ` In ${which(unmarked)} the missed units were not marked.` : "")
+    );
   }
   out.push(windowRule(scored));
-  if (unmarked) {
-    const one = unmarked === 1;
-    out.push(`${num(unmarked)} of the ${num(labelled)} photos ${one ? "does" : "do"} not count: ${one ? "its" : "their"} missed units were not marked.`);
-  }
   const hidden = scored?.too_hidden_to_name ?? 0;
   if (scored && hidden) {
     const one = hidden === 1;
