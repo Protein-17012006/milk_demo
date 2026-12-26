@@ -333,7 +333,12 @@ def _handle_model_version_request(event: dict[str, Any], user: dict[str, Any], d
     """A team admin asks for a candidate to be put live or discarded, or for a roll-back. The request is written on
     the camera's state row; the job runner on the counting machine carries it out and writes last_result. Whether
     it may be asked is model_versions.can's call (nothing while the counting machine is off: no photo of the camera
-    for a day), and one request is in hand at a time."""
+    for a day), and one request is in hand at a time.
+
+    version_id names the version to put live or to discard, and for a roll back the one it goes back to. Rolling back
+    swaps the live version and the one before it, so a second one, from a page read before the first, would bring back
+    the version just left: it is refused when it would not go to the version it names. A website older than this sends
+    none for a roll back, and is answered as before."""
     denied = _require_groups(user, ADMIN_GROUPS, event)
     if denied:
         return denied
@@ -354,6 +359,10 @@ def _handle_model_version_request(event: dict[str, Any], user: dict[str, Any], d
             return _json_response(404, {"error": "NOT_FOUND", "message": "No such version on this camera."}, event)
         if action == "put_live":
             verdict_state = _candidate_report(ddb, camera_id, version)["verdict"]["state"]
+    back_to = version_id if action == "rollback" else None
+    changed = {"error": "LIVE_CHANGED", "message": "The live version had changed before this was asked."}
+    if back_to and back_to != state.get("previous"):
+        return _json_response(409, changed, event)
     display = _display_of(ddb, camera_id)[1]
     now = _now()
     last_photo = (display or {}).get("updated_at")
@@ -367,17 +376,25 @@ def _handle_model_version_request(event: dict[str, Any], user: dict[str, Any], d
         "by": user["email"],
         "at": now.isoformat(timespec="seconds"),
     }
+    # no request yet, or the runner has answered the one that is there
+    free = "(attribute_not_exists(#r) OR attribute_type(#r, :null) OR #l.#rid = #r.#id)"
+    names = {"#r": "request", "#l": "last_result", "#rid": "request_id", "#id": "id"}
+    values = {":r": request, ":null": "NULL"}
+    if back_to:
+        free += " AND #p = :p"
+        names["#p"], values[":p"] = "previous", back_to
     try:
         table.update_item(
             Key=key,
             UpdateExpression="SET #r = :r",
-            # no request yet, or the runner has answered the one that is there
-            ConditionExpression="attribute_not_exists(#r) OR attribute_type(#r, :null) OR #l.#rid = #r.#id",
-            ExpressionAttributeNames={"#r": "request", "#l": "last_result", "#rid": "request_id", "#id": "id"},
-            ExpressionAttributeValues={":r": request, ":null": "NULL"},
+            ConditionExpression=free,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
         )
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
             raise
+        if back_to and back_to != (table.get_item(Key=key, ConsistentRead=True).get("Item") or {}).get("previous"):
+            return _json_response(409, changed, event)
         return _json_response(409, {"error": "NOT_ALLOWED", "message": "Another request is still running."}, event)
     return _json_response(202, {"request": request}, event)

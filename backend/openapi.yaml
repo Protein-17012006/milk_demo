@@ -389,6 +389,35 @@ paths:
           description: INVALID_RANGE, or RANGE_TOO_LONG for more than 31 days that are not all within the score's
         "404":
           description: NOT_FOUND, a camera with no model version
+  /model/versions/request:
+    post:
+      summary: Ask for the new version to be put live or discarded, or for a roll back
+      description: >-
+        Group allowed — team_admin. The counting machine carries the request out and answers in the camera's state row.
+        Rolling back swaps the live version and the one before it: with version_id, the version to go back to, a second
+        roll back from an old page is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [camera_id, action]
+              properties:
+                camera_id: { type: string }
+                action: { type: string, enum: [put_live, discard, rollback] }
+                version_id:
+                  type: string
+                  description: the new version; for a roll back the version it goes back to, not compared when left out
+      responses:
+        "202":
+          description: request (id, action, version_id, by, at), waiting for the counting machine
+        "404":
+          description: NOT_FOUND, a camera or a version that is not there
+        "409":
+          description: >-
+            LIVE_CHANGED, a roll back would go to another version than version_id; NOT_ALLOWED with the reason in
+            message (another request is running, the counting machine is off, no earlier version, no result yet)
   /model/audits:
     get:
       summary: Frames to label and their state

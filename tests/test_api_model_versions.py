@@ -188,6 +188,75 @@ def test_a_new_request_is_taken_once_the_runner_has_answered_the_last(monkeypatc
     assert _state_row()["request"]["id"] != first
 
 
+def _switched(live: str, previous: str) -> None:
+    """What the runner writes once it has switched the live version (ops/runner.py, _do_confirm)."""
+    request = _state_row()["request"]
+    _table("test-model-versions").update_item(
+        Key={"camera_id": "CAM-S01-A", "version_id": "#state"},
+        UpdateExpression="SET #l = :live, previous = :previous, last_result = :r REMOVE candidate",
+        ExpressionAttributeNames={"#l": "live"},
+        ExpressionAttributeValues={
+            ":live": live,
+            ":previous": previous,
+            ":r": {"request_id": request["id"], "ok": True, "message": "", "at": "2026-11-21T14:01:00+07:00"},
+        },
+    )
+
+
+BACK_TO_V0 = {"camera_id": "CAM-S01-A", "action": "rollback", "version_id": "v0"}
+
+
+@mock_aws
+def test_a_second_roll_back_from_an_old_page_does_not_bring_the_bad_version_back(monkeypatch: pytest.MonkeyPatch):
+    # two admins look at v1 and both roll back to v0: once it is done, the second one would swap the two again
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(previous="v0")
+    _machine_on(api, monkeypatch)
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)[0] == 202
+    first = _state_row()["request"]
+    assert "version_id" not in first  # the runner goes back to the state's own previous version
+    # while it runs nothing has changed yet: the other one is told to wait
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)
+    assert (status, answer["error"], answer["message"]) == (409, "NOT_ALLOWED", "Another request is still running.")
+    _switched(live="v0", previous="v1")
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)
+    assert (status, answer["error"]) == (409, "LIVE_CHANGED")
+    assert answer["message"] == "The live version had changed before this was asked."
+    assert (_state_row()["request"], _state_row()["live"]) == (first, "v0")
+    # back to v1 is asked for by name, on purpose
+    assert _call(api, "POST", REQUEST, groups="team_admin", body={**BACK_TO_V0, "version_id": "v1"})[0] == 202
+
+
+@mock_aws
+def test_a_roll_back_is_refused_when_it_would_go_to_another_version_than_named(monkeypatch: pytest.MonkeyPatch):
+    # v2 went live and was rolled back since the page was read: v1 is live as before, but the one before it is now v2
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(previous="v0")
+    _machine_on(api, monkeypatch)
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)[0] == 202
+    _switched(live="v1", previous="v2")
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)
+    assert (status, answer["error"]) == (409, "LIVE_CHANGED")
+
+
+@mock_aws
+def test_a_roll_back_loses_against_a_switch_that_lands_between_its_look_and_its_write(monkeypatch: pytest.MonkeyPatch):
+    api, _ingest_module = _backend(monkeypatch)
+    _versions_seed(previous="v0")
+    _machine_on(api, monkeypatch)
+    assert _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)[0] == 202
+    first = _state_row()["request"]
+
+    def switched_meanwhile(*args, **kwargs):
+        _switched(live="v0", previous="v1")
+        return None
+
+    monkeypatch.setattr(api.model_versions, "can", switched_meanwhile)
+    status, answer = _call(api, "POST", REQUEST, groups="team_admin", body=BACK_TO_V0)
+    assert (status, answer["error"]) == (409, "LIVE_CHANGED")
+    assert (_state_row()["request"], _state_row()["live"]) == (first, "v0")
+
+
 @mock_aws
 def test_a_request_about_something_unknown_is_refused(monkeypatch: pytest.MonkeyPatch):
     api, _ingest_module = _backend(monkeypatch)
