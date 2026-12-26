@@ -8,7 +8,7 @@ import { noKeyLeftText, pct, refusedText, stoppedText } from "@/lib/model-ui";
 import { timeText } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { useRead } from "@/lib/use-read";
-import { Button } from "@/components/ui/Button";
+import { Button, FOCUS } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadFailed, Notice } from "@/components/ui/Notice";
 import { Fold } from "@/components/model/Fold";
@@ -35,15 +35,17 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
   const read = useRead("labellers", `${reloadKey}|${removed}`, load);
   const data = read.data;
   const root = useRef<HTMLDivElement>(null);
-  /** The Remove button with the focus: its row goes once the key is off. */
-  const focused = useRef<Element | null>(null);
+  /** The Remove button with the focus, and the number of its row: the row goes once the key is off. */
+  const focused = useRef<{ button: Element; at: number } | null>(null);
   useLayoutEffect(() => {
-    if (!focused.current || focused.current.isConnected) return;
+    if (!focused.current || focused.current.button.isConnected) return;
+    const { at } = focused.current;
     focused.current = null;
     if (document.activeElement && document.activeElement !== document.body) return;
-    // the fold of the answer keys, or the card's own when no key is left
-    const folds = root.current?.querySelectorAll<HTMLElement>("button[aria-expanded]");
-    folds?.[folds.length - 1]?.focus({ preventScroll: true });
+    // the row now in its place, not that row's button: a second Enter must not take off another key. The card's fold when no key is left
+    const rows = root.current?.querySelectorAll<HTMLElement>("[data-answer-key-row]") ?? [];
+    const next = rows[Math.min(at, rows.length - 1)] ?? root.current?.querySelector<HTMLElement>("button[aria-expanded]");
+    next?.focus({ preventScroll: true });
   });
 
   const remove = async (auditId: string) => {
@@ -117,8 +119,8 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
           {data.keys.length > 0 && (
             <Fold title={`Answer keys (${data.keys.length})`}>
               <ul className="flex flex-col gap-1.5">
-                {data.keys.map((k) => (
-                  <li key={k.audit_id} data-answer-key-row className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {data.keys.map((k, i) => (
+                  <li key={k.audit_id} data-answer-key-row tabIndex={-1} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md ${FOCUS}`}>
                     <span>
                       Frame of {when(k.capture_timestamp)}, marked by {k.answer_key_by ?? "—"} on {when(k.answer_key_at)} ·{" "}
                       {k.sheets_done} answered, {k.sheets_pending} waiting
@@ -129,7 +131,7 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
                       aria-disabled={removing !== null || undefined}
                       aria-busy={removing === k.audit_id || undefined}
                       className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                      onFocus={(e) => (focused.current = e.currentTarget)}
+                      onFocus={(e) => (focused.current = { button: e.currentTarget, at: i })}
                       onClick={() => void remove(k.audit_id)}
                     >
                       Remove

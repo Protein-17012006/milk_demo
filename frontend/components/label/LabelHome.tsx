@@ -143,12 +143,12 @@ export function LabelHome() {
   };
 
   // Enter on the page starts the first job (lib pageEnterStarts: not while a control of the page has the focus, except
-  // the menu link of this page); start() has the other conditions. A heading that was given the focus (the alerts card
-  // after its window) keeps Enter too.
+  // the menu link of this page); start() has the other conditions. A heading or a row that was given the focus (the
+  // alerts card after its window, the answer keys after a Remove) keeps Enter too.
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const target = e.target as HTMLElement | null;
-    const control = target?.closest?.("button, a, input, select, textarea, h2[tabindex], [contenteditable='true']") ?? null;
+    const control = target?.closest?.("button, a, input, select, textarea, h2[tabindex], li[tabindex], [contenteditable='true']") ?? null;
     const path = control instanceof HTMLAnchorElement ? new URL(control.href, window.location.href).pathname : null;
     if (!pageEnterStarts(control && { tag: control.tagName.toLowerCase(), path }, window.location.pathname)) return;
     const first = home?.jobs[0];
