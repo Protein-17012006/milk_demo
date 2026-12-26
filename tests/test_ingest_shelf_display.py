@@ -145,6 +145,43 @@ def test_a_photo_dated_ahead_of_the_clock_does_not_hold_the_display_status(monke
 
 
 @mock_aws
+def test_a_photo_dated_ahead_of_the_clock_does_not_keep_a_product_in_stock(monkeypatch: pytest.MonkeyPatch):
+    # its own hour stood on every product it showed, and one that then sold out was not counted down before that hour
+    api, ingest = _backend(monkeypatch)
+    _at(ingest, monkeypatch, "2026-11-21T14:00:30+07:00")
+    _ingest(ingest, "CAM-S01-A", "200000", [("cheese145", 5), ("hot160", 2)])
+    stock = _table("test-latest-stock").get_item(Key={"store_id": "DEMO-S01", "sku_id": CHEESE})["Item"]
+    assert (stock["capture_timestamp"], stock["capture_id"]) == (
+        "2026-11-21T14:00:30+07:00",
+        "CAP-S01-20261121-200000",
+    )
+    _at(ingest, monkeypatch, "2026-11-21T14:05:40+07:00")
+    _ingest(ingest, "CAM-S01-A", "140500", [("hot160", 2)])
+    assert (_units(api)[CHEESE], _units(api)[HOT]) == (0, 2)
+
+
+@mock_aws
+def test_a_photo_dated_ahead_of_the_clock_still_counts_down_what_it_does_not_show(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _at(ingest, monkeypatch, "2026-11-21T14:00:30+07:00")
+    _ingest(ingest, "CAM-S01-A", "140000", [("cheese145", 5), ("hot160", 2)])
+    _at(ingest, monkeypatch, "2026-11-21T14:05:30+07:00")
+    _ingest(ingest, "CAM-S01-A", "200000", [("hot160", 2)])
+    assert (_units(api)[CHEESE], _units(api)[HOT]) == (0, 2)
+
+
+@mock_aws
+def test_photos_of_a_fast_clock_handled_in_one_second_still_count_down(monkeypatch: pytest.MonkeyPatch):
+    # a clock two minutes ahead and a queue that empties at once: every photo counts as taken in the same second
+    api, ingest = _backend(monkeypatch)
+    _at(ingest, monkeypatch, "2026-11-21T14:00:40+07:00")
+    _ingest(ingest, "CAM-S01-A", "140200", [("cheese145", 5), ("hot160", 2)])
+    for hhmmss in ("140210", "140220"):
+        _ingest(ingest, "CAM-S01-A", hhmmss, [("hot160", 2)])
+    assert (_units(api)[CHEESE], _units(api)[HOT]) == (0, 2)
+
+
+@mock_aws
 def test_checks_without_the_display_make_no_out_of_stock(monkeypatch: pytest.MonkeyPatch):
     _, ingest = _backend(monkeypatch)
     _shelf_plan()

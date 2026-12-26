@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from backend_support import CHEESE, HOT, _audits, _auth_event, _backend, _export, _ingest, _table, _units
+from backend_support import CHEESE, HOT, _at, _audits, _auth_event, _backend, _export, _ingest, _table, _units
 from moto import mock_aws
 
 CAMERA = "CAM-S01-A"
@@ -120,6 +120,18 @@ def test_an_answer_is_kept_for_half_an_hour_and_no_longer(monkeypatch: pytest.Mo
         _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer())
     assert matched_no_sku(api) == 4
     for hhmmss in ("143710", "143720"):
+        _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer())
+    assert matched_no_sku(api) == 0
+
+
+@mock_aws
+def test_an_answer_dated_ahead_of_the_clock_is_kept_no_longer_than_others(monkeypatch: pytest.MonkeyPatch):
+    api, ingest = _backend(monkeypatch)
+    _at(ingest, monkeypatch, "2026-11-21T14:00:30+07:00")
+    _ingest(ingest, CAMERA, "200000", [("hot160", 2)], extra_cans=seen(4))
+    assert matched_no_sku(api) == 4
+    _at(ingest, monkeypatch, "2026-11-21T14:35:30+07:00")
+    for hhmmss in ("143500", "143510"):
         _ingest(ingest, CAMERA, hhmmss, [("hot160", 2)], extra_cans=no_answer())
     assert matched_no_sku(api) == 0
 

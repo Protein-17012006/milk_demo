@@ -263,6 +263,12 @@ def ingest_capture(
             return {"status": "duplicate_skipped", "capture_id": capture_id}
         raise
 
+    # What stands in latest_stock and in the camera's status is compared by time with every later capture. One dated
+    # ahead of the clock counts there as taken now: its own time would hold a product that sold out "in stock", SAM 3's
+    # last number and the camera's status until that hour has come. Both are ISO in UTC+7, so they compare as text.
+    seen_at = min(capture_ts, _now().isoformat(timespec="seconds"))
+    seen = {**record, "capture_timestamp": seen_at}
+
     # Step 4: Update latest_stock (per store_id + sku_id) with lower-median smoothing of last 3 captures. A capture
     # that cannot see the display is kept above but says nothing about the shelf: latest_stock and the review queue
     # stay as the last capture that saw the display left them.
@@ -273,7 +279,7 @@ def ingest_capture(
         seen_skus.add(sku_key)
         if row["sku_id"] is not None:
             prev_item = stock_tbl.get_item(Key={"store_id": store_id, "sku_id": sku_key}).get("Item") or {}
-            _update_stock(stock_tbl, record, row, row["unit_count"], prev_item)
+            _update_stock(stock_tbl, seen, row, row["unit_count"], prev_item)
 
         # Step 5: Deduplicated review_queue per (camera_id, sku_id, flag_reason)
         if row["is_flagged"]:
@@ -306,7 +312,7 @@ def ingest_capture(
     own = next((r for r in mapped_rows if r["sku_id"] is None), None)
     if sees_display and (own or extra):
         seen_skus.add(UNRECOGNIZED)
-        _update_unnamed(stock_tbl, record, own)
+        _update_unnamed(stock_tbl, seen, own)
 
     if sees_display:
         # Nothing is counted down right after a move (this capture's place is far from the arrangement the tick
@@ -316,12 +322,12 @@ def ingest_capture(
         arranged = ((state.get("arrangements") or {}).get(camera_id) or {}).get("position")
         if not (position and arranged and shelf.far_apart(position, arranged)):
             away = frozenset(sku for sku, s in (state.get("skus") or {}).items() if not shelf.in_view(s))
-            _count_down_missing(stock_tbl, store_id, camera_id, capture_ts, seen_skus, away)
+            _count_down_missing(stock_tbl, store_id, camera_id, seen_at, seen_skus, away)
 
     # Step 6: Whether the camera sees the display, for the website (after the shelf numbers: a retry of this
     # message is skipped as a duplicate, so a failure here must not cost the capture its stock update)
     if SHELF_TABLE:
-        _record_display(ddb_resource.Table(SHELF_TABLE), store_id, camera_id, capture_ts, sees_display)
+        _record_display(ddb_resource.Table(SHELF_TABLE), store_id, camera_id, seen_at, sees_display)
 
     if write_analytics and ANALYTICS_BUCKET:
         _write_official_to_s3(s3_client, record, mapped_rows)
@@ -372,10 +378,8 @@ def _record_display(table, store_id: str, camera_id: str, capture_ts: str, visib
     (since), the newest capture that saw it (last_visible_at) and the newest capture applied (updated_at).
 
     SQS and hub re-sends can deliver an older capture after a newer one, so every update is conditional on
-    updated_at: an older capture never moves the status back, it can only move last_visible_at on. For the same
-    reason a capture dated ahead of the clock counts as taken now: its own time would hold this item, and with it the
-    quiet-camera e-mail and the lock of the Model page's buttons, until that hour has come."""
-    capture_ts = min(capture_ts, _now().isoformat(timespec="seconds"))  # both ISO in UTC+7, so they compare as text
+    updated_at: an older capture never moves the status back, it can only move last_visible_at on. The quiet-camera
+    e-mail and the lock of the Model page's buttons read this item, so capture_ts must not be ahead of the clock."""
     key = {"store_id": store_id, "key": f"display#{camera_id}"}
     seen = ", last_visible_at = :ts" if visible else ""
     newer = {":ts": capture_ts, ":v": visible}
@@ -429,9 +433,10 @@ def _count_down_missing(
     """A SKU that this camera showed before but this capture does not is counted as 0 in the smoothing window,
     so it leaves latest_stock after the usual smoothing instead of staying "on shelf" for good.
 
-    Only rows last written by this camera from an older capture change: another camera of the store may watch
-    other shelves, and SQS can deliver an older result after a newer one. The other fields keep the last
-    reading that saw the SKU (when, which frame, which boxes). A SKU in `skip` (not in view) is left alone."""
+    Only rows last written by this camera and not from a newer capture change: another camera of the store may watch
+    other shelves, and SQS can deliver an older result after a newer one. (Captures dated ahead of the clock share the
+    second they came in; the one handled last counts.) The other fields keep the last reading that saw the SKU (when,
+    which frame, which boxes). A SKU in `skip` (not in view) is left alone."""
     resp = stock_tbl.query(KeyConditionExpression=Key("store_id").eq(store_id))
     items = resp.get("Items", [])
     while "LastEvaluatedKey" in resp:
@@ -443,7 +448,7 @@ def _count_down_missing(
     for item in from_dynamodb(items):
         if item["sku_id"] in seen_skus or item["sku_id"] in skip or item.get("camera_id") != camera_id:
             continue
-        if str(item.get("capture_timestamp", "")) >= capture_ts:
+        if str(item.get("capture_timestamp", "")) > capture_ts:
             continue
         prev = [int(x) for x in item.get("recent_counts", [])]
         recent = (prev + [0])[-3:]
