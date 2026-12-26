@@ -268,6 +268,6 @@ def test_the_hourly_health_keeps_the_boxes_of_both_versions(monkeypatch: pytest.
         for hour in ("20261121-14", "20261121-15"):
             ingest.lambda_handler({"action": "sample_audits", "hour": hour})
         row = _table("test-model-health").get_item(Key=key)["Item"]
-        assert row["candidates"] == {"v2": {"shelf": [2, 4, 6], "empty": [1, 0, 1]}}
+        assert row["candidates"] == {"v2": {"shelf": [2, 4, 6], "empty": [1, 0, 1], "unclear": [0, 0, 0]}}
     other = _table("test-model-health").get_item(Key={**key, "hour": "20261121-15"})["Item"]
     assert other["captures"] == 1 and "candidates" not in other

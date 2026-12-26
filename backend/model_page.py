@@ -293,6 +293,7 @@ def _candidate(t: Tables, row: dict) -> dict:
         "decided_at": row.get("decided_at"),
         "shelf_in_view": boxes.get("shelf_in_view"),
         "empty_table": boxes.get("empty_table"),
+        "unclear": boxes.get("unclear"),
         "labelled_photos": random["frames"],
         "units": sum(s["units"] for s in per_sku),
         "live_right": sum(s["live_right"] for s in per_sku),

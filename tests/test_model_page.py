@@ -253,12 +253,13 @@ def test_a_stopped_candidate_stays_until_a_newer_version_is_live():
         "criteria": {"min_days": 3, "min_frames": 30, "min_diff_boxes": 0, "alpha": 0.05, "max_sku_drop": 0.05},
     }
     rows = health()
-    rows[0]["candidates"] = {"cand-1": {"shelf": [10, 100, 130], "empty": [0, 0, 0]}}
+    rows[0]["candidates"] = {"cand-1": {"shelf": [10, 100, 130], "empty": [0, 0, 0], "unclear": [4, 1, 9]}}
     t = tables(versions={"#state": dict(STATE), VERSION: dict(LIVE_ROW), "cand-1": stopped}, health=rows)
     found = model_page.build(t)["candidate"]
     assert (found["version"], found["now_status"], found["stopped_reason"]) == ("cand-1", "stopped", "night boxes")
     assert found["shelf_in_view"] == {"photos": 10, "live_boxes": 100, "candidate_boxes": 130}
     assert found["empty_table"] is None
+    assert found["unclear"] == {"photos": 4, "live_boxes": 1, "candidate_boxes": 9}
     assert (found["labelled_photos"], found["units"], found["verdict"]["state"]) == (0, 0, "waiting")
 
     newer = copy.deepcopy(t)

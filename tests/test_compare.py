@@ -419,10 +419,23 @@ def test_box_tally_counts_named_boxes_with_the_shelf_in_view_and_on_the_empty_ta
         capture(["hot160"], [], version="v3"),
     ]
     assert compare.box_tally(captures) == {
-        "v2": {"shelf": [2, 3, 3], "empty": [1, 0, 1]},
-        "v3": {"shelf": [1, 1, 0], "empty": [0, 0, 0]},
+        "v2": {"shelf": [2, 3, 3], "empty": [1, 0, 1], "unclear": [0, 0, 0]},
+        "v3": {"shelf": [1, 1, 0], "empty": [0, 0, 0], "unclear": [0, 0, 0]},
     }
     assert compare.box_tally([capture(["hot160"], None)]) == {}
+
+
+def test_box_tally_does_not_take_a_shelf_the_live_release_does_not_see_for_the_empty_table():
+    # 08/12: 81 of 227 photos had the shelf, a weak zone score and no sure box of the live release. Counted as the
+    # empty table, the boxes a better release drew on real cans read as boxes drawn on nothing
+    weak = {"display_visible": True, "display_score": 0.7}
+    captures = [
+        capture(["hot160"], ["hot160", "cheese145"], **weak),  # a sure box: the shelf is there
+        capture([], ["hot160", "cheese145"], **weak),
+        capture([], ["hot160"], display_visible=False, display_score=0.3),
+        capture(["hot160"] * 3, ["hot160"], display_visible=False, display_score=0.3),  # the shelf stands elsewhere
+    ]
+    assert compare.box_tally(captures)["v2"] == {"shelf": [2, 4, 3], "empty": [1, 0, 1], "unclear": [1, 0, 2]}
 
 
 def test_total_boxes_adds_the_hours_of_one_release():
@@ -435,6 +448,9 @@ def test_total_boxes_adds_the_hours_of_one_release():
     assert compare.total_boxes(rows, "v2") == {
         "shelf_in_view": {"photos": 3, "live_boxes": 5, "candidate_boxes": 7},
         "empty_table": {"photos": 1, "live_boxes": 0, "candidate_boxes": 1},
+        "unclear": None,  # rows from before this kind was kept apart
     }
     assert compare.total_boxes(rows[1:2], "v2")["empty_table"] is None  # no photo of the empty table: no zeros
+    rows[1]["candidates"]["v2"]["unclear"] = [2, 0, 5]
+    assert compare.total_boxes(rows, "v2")["unclear"] == {"photos": 2, "live_boxes": 0, "candidate_boxes": 5}
     assert compare.total_boxes(rows, "v4") is None
