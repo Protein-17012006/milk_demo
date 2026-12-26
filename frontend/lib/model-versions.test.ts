@@ -17,8 +17,10 @@ import {
   stoppedWords,
   verdictText,
   versionLabelsText,
+  askFor,
   requestError,
   requestUnseen,
+  switchedAt,
 } from "./model-versions.ts";
 import type { ApiModelCandidate, ApiModelScore, ApiModelVersionItem, ApiVerdict, ApiVersionBefore, ApiVersionsState } from "./api-types.ts";
 
@@ -37,7 +39,7 @@ const before = (over: Partial<ApiVersionBefore> = {}): ApiVersionBefore => ({
 
 const candidate = (over: Partial<ApiModelCandidate> = {}): ApiModelCandidate => ({
   version: "v3", now_status: "running", running_since: "2026-12-08T18:38:00+07:00", stopped_reason: null, decided_at: null,
-  shelf_in_view: { photos: 7, live_boxes: 30, candidate_boxes: 50 }, empty_table: { photos: 9, live_boxes: 25, candidate_boxes: 8 },
+  shelf_in_view: { photos: 7, live_boxes: 30, candidate_boxes: 50 }, empty_table: { photos: 9, live_boxes: 25, candidate_boxes: 8 }, unclear: null,
   labelled_photos: 2, units: 44, live_right: 11, candidate_right: 23,
   verdict: verdict("waiting", ["2 more days", "28 more judged frames"]), criteria: null, ...over,
 });
@@ -145,6 +147,14 @@ test("a confirm step says when counting restarts and when the parallel run ends"
   assert.equal(confirmQuestion("discard", waiting), "Discard the new version? The live version is not touched.");
   assert.equal(confirmQuestion("rollback", null), `Roll back to the version before? ${restart}`);
   assert.equal(confirmQuestion("rollback", running), `Roll back to the version before? The parallel run of the new version ends too. ${restart}`);
+  // which one comes back: after a roll back a moment ago, by this person or another, it is the one just left
+  const until = "2026-12-26T11:02:09+07:00";
+  assert.equal(confirmQuestion("rollback", null, { until, changed: false }), `Roll back to the version that was live until 11:02, 26 Dec? ${restart}`);
+  assert.equal(
+    confirmQuestion("rollback", running, { until: null, changed: true }),
+    `Roll back to the version before? The live version has changed since you last asked. The parallel run of the new version ends too. ${restart}`
+  );
+  assert.equal(confirmQuestion("put_live", running, "2026-12-26T11:02:09+07:00"), `Put the new version live? ${restart}`);
 });
 
 test("the candidate's table has both ways, the shelf and the empty table", () => {
@@ -152,9 +162,13 @@ test("the candidate's table has both ways, the shelf and the empty table", () =>
   assert.equal(view.heading, "The new version, running since 18:38, 8 Dec, on the same photos");
   assert.deepEqual(view.rows, [
     { label: "Shelf in the photo, 7 photos", live: "30 boxes", next: "50 boxes" },
-    { label: "Shelf not seen in the photo, 9 photos", live: "25 boxes", next: "8 boxes" },
+    { label: "No shelf in the photo, 9 photos (right is about 0)", live: "25 boxes", next: "8 boxes" },
     { label: "2 labelled photos, 44 units", live: "11 right", next: "23 right" },
   ]);
+  // photos where nobody can say whether the shelf is there stand apart: their boxes are neither right nor wrong
+  const weak = candidateView(candidate({ unclear: { photos: 81, live_boxes: 74, candidate_boxes: 224 } }), {});
+  assert.deepEqual(weak.rows[2], { label: "Not clear if the shelf is in the photo, 81 photos", live: "74 boxes", next: "224 boxes" });
+  assert.equal(weak.rows.length, 4);
   assert.equal(view.note, "More boxes is not better by itself. Needs 2 more days and 28 more judged photos before a decision.");
   assert.equal(view.verdict, null);
   assert.equal(view.stopped, null);
@@ -164,7 +178,7 @@ test("what the API does not know is said, never drawn as 0", () => {
   const view = candidateView(candidate({ shelf_in_view: null, empty_table: null, labelled_photos: 0, units: 0, live_right: 0, candidate_right: 0 }), {});
   assert.deepEqual(view.rows, [
     { label: "Shelf in the photo", live: "not known yet", next: "not known yet" },
-    { label: "Shelf not seen in the photo", live: "not known yet", next: "not known yet" },
+    { label: "No shelf in the photo", live: "not known yet", next: "not known yet" },
     { label: "Labelled photos", live: "none yet", next: "none yet" },
   ]);
   const ended = candidateView(candidate({ now_status: "stopped", shelf_in_view: null }), {});
@@ -187,8 +201,8 @@ test("a stopped candidate keeps its table and says why in plain words", () => {
   assert.equal(view.note, "More boxes is not better by itself.");
   assert.equal(
     view.stopped,
-    "Stopped automatically at 22:40, 8 Dec: on some night photos of the empty table it drew more boxes than the live version. " +
-      "Over all photos where the shelf was not seen it drew fewer, 8 against 25."
+    "Stopped automatically at 22:40, 8 Dec: on some photos of the empty table it drew more boxes than the live version. " +
+      "Over all photos without the shelf it drew fewer, 8 against 25."
   );
 });
 
@@ -197,7 +211,7 @@ test("each reason for a stop has its words; what is not recorded is not made up"
     stoppedWords(candidate({ now_status: "stopped", stopped_reason, empty_table: null, ...over }));
   assert.equal(
     stopped("night boxes: 2 more per 100 frames than the live version"),
-    "Stopped automatically: on some night photos of the empty table it drew more boxes than the live version. When it stopped was not recorded."
+    "Stopped automatically: on some photos of the empty table it drew more boxes than the live version. When it stopped was not recorded."
   );
   assert.equal(stopped("too_slow", { decided_at: "2026-12-08T22:40:00+07:00" }), "Stopped automatically at 22:40, 8 Dec: it took too long to read a photo.");
   assert.equal(
@@ -343,7 +357,7 @@ test("after a roll back the live version's date is that of the switch, not of it
 });
 
 test("an answer that never came is not said to be a request that was not sent", () => {
-  const lost = { text: "No answer came back. The request may have been sent: look before you try again.", sure: false };
+  const lost = { text: "No answer came back. The request may have been sent: look before you try again.", sure: false, stays: false };
   assert.deepEqual(requestError(new TypeError("Failed to fetch"), "discard"), lost);
   const failed = Object.assign(new Error("Gateway"), { name: "ApiError", status: 504, code: "HTTP_504" });
   assert.deepEqual(requestError(failed, "discard"), lost);
@@ -351,10 +365,38 @@ test("an answer that never came is not said to be a request that was not sent", 
 
 test("a no of the server is quoted, with what it was said to", () => {
   const no = Object.assign(new Error("Another request is still running."), { name: "ApiError", status: 409, code: "NOT_ALLOWED" });
-  assert.deepEqual(requestError(no, "discard"), { text: 'Discard was refused: "Another request is still running."', sure: true });
+  assert.deepEqual(requestError(no, "discard"), { text: 'Discard was refused: "Another request is still running."', sure: true, stays: false });
   assert.equal(requestError(no, "rollback").text, 'Roll back was refused: "Another request is still running."');
   const bare = Object.assign(new Error("HTTP 429"), { name: "ApiError", status: 429, code: "HTTP_429" });
-  assert.deepEqual(requestError(bare, "put_live"), { text: "Put live could not be sent.", sure: true });
+  assert.deepEqual(requestError(bare, "put_live"), { text: "Put live could not be sent.", sure: true, stays: false });
+  // the page is read again at once and shows the other version: without this line a second press would look like a first
+  const changed = Object.assign(new Error("The live version had changed before this was asked."), { name: "ApiError", status: 409, code: "LIVE_CHANGED" });
+  assert.deepEqual(requestError(changed, "rollback"), { text: 'Roll back was refused: "The live version had changed before this was asked."', sure: true, stays: true });
+});
+
+test("when the last switch was is known from the counting machine's own answer, else not said", () => {
+  const request = { id: "r2", action: "rollback" as const, by: "a@b.c", at: "2026-12-26T11:01:00+07:00" };
+  const last_result = { request_id: "r2", ok: true, message: "", at: "2026-12-26T11:02:09+07:00" };
+  assert.equal(switchedAt({ request, last_result }), "2026-12-26T11:02:09+07:00");
+  assert.equal(switchedAt({ request: { ...request, action: "put_live" }, last_result }), "2026-12-26T11:02:09+07:00");
+  // the hour of the page's "since" can be an hour off, or the day the version was made
+  assert.equal(switchedAt({ request: { ...request, action: "discard" }, last_result }), null);
+  assert.equal(switchedAt({ request, last_result: { ...last_result, ok: false } }), null);
+  assert.equal(switchedAt({ request: { ...request, id: "r3" }, last_result }), null);
+  assert.equal(switchedAt({}), null);
+});
+
+test("a request is the one of the page its button was pressed on", () => {
+  const p = { ...page(), camera_id: "CAM-1", candidate: candidate({ version: "v3" }) };
+  p.versions.state = { live: "v2", previous: "v1" };
+  assert.deepEqual(askFor("rollback", p, null).body, { camera_id: "CAM-1", action: "rollback", version_id: "v1" });
+  assert.deepEqual(askFor("discard", p, null).body, { camera_id: "CAM-1", action: "discard", version_id: "v3" });
+  assert.deepEqual(askFor("put_live", p, null).body, { camera_id: "CAM-1", action: "put_live", version_id: "v3" });
+  assert.equal(askFor("rollback", p, null).live, p.live_version);
+  // asked before, from a page with another live version: refused, lost or done, it is said before the next one goes out
+  assert.match(askFor("rollback", p, "v0").question, /has changed since you last asked/);
+  assert.doesNotMatch(askFor("rollback", p, p.live_version).question, /has changed/);
+  assert.doesNotMatch(askFor("rollback", p, null).question, /has changed/);
 });
 
 test("a request the server took is waited for until the page shows it", () => {

@@ -110,7 +110,7 @@ luôn chia theo món, và một ảnh chỉ tính là "nói 0" khi không có h�
   hai đợt gán có cùng một người gán chính; không thì "Cannot compare yet: the two were labelled in different ways."
 - **Bản ứng viên đang chạy song song:** khối này lên ngay dưới thẻ đầu, có bảng hai cột "Live" và "New" trên cùng ảnh, đủ hai chiều (lúc có kệ và lúc bàn trống). Số đúng chỉ
   tính trên khung `AUD-`: khung `CMP-` được chọn vì hai bản đọc khác nhau, cộng vào thì bản mới trông tốt hơn thật. Bị dừng thì bảng ở lại kèm lí do bằng chữ thường:
-  "Stopped automatically at 22:40, 8 Dec: on some night photos of the empty table it drew more boxes than the live version. Over all night photos it drew fewer, 82 against 257."
+  "Stopped automatically at 22:40, 8 Dec: on some photos of the empty table it drew more boxes than the live version. Over all photos without the shelf it drew fewer, 82 against 257."
 - Put live, Discard, Roll back giữ luật đang có (chỉ `team_admin`, có xác nhận, một yêu cầu một lúc). **Thêm một khoá:** ảnh cuối quá 24 giờ thì cả ba tắt, "Off while the counting machine is off." Lí do ở mục 5.4.
 
 ### 3.7 Phần gập
@@ -145,7 +145,7 @@ days[]         {day, today, version, state scored|not_marked|no_goods|not_labell
 products[]     {sku, on_the_shelf_plan, of, right, missed, called, days, by_day}
 trust          {named_right, weakest, boxes_not_judged, counts_of_one_product_in_one_photo, said_0_but_it_was_there}
 version_before {version, live_from, comparable, các khoá của score}
-candidate      {version, now_status waiting|running|stopped, running_since, stopped_reason, decided_at, shelf_in_view, empty_table, labelled_photos, units, live_right, candidate_right, verdict, criteria}
+candidate      {version, now_status waiting|running|stopped, running_since, stopped_reason, decided_at, shelf_in_view, empty_table, unclear, labelled_photos, units, live_right, candidate_right, verdict, criteria}
 questions[]    {rule fell_by_half|nothing_on_the_shelf|product_gone, ..., before, now {taken_at, url, units, boxes}}, kèm readings {hôm qua, hôm nay}
 signs          {day, today, until, shelf_in_view {value, usual}, units_per_photo {value, usual}, usual_from, usual_to}
 versions       {state, items[], actions {put_live, discard, rollback: null khi được bấm, câu lí do khi không}}
@@ -169,7 +169,9 @@ Mỗi góc đặt camera có hai đường vẽ tay (mép khay, vạch hàng sau
 ### 5.4 Khoá ba nút
 Nay khi máy đếm tắt, `ops/runner.py` đổi `live.json` trước rồi mới khởi động lại máy đếm. Lệnh khởi động hỏng, lượt sau `ops/decide.py` không xét hạn nữa vì con trỏ đã đổi: yêu cầu treo, và máy đếm bật lại sẽ chạy bản cũ, trong khi trang
 nói "nothing is changed". `model_versions.can()` từ chối khi ảnh cuối quá 24 giờ, và website tắt nút. Không khoá sớm hơn: bản mới làm sập máy đếm thì Roll back là lối thoát.
-Ảnh mang giờ đi trước đồng hồ được tính là chụp lúc nhận: để nguyên giờ đó thì khoá không bật, và ngày đọc của trang vượt quá hôm nay.
+Ảnh mang giờ đi trước đồng hồ được tính là chụp lúc nhận: để nguyên giờ đó thì khoá không bật, và ngày đọc của trang vượt quá hôm nay. Số tồn kho cũng vậy: giờ đó giữ món đã bán hết ở "còn hàng" tới khi đồng hồ đuổi kịp.
+
+Roll back đổi chỗ bản đang chạy và bản trước, nên lùi lần hai từ một trang cũ đưa bản vừa bỏ lên lại. Vì vậy yêu cầu Roll back kèm `version_id`, bản sẽ quay về; tới lúc nhận mà đó không còn là bản trước thì máy chủ trả 409 `LIVE_CHANGED` và không ghi gì. Website cũ không gửi thì được nhận như trước.
 
 ## 6. Năm cảnh phải đúng
 Camera đã tắt; camera chạy bình thường; có chuyện (09/12 lúc 12:00, trang phải báo ngay đầu); bản mới chưa có ảnh nào được chấm; có bản ứng viên. Mỗi cảnh ở máy tính và 390 px, nền tối và sáng. Ở cửa sổ 1536 x 816 thẻ đầu nằm trọn khi không có dải câu hỏi.
@@ -222,9 +224,9 @@ Website dựng và phát hành 26/12/2026. Đã xem trên sân khấu dữ liệ
 
 Sửa sau lượt soát trước khi phát hành (26/12/2026), khác bản thiết kế ở các chỗ sau:
 - **Ảnh của một nhóm:** khi món chỉ mất ở một phần số ảnh, chú thích ghi "Missed here in X of the Y photos with it."; dòng trong danh sách ảnh cũng ghi "Missed here". Dòng danh sách ghi thêm số ảnh bị che không đọc được ("too hidden to name in N"), và câu thiếu ảnh ghi cả số chỗ.
-- **Bảng bản mới:** hàng thứ hai là "Shelf not seen in the photo" với số hộp của hai bản, bỏ "Empty table at night" và "(right is 0)": backend đếm mọi ảnh không thấy kệ, không chỉ ảnh bàn trống ban đêm.
+- **Bảng bản mới:** ba nhóm ảnh. "Shelf in the photo"; "No shelf in the photo (right is about 0)", cả ban ngày khi kệ nằm ngoài khung, nên không gọi là "Empty table at night" (gần 0 chứ không phải 0: ảnh kệ bị che một lúc cũng vào đây, 2 trên 120 ảnh ngày 08/12); và, khi có, "Not clear if the shelf is in the photo": vùng kệ chấm yếu mà bản đang chạy không thấy hộp chắc nào. Gộp nhóm sau vào bàn trống thì bản đang chạy càng sót, bản mới càng bị đọc là vẽ hộp lên chỗ trống (08/12 tính tới 21:59: 81 trên 159 ảnh; gộp thì 118 so với 258 hộp, tách ra thì phần không có kệ là 44 so với 34).
 - **Chỉ nói khi biết:** câu "The shelf is still in the photo." chỉ hiện khi camera đang đếm và thấy kệ; "Everything below is about ..." chỉ hiện khi không có ngày nào mới hơn điểm số; đọc trang hỏng thì không ghi "Counting" hay "Not counting"; giờ không có lần đọc là "no reading"; người gán không được gửi là "not known"; bản không ghi nhãn là "Labels not recorded.".
 - **Câu về 85%** ở "How this is measured" chỉ nói khi số ảnh theo người gán cho thấy đúng vậy.
 - **Chưa có điểm** thì ghi số ảnh được tính, không ghi "labelled": "7 of 30 photos count so far, the newest labelled one from 4 Dec." Ảnh chưa đánh dấu cái sót cũng đã có nhãn mà không được tính; "How this is measured" nói có bao nhiêu ảnh như vậy.
-- **Bước xác nhận** đặt con trỏ bàn phím ở Cancel, không ở Confirm, để hai lần Enter không gửi yêu cầu. Gửi xong, trang chờ tới khi thấy đúng yêu cầu đó. Máy chủ từ chối thì trích lời máy chủ ("Discard was refused: ..."), nói cả trong lúc yêu cầu kia còn chạy; yêu cầu kia xong thì thôi, trang cho thấy hiện trạng. Không có trả lời thì ghi là yêu cầu có thể đã tới.
+- **Bước xác nhận** đặt con trỏ bàn phím ở Cancel, không ở Confirm, để hai lần Enter không gửi yêu cầu. Gửi xong, trang chờ tới khi thấy đúng yêu cầu đó. Máy chủ từ chối thì trích lời máy chủ ("Discard was refused: ..."), nói cả trong lúc yêu cầu kia còn chạy; yêu cầu kia xong thì thôi, trang cho thấy hiện trạng. Câu hỏi và yêu cầu chốt từ lúc bấm nút: trang đọc lại trong lúc câu hỏi còn mở thì Confirm vẫn là việc đã hỏi. Từ chối vì bản đang chạy đã đổi (5.4) thì để câu đó lại tới khi bấm nút khác, vì trang đọc lại là hiện bản khác. Câu hỏi của Roll back nói sẽ về bản nào khi biết giờ đổi ("the version that was live until 11:02, 26 Dec"), và nói bản đang chạy đã đổi từ lần hỏi trước, nếu có. Không có trả lời thì ghi là yêu cầu có thể đã tới.
 - **Cửa sổ ảnh đang mở mà số của trang đổi:** ảnh, số và tên bản cũ đứng nguyên với nhau tới khi có câu trả lời mới, hỏi lại mỗi khi một số do các ảnh đó tạo ra đổi (cả khi chỉ sửa một nhãn); hỏi lại không được thì có "The newest photos could not be loaded." và "Try again".

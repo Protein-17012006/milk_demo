@@ -10,9 +10,9 @@ import { Notice } from "@/components/ui/Notice";
 import type { ApiModelPage, ApiVersionRequest, VersionAction } from "@/lib/api-types";
 import { liveTitle } from "@/lib/model-page";
 import {
+  askFor,
   beforeText,
   buttonsView,
-  confirmQuestion,
   liveWords,
   pollDelay,
   quietText,
@@ -20,6 +20,7 @@ import {
   requestStatus,
   requestUnseen,
   runnerQuiet,
+  type Asking,
 } from "@/lib/model-versions";
 import { CandidateTable } from "./CandidateTable";
 
@@ -27,17 +28,19 @@ export interface VersionBlockProps {
   page: ApiModelPage;
   /** Only team_admin may act. */
   isAdmin: boolean;
-  send: (body: { camera_id: string; action: VersionAction; version_id?: string }) => Promise<{ request: ApiVersionRequest }>;
+  send: (body: Asking["body"]) => Promise<{ request: ApiVersionRequest }>;
   /** Reads the page again. */
   onSent: () => void;
 }
 
 export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps) {
   const { state, actions } = page.versions;
-  const [asking, setAsking] = useState<VersionAction | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  /** The live version of the page the last request was made from. */
+  const [askedFrom, setAskedFrom] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  /** A request that was not answered with a yes, and how the page stood then. sure: the server itself said no. */
-  const [error, setError] = useState<{ text: string; sure: boolean; stamp: string } | null>(null);
+  /** A request that was not answered with a yes (lib requestError), and how the page stood then. */
+  const [error, setError] = useState<{ text: string; sure: boolean; stays: boolean; stamp: string } | null>(null);
   /** The request the server took last. */
   const [sent, setSent] = useState<ApiVersionRequest | null>(null);
   const card = useRef<HTMLElement>(null);
@@ -55,12 +58,12 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   const changed = liveWords(page);
   const before = beforeText(page);
   // a confirm step goes when its action is no longer allowed
-  const ask = asking && !waiting && actions[asking] === null ? asking : null;
+  const ask = asking && !waiting && actions[asking.body.action] === null ? asking : null;
   // and does not come back when the action is allowed again
   if (asking && !ask) setAsking(null);
   // the error is said while the page stands as it did; a no also while another request runs, or it would look taken.
   // After that the page itself shows what came of it, and the line does not come back
-  const told = error !== null && (error.stamp === stamp || (error.sure && waiting));
+  const told = error !== null && (error.stays || error.stamp === stamp || (error.sure && waiting));
   if (error && !told) setError(null);
 
   // while a request waits, look again: every few seconds for two minutes at most while the counting machine gives signs of
@@ -85,14 +88,14 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   }, [page, waiting, quiet, onSent]);
 
   const confirm = useCallback(async () => {
-    if (!ask || !page.camera_id) return;
+    if (!ask?.body.camera_id) return;
     setSending(true);
     setError(null);
+    setAskedFrom(ask.live);
     try {
-      const version_id = ask === "rollback" ? undefined : page.candidate?.version;
-      setSent((await send({ camera_id: page.camera_id, action: ask, version_id })).request ?? null);
+      setSent((await send(ask.body)).request ?? null);
     } catch (err) {
-      setError({ ...requestError(err, ask), stamp });
+      setError({ ...requestError(err, ask.body.action), stamp });
     } finally {
       setSending(false);
       setAsking(null);
@@ -100,7 +103,7 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
       if (heading) focusHeading(heading);
       onSent();
     }
-  }, [ask, page, stamp, send, onSent]);
+  }, [ask, stamp, send, onSent]);
 
   return (
     <Card ref={card} title={liveTitle(page.live_since)} data-model-versions>
@@ -130,7 +133,7 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
                   }}
                   onClick={() => {
                     setError(null);
-                    setAsking(b.action);
+                    setAsking(askFor(b.action, page, askedFrom));
                   }}
                 >
                   {b.words}
@@ -165,7 +168,7 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
                 // a second Enter must not send what the first one only asked about
                 autoFocus
                 onClick={() => {
-                  returnTo.current = ask;
+                  returnTo.current = ask.body.action;
                   setAsking(null);
                 }}
               >
@@ -174,7 +177,7 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
             </div>
           }
         >
-          {confirmQuestion(ask, page.candidate)}
+          {ask.question}
         </Notice>
       )}
 

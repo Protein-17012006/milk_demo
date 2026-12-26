@@ -139,9 +139,9 @@ export function stoppedWords(candidate: ApiModelCandidate): string {
     if (table) {
       const { live_boxes: live, candidate_boxes: next } = table;
       const way = next < live ? "fewer" : next > live ? "more" : "the same number";
-      all = ` Over all photos where the shelf was not seen it drew ${way}, ${next} against ${live}.`;
+      all = ` Over all photos without the shelf it drew ${way}, ${next} against ${live}.`;
     }
-    return auto("on some night photos of the empty table it drew more boxes than the live version") + all + unknown;
+    return auto("on some photos of the empty table it drew more boxes than the live version") + all + unknown;
   }
   const why = reasonWords(reason);
   if (why && !reason.startsWith("taken out when ")) return auto(why) + unknown;
@@ -165,7 +165,7 @@ export interface CandidateView {
 }
 
 export function candidateView(candidate: ApiModelCandidate, names: SkuNames): CandidateView {
-  const { now_status: status, running_since: since, shelf_in_view: shelf, empty_table: table, verdict } = candidate;
+  const { now_status: status, running_since: since, shelf_in_view: shelf, empty_table: table, unclear, verdict } = candidate;
   const stopped = status === "stopped";
   const missing = stopped ? "not recorded" : "not known yet";
   const unknown = (label: string): CandidateRow => ({ label, live: missing, next: missing });
@@ -185,12 +185,22 @@ export function candidateView(candidate: ApiModelCandidate, names: SkuNames): Ca
         : unknown("Shelf in the photo"),
       table
         ? {
-            // every photo without the shelf is counted here, not only those of the empty table at night
-            label: `Shelf not seen in the photo, ${count(table.photos, "photo")}`,
+            // by day too, when the shelf stands outside the frame: not only the empty table at night. About 0: a shelf
+            // that is hidden for a moment is among them (2 of 120 photos on 08/12)
+            label: `No shelf in the photo, ${count(table.photos, "photo")} (right is about 0)`,
             live: count(table.live_boxes, "box", "boxes"),
             next: count(table.candidate_boxes, "box", "boxes"),
           }
-        : unknown("Shelf not seen in the photo"),
+        : unknown("No shelf in the photo"),
+      ...(unclear
+        ? [
+            {
+              label: `Not clear if the shelf is in the photo, ${count(unclear.photos, "photo")}`,
+              live: count(unclear.live_boxes, "box", "boxes"),
+              next: count(unclear.candidate_boxes, "box", "boxes"),
+            },
+          ]
+        : []),
       candidate.labelled_photos
         ? {
             label: `${count(candidate.labelled_photos, "labelled photo")}, ${count(candidate.units, "unit")}`,
@@ -238,12 +248,27 @@ const RESTART_NOTE = "The counting worker restarts; counting pauses for about a 
 
 /** The question of a confirm step. A version that runs in parallel stops with a discard and with a roll back, and the
  * worker restarts for it (ops/decide.py). */
-export function confirmQuestion(action: VersionAction, candidate: Pick<ApiModelCandidate, "now_status"> | null): string {
+/** When the counting machine made the last switch, by its own answer; null when it is not known to the minute: the last
+ * request was another one or failed, or live.json was changed by hand. As the backend's model_versions.switched_at. */
+export function switchedAt({ request, last_result: result }: ApiVersionsState): string | null {
+  const switched = request && request.action !== "discard" && result?.ok && result.request_id === request.id;
+  return switched ? result.at : null;
+}
+
+/** back: for a roll back, when the last switch was, and whether the live version has changed since this admin last asked. */
+export function confirmQuestion(
+  action: VersionAction,
+  candidate: Pick<ApiModelCandidate, "now_status"> | null,
+  back: { until: string | null; changed: boolean } = { until: null, changed: false }
+): string {
   const running = candidate?.now_status === "running";
   if (action === "put_live") return `Put the new version live? ${RESTART_NOTE}`;
   if (action === "rollback") {
     const ends = running ? " The parallel run of the new version ends too." : "";
-    return `Roll back to the version before?${ends} ${RESTART_NOTE}`;
+    // rolling back swaps the two: a moment after a roll back this is the version just left, and the question says so
+    const which = back.until ? `that was live until ${momentText(back.until)}` : "before";
+    const changed = back.changed ? " The live version has changed since you last asked." : "";
+    return `Roll back to the version ${which}?${changed}${ends} ${RESTART_NOTE}`;
   }
   const what = running ? "It stops running in parallel; the live version" : "The live version";
   return `Discard the new version? ${what} is not touched.${running ? ` ${RESTART_NOTE}` : ""}`;
@@ -263,12 +288,14 @@ export function requestStatus(state: ApiVersionsState): RequestStatus {
 const UNANSWERED = "No answer came back. The request may have been sent: look before you try again.";
 
 /** What is said when a request was not answered with a yes. sure: the server itself said no; without an answer of its own
- * the request may have arrived all the same. */
-export function requestError(err: unknown, action: VersionAction): { text: string; sure: boolean } {
-  const e = err as { name?: string; status?: number } | null;
-  if (e?.name !== "ApiError" || (e.status ?? 500) >= 500) return { text: UNANSWERED, sure: false };
+ * the request may have arrived all the same. stays: refused because the live version had changed, which the page shows as
+ * soon as it is read again: the line stays beside it, or the next press would look like the first. */
+export function requestError(err: unknown, action: VersionAction): { text: string; sure: boolean; stays: boolean } {
+  const e = err as { name?: string; status?: number; code?: string } | null;
+  if (e?.name !== "ApiError" || (e.status ?? 500) >= 500) return { text: UNANSWERED, sure: false, stays: false };
   const said = refusedText(err, "");
-  return { text: ACTION_WORDS[action] + (said ? ` was refused: "${said}"` : " could not be sent."), sure: true };
+  const text = ACTION_WORDS[action] + (said ? ` was refused: "${said}"` : " could not be sent.");
+  return { text, sure: true, stays: e.code === "LIVE_CHANGED" };
 }
 
 const SHOWN_WITHIN_MS = 60 * 1000;
@@ -277,6 +304,28 @@ const SHOWN_WITHIN_MS = 60 * 1000;
  * A minute later, on the server's clock, another request has taken its place. */
 export function requestUnseen(sent: ApiVersionRequest | null, state: ApiVersionsState, pageNow: string): boolean {
   return sent !== null && state.request?.id !== sent.id && Date.parse(pageNow) - Date.parse(sent.at) < SHOWN_WITHIN_MS;
+}
+
+/** A request an admin is asked to confirm. */
+export interface Asking {
+  question: string;
+  /** The live version of the page it is asked from. */
+  live: string | null;
+  body: { camera_id: string; action: VersionAction; version_id?: string };
+}
+
+/** The question before a request goes out, and the request, both of the page the button was pressed on: read again while
+ * the question stands, the page may show other versions, and Confirm must not mean those. For a roll back version_id is
+ * the version it goes back to; the API refuses when that is no longer so. askedFrom: the live version of the page this
+ * admin last asked from. */
+export function askFor(action: VersionAction, page: VersionsPage & { camera_id: string | null }, askedFrom: string | null): Asking {
+  const { state } = page.versions;
+  const back = { until: switchedAt(state), changed: askedFrom !== null && askedFrom !== page.live_version };
+  return {
+    question: confirmQuestion(action, page.candidate, back),
+    live: page.live_version,
+    body: { camera_id: page.camera_id ?? "", action, version_id: action === "rollback" ? state.previous : page.candidate?.version },
+  };
 }
 
 const QUIET_AFTER_MS = 3 * 60 * 1000; // the counting machine writes a sign of life every minute

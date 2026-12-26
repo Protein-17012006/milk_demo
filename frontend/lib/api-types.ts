@@ -831,6 +831,8 @@ export interface ApiModelCandidate {
   decided_at: string | null;
   shelf_in_view: { photos: number; live_boxes: number; candidate_boxes: number } | null;
   empty_table: { photos: number; live_boxes: number; candidate_boxes: number } | null;
+  /** A weak look of the shelf's place and no sure box of the live version: the shelf may be there or not. */
+  unclear: { photos: number; live_boxes: number; candidate_boxes: number } | null;
   labelled_photos: number;
   units: number;
   live_right: number;
