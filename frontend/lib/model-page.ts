@@ -41,15 +41,11 @@ export function dateRange(from: string, to: string): string {
 }
 
 export function noScoreText(score: { photos_with_goods: number; newest_labelled_photo: string | null }): string {
-  const from = score.newest_labelled_photo ? dayText(score.newest_labelled_photo) : null;
-  // none of them counts, yet a photo is labelled: "0 photos labelled" would not be true
-  if (score.photos_with_goods === 0 && from) return `No score yet: 0 of ${MODEL_RULES.photos} photos count so far, the newest labelled one from ${from}.`;
-  const newest = from ? `, the newest from ${from}` : "";
-  const short =
-    score.photos_with_goods < MODEL_RULES.photos
-      ? `${score.photos_with_goods} of ${MODEL_RULES.photos} photos labelled`
-      : `the labelled photos are from fewer than ${MODEL_RULES.days} days`;
-  return `No score yet: ${short}${newest}.`;
+  const n = score.photos_with_goods;
+  if (n === 0 && !score.newest_labelled_photo) return `No score yet: 0 of ${MODEL_RULES.photos} photos labelled.`;
+  // "count", not "labelled": photos whose missed units were not marked are labelled too, and the newest may be one of them
+  const short = n < MODEL_RULES.photos ? `${n} of ${MODEL_RULES.photos} photos count so far` : `the photos that count are from fewer than ${MODEL_RULES.days} days`;
+  return `No score yet: ${short}${score.newest_labelled_photo ? `, the newest labelled one from ${dayText(score.newest_labelled_photo)}` : ""}.`;
 }
 
 export const earlyScoreText = (days: number): string => `Early score, ${days} days`;

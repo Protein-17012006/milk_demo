@@ -32,9 +32,9 @@ test("a range of days is written once where it can", () => {
 });
 
 test("the score's states have their own words", () => {
-  assert.equal(noScoreText(score()), "No score yet: 7 of 30 photos labelled, the newest from 4 Dec.");
+  assert.equal(noScoreText(score()), "No score yet: 7 of 30 photos count so far, the newest labelled one from 4 Dec.");
   assert.equal(noScoreText(score({ photos_with_goods: 0, newest_labelled_photo: null })), "No score yet: 0 of 30 photos labelled.");
-  assert.equal(noScoreText(score({ photos_with_goods: 45 })), "No score yet: the labelled photos are from fewer than 3 days, the newest from 4 Dec.");
+  assert.equal(noScoreText(score({ photos_with_goods: 45 })), "No score yet: the photos that count are from fewer than 3 days, the newest labelled one from 4 Dec.");
   assert.equal(earlyScoreText(4), "Early score, 4 days");
   assert.equal(oldScoreText("2026-12-16"), "Score from photos up to 16 Dec. It may not hold today.");
 });

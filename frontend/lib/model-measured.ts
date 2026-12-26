@@ -27,14 +27,14 @@ export function measuredText(page: Pick<ApiModelPage, "score" | "trust" | "days"
   const { score, trust } = page;
   const out = ["A person or an AI agent names every unit in a photo, then the names are compared with what the model counted."];
   const scored = score && score.state !== "none" ? score : null;
-  const { from, to } = scored ?? { from: null, to: null };
+  const { from, to } = score ?? { from: null, to: null };
   const unmarked =
     from && to
       ? page.days
           .filter((d) => d.version === page.live_version && d.day >= from && d.day <= to)
           .reduce((n, d) => n + d.photos_not_marked, 0)
       : 0;
-  // score.photos are those in the score: the ones without marks are labelled too
+  // score.photos are those that count: the ones without marks are labelled too
   const labelled = score ? score.photos + unmarked : 0;
   if (score && labelled > 0) {
     const bare = score.photos - score.photos_with_goods;
@@ -44,7 +44,7 @@ export function measuredText(page: Pick<ApiModelPage, "score" | "trust" | "days"
   out.push(windowRule(scored));
   if (unmarked) {
     const one = unmarked === 1;
-    out.push(`${num(unmarked)} of them ${one ? "is" : "are"} not in the score: ${one ? "its" : "their"} missed units were not marked.`);
+    out.push(`${num(unmarked)} of the ${num(labelled)} photos ${one ? "does" : "do"} not count: ${one ? "its" : "their"} missed units were not marked.`);
   }
   const hidden = scored?.too_hidden_to_name ?? 0;
   if (scored && hidden) {
