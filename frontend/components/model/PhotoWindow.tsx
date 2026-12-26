@@ -56,11 +56,11 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
     kept.put(key, got);
     return got;
   });
-  // while the same window asks anew (the page's numbers moved), what it showed stays
-  const fresh = kept.get(key) ?? read.data;
-  const [held, setHeld] = useState(fresh);
-  if (fresh && fresh !== held) setHeld(fresh);
-  const data = fresh ?? held;
+  // while the window asks anew (the page's numbers moved), what it showed stays, with the numbers and the version of then
+  const asked = { data: kept.get(key) ?? read.data, version: query.version, expected: expectedNumbers(filter, query.version, page) };
+  const [held, setHeld] = useState(asked);
+  if (asked.data && asked.data !== held.data) setHeld(asked);
+  const { data, version, expected } = asked.data ? asked : held;
 
   const names = page.sku_names;
   const among = Object.keys(names);
@@ -137,7 +137,6 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
     next?.focus({ preventScroll: true });
   });
 
-  const expected = expectedNumbers(filter, query.version, page);
   const byPhoto = showsPhotos(filter);
   const shown = { units: unitsIn(rows), places: placesIn(rows), photos: data?.photos.length ?? 0 };
   const atPlaces = byPhoto ? undefined : { shown: shown.places, expected: expected.places };
@@ -145,11 +144,12 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
   const places = shown.places;
   const counter = !row ? "" : row.lone ? `Photo ${at - places + 1} of ${rows.length - places}` : `Place ${at + 1} of ${places}`;
   const step = (by: -1 | 1) => rows.length && select(stepRow(at, by, rows.length));
+  const stale = data && read.failed && <LoadFailed what="The newest photos" onRetry={read.reload} busy={read.busy} />;
 
   return (
     <Dialog
       title={<span data-model-photos-title>{data ? windowTitle(filter, shown, expected, names, among) : "Photos"}</span>}
-      note={query.version && query.version !== page.live_version ? versionName(query.version, page) : undefined}
+      note={version && version !== page.live_version ? versionName(version, page) : undefined}
       size={1040}
       height="h-[calc(100dvh-16px)] md:h-[min(744px,92dvh)]"
       name="model-photos"
@@ -183,6 +183,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
           )
         ) : !row || !photo ? (
           <div className="flex flex-col gap-3">
+            {stale}
             {short && <p className="text-body text-[var(--text-secondary)]">{short}</p>}
             <NoData>{byPhoto ? "No photos to show here." : "No marked units here."}</NoData>
           </div>
@@ -226,6 +227,7 @@ export function PhotoWindow({ filter, page, load, onClose }: PhotoWindowProps) {
               {!row.lone && <PlaceStrip place={row.key} shots={row.shots} current={current} onPick={(i) => setChosen({ row: row.key, photo: row.shots[i].photo.id })} />}
             </div>
             <div className="flex min-h-0 min-w-0 flex-col gap-2">
+              {stale}
               <MarkLegend marks={marks} url={photo.url} around={around} {...CUT} missedMarked={photo.missed_marked} />
               <div className="flex flex-wrap items-center gap-x-3 border-b border-[var(--border-subtle)] pb-2">
                 <Button kind="quiet" size={32} aria-pressed={whole} onClick={() => setWhole((w) => !w)}>

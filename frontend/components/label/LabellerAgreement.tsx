@@ -43,7 +43,7 @@ export function LabellerAgreement({ load, setKey, reloadKey }: LabellerAgreement
     if (document.activeElement && document.activeElement !== document.body) return;
     // the fold of the answer keys, or the card's own when no key is left
     const folds = root.current?.querySelectorAll<HTMLElement>("button[aria-expanded]");
-    folds?.[folds.length - 1]?.focus();
+    folds?.[folds.length - 1]?.focus({ preventScroll: true });
   });
 
   const remove = async (auditId: string) => {
