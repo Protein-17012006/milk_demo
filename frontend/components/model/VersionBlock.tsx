@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card, focusHeading } from "@/components/ui/Card";
 import { Notice } from "@/components/ui/Notice";
-import type { ApiModelPage, VersionAction } from "@/lib/api-types";
+import type { ApiModelPage, ApiVersionRequest, VersionAction } from "@/lib/api-types";
 import { liveTitle } from "@/lib/model-page";
 import {
   beforeText,
@@ -16,8 +16,9 @@ import {
   liveWords,
   pollDelay,
   quietText,
-  requestErrorText,
+  requestError,
   requestStatus,
+  requestUnseen,
   runnerQuiet,
 } from "@/lib/model-versions";
 import { CandidateTable } from "./CandidateTable";
@@ -26,7 +27,7 @@ export interface VersionBlockProps {
   page: ApiModelPage;
   /** Only team_admin may act. */
   isAdmin: boolean;
-  send: (body: { camera_id: string; action: VersionAction; version_id?: string }) => Promise<unknown>;
+  send: (body: { camera_id: string; action: VersionAction; version_id?: string }) => Promise<{ request: ApiVersionRequest }>;
   /** Reads the page again. */
   onSent: () => void;
 }
@@ -35,17 +36,18 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
   const { state, actions } = page.versions;
   const [asking, setAsking] = useState<VersionAction | null>(null);
   const [sending, setSending] = useState(false);
-  /** A request that was not answered with a yes, and how the page stood then: said while it still stands so. */
-  const [error, setError] = useState<{ text: string; stamp: string } | null>(null);
-  /** page.now when a request was taken: until the page is read again it waits for the counting machine. */
-  const [sentAt, setSentAt] = useState<string | null>(null);
+  /** A request that was not answered with a yes. stamp: how the page stood when no answer came, said while it still
+   * stands so. Without a stamp the server said no: said until something else is asked, or it would look done. */
+  const [error, setError] = useState<{ text: string; stamp: string | null } | null>(null);
+  /** The request the server took last. */
+  const [sent, setSent] = useState<ApiVersionRequest | null>(null);
   const card = useRef<HTMLElement>(null);
   /** The button the keyboard goes back to after Cancel. */
   const returnTo = useRef<VersionAction | null>(null);
   const reasonsId = useId();
 
   const request = requestStatus(state);
-  const waiting = request.kind === "waiting" || sentAt === page.now;
+  const waiting = request.kind === "waiting" || requestUnseen(sent, state, page.now);
   const stamp = `${state.request?.id}|${state.last_result?.request_id}|${page.live_version}`;
   const readAt = new Date(page.now);
   const quiet = runnerQuiet(state.runner_seen_at, readAt.getTime());
@@ -85,10 +87,10 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
     setError(null);
     try {
       const version_id = ask === "rollback" ? undefined : page.candidate?.version;
-      await send({ camera_id: page.camera_id, action: ask, version_id });
-      setSentAt(page.now);
+      setSent((await send({ camera_id: page.camera_id, action: ask, version_id })).request);
     } catch (err) {
-      setError({ text: requestErrorText(err), stamp });
+      const { text, sure } = requestError(err, ask);
+      setError({ text, stamp: sure ? null : stamp });
     } finally {
       setSending(false);
       setAsking(null);
@@ -189,7 +191,7 @@ export function VersionBlock({ page, isAdmin, send, onSent }: VersionBlockProps)
           {request.message}
         </p>
       )}
-      {error && error.stamp === stamp && !waiting && (
+      {error && (error.stamp === null || (error.stamp === stamp && !waiting)) && (
         <p role="alert" className="mt-3 text-body text-[var(--danger-text)]">
           {error.text}
         </p>

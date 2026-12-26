@@ -17,7 +17,8 @@ import {
   stoppedWords,
   verdictText,
   versionLabelsText,
-  requestErrorText,
+  requestError,
+  requestUnseen,
 } from "./model-versions.ts";
 import type { ApiModelCandidate, ApiModelScore, ApiModelVersionItem, ApiVerdict, ApiVersionBefore, ApiVersionsState } from "./api-types.ts";
 
@@ -234,7 +235,7 @@ test("all versions keeps two scores apart when they cannot be compared, and says
     score: score({ state: "none", photos_with_goods: 7, newest_labelled_photo: "2026-12-04" }),
     version_before: before({ comparable: false }),
   }));
-  assert.equal(none[0].score, "No score yet: 7 of 30 photos labelled, the newest from 4 Dec.");
+  assert.equal(none[0].score, "No score yet: 7 of 30 photos count so far, the newest labelled one from 4 Dec.");
   assert.equal(none[1].score, "54 right, 42 missed, 4 called something else, on 4–9 Dec.");
 });
 
@@ -342,6 +343,27 @@ test("after a roll back the live version's date is that of the switch, not of it
 });
 
 test("an answer that never came is not said to be a request that was not sent", () => {
-  assert.equal(requestErrorText(new TypeError("Failed to fetch")), "No answer came back. The request may have been sent: look before you try again.");
-  assert.equal(requestErrorText(Object.assign(new Error("Another request is waiting."), { name: "ApiError", status: 409 })), "Another request is waiting.");
+  const lost = { text: "No answer came back. The request may have been sent: look before you try again.", sure: false };
+  assert.deepEqual(requestError(new TypeError("Failed to fetch"), "discard"), lost);
+  const failed = Object.assign(new Error("Gateway"), { name: "ApiError", status: 504, code: "HTTP_504" });
+  assert.deepEqual(requestError(failed, "discard"), lost);
+});
+
+test("a no of the server is quoted, with what it was said to", () => {
+  const no = Object.assign(new Error("Another request is still running."), { name: "ApiError", status: 409, code: "NOT_ALLOWED" });
+  assert.deepEqual(requestError(no, "discard"), { text: 'Discard was refused: "Another request is still running."', sure: true });
+  assert.equal(requestError(no, "rollback").text, 'Roll back was refused: "Another request is still running."');
+  const bare = Object.assign(new Error("HTTP 403"), { name: "ApiError", status: 403, code: "HTTP_403" });
+  assert.deepEqual(requestError(bare, "put_live"), { text: "The request could not be sent. Try again.", sure: true });
+});
+
+test("a request the server took is waited for until the page shows it", () => {
+  const sent = { id: "r2", action: "discard" as const, version_id: "v2", by: "a@b.c", at: "2026-11-28T09:00:00+07:00" };
+  assert.equal(requestUnseen(null, {}, "2026-11-28T09:00:01+07:00"), false);
+  // the page was read before it, then a moment too early to show it
+  assert.equal(requestUnseen(sent, {}, "2026-11-28T08:56:00+07:00"), true);
+  assert.equal(requestUnseen(sent, { request: { ...sent, id: "r1" } }, "2026-11-28T02:00:01+00:00"), true);
+  assert.equal(requestUnseen(sent, { request: sent }, "2026-11-28T09:00:01+07:00"), false);
+  // another request took its place: not waited for without end
+  assert.equal(requestUnseen(sent, { request: { ...sent, id: "r3" } }, "2026-11-28T09:01:00+07:00"), false);
 });

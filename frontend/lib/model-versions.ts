@@ -8,6 +8,7 @@ import type {
   ApiModelVersionItem,
   ApiVerdict,
   ApiVersionBefore,
+  ApiVersionRequest,
   ApiVersionsState,
   VersionAction,
 } from "./api-types";
@@ -261,12 +262,22 @@ export function requestStatus(state: ApiVersionsState): RequestStatus {
 
 const UNANSWERED = "No answer came back. The request may have been sent: look before you try again.";
 
-/** What is said when Put live, Discard or Roll back was not answered with a yes. Without an answer of the server's own
- * it may have arrived all the same. */
-export function requestErrorText(err: unknown): string {
+/** What is said when a request was not answered with a yes. sure: the server itself said no; without an answer of its own
+ * the request may have arrived all the same. */
+export function requestError(err: unknown, action: VersionAction): { text: string; sure: boolean } {
   const e = err as { name?: string; status?: number } | null;
-  const answered = e?.name === "ApiError" && (e.status ?? 500) < 500;
-  return refusedText(err, answered ? "The request could not be sent. Try again." : UNANSWERED);
+  if (e?.name !== "ApiError" || (e.status ?? 500) >= 500) return { text: UNANSWERED, sure: false };
+  // quoted: it stays on the page until something else is asked, and what it says may be over by then
+  const said = refusedText(err, "");
+  return { text: said ? `${ACTION_WORDS[action]} was refused: "${said}"` : "The request could not be sent. Try again.", sure: true };
+}
+
+const SHOWN_WITHIN_MS = 60 * 1000;
+
+/** Whether the page does not show a request yet that the server took: the page was read before it, or a moment too early.
+ * A minute later, on the server's clock, another request has taken its place. */
+export function requestUnseen(sent: ApiVersionRequest | null, state: ApiVersionsState, pageNow: string): boolean {
+  return sent !== null && state.request?.id !== sent.id && Date.parse(pageNow) - Date.parse(sent.at) < SHOWN_WITHIN_MS;
 }
 
 const QUIET_AFTER_MS = 3 * 60 * 1000; // the counting machine writes a sign of life every minute
